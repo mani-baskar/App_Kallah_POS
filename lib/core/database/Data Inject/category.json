@@ -1,1 +1,10 @@
-[]
+[
+  {
+    "category_id": 101,
+    "category_name": "Tea & Coffee"
+  },
+  {
+    "category_id": 102,
+    "category_name": "Bakery"
+  }
+]

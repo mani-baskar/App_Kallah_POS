@@ -1,1 +1,20 @@
-[]
+[
+  {
+    "product_id": 2001,
+    "product_name": "Milk Tea",
+    "category_id": 101,
+    "price": 15
+  },
+  {
+    "product_id": 2002,
+    "product_name": "Filter Coffee",
+    "category_id": 101,
+    "price": 20
+  },
+  {
+    "product_id": 2003,
+    "product_name": "Butter Bun",
+    "category_id": 102,
+    "price": 25
+  }
+]
