@@ -126,3 +126,33 @@ Do not silently create `services/`, `repositories/`, `controllers/`, `models/`, 
 | 2026-11-18 | User requested shared agent documentation inside `.ai/` to support Antigravity; documentation only, no application code. |
 
 **Important:** This document records agreed scope; it is not authorization to implement features without a new user approval.
+
+
+## 9. Approved UI foundation — 2026-11-19
+
+- Reference only: dnatechy/App_Kallah at Dev_v01. Never push there.
+- Implemented in mani-baskar/App_Kallah_POS branch v1.0.1.
+- lib/main.dart starts the UI and requests Android immersive full-screen; no SQLite startup.
+- lib/app.dart owns the common header, drawer, bottom shortcuts, four themes,
+  icon arrangement, confirm-and-exit action, and local UI settings persistence.
+- Original Flutter counter example was replaced with a navigation-only shell.
+- The 15 module config JSONs live directly in
+  lib/core/database/Data Inject/Modules/. The existing
+  sales & Billing.json was reused; every JSON has id, title, group, icon, order,
+  and status. status=enable shows the module, disable hides it.
+- The app discovers module assets through Flutter AssetManifest, not SQL tables.
+  Editing bundled JSON requires rebuilding/reinstalling the app.
+- Initial module screens intentionally have only placeholder content.
+- Bottom navigation defaults to Home, Stock, Sales, People, More; More is fixed
+  at the far right. Layout supports 2-5 customized shortcuts plus More.
+- Coral Red, Sunrise Orange, Ocean Blue and Royal Purple palettes are centralized
+  in lib/app.dart. Theme and icon order are stored per device using
+  shared_preferences, without using SQLite.
+- assets/Kallah Logo.png is a small crop from the supplied screenshot
+  because the original legacy PNG could not be imported as binary.
+  Replace with a high-resolution, approved original asset when available.
+- business.json supplies the initial business display name in the header.
+- Windows code remains cross-platform; Android immersive fullscreen is the
+  only OS-level fullscreen mode configured for this task.
+- Out of scope: SQL table creation, default data injection, module business logic,
+  backend, auth, licensing, sales metrics and real POS operations.

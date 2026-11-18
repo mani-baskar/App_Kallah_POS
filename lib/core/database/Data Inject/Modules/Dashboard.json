@@ -1,0 +1,8 @@
+{
+  "id": "dashboard",
+  "title": "Dashboard",
+  "group": "YOUR SHOP",
+  "icon": "space_dashboard",
+  "order": 1,
+  "status": "enable"
+}

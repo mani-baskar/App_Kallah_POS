@@ -1,30 +1,38 @@
-// This is a basic Flutter widget test.
-//
-// To perform an interaction with a widget in your test, use the WidgetTester
-// utility in the flutter_test package. For example, you can send tap and scroll
-// gestures. You can also use WidgetTester to find child widgets in the widget
-// tree, read text, and verify that the values of widget properties are correct.
-
+import 'package:app_kallah_pos/app.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:app_kallah_pos/main.dart';
-
 void main() {
-  testWidgets('Counter increments smoke test', (WidgetTester tester) async {
-    // Build our app and trigger a frame.
-    await tester.pumpWidget(const MyApp());
+  testWidgets('15-module UI loads with bottom navigation and layout',
+      (WidgetTester tester) async {
+    // மொபைல் screen-க்கு ஏற்ற அளவு.
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
 
-    // Verify that our counter starts at 0.
-    expect(find.text('0'), findsOneWidget);
-    expect(find.text('1'), findsNothing);
+    await tester.pumpWidget(const KallahApp());
+    await tester.pumpAndSettle();
 
-    // Tap the '+' icon and trigger a frame.
-    await tester.tap(find.byIcon(Icons.add));
-    await tester.pump();
+    expect(find.byKey(const ValueKey('hub-dashboard')), findsOneWidget);
+    expect(find.byKey(const ValueKey('hub-more')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('hub-more')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('menu-layout')), findsOneWidget);
+    expect(find.byKey(const ValueKey('menu-exit')), findsOneWidget);
 
-    // Verify that our counter has incremented.
-    expect(find.text('0'), findsNothing);
-    expect(find.text('1'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('menu-layout')));
+    await tester.pumpAndSettle();
+
+    // Layout screen-ல் நான்கு themes-உம் icon arrange option-உம் இருக்க வேண்டும்.
+    for (final name in ['coral', 'sunrise', 'ocean', 'orchid']) {
+      expect(find.byKey(ValueKey('theme-$name')), findsOneWidget);
+    }
+    await tester.tap(find.byKey(const ValueKey('layout-icon-rearrange')));
+    await tester.pumpAndSettle();
+
+    // More fixed; மற்ற icons-ஐ மாற்றிக் கொள்ளலாம்.
+    expect(find.text('More'), findsWidgets);
+    expect(find.byKey(const ValueKey('save-layout')), findsOneWidget);
   });
 }
