@@ -4,5 +4,5 @@
   "group": "YOUR SHOP",
   "icon": "restaurant",
   "order": 4,
-  "status": "disable"
+  "status": "enable"
 }

@@ -4,5 +4,5 @@
   "group": "BUSINESS MANAGEMENT",
   "icon": "handyman",
   "order": 13,
-  "status": "disable"
+  "status": "enable"
 }

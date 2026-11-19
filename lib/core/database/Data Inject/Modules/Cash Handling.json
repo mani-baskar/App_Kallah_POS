@@ -4,5 +4,5 @@
   "group": "DAILY OPERATIONS",
   "icon": "account_balance_wallet",
   "order": 7,
-  "status": "disable"
+  "status": "enable"
 }

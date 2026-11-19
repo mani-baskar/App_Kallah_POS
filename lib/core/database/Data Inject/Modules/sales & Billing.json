@@ -4,5 +4,5 @@
   "group": "YOUR SHOP",
   "icon": "point_of_sale",
   "order": 3,
-  "status": "disable"
+  "status": "enable"
 }

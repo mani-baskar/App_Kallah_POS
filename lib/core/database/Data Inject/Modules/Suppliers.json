@@ -4,5 +4,5 @@
   "group": "PEOPLE & PARTNERS",
   "icon": "local_shipping",
   "order": 10,
-  "status": "disable"
+  "status": "enable"
 }
