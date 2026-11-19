@@ -365,6 +365,24 @@ void main() {
     expect(gradient.colors.first,
         const Color(0xFF7938B1).withValues(alpha: 0.23));
     expect(find.byKey(const ValueKey('drawer-tile-dashboard')), findsOneWidget);
+
+    // KALLAH and POS are a single typographic lockup, not a badge or chip.
+    final brand = tester.widget<Row>(
+      find.byKey(const ValueKey('drawer-brand-lockup')),
+    );
+    expect(brand.mainAxisSize, MainAxisSize.min);
+    final kallahLabel = find.text('KALLAH');
+    final posLabel = find.text('POS');
+    expect(kallahLabel, findsOneWidget);
+    expect(posLabel, findsOneWidget);
+    expect(
+      tester.getRect(posLabel).left - tester.getRect(kallahLabel).right,
+      closeTo(8, 0.5),
+    );
+    final posStyle = tester.widget<Text>(posLabel).style!;
+    expect(posStyle.color, const Color(0xFF7938B1));
+    expect(posStyle.fontSize, 20);
+    expect(posStyle.fontWeight, FontWeight.w800);
     expect(tester.takeException(), isNull);
   });
 
