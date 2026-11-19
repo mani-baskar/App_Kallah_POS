@@ -233,6 +233,7 @@ class KallahApp extends StatefulWidget {
 
 class _KallahAppState extends State<KallahApp> {
   final _scaffoldKey = GlobalKey<ScaffoldState>();
+  DateTime? _lastBackPressedAt;
   final _navigatorKey = GlobalKey<NavigatorState>();
   final SharedPreferencesAsync _prefs = SharedPreferencesAsync();
   List<_Module> _modules = <_Module>[];
@@ -345,6 +346,7 @@ class _KallahAppState extends State<KallahApp> {
   void _navigate(String id) {
     if (id != 'people' && _module(id) == null) return;
     if (id == 'people' && !_peopleEnabled) return;
+    _lastBackPressedAt = null;
     setState(() => _selectedId = id);
   }
 
@@ -424,6 +426,45 @@ class _KallahAppState extends State<KallahApp> {
             child: const Text('Close'),
           ),
         ],
+      ),
+    );
+  }
+
+  // Android Back: Drawer திறந்திருந்தால் முதலில் அதை மட்டும் மூடுகிறோம்.
+  // Main screen-ல் 2 seconds-க்குள் இரண்டு முறை Back அழுத்தினால் app close.
+  // Layout / Icon rearrange போன்ற subpages-ல் Back வழக்கம்போல் previous page.
+  void _handleRootBack() {
+    if (_scaffoldKey.currentState?.isDrawerOpen ?? false) {
+      _scaffoldKey.currentState?.closeDrawer();
+      _lastBackPressedAt = null;
+      return;
+    }
+
+    final now = DateTime.now();
+    final previous = _lastBackPressedAt;
+    final scaffoldContext = _scaffoldKey.currentContext;
+    if (scaffoldContext == null) return;
+
+    final messenger = ScaffoldMessenger.maybeOf(scaffoldContext);
+    if (previous != null &&
+        now.difference(previous) < const Duration(seconds: 2)) {
+      _lastBackPressedAt = null;
+      messenger?.hideCurrentSnackBar();
+      if (!kIsWeb && Platform.isWindows) {
+        exit(0);
+      } else if (!kIsWeb && Platform.isAndroid) {
+        SystemNavigator.pop();
+      }
+      return;
+    }
+
+    _lastBackPressedAt = now;
+    messenger?.hideCurrentSnackBar();
+    messenger?.showSnackBar(
+      const SnackBar(
+        content: Text('Press back again to exit'),
+        duration: Duration(seconds: 2),
+        behavior: SnackBarBehavior.floating,
       ),
     );
   }
@@ -632,8 +673,13 @@ class _KallahAppState extends State<KallahApp> {
     final title = _selectedId == 'people' ? 'People' : current?.title ?? 'KALLAH';
     final icon = _selectedId == 'people' ? Icons.groups_outlined : current?.icon ?? Icons.apps;
     final p = _theme.palette;
-    return LayoutBuilder(
-      builder: (context, layout) {
+    return PopScope<void>(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _handleRootBack();
+      },
+      child: LayoutBuilder(
+        builder: (context, layout) {
         final mobile = layout.maxWidth < 620;
         return Scaffold(
           key: _scaffoldKey,
@@ -710,7 +756,8 @@ class _KallahAppState extends State<KallahApp> {
           ),
           bottomNavigationBar: mobile ? _bottomNavigation() : null,
         );
-      },
+        },
+      ),
     );
   }
 
