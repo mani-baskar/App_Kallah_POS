@@ -1,6 +1,6 @@
 import 'package:sqflite_common/sqlite_api.dart';
 
-// KALLAH POS — Approved hybrid SQLite schema, Version 1.
+// KALLAH POS — Approved hybrid SQLite schema, Version 2.
 //
 // இந்த file மட்டும்: 25 tables, foreign keys, indexes, 2 read-only views,
 // மற்றும் ஒவ்வொரு table-க்கும் LAST UPDATED / SYNC STATUS triggers.
@@ -27,7 +27,7 @@ import 'package:sqflite_common/sqlite_api.dart';
 class DatabaseTables {
   DatabaseTables._();
 
-  static const int version = 1;
+  static const int version = 2;
   static const String suggestedFileName = 'kallah.db';
 
   static const _tables = <_TableSpec>[
@@ -650,6 +650,7 @@ class DatabaseTables {
         "audit_uid TEXT NOT NULL UNIQUE",
         "branch_id INTEGER REFERENCES org_branches(branch_id)",
         "actor_user_id INTEGER REFERENCES org_users(user_id)",
+        "device_id INTEGER",
         "entity_type TEXT NOT NULL",
         "entity_uid TEXT NOT NULL",
         "action TEXT NOT NULL",
@@ -662,6 +663,7 @@ class DatabaseTables {
       indexes: [
         "CREATE INDEX IF NOT EXISTS idx_audit_entity ON sys_audit_events(entity_type,entity_uid,event_at_ms DESC)",
         "CREATE INDEX IF NOT EXISTS idx_audit_branch_date ON sys_audit_events(branch_id,event_at_ms DESC)",
+        "CREATE INDEX IF NOT EXISTS idx_audit_device_date ON sys_audit_events(device_id,event_at_ms DESC)",
       ],
     ),
   ];
