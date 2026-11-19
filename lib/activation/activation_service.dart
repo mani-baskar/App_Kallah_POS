@@ -64,6 +64,13 @@ class ActivationService {
     final installationInstanceId =
         await _secureStore.getOrCreateInstallationInstanceId();
     final activationRequestId = SecureDeviceStore.generateUuidV4();
+    ActivationSession? existingSession;
+    try {
+      existingSession = await _secureStore.readActivation();
+    } catch (_) {
+      // Ignore unreadable legacy record during fresh activation.
+    }
+    final registeredDeviceId = int.tryParse(existingSession?.deviceUid ?? '');
 
     final response = await _client
         .post(
@@ -80,6 +87,7 @@ class ActivationService {
             'platform': Platform.operatingSystem,
             'installation_instance_id': installationInstanceId,
             'activation_request_id': activationRequestId,
+            'registered_device_id': ?registeredDeviceId,
           }),
         )
         .timeout(const Duration(seconds: 25));
@@ -210,7 +218,8 @@ class ActivationService {
       }
 
       final serverDeviceId = _readId(data, const ['device_id']);
-      if (serverDeviceId == null || serverDeviceId != current.deviceUid) {
+      if (serverDeviceId == null ||
+          (current.deviceUid != null && serverDeviceId != current.deviceUid)) {
         throw const ActivationException(
           'Hosting Device ID இந்த device-ன் ID-யுடன் பொருந்தவில்லை.',
         );
@@ -253,6 +262,7 @@ class ActivationService {
         expiresAt: licenseExpiry,
         tenantUid: tenantId,
         branchUid: branchId,
+        deviceUid: serverDeviceId,
         offlineLease: lease,
         offlineLeaseExpiresAt: leaseExpiry,
       );
@@ -278,7 +288,7 @@ class ActivationService {
       _baseUri.resolve(_deviceStatusPath),
       headers: {
         'Accept': 'application/json',
-        'Authorization': 'Bearer ' + token,
+        'Authorization': 'Bearer $token',
       },
     ).timeout(const Duration(seconds: 15));
   }
@@ -304,7 +314,8 @@ class ActivationService {
   Future<ActivationSession> _refreshAccessToken(
     ActivationSession session,
   ) async {
-    final deviceId = int.tryParse(session.deviceUid ?? '');
+    final deviceId = int.tryParse(session.deviceUid ?? '') ??
+        _deviceIdFromJwt(session.accessToken);
     final refreshToken = session.refreshToken;
     if (deviceId == null || deviceId <= 0 || refreshToken == null) {
       throw const ActivationException(
@@ -343,12 +354,30 @@ class ActivationService {
     }
 
     final updated = session.copyWith(
+      deviceUid: responseDeviceId,
       accessToken: accessToken,
       refreshToken: rotatedRefreshToken,
       accessTokenExpiresAt: _readTokenExpiry(expiresIn),
     );
     await _secureStore.saveActivation(updated);
     return updated;
+  }
+
+  int? _deviceIdFromJwt(String? token) {
+    if (token == null || token.isEmpty) return null;
+    final parts = token.split('.');
+    if (parts.length < 2) return null;
+    try {
+      final decoded = utf8.decode(base64Url.decode(base64Url.normalize(parts[1])));
+      final payload = jsonDecode(decoded);
+      if (payload is! Map) return null;
+      final raw = payload['device_id'] ?? payload['did'];
+      if (raw is int) return raw;
+      if (raw is String) return int.tryParse(raw.trim());
+    } catch (_) {
+      return null;
+    }
+    return null;
   }
 
   Future<SecretAccessChallenge> requestSecretAccess() async {
@@ -426,8 +455,8 @@ class ActivationService {
       );
     }
 
-    // Older saved sessions did not persist device_id. Recover it only through
-    // the existing authenticated status endpoint; never infer it locally.
+    // Older saved sessions did not persist device_id. Recover it from the
+    // authenticated status endpoint, refreshing first if the access token expired.
     if (session.deviceUid == null) {
       final token = session.accessToken;
       if (token == null) {
@@ -435,16 +464,16 @@ class ActivationService {
           'Device identity இல்லை. POS device-ஐ மீண்டும் activate செய்யவும்.',
         );
       }
-      final statusResponse = await _client
-          .get(
-            _baseUri.resolve(_deviceStatusPath),
-            headers: {
-              'Accept': 'application/json',
-              'Authorization': 'Bearer $token',
-            },
-          )
-          .timeout(const Duration(seconds: 15));
-      final statusData = _responseData(statusResponse, 'Device session');
+      Map<String, dynamic> statusData;
+      try {
+        final statusResponse = await _getDeviceStatus(session);
+        statusData = _responseData(statusResponse, 'Device session');
+      } on ActivationException catch (error) {
+        if (error.statusCode != 401) rethrow;
+        session = await _refreshAccessToken(session);
+        final statusResponse = await _getDeviceStatus(session);
+        statusData = _responseData(statusResponse, 'Device session');
+      }
       final deviceId = _readId(statusData, const ['device_id']);
       if (deviceId == null) {
         throw const ActivationException(
