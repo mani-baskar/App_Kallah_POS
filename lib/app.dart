@@ -387,6 +387,11 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
     if (state != AppLifecycleState.resumed && !_dashboardPrivacyAuthenticating) {
       _lockDashboardPrivacy();
     }
+    if (state == AppLifecycleState.resumed &&
+        !widget._skipActivation &&
+        _activationSession != null) {
+      unawaited(_checkActivationExpiry());
+    }
   }
 
   void _lockDashboardPrivacy() {
@@ -450,6 +455,7 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
         DatabaseTables.suggestedFileName,
       ),
       databaseKey: session.databaseKey,
+      deviceId: int.tryParse(session.deviceUid ?? ''),
     );
     await database.open();
     return database;
@@ -457,9 +463,14 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
 
   Future<void> _restoreActivation() async {
     try {
-      final session = await _activationService.restoreSession();
+      final storedSession = await _activationService.restoreSession();
+      ActivationSession? session;
       AppDatabase? database;
-      if (session != null) database = await _openEncryptedDatabase(session);
+      if (storedSession != null) {
+        session = await _activationService.validateDeviceSession(storedSession);
+        database = await _openEncryptedDatabase(session);
+        await _activationService.persistSession(session);
+      }
       if (!mounted) {
         await database?.close();
         return;
@@ -484,11 +495,13 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
   }
 
   Future<void> _completeActivation(ActivationSession session) async {
-    final database = await _openEncryptedDatabase(session);
+    // Activation success-க்கு பிறகு current device/license status-ஐ hosting-ல் உறுதி செய்.
+    final verifiedSession =
+        await _activationService.validateDeviceSession(session);
+    final database = await _openEncryptedDatabase(verifiedSession);
     try {
-      // Persist only after the database opens successfully with this key.
-      // A key mismatch therefore cannot overwrite the key protecting old data.
-      await _activationService.persistSession(session);
+      // Existing SQLCipher key-ஐ மாற்றாமல் verified session-ஐ மட்டும் சேமி.
+      await _activationService.persistSession(verifiedSession);
     } catch (_) {
       await database.close();
       rethrow;
@@ -498,7 +511,7 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
       return;
     }
     setState(() {
-      _activationSession = session;
+      _activationSession = verifiedSession;
       _database = database;
       _checkingActivation = false;
       _activationError = null;
@@ -509,30 +522,43 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
     _initialize();
   }
 
+  bool _activationCheckInProgress = false;
+
   void _scheduleActivationExpiryCheck() {
     _activationExpiryTimer?.cancel();
     _activationExpiryTimer = Timer.periodic(
-      const Duration(hours: 24),
+      const Duration(minutes: 10),
       (_) => _checkActivationExpiry(),
     );
   }
 
   Future<void> _checkActivationExpiry() async {
+    if (_activationCheckInProgress) return;
     final session = _activationSession;
-    if (session == null ||
-        session.expiresAt.isAfter(DateTime.now().toUtc())) {
-      return;
+    if (session == null) return;
+
+    _activationCheckInProgress = true;
+    try {
+      final verified =
+          await _activationService.validateDeviceSession(session);
+      await _activationService.persistSession(verified);
+      if (!mounted) return;
+      setState(() => _activationSession = verified);
+    } catch (error) {
+      _activationExpiryTimer?.cancel();
+      final database = _database;
+      _database = null;
+      await database?.close();
+      if (!mounted) return;
+      setState(() {
+        _activationSession = null;
+        _activationError = error.toString();
+        _checkingActivation = false;
+        _loading = true;
+      });
+    } finally {
+      _activationCheckInProgress = false;
     }
-    _activationExpiryTimer?.cancel();
-    final database = _database;
-    _database = null;
-    await database?.close();
-    if (!mounted) return;
-    setState(() {
-      _activationSession = null;
-      _activationError = 'License expired. Please activate this device again.';
-      _loading = true;
-    });
   }
 
   @override
