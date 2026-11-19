@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:local_auth/local_auth.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as path;
 import 'package:path_provider/path_provider.dart';
@@ -316,23 +317,33 @@ Future<List<_Module>> _readModuleAssets(AppDataProvider provider) async {
 }
 
 class KallahApp extends StatefulWidget {
-  const KallahApp({super.key}) : _skipActivation = false;
+  const KallahApp({super.key})
+      : _skipActivation = false,
+        authenticatePrivacy = null;
 
   // Existing UI regression tests intentionally bypass the production activation gate.
-  const KallahApp.testing({super.key}) : _skipActivation = true;
+  @visibleForTesting
+  const KallahApp.testing({super.key, this.authenticatePrivacy})
+      : _skipActivation = true;
 
   final bool _skipActivation;
+  @visibleForTesting
+  final Future<bool> Function()? authenticatePrivacy;
 
   @override
   State<KallahApp> createState() => _KallahAppState();
 }
 
-class _KallahAppState extends State<KallahApp> {
+class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
   final _scaffoldKey = GlobalKey<ScaffoldState>();
   DateTime? _lastBackPressedAt;
   final _navigatorKey = GlobalKey<NavigatorState>();
   final AppDataProvider _provider = AppDataProvider.shared;
   final ActivationService _activationService = ActivationService();
+  final LocalAuthentication _localAuthentication = LocalAuthentication();
+  Timer? _dashboardPrivacyIdleTimer;
+  bool _dashboardPrivacyUnlocked = false;
+  bool _dashboardPrivacyAuthenticating = false;
   ActivationSession? _activationSession;
   AppDatabase? _database;
   Timer? _activationExpiryTimer;
@@ -349,12 +360,75 @@ class _KallahAppState extends State<KallahApp> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     if (widget._skipActivation) {
       _checkingActivation = false;
       _initialize();
     } else {
       _restoreActivation();
     }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // A background/lock transition while already unlocked must hide values at once.
+    // During the OS authentication prompt the dashboard is still locked; local_auth
+    // returns failure when that prompt is interrupted by backgrounding.
+    if (state != AppLifecycleState.resumed && !_dashboardPrivacyAuthenticating) {
+      _lockDashboardPrivacy();
+    }
+  }
+
+  void _lockDashboardPrivacy() {
+    _dashboardPrivacyIdleTimer?.cancel();
+    _dashboardPrivacyIdleTimer = null;
+    if (_dashboardPrivacyUnlocked && mounted) {
+      setState(() => _dashboardPrivacyUnlocked = false);
+    }
+  }
+
+  void _recordDashboardActivity() {
+    if (!_dashboardPrivacyUnlocked || _selectedId != 'dashboard') return;
+    _dashboardPrivacyIdleTimer?.cancel();
+    _dashboardPrivacyIdleTimer = Timer(
+      const Duration(seconds: 30),
+      _lockDashboardPrivacy,
+    );
+  }
+
+  Future<void> _toggleDashboardPrivacy() async {
+    if (_dashboardPrivacyUnlocked) {
+      _lockDashboardPrivacy();
+      return;
+    }
+    if (_dashboardPrivacyAuthenticating) return;
+
+    setState(() => _dashboardPrivacyAuthenticating = true);
+    var authenticated = false;
+    try {
+      final testAuthentication = widget.authenticatePrivacy;
+      authenticated = testAuthentication != null
+          ? await testAuthentication()
+          : await _localAuthentication.authenticate(
+              localizedReason:
+                  'Authenticate to view dashboard financial details',
+              // Android uses biometrics first and allows the device credential
+              // (PIN, pattern or password) as its system-managed fallback.
+              biometricOnly: false,
+              // An interrupted prompt must fail closed instead of retrying later.
+              persistAcrossBackgrounding: false,
+            );
+    } catch (_) {
+      authenticated = false;
+    }
+
+    if (!mounted) return;
+    setState(() {
+      _dashboardPrivacyAuthenticating = false;
+      _dashboardPrivacyUnlocked =
+          authenticated && _selectedId == 'dashboard';
+    });
+    if (_dashboardPrivacyUnlocked) _recordDashboardActivity();
   }
 
   Future<AppDatabase> _openEncryptedDatabase(ActivationSession session) async {
@@ -453,6 +527,8 @@ class _KallahAppState extends State<KallahApp> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _dashboardPrivacyIdleTimer?.cancel();
     _activationExpiryTimer?.cancel();
     _database?.close();
     _activationService.dispose();
@@ -550,6 +626,7 @@ class _KallahAppState extends State<KallahApp> {
   void _navigate(String id) {
     if (id != 'people' && _module(id) == null) return;
     if (id == 'people' && !_peopleEnabled) return;
+    if (id != 'dashboard') _lockDashboardPrivacy();
     _lastBackPressedAt = null;
     setState(() => _selectedId = id);
   }
@@ -1226,7 +1303,10 @@ class _KallahAppState extends State<KallahApp> {
       child: LayoutBuilder(
         builder: (context, layout) {
         final mobile = layout.maxWidth < 620;
-        return Scaffold(
+        return Listener(
+          onPointerDown: (_) => _recordDashboardActivity(),
+          onPointerMove: (_) => _recordDashboardActivity(),
+          child: Scaffold(
           key: _scaffoldKey,
           drawerScrimColor: Colors.black.withValues(alpha: 0.58),
           drawer: Drawer(
@@ -1319,7 +1399,11 @@ class _KallahAppState extends State<KallahApp> {
           // Dashboard மட்டும் JSON-ல் உள்ள KPI/chart data-வை render செய்யும்.
           // மற்ற 14 modules தொடர்ந்து placeholder-ஆகவே இருக்கும்.
           body: _selectedId == 'dashboard'
-              ? const DashboardPage()
+              ? DashboardPage(
+                  privacyUnlocked: _dashboardPrivacyUnlocked,
+                  privacyAuthenticating: _dashboardPrivacyAuthenticating,
+                  onPrivacyToggle: _toggleDashboardPrivacy,
+                )
               : Center(
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
@@ -1337,6 +1421,7 @@ class _KallahAppState extends State<KallahApp> {
                   ),
                 ),
           bottomNavigationBar: mobile ? _bottomNavigation() : null,
+          ),
         );
         },
       ),

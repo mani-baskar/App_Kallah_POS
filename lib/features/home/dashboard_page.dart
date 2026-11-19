@@ -8,7 +8,22 @@ import '../../core/common/app_data_provider.dart';
 // Dashboard reads the existing provider snapshot. This page never reads JSON
 // assets or SQLite tables directly and does not invent financial calculations.
 class DashboardPage extends StatefulWidget {
-  const DashboardPage({super.key});
+  const DashboardPage({
+    super.key,
+    this.privacyUnlocked = false,
+    this.privacyAuthenticating = false,
+    this.onPrivacyToggle,
+  });
+
+  @visibleForTesting
+  const DashboardPage.testing({super.key})
+      : privacyUnlocked = true,
+        privacyAuthenticating = false,
+        onPrivacyToggle = null;
+
+  final bool privacyUnlocked;
+  final bool privacyAuthenticating;
+  final VoidCallback? onPrivacyToggle;
 
   @override
   State<DashboardPage> createState() => _DashboardPageState();
@@ -67,6 +82,9 @@ class _DashboardPageState extends State<DashboardPage> {
     Map<String, dynamic> periods,
     String caption,
     bool wide,
+    bool privacyUnlocked,
+    bool privacyAuthenticating,
+    VoidCallback? onPrivacyToggle,
   ) {
     final scheme = Theme.of(context).colorScheme;
     final selector = DropdownButtonFormField<String>(
@@ -125,6 +143,25 @@ class _DashboardPageState extends State<DashboardPage> {
               ),
             ],
             const SizedBox(width: 8),
+            IconButton.filledTonal(
+              key: const ValueKey('dashboard-privacy-toggle'),
+              tooltip: privacyAuthenticating
+                  ? 'Authenticating'
+                  : privacyUnlocked
+                      ? 'Hide financial details'
+                      : 'Unlock financial details',
+              onPressed: privacyAuthenticating ? null : onPrivacyToggle,
+              icon: privacyAuthenticating
+                  ? const SizedBox.square(
+                      dimension: 20,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : Icon(
+                      privacyUnlocked
+                          ? Icons.visibility_outlined
+                          : Icons.visibility_off_outlined,
+                    ),
+            ),
             IconButton.filledTonal(
               key: const ValueKey('dashboard-refresh'),
               tooltip: 'Refresh dashboard',
@@ -187,48 +224,116 @@ class _DashboardPageState extends State<DashboardPage> {
                 ? 3
                 : 2;
         final padding = limits.maxWidth >= 700 ? 22.0 : 12.0;
+        final scheme = Theme.of(context).colorScheme;
+        final sensitiveContent = Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (hero != null) ...[
+              const SizedBox(height: 16),
+              _FeaturedKpiCard(data: hero),
+            ],
+            if (otherCards.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              GridView.builder(
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                itemCount: otherCards.length,
+                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: columns,
+                  mainAxisExtent: 156,
+                  mainAxisSpacing: 10,
+                  crossAxisSpacing: 10,
+                ),
+                itemBuilder: (context, index) =>
+                    _KpiCard(data: otherCards[index]),
+              ),
+            ],
+            if (cash != null) ...[
+              const SizedBox(height: 10),
+              _CashCard(data: cash),
+            ],
+            if (chart != null) ...[
+              const SizedBox(height: 18),
+              _TrendCard(
+                key: ValueKey('dashboard-trend-${_period!}'),
+                data: chart,
+              ),
+            ],
+            if (summaries.isNotEmpty) ...[
+              const SizedBox(height: 14),
+              _QuickSummary(items: summaries),
+            ],
+          ],
+        );
         return RefreshIndicator(
           onRefresh: _loadData,
           child: ListView(
             key: const ValueKey('dashboard-list'),
             padding: EdgeInsets.fromLTRB(padding, 13, padding, 28),
             children: [
-              _periodPicker(context, periods, caption, wide),
-              if (hero != null) ...[
-                const SizedBox(height: 16),
-                _FeaturedKpiCard(data: hero),
-              ],
-              if (otherCards.isNotEmpty) ...[
-                const SizedBox(height: 12),
-                GridView.builder(
-                  shrinkWrap: true,
-                  physics: const NeverScrollableScrollPhysics(),
-                  itemCount: otherCards.length,
-                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: columns,
-                    mainAxisExtent: 156,
-                    mainAxisSpacing: 10,
-                    crossAxisSpacing: 10,
+              _periodPicker(
+                context,
+                periods,
+                caption,
+                wide,
+                widget.privacyUnlocked,
+                widget.privacyAuthenticating,
+                widget.onPrivacyToggle,
+              ),
+              Stack(
+                fit: StackFit.passthrough,
+                children: [
+                  IgnorePointer(
+                    ignoring: !widget.privacyUnlocked,
+                    child: ExcludeSemantics(
+                      key: const ValueKey('dashboard-sensitive-content'),
+                      excluding: !widget.privacyUnlocked,
+                      child: sensitiveContent,
+                    ),
                   ),
-                  itemBuilder: (context, index) =>
-                      _KpiCard(data: otherCards[index]),
-                ),
-              ],
-              if (cash != null) ...[
-                const SizedBox(height: 10),
-                _CashCard(data: cash),
-              ],
-              if (chart != null) ...[
-                const SizedBox(height: 18),
-                _TrendCard(
-                  key: ValueKey('dashboard-trend-${_period!}'),
-                  data: chart,
-                ),
-              ],
-              if (summaries.isNotEmpty) ...[
-                const SizedBox(height: 14),
-                _QuickSummary(items: summaries),
-              ],
+                  if (!widget.privacyUnlocked)
+                    Positioned.fill(
+                      child: ColoredBox(
+                        key: const ValueKey('dashboard-privacy-mask'),
+                        color: Theme.of(context).scaffoldBackgroundColor,
+                        child: Center(
+                          child: Padding(
+                            padding: const EdgeInsets.all(24),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  Icons.lock_outline_rounded,
+                                  color: scheme.primary,
+                                  size: 42,
+                                ),
+                                const SizedBox(height: 12),
+                                Text(
+                                  'Financial details are hidden',
+                                  textAlign: TextAlign.center,
+                                  style: Theme.of(context)
+                                      .textTheme
+                                      .titleMedium
+                                      ?.copyWith(fontWeight: FontWeight.w800),
+                                ),
+                                const SizedBox(height: 6),
+                                Text(
+                                  'Unlock to view KPI values, counts and sales trends.',
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(
+                                    color: scheme.onSurfaceVariant,
+                                    fontSize: 12,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
             ],
           ),
         );

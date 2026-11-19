@@ -290,3 +290,18 @@ Do not silently create `services/`, `repositories/`, `controllers/`, `models/`, 
     - Already-used device key accurately displayed `Device already activated` from the live API.
     - Fresh user/device credentials from the Admin app **activated successfully end-to-end** and entered the KALLAH POS workspace (confirmed by user on device).
   - Security: No real emails, passwords, license keys, device keys, or tokens are stored in source control.
+
+
+## 18. Dashboard Privacy Lock — approved 2026-11-19
+
+- User approved the seven original existing files plus three additional existing Android/dependency files after the local_auth Android setup review. Only these 10 existing paths are in scope; no new files/folders, renames, moves, database changes, API changes or Windows runner edits.
+- lib/app.dart:
+  - Uses local_auth to invoke the operating system's authentication UI. Android uses fingerprint/face when available and retains device PIN, pattern or password fallback (biometricOnly: false).
+  - Authentication is fail-closed: exceptions, rejection and cancellation keep the dashboard hidden. The plugin receives no app-stored credential; no biometric template, PIN, pattern or password is written to SQLite, preferences or secure storage.
+  - App lifecycle transitions away from resumed lock an already revealed dashboard immediately. Backgrounding during the OS prompt is not retried (persistAcrossBackgrounding: false).
+  - A 30-second idle timer starts only after successful authentication. Pointer activity anywhere in the workspace restarts it. Navigating away from Dashboard locks it.
+- lib/features/home/dashboard_page.dart: Added the eye control beside Refresh. Default state is masked. One opaque privacy surface covers every KPI/financial value, bill/count summary and the Sales Trend chart; the hidden subtree is removed from accessibility semantics and pointer interaction. Existing provider data, calculations, period selection and card implementation are reused unchanged underneath.
+- Android integration: pubspec.yaml / pubspec.lock add local_auth 3.0.2; AndroidManifest.xml declares USE_BIOMETRIC; MainActivity.kt uses FlutterFragmentActivity; both Android theme files use an AppCompat DayNight NoActionBar parent required by the plugin.
+- test/widget_test.dart: Existing dashboard layout/data tests use the explicit testing-only unlocked constructor. Added coverage for default masking (including chart coverage and semantics), successful unlock, failed/cancelled auth, 30-second idle hide, touch-reset timer, and immediate lifecycle lock.
+- No user biometric data or device credentials are stored by KALLAH. The Android OS owns and verifies those credentials.
+- Verification boundary: source/lock/path checks were reviewed before commit. This execution environment has Git but no Flutter/Dart SDK, so flutter pub get, dart format, flutter analyze, flutter test and Android APK build are NOT RUN here. Windows runner/build was deliberately not touched or run. A Flutter-equipped Windows machine must run the recorded checks and verify on an Android device.

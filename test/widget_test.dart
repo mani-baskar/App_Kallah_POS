@@ -237,7 +237,7 @@ void main() {
       (WidgetTester tester) async {
     // Dashboard data: JSON assets மட்டும்; SQLite/API mock தேவையில்லை.
     await tester.pumpWidget(
-      const MaterialApp(home: Scaffold(body: DashboardPage())),
+      const MaterialApp(home: Scaffold(body: DashboardPage.testing())),
     );
     await tester.pumpAndSettle();
 
@@ -275,7 +275,7 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
 
     await tester.pumpWidget(
-      const MaterialApp(home: Scaffold(body: DashboardPage())),
+      const MaterialApp(home: Scaffold(body: DashboardPage.testing())),
     );
     await tester.pumpAndSettle();
 
@@ -310,7 +310,7 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
 
     await tester.pumpWidget(
-      const MaterialApp(home: Scaffold(body: DashboardPage())),
+      const MaterialApp(home: Scaffold(body: DashboardPage.testing())),
     );
     await tester.pumpAndSettle();
 
@@ -348,7 +348,7 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
 
     await tester.pumpWidget(
-      const MaterialApp(home: Scaffold(body: DashboardPage())),
+      const MaterialApp(home: Scaffold(body: DashboardPage.testing())),
     );
     await tester.pumpAndSettle();
 
@@ -393,6 +393,118 @@ void main() {
     );
     expect(tester.widget<Icon>(summaryIcon).size, 34);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Dashboard privacy masks KPI values, counts and trend by default',
+      (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(
+      const MaterialApp(home: Scaffold(body: DashboardPage())),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Financial details are hidden'), findsOneWidget);
+    expect(find.byIcon(Icons.visibility_off_outlined), findsOneWidget);
+    final sensitive = tester.widget<ExcludeSemantics>(
+      find.byKey(const ValueKey('dashboard-sensitive-content')),
+    );
+    expect(sensitive.excluding, isTrue);
+
+    final mask = tester.getRect(
+      find.byKey(const ValueKey('dashboard-privacy-mask')),
+    );
+    final trend = tester.getRect(
+      find.byKey(const ValueKey('dashboard-trend-last_7_days')),
+    );
+    expect(mask.top, lessThanOrEqualTo(trend.top));
+    expect(mask.bottom, greaterThanOrEqualTo(trend.bottom));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Dashboard privacy unlocks after OS authentication and hides after 30 seconds',
+      (WidgetTester tester) async {
+    var authenticationCalls = 0;
+    await tester.pumpWidget(
+      KallahApp.testing(
+        authenticatePrivacy: () async {
+          authenticationCalls++;
+          return true;
+        },
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Financial details are hidden'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('dashboard-privacy-toggle')));
+    await tester.pumpAndSettle();
+
+    expect(authenticationCalls, 1);
+    expect(find.text('Financial details are hidden'), findsNothing);
+    expect(find.text('₹6,353.00'), findsOneWidget);
+
+    await tester.pump(const Duration(seconds: 29));
+    expect(find.text('Financial details are hidden'), findsNothing);
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('Financial details are hidden'), findsOneWidget);
+  });
+
+  testWidgets('Failed or cancelled dashboard authentication stays hidden',
+      (WidgetTester tester) async {
+    await tester.pumpWidget(
+      KallahApp.testing(authenticatePrivacy: () async => false),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('dashboard-privacy-toggle')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Financial details are hidden'), findsOneWidget);
+    final sensitive = tester.widget<ExcludeSemantics>(
+      find.byKey(const ValueKey('dashboard-sensitive-content')),
+    );
+    expect(sensitive.excluding, isTrue);
+  });
+
+  testWidgets('Dashboard privacy hides immediately on app background or screen lock',
+      (WidgetTester tester) async {
+    await tester.pumpWidget(
+      KallahApp.testing(authenticatePrivacy: () async => true),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('dashboard-privacy-toggle')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Financial details are hidden'), findsNothing);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await tester.pump();
+    expect(find.text('Financial details are hidden'), findsOneWidget);
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+    expect(find.text('Financial details are hidden'), findsOneWidget);
+  });
+
+  testWidgets('Dashboard screen activity restarts the 30-second privacy idle timer',
+      (WidgetTester tester) async {
+    await tester.pumpWidget(
+      KallahApp.testing(authenticatePrivacy: () async => true),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('dashboard-privacy-toggle')));
+    await tester.pumpAndSettle();
+
+    await tester.pump(const Duration(seconds: 20));
+    await tester.tap(find.byKey(const ValueKey('dashboard-refresh')));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 20));
+    expect(find.text('Financial details are hidden'), findsNothing);
+
+    await tester.pump(const Duration(seconds: 10));
+    expect(find.text('Financial details are hidden'), findsOneWidget);
   });
 
   testWidgets('Common provider reads modules, business and dashboard data',
