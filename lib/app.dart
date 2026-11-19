@@ -6,6 +6,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'features/home/dashboard_page.dart';
+
 // இந்தப் பக்கத்தில் UI / navigation மட்டுமே உள்ளது.
 // Module JSON-ஐ SQLite-ல் inject செய்யவோ, business tables உருவாக்கவோ மாட்டோம்.
 const _modulesFolder = 'lib/core/database/Data Inject/Modules/';
@@ -738,22 +740,26 @@ class _KallahAppState extends State<KallahApp> {
               ),
             ],
           ),
-          body: Center(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(icon, color: p.primary, size: 42),
-                const SizedBox(height: 12),
-                Text(title, style: Theme.of(context).textTheme.titleLarge),
-                const SizedBox(height: 5),
-                Text(
-                  'Module screen placeholder · functionality later',
-                  style: TextStyle(color: p.muted, fontSize: 12),
-                  textAlign: TextAlign.center,
+          // Dashboard மட்டும் JSON-ல் உள்ள KPI/chart data-வை render செய்யும்.
+          // மற்ற 14 modules தொடர்ந்து placeholder-ஆகவே இருக்கும்.
+          body: _selectedId == 'dashboard'
+              ? const DashboardPage()
+              : Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(icon, color: p.primary, size: 42),
+                      const SizedBox(height: 12),
+                      Text(title, style: Theme.of(context).textTheme.titleLarge),
+                      const SizedBox(height: 5),
+                      Text(
+                        'Module screen placeholder · functionality later',
+                        style: TextStyle(color: p.muted, fontSize: 12),
+                        textAlign: TextAlign.center,
+                      ),
+                    ],
+                  ),
                 ),
-              ],
-            ),
-          ),
           bottomNavigationBar: mobile ? _bottomNavigation() : null,
         );
         },
