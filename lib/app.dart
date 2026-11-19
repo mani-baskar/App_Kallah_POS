@@ -6,7 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as path;
 import 'package:path_provider/path_provider.dart';
-import 'package:sqflite_common/sqlite_api.dart' show databaseFactory;
+import 'package:sqflite_ffi/sqflite_ffi.dart' show sqfliteDatabaseFactoryFfi;
 
 import 'activation/Page.dart';
 import 'activation/activation_service.dart';
@@ -360,7 +360,7 @@ class _KallahAppState extends State<KallahApp> {
   Future<AppDatabase> _openEncryptedDatabase(ActivationSession session) async {
     final supportDirectory = await getApplicationSupportDirectory();
     final database = AppDatabase(
-      databaseFactory: databaseFactory,
+      databaseFactory: sqfliteDatabaseFactoryFfi,
       databasePath: path.join(
         supportDirectory.path,
         DatabaseTables.suggestedFileName,
