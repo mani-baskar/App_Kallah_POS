@@ -269,7 +269,7 @@ class _IconTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final accent = _accent(context, name);
-    final side = large ? 54.0 : 38.0;
+    final side = large ? 60.0 : 46.0;
     return Container(
       width: side,
       height: side,
@@ -278,7 +278,7 @@ class _IconTile extends StatelessWidget {
         color: accent.withValues(alpha: 0.11),
         borderRadius: BorderRadius.circular(large ? 17 : 12),
       ),
-      child: Icon(_icon(name), color: accent, size: large ? 29 : 21),
+      child: Icon(_icon(name), color: accent, size: large ? 33 : 26),
     );
   }
 }
@@ -340,7 +340,7 @@ class _FeaturedKpiCard extends StatelessWidget {
                   child: const Icon(
                     Icons.storefront_rounded,
                     color: Colors.white,
-                    size: 31,
+                    size: 36,
                   ),
                 ),
                 const SizedBox(width: 13),
