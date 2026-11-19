@@ -34,6 +34,16 @@ Explain in simple Tamil/Tanglish, **before editing**:
 
 Wait for explicit user approval of those proposed changes. After implementing, report changed paths, tests actually run, and commit/branch if pushed. Do not claim something is built or tested if it is not.
 
+### Commit and push rule (mandatory after every approved update)
+
+After completing and verifying any approved modification:
+1. Commit and push the changes to the same repository and branch (`mani-baskar/App_Kallah_POS`, branch `v1.0.1`). Never force-push; rebase/pull first if remote is ahead.
+2. Write a **detailed commit message** (subject + body) that clearly explains:
+   - **Why:** The exact reason, root cause, or goal behind the change.
+   - **What changed:** Every modified/added/removed file and what was changed in it.
+   - **Verification:** The exact checks/tests/builds actually run and their results.
+3. This ensures future AI sessions and contributors can read `git log` and continue work accurately without losing context.
+
 ## 3. Design priorities (strict order)
 
 1. **Reuse first:** Search for an existing suitable function, widget, theme, database helper or screen before creating another.
