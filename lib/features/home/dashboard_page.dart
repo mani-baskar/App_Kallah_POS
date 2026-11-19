@@ -519,16 +519,13 @@ class _QuickSummary extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     return LayoutBuilder(
       builder: (context, constraints) {
-        final narrow = constraints.maxWidth < 570;
         return Wrap(
           spacing: 8,
           runSpacing: 8,
           children: [
             for (final item in items)
               Container(
-                width: narrow
-                    ? (constraints.maxWidth - 16) / 3
-                    : (constraints.maxWidth - 16) / 3,
+                width: (constraints.maxWidth - 16) / 3,
                 padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 11),
                 decoration: BoxDecoration(
                   color: scheme.surface,
