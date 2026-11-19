@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -6,9 +7,10 @@ import 'package:http/http.dart' as http;
 import 'secure_device_store.dart';
 
 class ActivationException implements Exception {
-  const ActivationException(this.message);
+  const ActivationException(this.message, {this.statusCode});
 
   final String message;
+  final int? statusCode;
 
   @override
   String toString() => message;
@@ -114,7 +116,10 @@ class ActivationService {
         response.statusCode >= 300 ||
         successFlag == false ||
         rejectedStatus) {
-      throw ActivationException(_serverMessage(root, data));
+      throw ActivationException(
+        _serverMessage(root, data),
+        statusCode: response.statusCode,
+      );
     }
 
     final database = data['database'];
@@ -169,11 +174,182 @@ class ActivationService {
       branchUid: _readId(data, const ['branch_uid', 'branch_id']),
       deviceUid: _readId(data, const ['device_id']),
       accessTokenExpiresAt: _readTokenExpiry(data['expires_in']),
+      offlineLease: _readString(data, const ['offline_lease']),
+      offlineLeaseExpiresAt: _readExpiry(data['offline_lease_expires_at']),
     );
   }
 
+
   Future<void> persistSession(ActivationSession session) =>
       _secureStore.saveActivation(session);
+
+  // App startup / resume / periodic check: Hosting remains the authority for
+  // device, tenant, branch, license and current session status.
+  Future<ActivationSession> validateDeviceSession(
+    ActivationSession session,
+  ) async {
+    final now = DateTime.now().toUtc();
+    if (!session.expiresAt.isAfter(now)) {
+      throw const ActivationException('License காலாவதியாகிவிட்டது.');
+    }
+
+    try {
+      var current = await _sessionWithFreshAccessToken(
+        startingSession: session,
+      );
+      http.Response response;
+      Map<String, dynamic> data;
+      try {
+        response = await _getDeviceStatus(current);
+        data = _responseData(response, 'Device status');
+      } on ActivationException catch (error) {
+        if (error.statusCode != 401) rethrow;
+        current = await _refreshAccessToken(current);
+        response = await _getDeviceStatus(current);
+        data = _responseData(response, 'Device status');
+      }
+
+      final serverDeviceId = _readId(data, const ['device_id']);
+      if (serverDeviceId == null || serverDeviceId != current.deviceUid) {
+        throw const ActivationException(
+          'Hosting Device ID இந்த device-ன் ID-யுடன் பொருந்தவில்லை.',
+        );
+      }
+      if (data['activated'] != true) {
+        throw const ActivationException(
+          'இந்த device hosting-ல் active இல்லை. Administrator-ஐ தொடர்புகொள்ளவும்.',
+        );
+      }
+
+      final tenantId = _readId(data, const ['tenant_id', 'tenant_uid']);
+      final branchId = _readId(data, const ['branch_id', 'branch_uid']);
+      if (current.tenantUid != null &&
+          tenantId != null &&
+          current.tenantUid != tenantId) {
+        throw const ActivationException('Tenant identity mismatch.');
+      }
+      if (current.branchUid != null &&
+          branchId != null &&
+          current.branchUid != branchId) {
+        throw const ActivationException('Branch identity mismatch.');
+      }
+
+      final licenseExpiry = _readExpiry(data['license_expires_at']);
+      final lease = _readString(data, const ['offline_lease']);
+      final leaseExpiry = _readExpiry(data['offline_lease_expires_at']);
+      if (licenseExpiry == null ||
+          !licenseExpiry.isAfter(DateTime.now().toUtc())) {
+        throw const ActivationException('License expired.');
+      }
+      if (lease == null ||
+          leaseExpiry == null ||
+          !leaseExpiry.isAfter(DateTime.now().toUtc())) {
+        throw const ActivationException(
+          'Hosting valid offline lease வழங்கவில்லை.',
+        );
+      }
+
+      final verified = current.copyWith(
+        expiresAt: licenseExpiry,
+        tenantUid: tenantId,
+        branchUid: branchId,
+        offlineLease: lease,
+        offlineLeaseExpiresAt: leaseExpiry,
+      );
+      await _secureStore.saveActivation(verified);
+      return verified;
+    } on SocketException {
+      return _useCachedOfflineLease(session);
+    } on TimeoutException {
+      return _useCachedOfflineLease(session);
+    } on http.ClientException {
+      return _useCachedOfflineLease(session);
+    }
+  }
+
+  Future<http.Response> _getDeviceStatus(
+    ActivationSession session,
+  ) {
+    final token = session.accessToken;
+    if (token == null || token.isEmpty) {
+      throw const ActivationException('Access token இல்லை.');
+    }
+    return _client.get(
+      _baseUri.resolve(_deviceStatusPath),
+      headers: {
+        'Accept': 'application/json',
+        'Authorization': 'Bearer ' + token,
+      },
+    ).timeout(const Duration(seconds: 15));
+  }
+
+  ActivationSession _useCachedOfflineLease(ActivationSession session) {
+    final now = DateTime.now().toUtc();
+    final lease = session.offlineLease;
+    final expiry = session.offlineLeaseExpiresAt;
+    if (lease != null &&
+        lease.startsWith('v1.') &&
+        lease.split('.').length == 3 &&
+        expiry != null &&
+        expiry.isAfter(now) &&
+        session.expiresAt.isAfter(now)) {
+      return session;
+    }
+    throw const ActivationException(
+      'Internet இல்லை அல்லது offline lease காலாவதியாகிவிட்டது. '
+      'Internet இணைத்து device status சரிபார்க்கவும்.',
+    );
+  }
+
+  Future<ActivationSession> _refreshAccessToken(
+    ActivationSession session,
+  ) async {
+    final deviceId = int.tryParse(session.deviceUid ?? '');
+    final refreshToken = session.refreshToken;
+    if (deviceId == null || deviceId <= 0 || refreshToken == null) {
+      throw const ActivationException(
+        'Session காலாவதியாகிவிட்டது. மீண்டும் activate செய்யவும்.',
+      );
+    }
+
+    final response = await _client.post(
+      _baseUri.resolve(_refreshPath),
+      headers: const {
+        'Accept': 'application/json',
+        'Content-Type': 'application/json',
+      },
+      body: jsonEncode({
+        'refresh_token': refreshToken,
+        'device_id': deviceId,
+      }),
+    ).timeout(const Duration(seconds: 15));
+    final data = _responseData(response, 'Session refresh');
+    final responseDeviceId = _readId(data, const ['device_id']);
+    final accessToken = _readString(data, const [
+      'access_token',
+      'token',
+      'bearer_token',
+    ]);
+    final rotatedRefreshToken = _readString(data, const ['refresh_token']);
+    final expiresIn = data['expires_in'];
+    if (responseDeviceId != deviceId.toString() ||
+        accessToken == null ||
+        rotatedRefreshToken == null ||
+        expiresIn is! num ||
+        expiresIn <= 0) {
+      throw const ActivationException(
+        'Hosting API சரியான device session வழங்கவில்லை.',
+      );
+    }
+
+    final updated = session.copyWith(
+      accessToken: accessToken,
+      refreshToken: rotatedRefreshToken,
+      accessTokenExpiresAt: _readTokenExpiry(expiresIn),
+    );
+    await _secureStore.saveActivation(updated);
+    return updated;
+  }
 
   Future<SecretAccessChallenge> requestSecretAccess() async {
     final session = await _sessionWithFreshAccessToken();
@@ -239,8 +415,10 @@ class ActivationService {
     }
   }
 
-  Future<ActivationSession> _sessionWithFreshAccessToken() async {
-    var session = await _secureStore.readActivation();
+  Future<ActivationSession> _sessionWithFreshAccessToken({
+    ActivationSession? startingSession,
+  }) async {
+    var session = startingSession ?? await _secureStore.readActivation();
     if (session == null ||
         !session.expiresAt.isAfter(DateTime.now().toUtc())) {
       throw const ActivationException(
@@ -286,53 +464,7 @@ class ActivationService {
       return session;
     }
 
-    final deviceId = int.tryParse(session.deviceUid ?? '');
-    final refreshToken = session.refreshToken;
-    if (deviceId == null || deviceId <= 0 || refreshToken == null) {
-      throw const ActivationException(
-        'Online session காலாவதியாகிவிட்டது. Device-ஐ மீண்டும் activate செய்யவும்.',
-      );
-    }
-
-    final refreshResponse = await _client
-        .post(
-          _baseUri.resolve(_refreshPath),
-          headers: const {
-            'Accept': 'application/json',
-            'Content-Type': 'application/json',
-          },
-          body: jsonEncode({
-            'refresh_token': refreshToken,
-            'device_id': deviceId,
-          }),
-        )
-        .timeout(const Duration(seconds: 15));
-    final refreshed = _responseData(refreshResponse, 'Session refresh');
-    final accessToken = _readString(refreshed, const [
-      'access_token',
-      'token',
-      'bearer_token',
-    ]);
-    final rotatedRefreshToken =
-        _readString(refreshed, const ['refresh_token']);
-    final expiresIn = refreshed['expires_in'];
-    if (accessToken == null ||
-        rotatedRefreshToken == null ||
-        expiresIn is! num ||
-        expiresIn <= 0) {
-      throw const ActivationException(
-        'Hosting API புதிய authenticated session வழங்கவில்லை.',
-      );
-    }
-
-    final updated = session.copyWith(
-      accessToken: accessToken,
-      refreshToken: rotatedRefreshToken,
-      deviceUid: deviceId.toString(),
-      accessTokenExpiresAt: _readTokenExpiry(expiresIn),
-    );
-    await _secureStore.saveActivation(updated);
-    return updated;
+    return _refreshAccessToken(session);
   }
 
   Map<String, dynamic> _responseData(
