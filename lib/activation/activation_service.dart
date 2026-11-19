@@ -40,6 +40,7 @@ class ActivationService {
   final SecureDeviceStore _secureStore;
   final http.Client _client;
   final Uri _baseUri;
+  Future<ActivationSession>? _refreshInFlight;
 
   Future<ActivationSession?> restoreSession() async {
     final session = await _secureStore.readActivation();
@@ -196,14 +197,21 @@ class ActivationService {
   Future<ActivationSession> validateDeviceSession(
     ActivationSession session,
   ) async {
+    ActivationSession latest = session;
+    try {
+      final stored = await _secureStore.readActivation();
+      if (stored != null) latest = stored;
+    } catch (_) {
+      // Fall back to caller-provided session if secure storage read fails.
+    }
     final now = DateTime.now().toUtc();
-    if (!session.expiresAt.isAfter(now)) {
+    if (!latest.expiresAt.isAfter(now)) {
       throw const ActivationException('License காலாவதியாகிவிட்டது.');
     }
 
     try {
       var current = await _sessionWithFreshAccessToken(
-        startingSession: session,
+        startingSession: latest,
       );
       http.Response response;
       Map<String, dynamic> data;
@@ -312,6 +320,21 @@ class ActivationService {
   }
 
   Future<ActivationSession> _refreshAccessToken(
+    ActivationSession session,
+  ) {
+    final inFlight = _refreshInFlight;
+    if (inFlight != null) return inFlight;
+
+    final future = _performRefreshAccessToken(session);
+    _refreshInFlight = future;
+    return future.whenComplete(() {
+      if (identical(_refreshInFlight, future)) {
+        _refreshInFlight = null;
+      }
+    });
+  }
+
+  Future<ActivationSession> _performRefreshAccessToken(
     ActivationSession session,
   ) async {
     final deviceId = int.tryParse(session.deviceUid ?? '') ??
