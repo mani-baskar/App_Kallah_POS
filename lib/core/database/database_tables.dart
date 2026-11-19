@@ -1,0 +1,784 @@
+import 'package:sqflite_common/sqlite_api.dart';
+
+// KALLAH POS — Approved hybrid SQLite schema, Version 1.
+//
+// இந்த file மட்டும்: 25 tables, foreign keys, indexes, 2 read-only views,
+// மற்றும் ஒவ்வொரு table-க்கும் LAST UPDATED / SYNC STATUS triggers.
+// DB path, connection, migration lifecycle -> app_database.dart.
+// Image files DB-க்குள் இல்லை; media_assets.relative_path மட்டுமே DB-ல்.
+//
+// அனைத்து tables-லுமுள்ள common columns:
+//   last_updated : UTC epoch MILLISECONDS; INSERT-ல் current time.
+//   sync_status  : default NOT_SYNCED; business change -> NOT_SYNCED.
+//   row_version  : default 1; ஒவ்வொரு business update-க்கும் +1.
+//   deleted_at_ms: soft delete; DELETE statement வேண்டாம்.
+// Sync success ACK மட்டும் sync_status=SYNCED; version-match safeguard
+// app_database.dart-இல். Changing a field while sync is inflight will
+// mark NOT_SYNCED again. Server clock vs device clock drift காரணமாக
+// last_updated மட்டும் நம்பாமல் status + row_version compare செய்ய வேண்டும்.
+//
+// "குறைந்த tables" என்பது goal அல்ல; correctly indexed data relationship,
+// sales/purchase தனித்தனி high-volume storage, future modules reuse தான் goal.
+//
+// IMPORTANT: இந்த table definitions மட்டும் app startup-ல் invoke ஆகாது.
+// Android/Windows SQLite DatabaseFactory + app-data directory path approved
+// wiring பிறகுதான் runtime DB create ஆகும். API sync இங்கே இல்லை.
+
+class DatabaseTables {
+  DatabaseTables._();
+
+  static const int version = 1;
+  static const String suggestedFileName = 'kallah.db';
+
+  static const _tables = <_TableSpec>[
+    // ஒரு tenant-ன் branches. tenant_uid server identity; branch_id local FK, branch_uid sync identity.
+    // PK branch_id; branch_uid என்பது device-களுக்கிடையே ஒரே அடையாளம்.
+    // org_user_branches, mst_branch_items, sales/purchase/returns/payments அனைத்தும் branch FK மூலம் தொடர்பு.
+    // tenant_uid remote tenant scope; separate tenants table இந்த 25-table scope-ல் இல்லை.
+    _TableSpec(
+      name: "org_branches", primaryKey: "branch_id",
+      columns: [
+        "branch_id INTEGER PRIMARY KEY",
+        "branch_uid TEXT NOT NULL UNIQUE",
+        "tenant_uid TEXT NOT NULL",
+        "branch_code TEXT NOT NULL",
+        "name TEXT NOT NULL",
+        "business_type TEXT NOT NULL",
+        "address_json TEXT",
+        "is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0,1))",
+      ],
+      constraints: [
+        "UNIQUE (tenant_uid,branch_code)",
+      ],
+      indexes: [
+        "CREATE INDEX IF NOT EXISTS idx_branches_tenant ON org_branches(tenant_uid,is_active)",
+      ],
+    ),
+    // Employee/Owner/Manager login identity. Password/token secrets இங்கு plain text வைக்கக்கூடாது.
+    // PK user_id; org_user_branches மற்றும் cash sessions actor FK மூலம் connect ஆகின்றன.
+    // Plain password/token வைக்கக் கூடாது; role/permission server policy பின்னர் இணைக்க வேண்டும்.
+    _TableSpec(
+      name: "org_users", primaryKey: "user_id",
+      columns: [
+        "user_id INTEGER PRIMARY KEY",
+        "user_uid TEXT NOT NULL UNIQUE",
+        "tenant_uid TEXT NOT NULL",
+        "display_name TEXT NOT NULL",
+        "login_name TEXT",
+        "credential_reference TEXT",
+        "status TEXT NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE','DISABLED'))",
+      ],
+      constraints: [
+        "UNIQUE (tenant_uid,login_name)",
+      ],
+      indexes: [
+        "CREATE INDEX IF NOT EXISTS idx_users_tenant ON org_users(tenant_uid,status)",
+      ],
+    ),
+    // User ↔ Branch mapping, role. 4 current roles; branch scope permission later providerல் verify.
+    // user_id -> org_users; branch_id -> org_branches, இரண்டுக்கும் FK.
+    // ஒவ்வொரு branch/user pairing-க்கும் ஒரு active role; role மாற்றங்களை audit-ல் பதிவு செய்.
+    _TableSpec(
+      name: "org_user_branches", primaryKey: "user_branch_id",
+      columns: [
+        "user_branch_id INTEGER PRIMARY KEY",
+        "user_branch_uid TEXT NOT NULL UNIQUE",
+        "user_id INTEGER NOT NULL REFERENCES org_users(user_id)",
+        "branch_id INTEGER NOT NULL REFERENCES org_branches(branch_id)",
+        "role_code TEXT NOT NULL CHECK (role_code IN ('OWNER','MANAGER','SENIOR_EMPLOYEE','EMPLOYEE'))",
+        "valid_from_ms INTEGER",
+        "valid_to_ms INTEGER",
+      ],
+      constraints: [
+        "UNIQUE (user_id,branch_id)",
+        "CHECK (valid_to_ms IS NULL OR valid_from_ms IS NULL OR valid_to_ms >= valid_from_ms)",
+      ],
+      indexes: [
+        "CREATE INDEX IF NOT EXISTS idx_user_branches_branch ON org_user_branches(branch_id,role_code)",
+      ],
+    ),
+    // Dashboard/Sales/Purchase போன்ற module registry. 15→20 ஆனால் புதிய row, புதிய table அவசியமில்லை.
+    // module_key (dashboard/sales...) UI JSON id-ஐ match செய்யும் stable key.
+    // app_features.module_id FK; புதிய module 20/30 வந்தாலும் registry-ல் row மட்டும்.
+    _TableSpec(
+      name: "app_modules", primaryKey: "module_id",
+      columns: [
+        "module_id INTEGER PRIMARY KEY",
+        "module_uid TEXT NOT NULL UNIQUE",
+        "module_key TEXT NOT NULL UNIQUE",
+        "title TEXT NOT NULL",
+        "group_key TEXT NOT NULL",
+        "icon_key TEXT NOT NULL",
+        "display_order INTEGER NOT NULL DEFAULT 0",
+        "enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0,1))",
+      ],
+      constraints: [
+
+      ],
+      indexes: [
+        "CREATE INDEX IF NOT EXISTS idx_modules_menu ON app_modules(enabled,group_key,display_order)",
+      ],
+    ),
+    // ஒரு module-ன் feature toggles. branch_id NULL=global default; otherwise branch override.
+    // module_id -> app_modules, optional branch_id -> org_branches FK.
+    // Global + branch override-களுக்கு separate partial unique indexes; feature enable = permission அல்ல.
+    _TableSpec(
+      name: "app_features", primaryKey: "feature_id",
+      columns: [
+        "feature_id INTEGER PRIMARY KEY",
+        "feature_uid TEXT NOT NULL UNIQUE",
+        "module_id INTEGER NOT NULL REFERENCES app_modules(module_id)",
+        "branch_id INTEGER REFERENCES org_branches(branch_id)",
+        "feature_key TEXT NOT NULL",
+        "enabled INTEGER NOT NULL DEFAULT 0 CHECK (enabled IN (0,1))",
+        "config_json TEXT",
+      ],
+      constraints: [
+
+      ],
+      indexes: [
+        "CREATE UNIQUE INDEX IF NOT EXISTS uq_features_global ON app_features(module_id,feature_key) WHERE branch_id IS NULL",
+        "CREATE UNIQUE INDEX IF NOT EXISTS uq_features_branch ON app_features(module_id,branch_id,feature_key) WHERE branch_id IS NOT NULL",
+        "CREATE INDEX IF NOT EXISTS idx_features_branch ON app_features(branch_id,module_id)",
+      ],
+    ),
+    // Scope அடிப்படையிலான config. Theme/icon preference தற்போது SharedPreferences-ல் இருப்பதால் silent migration இல்லை.
+    // scope_type + scope_uid + setting_key UNIQUE; settings JSON value-க்கு.
+    // Scope polymorphic என்பதால் scope_uid direct FK இல்லை; AppDataProvider validate செய்ய வேண்டும்.
+    _TableSpec(
+      name: "app_settings", primaryKey: "setting_id",
+      columns: [
+        "setting_id INTEGER PRIMARY KEY",
+        "setting_uid TEXT NOT NULL UNIQUE",
+        "scope_type TEXT NOT NULL CHECK (scope_type IN ('APP','TENANT','BRANCH','USER'))",
+        "scope_uid TEXT NOT NULL DEFAULT ''",
+        "setting_key TEXT NOT NULL",
+        "value_json TEXT NOT NULL",
+      ],
+      constraints: [
+        "UNIQUE (scope_type,scope_uid,setting_key)",
+      ],
+      indexes: [
+        "CREATE INDEX IF NOT EXISTS idx_settings_scope ON app_settings(scope_type,scope_uid)",
+      ],
+    ),
+    // Categories மற்றும் parent-subcategory tree. tenant_uid மூலம் catalog scope.
+    // parent_category_id -> இதே mst_categories table (self FK).
+    // mst_items.category_id மூலம் item/category link; tenant scope-ஐ validate செய்.
+    _TableSpec(
+      name: "mst_categories", primaryKey: "category_id",
+      columns: [
+        "category_id INTEGER PRIMARY KEY",
+        "category_uid TEXT NOT NULL UNIQUE",
+        "tenant_uid TEXT NOT NULL",
+        "category_code TEXT NOT NULL",
+        "name TEXT NOT NULL",
+        "parent_category_id INTEGER REFERENCES mst_categories(category_id)",
+        "sort_order INTEGER NOT NULL DEFAULT 0",
+        "is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0,1))",
+      ],
+      constraints: [
+        "UNIQUE (tenant_uid,category_code)",
+        "CHECK (parent_category_id IS NULL OR parent_category_id <> category_id)",
+      ],
+      indexes: [
+        "CREATE INDEX IF NOT EXISTS idx_categories_parent ON mst_categories(tenant_uid,parent_category_id,sort_order)",
+      ],
+    ),
+    // Piece/KG/Litre போன்ற units. precision; qty_milli தற்போதைய default fixed 3 decimals.
+    // unit_code UNIQUE; mst_items.unit_id -> இங்கு FK.
+    // qty_milli fixed scale; unit precision மற்றும் conversions future approved migration.
+    _TableSpec(
+      name: "mst_units", primaryKey: "unit_id",
+      columns: [
+        "unit_id INTEGER PRIMARY KEY",
+        "unit_uid TEXT NOT NULL UNIQUE",
+        "unit_code TEXT NOT NULL UNIQUE",
+        "unit_name TEXT NOT NULL",
+        "decimal_precision INTEGER NOT NULL DEFAULT 3 CHECK (decimal_precision BETWEEN 0 AND 3)",
+        "is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0,1))",
+      ],
+      constraints: [
+
+      ],
+      indexes: [
+
+      ],
+    ),
+    // Shared Product/Service master. item_id local join; item_uid global sync. Image bytes இங்கே இல்லை.
+    // category_id -> mst_categories; unit_id -> mst_units FK.
+    // mst_branch_items விலை/availability; sale/purchase/stock lines item_id FK.
+    // item_uid stable global sync ID; product images media_links மூலம்; image blob இல்லை.
+    _TableSpec(
+      name: "mst_items", primaryKey: "item_id",
+      columns: [
+        "item_id INTEGER PRIMARY KEY",
+        "item_uid TEXT NOT NULL UNIQUE",
+        "tenant_uid TEXT NOT NULL",
+        "item_code TEXT NOT NULL",
+        "item_type TEXT NOT NULL CHECK (item_type IN ('PRODUCT','SERVICE'))",
+        "item_name TEXT NOT NULL",
+        "category_id INTEGER REFERENCES mst_categories(category_id)",
+        "unit_id INTEGER NOT NULL REFERENCES mst_units(unit_id)",
+        "barcode TEXT",
+        "description TEXT",
+        "is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0,1))",
+      ],
+      constraints: [
+        "UNIQUE (tenant_uid,item_code)",
+      ],
+      indexes: [
+        "CREATE INDEX IF NOT EXISTS idx_items_category ON mst_items(tenant_uid,category_id,is_active)",
+        "CREATE INDEX IF NOT EXISTS idx_items_barcode ON mst_items(tenant_uid,barcode) WHERE barcode IS NOT NULL",
+      ],
+    ),
+    // Branch-specific price/availability. ஒரு Item பல branches-க்கு கிடைக்கும்.
+    // branch_id -> org_branches; item_id -> mst_items; pair UNIQUE.
+    // inv_stock_movements (branch_id,item_id) இந்த pair-ஐ composite FK மூலம் reference செய்கிறது.
+    // இதனால்தான் branch ஒன்றின் stock/price வேறு branch-ல் கலக்காமல் validation செய்யலாம்.
+    _TableSpec(
+      name: "mst_branch_items", primaryKey: "branch_item_id",
+      columns: [
+        "branch_item_id INTEGER PRIMARY KEY",
+        "branch_item_uid TEXT NOT NULL UNIQUE",
+        "branch_id INTEGER NOT NULL REFERENCES org_branches(branch_id)",
+        "item_id INTEGER NOT NULL REFERENCES mst_items(item_id)",
+        "selling_price_paise INTEGER NOT NULL DEFAULT 0 CHECK (selling_price_paise >= 0)",
+        "cost_price_paise INTEGER NOT NULL DEFAULT 0 CHECK (cost_price_paise >= 0)",
+        "reorder_level_milli INTEGER NOT NULL DEFAULT 0 CHECK (reorder_level_milli >= 0)",
+        "is_available INTEGER NOT NULL DEFAULT 1 CHECK (is_available IN (0,1))",
+      ],
+      constraints: [
+        "UNIQUE (branch_id,item_id)",
+      ],
+      indexes: [
+        "CREATE INDEX IF NOT EXISTS idx_branch_items_item ON mst_branch_items(item_id,branch_id)",
+      ],
+    ),
+    // Customer/Supplier/Both. Employee login user table-ல்; party photo media_links மூலம்.
+    // party_type CUSTOMER/SUPPLIER/BOTH; optional branch_id -> org_branches.
+    // Sales.customer_id, Purchases.supplier_id, Expenses.party_id மற்றும் media_links FK.
+    _TableSpec(
+      name: "mst_parties", primaryKey: "party_id",
+      columns: [
+        "party_id INTEGER PRIMARY KEY",
+        "party_uid TEXT NOT NULL UNIQUE",
+        "tenant_uid TEXT NOT NULL",
+        "branch_id INTEGER REFERENCES org_branches(branch_id)",
+        "party_type TEXT NOT NULL CHECK (party_type IN ('CUSTOMER','SUPPLIER','BOTH'))",
+        "party_name TEXT NOT NULL",
+        "phone TEXT",
+        "tax_number TEXT",
+        "address_json TEXT",
+        "is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0,1))",
+      ],
+      constraints: [
+
+      ],
+      indexes: [
+        "CREATE INDEX IF NOT EXISTS idx_parties_tenant_type ON mst_parties(tenant_uid,party_type,party_name)",
+        "CREATE INDEX IF NOT EXISTS idx_parties_phone ON mst_parties(tenant_uid,phone)",
+      ],
+    ),
+    // Restaurant TABLE / EQUIPMENT / ASSET resource. Linked orders மற்றும் photos support.
+    // branch_id -> org_branches; resource_type TABLE/EQUIPMENT/ASSET.
+    // pos_sales.resource_id, media_links.resource_id மூலம் restaurant/table/photo reuse.
+    _TableSpec(
+      name: "biz_resources", primaryKey: "resource_id",
+      columns: [
+        "resource_id INTEGER PRIMARY KEY",
+        "resource_uid TEXT NOT NULL UNIQUE",
+        "branch_id INTEGER NOT NULL REFERENCES org_branches(branch_id)",
+        "resource_type TEXT NOT NULL CHECK (resource_type IN ('TABLE','EQUIPMENT','ASSET'))",
+        "resource_code TEXT NOT NULL",
+        "resource_name TEXT NOT NULL",
+        "status TEXT NOT NULL DEFAULT 'ACTIVE'",
+        "details_json TEXT",
+      ],
+      constraints: [
+        "UNIQUE (branch_id,resource_type,resource_code)",
+      ],
+      indexes: [
+        "CREATE INDEX IF NOT EXISTS idx_resources_branch ON biz_resources(branch_id,resource_type,status)",
+      ],
+    ),
+    // Sales header/restaurant open order. Draft/OPEN/POSTED/VOID; posted bill history hard delete கூடாது.
+    // branch_id -> org_branches; customer_id -> mst_parties; resource_id -> biz_resources.
+    // pos_sale_lines, pos_returns, fin_payments, media_links இந்த Sale-க்கு FK.
+    // POSTED bill amount snapshot; high-volume Sale query branch/status/date index.
+    _TableSpec(
+      name: "pos_sales", primaryKey: "sale_id",
+      columns: [
+        "sale_id INTEGER PRIMARY KEY",
+        "sale_uid TEXT NOT NULL UNIQUE",
+        "branch_id INTEGER NOT NULL REFERENCES org_branches(branch_id)",
+        "customer_id INTEGER REFERENCES mst_parties(party_id)",
+        "resource_id INTEGER REFERENCES biz_resources(resource_id)",
+        "sale_no TEXT NOT NULL",
+        "status TEXT NOT NULL DEFAULT 'DRAFT' CHECK (status IN ('DRAFT','OPEN','POSTED','VOID'))",
+        "sub_total_paise INTEGER NOT NULL DEFAULT 0 CHECK (sub_total_paise >= 0)",
+        "discount_paise INTEGER NOT NULL DEFAULT 0 CHECK (discount_paise >= 0)",
+        "tax_paise INTEGER NOT NULL DEFAULT 0 CHECK (tax_paise >= 0)",
+        "total_paise INTEGER NOT NULL DEFAULT 0 CHECK (total_paise >= 0)",
+        "created_at_ms INTEGER NOT NULL",
+        "posted_at_ms INTEGER",
+      ],
+      constraints: [
+        "UNIQUE (branch_id,sale_no)",
+      ],
+      indexes: [
+        "CREATE INDEX IF NOT EXISTS idx_sales_branch_date ON pos_sales(branch_id,status,posted_at_ms DESC)",
+        "CREATE INDEX IF NOT EXISTS idx_sales_customer ON pos_sales(customer_id,created_at_ms DESC)",
+      ],
+    ),
+    // Sales details: item price/name snapshot மாற்றமில்லாமல் bill history-ல் காக்க.
+    // sale_id -> pos_sales; item_id -> mst_items FK.
+    // pos_return_lines.sale_line_id, inv_stock_movements.sale_line_id இங்கே link.
+    // item_name_snapshot/unit_code_snapshot வைத்தால் பின்னர் product rename receipt-ஐ மாற்றாது.
+    _TableSpec(
+      name: "pos_sale_lines", primaryKey: "sale_line_id",
+      columns: [
+        "sale_line_id INTEGER PRIMARY KEY",
+        "sale_line_uid TEXT NOT NULL UNIQUE",
+        "sale_id INTEGER NOT NULL REFERENCES pos_sales(sale_id)",
+        "line_no INTEGER NOT NULL",
+        "item_id INTEGER NOT NULL REFERENCES mst_items(item_id)",
+        "item_name_snapshot TEXT NOT NULL",
+        "unit_code_snapshot TEXT NOT NULL",
+        "qty_milli INTEGER NOT NULL CHECK (qty_milli > 0)",
+        "unit_price_paise INTEGER NOT NULL CHECK (unit_price_paise >= 0)",
+        "discount_paise INTEGER NOT NULL DEFAULT 0 CHECK (discount_paise >= 0)",
+        "tax_paise INTEGER NOT NULL DEFAULT 0 CHECK (tax_paise >= 0)",
+        "line_total_paise INTEGER NOT NULL CHECK (line_total_paise >= 0)",
+      ],
+      constraints: [
+        "UNIQUE (sale_id,line_no)",
+      ],
+      indexes: [
+        "CREATE INDEX IF NOT EXISTS idx_sale_lines_item ON pos_sale_lines(item_id,sale_id)",
+      ],
+    ),
+    // Supplier purchase header; Sales-இல் இருந்து தனியாக இருப்பதால் indexes மற்றும் reads வேகமாக.
+    // branch_id -> org_branches; supplier_id -> mst_parties.
+    // pos_purchase_lines, pos_returns, fin_payments, media_links FK.
+    // Sales table-இல் இருந்து தனி storage; branch/status/received_date indexes.
+    _TableSpec(
+      name: "pos_purchases", primaryKey: "purchase_id",
+      columns: [
+        "purchase_id INTEGER PRIMARY KEY",
+        "purchase_uid TEXT NOT NULL UNIQUE",
+        "branch_id INTEGER NOT NULL REFERENCES org_branches(branch_id)",
+        "supplier_id INTEGER REFERENCES mst_parties(party_id)",
+        "purchase_no TEXT NOT NULL",
+        "status TEXT NOT NULL DEFAULT 'DRAFT' CHECK (status IN ('DRAFT','POSTED','VOID'))",
+        "total_paise INTEGER NOT NULL DEFAULT 0 CHECK (total_paise >= 0)",
+        "created_at_ms INTEGER NOT NULL",
+        "received_at_ms INTEGER",
+      ],
+      constraints: [
+        "UNIQUE (branch_id,purchase_no)",
+      ],
+      indexes: [
+        "CREATE INDEX IF NOT EXISTS idx_purchases_branch_date ON pos_purchases(branch_id,status,received_at_ms DESC)",
+        "CREATE INDEX IF NOT EXISTS idx_purchases_supplier ON pos_purchases(supplier_id,created_at_ms DESC)",
+      ],
+    ),
+    // Purchase line quantities/cost snapshot; posted purchase stock IN movement-க்கு source.
+    // purchase_id -> pos_purchases; item_id -> mst_items FK.
+    // Return lines மற்றும் stock movement purchase_line_id மூலம் original source-ஐக் கண்டுபிடிக்கும்.
+    _TableSpec(
+      name: "pos_purchase_lines", primaryKey: "purchase_line_id",
+      columns: [
+        "purchase_line_id INTEGER PRIMARY KEY",
+        "purchase_line_uid TEXT NOT NULL UNIQUE",
+        "purchase_id INTEGER NOT NULL REFERENCES pos_purchases(purchase_id)",
+        "line_no INTEGER NOT NULL",
+        "item_id INTEGER NOT NULL REFERENCES mst_items(item_id)",
+        "qty_milli INTEGER NOT NULL CHECK (qty_milli > 0)",
+        "unit_cost_paise INTEGER NOT NULL CHECK (unit_cost_paise >= 0)",
+        "discount_paise INTEGER NOT NULL DEFAULT 0 CHECK (discount_paise >= 0)",
+        "tax_paise INTEGER NOT NULL DEFAULT 0 CHECK (tax_paise >= 0)",
+        "line_total_paise INTEGER NOT NULL CHECK (line_total_paise >= 0)",
+      ],
+      constraints: [
+        "UNIQUE (purchase_id,line_no)",
+      ],
+      indexes: [
+        "CREATE INDEX IF NOT EXISTS idx_purchase_lines_item ON pos_purchase_lines(item_id,purchase_id)",
+      ],
+    ),
+    // Sales return/Purchase return header, original bill FK exact one. Refund post தனி process.
+    // sale_id -> pos_sales அல்லது purchase_id -> pos_purchases (exactly one).
+    // pos_return_lines, fin_payments, media_links இங்கே FK; return_type CHECK.
+    _TableSpec(
+      name: "pos_returns", primaryKey: "return_id",
+      columns: [
+        "return_id INTEGER PRIMARY KEY",
+        "return_uid TEXT NOT NULL UNIQUE",
+        "branch_id INTEGER NOT NULL REFERENCES org_branches(branch_id)",
+        "sale_id INTEGER REFERENCES pos_sales(sale_id)",
+        "purchase_id INTEGER REFERENCES pos_purchases(purchase_id)",
+        "return_no TEXT NOT NULL",
+        "return_type TEXT NOT NULL CHECK (return_type IN ('SALE_RETURN','PURCHASE_RETURN'))",
+        "status TEXT NOT NULL DEFAULT 'DRAFT' CHECK (status IN ('DRAFT','POSTED','VOID'))",
+        "total_paise INTEGER NOT NULL DEFAULT 0 CHECK (total_paise >= 0)",
+        "created_at_ms INTEGER NOT NULL",
+        "posted_at_ms INTEGER",
+      ],
+      constraints: [
+        "UNIQUE (branch_id,return_no)",
+        "CHECK ((return_type = 'SALE_RETURN' AND sale_id IS NOT NULL AND purchase_id IS NULL) OR (return_type = 'PURCHASE_RETURN' AND purchase_id IS NOT NULL AND sale_id IS NULL))",
+      ],
+      indexes: [
+        "CREATE INDEX IF NOT EXISTS idx_returns_branch_date ON pos_returns(branch_id,return_type,posted_at_ms DESC)",
+        "CREATE INDEX IF NOT EXISTS idx_returns_sale ON pos_returns(sale_id)",
+        "CREATE INDEX IF NOT EXISTS idx_returns_purchase ON pos_returns(purchase_id)",
+      ],
+    ),
+    // Return details; original sale/purchase line-க்கு explicit FK; parent type app validation-ல்.
+    // return_id -> pos_returns; item_id -> mst_items.
+    // sale_line_id அல்லது purchase_line_id ஒரே ஒன்று FK; stock movements return_line_id link.
+    // Original source/branch validation transaction service-ல் கூடுதலாக செய்ய வேண்டும்.
+    _TableSpec(
+      name: "pos_return_lines", primaryKey: "return_line_id",
+      columns: [
+        "return_line_id INTEGER PRIMARY KEY",
+        "return_line_uid TEXT NOT NULL UNIQUE",
+        "return_id INTEGER NOT NULL REFERENCES pos_returns(return_id)",
+        "line_no INTEGER NOT NULL",
+        "item_id INTEGER NOT NULL REFERENCES mst_items(item_id)",
+        "sale_line_id INTEGER REFERENCES pos_sale_lines(sale_line_id)",
+        "purchase_line_id INTEGER REFERENCES pos_purchase_lines(purchase_line_id)",
+        "qty_milli INTEGER NOT NULL CHECK (qty_milli > 0)",
+        "unit_refund_paise INTEGER NOT NULL CHECK (unit_refund_paise >= 0)",
+        "line_total_paise INTEGER NOT NULL CHECK (line_total_paise >= 0)",
+      ],
+      constraints: [
+        "UNIQUE (return_id,line_no)",
+        "CHECK ((sale_line_id IS NOT NULL AND purchase_line_id IS NULL) OR (sale_line_id IS NULL AND purchase_line_id IS NOT NULL))",
+      ],
+      indexes: [
+        "CREATE INDEX IF NOT EXISTS idx_return_lines_sale ON pos_return_lines(sale_line_id)",
+        "CREATE INDEX IF NOT EXISTS idx_return_lines_purchase ON pos_return_lines(purchase_line_id)",
+      ],
+    ),
+    // Expenses document; approved expense மற்றும் payment தனித்தனி record.
+    // branch_id -> org_branches; party_id -> mst_parties FK.
+    // fin_payments.expense_id மூலம் payout; media_links.expense_id மூலம் receipts.
+    _TableSpec(
+      name: "fin_expenses", primaryKey: "expense_id",
+      columns: [
+        "expense_id INTEGER PRIMARY KEY",
+        "expense_uid TEXT NOT NULL UNIQUE",
+        "branch_id INTEGER NOT NULL REFERENCES org_branches(branch_id)",
+        "party_id INTEGER REFERENCES mst_parties(party_id)",
+        "expense_no TEXT NOT NULL",
+        "category_name TEXT NOT NULL",
+        "description TEXT",
+        "amount_paise INTEGER NOT NULL CHECK (amount_paise >= 0)",
+        "status TEXT NOT NULL DEFAULT 'DRAFT' CHECK (status IN ('DRAFT','POSTED','VOID'))",
+        "occurred_at_ms INTEGER NOT NULL",
+      ],
+      constraints: [
+        "UNIQUE (branch_id,expense_no)",
+      ],
+      indexes: [
+        "CREATE INDEX IF NOT EXISTS idx_expenses_branch_date ON fin_expenses(branch_id,status,occurred_at_ms DESC)",
+      ],
+    ),
+    // Cash drawer opening/closing session; multiple counters future-க்கு.
+    // branch_id -> org_branches; opened_by/closed_by -> org_users FK.
+    // fin_payments.cash_session_id மூலம் cash drawer collection/payout reference.
+    _TableSpec(
+      name: "fin_cash_sessions", primaryKey: "cash_session_id",
+      columns: [
+        "cash_session_id INTEGER PRIMARY KEY",
+        "cash_session_uid TEXT NOT NULL UNIQUE",
+        "branch_id INTEGER NOT NULL REFERENCES org_branches(branch_id)",
+        "opened_by_user_id INTEGER REFERENCES org_users(user_id)",
+        "closed_by_user_id INTEGER REFERENCES org_users(user_id)",
+        "opening_paise INTEGER NOT NULL DEFAULT 0",
+        "closing_paise INTEGER",
+        "opened_at_ms INTEGER NOT NULL",
+        "closed_at_ms INTEGER",
+        "status TEXT NOT NULL DEFAULT 'OPEN' CHECK (status IN ('OPEN','CLOSED'))",
+      ],
+      constraints: [
+        "CHECK (closed_at_ms IS NULL OR closed_at_ms >= opened_at_ms)",
+      ],
+      indexes: [
+        "CREATE INDEX IF NOT EXISTS idx_cash_sessions_branch ON fin_cash_sessions(branch_id,status,opened_at_ms DESC)",
+      ],
+    ),
+    // Cash/UPI/Card. ஒவ்வொரு payment-க்கும் Sale/Purchase/Return/Expense ஒரே source FK. Pending UPI confirmed அல்ல.
+    // branch_id -> org_branches; Sale/Purchase/Return/Expense-ல் exactly one FK.
+    // cash_session_id -> fin_cash_sessions optional; UPI PENDING != CONFIRMED.
+    // Payment amount + status indexes; posted document மற்றும் payment வேறு records.
+    _TableSpec(
+      name: "fin_payments", primaryKey: "payment_id",
+      columns: [
+        "payment_id INTEGER PRIMARY KEY",
+        "payment_uid TEXT NOT NULL UNIQUE",
+        "branch_id INTEGER NOT NULL REFERENCES org_branches(branch_id)",
+        "sale_id INTEGER REFERENCES pos_sales(sale_id)",
+        "purchase_id INTEGER REFERENCES pos_purchases(purchase_id)",
+        "return_id INTEGER REFERENCES pos_returns(return_id)",
+        "expense_id INTEGER REFERENCES fin_expenses(expense_id)",
+        "cash_session_id INTEGER REFERENCES fin_cash_sessions(cash_session_id)",
+        "method TEXT NOT NULL CHECK (method IN ('CASH','UPI','CARD','BANK','OTHER'))",
+        "direction TEXT NOT NULL CHECK (direction IN ('IN','OUT'))",
+        "amount_paise INTEGER NOT NULL CHECK (amount_paise > 0)",
+        "payment_status TEXT NOT NULL DEFAULT 'PENDING' CHECK (payment_status IN ('PENDING','CONFIRMED','FAILED','CANCELLED'))",
+        "reference_code TEXT",
+        "occurred_at_ms INTEGER NOT NULL",
+      ],
+      constraints: [
+        "CHECK ((sale_id IS NOT NULL) + (purchase_id IS NOT NULL) + (return_id IS NOT NULL) + (expense_id IS NOT NULL) = 1)",
+      ],
+      indexes: [
+        "CREATE INDEX IF NOT EXISTS idx_payments_branch_date ON fin_payments(branch_id,payment_status,occurred_at_ms DESC)",
+        "CREATE INDEX IF NOT EXISTS idx_payments_sale ON fin_payments(sale_id)",
+        "CREATE INDEX IF NOT EXISTS idx_payments_purchase ON fin_payments(purchase_id)",
+        "CREATE INDEX IF NOT EXISTS idx_payments_return ON fin_payments(return_id)",
+        "CREATE INDEX IF NOT EXISTS idx_payments_expense ON fin_payments(expense_id)",
+        "CREATE INDEX IF NOT EXISTS idx_payments_cash_session ON fin_payments(cash_session_id)",
+      ],
+    ),
+    // Immutable-style stock ledger: plus=IN minus=OUT; source-line FK helps avoid duplicate depletion.
+    // branch_id+item_id -> mst_branch_items composite FK; line sources தனி FK.
+    // SALE out (-), PURCHASE in (+), RETURNS sign CHECK; ADJUSTMENT/OPENING separate.
+    // Stock balance view movement SUM; immutable transaction history-க்கு soft-delete + audit.
+    _TableSpec(
+      name: "inv_stock_movements", primaryKey: "movement_id",
+      columns: [
+        "movement_id INTEGER PRIMARY KEY",
+        "movement_uid TEXT NOT NULL UNIQUE",
+        "branch_id INTEGER NOT NULL REFERENCES org_branches(branch_id)",
+        "item_id INTEGER NOT NULL REFERENCES mst_items(item_id)",
+        "sale_line_id INTEGER REFERENCES pos_sale_lines(sale_line_id)",
+        "purchase_line_id INTEGER REFERENCES pos_purchase_lines(purchase_line_id)",
+        "return_line_id INTEGER REFERENCES pos_return_lines(return_line_id)",
+        "reason TEXT NOT NULL CHECK (reason IN ('SALE','PURCHASE','SALE_RETURN','PURCHASE_RETURN','ADJUSTMENT','OPENING'))",
+        "qty_delta_milli INTEGER NOT NULL CHECK (qty_delta_milli <> 0)",
+        "movement_at_ms INTEGER NOT NULL",
+        "notes TEXT",
+      ],
+      constraints: [
+        "FOREIGN KEY (branch_id,item_id) REFERENCES mst_branch_items(branch_id,item_id)",
+        "CHECK ((reason='SALE' AND sale_line_id IS NOT NULL AND purchase_line_id IS NULL AND return_line_id IS NULL AND qty_delta_milli < 0) OR (reason='PURCHASE' AND purchase_line_id IS NOT NULL AND sale_line_id IS NULL AND return_line_id IS NULL AND qty_delta_milli > 0) OR (reason IN ('SALE_RETURN','PURCHASE_RETURN') AND return_line_id IS NOT NULL AND sale_line_id IS NULL AND purchase_line_id IS NULL AND ((reason='SALE_RETURN' AND qty_delta_milli > 0) OR (reason='PURCHASE_RETURN' AND qty_delta_milli < 0))) OR (reason IN ('ADJUSTMENT','OPENING') AND sale_line_id IS NULL AND purchase_line_id IS NULL AND return_line_id IS NULL AND (reason='ADJUSTMENT' OR qty_delta_milli > 0)))",
+      ],
+      indexes: [
+        "CREATE INDEX IF NOT EXISTS idx_stock_item_date ON inv_stock_movements(branch_id,item_id,movement_at_ms DESC)",
+        "CREATE UNIQUE INDEX IF NOT EXISTS uq_stock_sale_line ON inv_stock_movements(sale_line_id) WHERE sale_line_id IS NOT NULL",
+        "CREATE UNIQUE INDEX IF NOT EXISTS uq_stock_purchase_line ON inv_stock_movements(purchase_line_id) WHERE purchase_line_id IS NOT NULL",
+        "CREATE UNIQUE INDEX IF NOT EXISTS uq_stock_return_line ON inv_stock_movements(return_line_id) WHERE return_line_id IS NOT NULL",
+      ],
+    ),
+    // Local photo bytes SQLite-ல் கிடையாது; relative path/thumbnail/checksum மட்டும். File + DB atomic அல்ல.
+    // media_uid UNIQUE; relative_path app-local relative file path, bytes file system-ல்.
+    // media_links.media_id மூலம் Product/Branch/Person/Asset/Receipt-க்கு link.
+    // File/DB atomic அல்ல; file copy+cleanup/recovery future media service-ல் செய்ய வேண்டும்.
+    _TableSpec(
+      name: "media_assets", primaryKey: "media_id",
+      columns: [
+        "media_id INTEGER PRIMARY KEY",
+        "media_uid TEXT NOT NULL UNIQUE",
+        "relative_path TEXT NOT NULL UNIQUE",
+        "thumbnail_path TEXT",
+        "mime_type TEXT NOT NULL",
+        "width_px INTEGER CHECK (width_px IS NULL OR width_px > 0)",
+        "height_px INTEGER CHECK (height_px IS NULL OR height_px > 0)",
+        "byte_count INTEGER NOT NULL DEFAULT 0 CHECK (byte_count >= 0)",
+        "sha256 TEXT",
+        "file_status TEXT NOT NULL DEFAULT 'PENDING' CHECK (file_status IN ('PENDING','READY','MISSING'))",
+      ],
+      constraints: [
+
+      ],
+      indexes: [
+        "CREATE INDEX IF NOT EXISTS idx_media_checksum ON media_assets(sha256) WHERE sha256 IS NOT NULL",
+        "CREATE INDEX IF NOT EXISTS idx_media_file_status ON media_assets(file_status)",
+      ],
+    ),
+    // Product/Branch/Person/Asset/Bill attachment: exactly one owner FK; polymorphic unvalidated ID இல்லை.
+    // media_id -> media_assets; ஒவ்வொரு row-க்கும் owner FK exactly ONE.
+    // item/branch/party/user/resource/sale/purchase/return/expense IDs explicit FK.
+    // ஒவ்வொரு owner type-க்கும் index; future new entity தேவையென்றால் migration தேவை.
+    _TableSpec(
+      name: "media_links", primaryKey: "media_link_id",
+      columns: [
+        "media_link_id INTEGER PRIMARY KEY",
+        "media_link_uid TEXT NOT NULL UNIQUE",
+        "media_id INTEGER NOT NULL REFERENCES media_assets(media_id)",
+        "item_id INTEGER REFERENCES mst_items(item_id)",
+        "branch_id INTEGER REFERENCES org_branches(branch_id)",
+        "party_id INTEGER REFERENCES mst_parties(party_id)",
+        "user_id INTEGER REFERENCES org_users(user_id)",
+        "resource_id INTEGER REFERENCES biz_resources(resource_id)",
+        "sale_id INTEGER REFERENCES pos_sales(sale_id)",
+        "purchase_id INTEGER REFERENCES pos_purchases(purchase_id)",
+        "return_id INTEGER REFERENCES pos_returns(return_id)",
+        "expense_id INTEGER REFERENCES fin_expenses(expense_id)",
+        "purpose TEXT NOT NULL DEFAULT 'GALLERY'",
+        "display_order INTEGER NOT NULL DEFAULT 0",
+        "is_primary INTEGER NOT NULL DEFAULT 0 CHECK (is_primary IN (0,1))",
+      ],
+      constraints: [
+        "CHECK ((item_id IS NOT NULL) + (branch_id IS NOT NULL) + (party_id IS NOT NULL) + (user_id IS NOT NULL) + (resource_id IS NOT NULL) + (sale_id IS NOT NULL) + (purchase_id IS NOT NULL) + (return_id IS NOT NULL) + (expense_id IS NOT NULL) = 1)",
+      ],
+      indexes: [
+        "CREATE INDEX IF NOT EXISTS idx_media_links_item ON media_links(item_id,display_order) WHERE item_id IS NOT NULL",
+        "CREATE INDEX IF NOT EXISTS idx_media_links_branch ON media_links(branch_id,display_order) WHERE branch_id IS NOT NULL",
+        "CREATE INDEX IF NOT EXISTS idx_media_links_party ON media_links(party_id,display_order) WHERE party_id IS NOT NULL",
+        "CREATE INDEX IF NOT EXISTS idx_media_links_user ON media_links(user_id) WHERE user_id IS NOT NULL",
+        "CREATE INDEX IF NOT EXISTS idx_media_links_resource ON media_links(resource_id) WHERE resource_id IS NOT NULL",
+        "CREATE INDEX IF NOT EXISTS idx_media_links_sale ON media_links(sale_id) WHERE sale_id IS NOT NULL",
+        "CREATE INDEX IF NOT EXISTS idx_media_links_purchase ON media_links(purchase_id) WHERE purchase_id IS NOT NULL",
+        "CREATE INDEX IF NOT EXISTS idx_media_links_return ON media_links(return_id) WHERE return_id IS NOT NULL",
+        "CREATE INDEX IF NOT EXISTS idx_media_links_expense ON media_links(expense_id) WHERE expense_id IS NOT NULL",
+        "CREATE INDEX IF NOT EXISTS idx_media_links_media ON media_links(media_id)",
+      ],
+    ),
+    // Append-only audit: actor/branch FK; entity_type + entity_uid deliberate generic audit reference.
+    // actor_user_id -> org_users; branch_id -> org_branches FK.
+    // entity_type + entity_uid generic audit link; அனைத்து business tables-ஐ direct FK செய்யவில்லை.
+    // Audit append-only policy application-ல் enforce செய்ய வேண்டும்; update-க்கு dirty trigger இருக்கிறது.
+    _TableSpec(
+      name: "sys_audit_events", primaryKey: "audit_id",
+      columns: [
+        "audit_id INTEGER PRIMARY KEY",
+        "audit_uid TEXT NOT NULL UNIQUE",
+        "branch_id INTEGER REFERENCES org_branches(branch_id)",
+        "actor_user_id INTEGER REFERENCES org_users(user_id)",
+        "entity_type TEXT NOT NULL",
+        "entity_uid TEXT NOT NULL",
+        "action TEXT NOT NULL",
+        "event_at_ms INTEGER NOT NULL",
+        "details_json TEXT",
+      ],
+      constraints: [
+
+      ],
+      indexes: [
+        "CREATE INDEX IF NOT EXISTS idx_audit_entity ON sys_audit_events(entity_type,entity_uid,event_at_ms DESC)",
+        "CREATE INDEX IF NOT EXISTS idx_audit_branch_date ON sys_audit_events(branch_id,event_at_ms DESC)",
+      ],
+    ),
+  ];
+
+  static List<String> get tableNames =>
+      List<String>.unmodifiable(_tables.map((t) => t.name));
+
+  static String primaryKeyFor(String table) {
+    for (final spec in _tables) {
+      if (spec.name == table) return spec.primaryKey;
+    }
+    throw ArgumentError.value(table, 'table', 'Unknown KALLAH table');
+  }
+
+  // புதிய database உருவான முதல் version-ல் மட்டும் create செய்யவும்.
+  // sqflite onCreate callback ஒரு transaction-ல் இயங்குகிறது.
+  static Future<void> create(Database db) async {
+    // FK enforcement தனியாக app_database.dart onConfigure-ல் ON செய்யப்படும்.
+    for (final table in _tables) {
+      await db.execute(table.createSql);
+    }
+    for (final table in _tables) {
+      for (final index in table.indexes) {
+        await db.execute(index);
+      }
+      await db.execute(table.pendingIndexSql);
+      await db.execute(table.trackUpdateSql);
+      await db.execute(table.preventHardDeleteSql);
+    }
+
+    // Dashboard totals-க்கு முழு bill rows UI-க்கு load செய்ய வேண்டாம்.
+    // UTC calendar aggregation வேண்டுமென்றால் future period-aware query பயன்படு.
+    await db.execute(
+      "CREATE VIEW IF NOT EXISTS vw_sales_posted_summary AS "
+      "SELECT branch_id, COUNT(*) AS posted_bill_count, "
+      "COALESCE(SUM(total_paise),0) AS posted_sales_paise "
+      "FROM pos_sales WHERE status='POSTED' AND deleted_at_ms IS NULL "
+      "GROUP BY branch_id",
+    );
+    // Movement ledger-லிருந்து மட்டும் stock balance; item table-ல்
+    // redundant stock quantity update செய்ய வேண்டாம்.
+    await db.execute(
+      "CREATE VIEW IF NOT EXISTS vw_branch_stock_balance AS "
+      "SELECT branch_id, item_id, SUM(qty_delta_milli) AS balance_milli "
+      "FROM inv_stock_movements WHERE deleted_at_ms IS NULL "
+      "GROUP BY branch_id, item_id",
+    );
+  }
+}
+
+class _TableSpec {
+  const _TableSpec({
+    required this.name,
+    required this.primaryKey,
+    required this.columns,
+    this.constraints = const <String>[],
+    this.indexes = const <String>[],
+  });
+
+  final String name;
+  final String primaryKey;
+  final List<String> columns;
+  final List<String> constraints;
+  final List<String> indexes;
+
+  // Common sync columns ஒரு இடத்தில்; எந்த table-யும் மறக்க முடியாது.
+  static const _utcMilliseconds =
+      "CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)";
+  static const _commonColumns = <String>[
+    "last_updated INTEGER NOT NULL DEFAULT "
+        "(CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER))",
+    "sync_status TEXT NOT NULL DEFAULT 'NOT_SYNCED' "
+        "CHECK (sync_status IN ('NOT_SYNCED','SYNCED'))",
+    "row_version INTEGER NOT NULL DEFAULT 1 CHECK (row_version >= 1)",
+    "deleted_at_ms INTEGER",
+  ];
+
+  String get createSql =>
+      'CREATE TABLE IF NOT EXISTS ' + name + ' (\n  ' +
+      [...columns, ..._commonColumns, ...constraints].join(',\n  ') + '\n)';
+
+  // Metadata acknowledgement (sync_status only) ஒரு business change அல்ல.
+  // PK stable; பிற columns மற்றும் deleted_at_ms அனைத்தையும் track செய்.
+  List<String> get trackedColumns => [
+    ...columns.map((c) => c.split(' ').first).where((c) => c != primaryKey),
+    'deleted_at_ms',
+  ];
+
+  String get pendingIndexSql =>
+      'CREATE INDEX IF NOT EXISTS idx_' + name + '_pending '
+      'ON ' + name + ' (sync_status,last_updated)';
+
+  // விலை/பெயர்/quantity/metadata-வில் சிறிய மாற்றம் செய்தாலும் auto DIRTY.
+  // AFTER UPDATE OF business fields: sync_status மட்டும் ACK செய்தால்
+  // இது trigger ஆகாது; recursively loop செய்யும் வாய்ப்பும் இல்லை.
+  String get trackUpdateSql {
+    final fields = trackedColumns;
+    final changed = fields
+        .map((column) => 'OLD.' + column + ' IS NOT NEW.' + column)
+        .join(' OR ');
+    return 'CREATE TRIGGER IF NOT EXISTS trg_' + name + '_dirty '
+        'AFTER UPDATE OF ' + fields.join(', ') + ' ON ' + name + ' '
+        'FOR EACH ROW WHEN ' + changed + ' BEGIN '
+        'UPDATE ' + name + ' SET '
+        "sync_status = 'NOT_SYNCED', "
+        'row_version = OLD.row_version + 1, '
+        'last_updated = MAX(' + _utcMilliseconds + ', OLD.last_updated + 1) '
+        'WHERE ' + primaryKey + ' = NEW.' + primaryKey + '; '
+        'END';
+  }
+
+  // DELETE செய்தால் server-க்கு அந்த record நீக்கப்பட்டது தெரியாது.
+  // அதனால் soft-delete: UPDATE table SET deleted_at_ms = <UTC ms>...
+  // Purge policy future migration/approval-ல் மட்டுமே சேர்க்க வேண்டும்.
+  String get preventHardDeleteSql =>
+      'CREATE TRIGGER IF NOT EXISTS trg_' + name + '_no_delete '
+      'BEFORE DELETE ON ' + name + ' FOR EACH ROW BEGIN '
+      "SELECT RAISE(ABORT, 'Hard delete not allowed; use deleted_at_ms'); "
+      'END';
+}
