@@ -182,7 +182,7 @@ void main() {
       of: find.byKey(const ValueKey('dashboard-kpi-UPI Bills · Saved')),
       matching: find.byIcon(Icons.qr_code_2_outlined),
     );
-    expect(tester.widget<Icon>(upiIcon).size, 26);
+    expect(tester.widget<Icon>(upiIcon).size, 35);
 
     await tester.scrollUntilVisible(
       find.byKey(const ValueKey('dashboard-kpi-Cash drawer')),
@@ -193,7 +193,48 @@ void main() {
       of: find.byKey(const ValueKey('dashboard-kpi-Cash drawer')),
       matching: find.byIcon(Icons.point_of_sale_outlined),
     );
-    expect(tester.widget<Icon>(cashIcon).size, 33);
+    expect(tester.widget<Icon>(cashIcon).size, 37);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('KPI cards place large icon left, amount right and description below',
+      (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(
+      const MaterialApp(home: Scaffold(body: DashboardPage())),
+    );
+    await tester.pumpAndSettle();
+
+    final upi = find.byKey(const ValueKey('dashboard-kpi-UPI Bills · Saved'));
+    final icon = find.descendant(
+      of: upi,
+      matching: find.byIcon(Icons.qr_code_2_outlined),
+    );
+    final value = find.text('₹5,000.00');
+    final description = find.text('Local UPI · payment not verified');
+
+    expect(tester.widget<Icon>(icon).size, 35);
+    expect(tester.getRect(icon).right, lessThan(tester.getRect(value).left));
+    expect(tester.getRect(description).top, greaterThan(tester.getRect(icon).bottom));
+    expect(find.text('₹6,353.00'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    // The three existing summary cards below the trend are taller with
+    // larger icons; the underlying KPI values remain unchanged.
+    final summary = find.byKey(const ValueKey('dashboard-summary-Sales Bills'));
+    await tester.scrollUntilVisible(summary, 200.0);
+    await tester.pumpAndSettle();
+
+    expect(tester.getSize(summary).height, greaterThanOrEqualTo(116));
+    final summaryIcon = find.descendant(
+      of: summary,
+      matching: find.byIcon(Icons.receipt_long_outlined),
+    );
+    expect(tester.widget<Icon>(summaryIcon).size, 34);
     expect(tester.takeException(), isNull);
   });
 
