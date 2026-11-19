@@ -296,6 +296,19 @@ void main() {
     expect(radius.topRight, const Radius.circular(26));
     expect(radius.bottomRight, const Radius.circular(26));
     expect(find.byKey(const ValueKey('drawer-header-gradient')), findsOneWidget);
+    // Regression: the decorative wave starts at the drawer's top edge;
+    // SafeArea must not insert a white strip above it.
+    final drawerSafeArea = tester.widget<SafeArea>(
+      find.descendant(
+        of: find.byType(Drawer),
+        matching: find.byType(SafeArea),
+      ).first,
+    );
+    expect(drawerSafeArea.top, isFalse);
+    expect(
+      tester.getTopLeft(find.byKey(const ValueKey('drawer-header-gradient'))).dy,
+      tester.getTopLeft(find.byType(Drawer)).dy,
+    );
     expect(find.text('YOUR SHOP'), findsOneWidget);
     expect(find.byKey(const ValueKey('module-dashboard')), findsOneWidget);
     expect(find.byKey(const ValueKey('menu-layout')), findsOneWidget);

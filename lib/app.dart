@@ -539,7 +539,7 @@ class _KallahAppState extends State<KallahApp> {
     );
   }
 
-  Widget _menu() {
+  Widget _menu({required double topInset}) {
     final p = _theme.palette;
     return DecoratedBox(
       decoration: BoxDecoration(
@@ -553,11 +553,14 @@ class _KallahAppState extends State<KallahApp> {
           ],
         ),
       ),
+      // The decorative header must paint behind the Android status-bar inset.
+      // Keep bottom SafeArea handling, but do not leave a blank top strip.
       child: SafeArea(
+        top: false,
         child: Column(
           children: [
             SizedBox(
-              height: 142,
+              height: 142 + topInset,
               child: Stack(
                 clipBehavior: Clip.hardEdge,
                 children: [
@@ -992,7 +995,7 @@ class _KallahAppState extends State<KallahApp> {
                 bottomRight: Radius.circular(26),
               ),
             ),
-            child: _menu(),
+            child: _menu(topInset: MediaQuery.paddingOf(context).top),
           ),
           appBar: AppBar(
             // The AppBar paints behind its top system/status-bar inset.
