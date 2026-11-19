@@ -18,10 +18,11 @@ class AppDatabase {
   AppDatabase({
     required DatabaseFactory databaseFactory,
     required String databasePath,
-    required this._databaseKey,
+    required String databaseKey,
     this.deviceId,
   })  : _factory = databaseFactory,
-        _path = databasePath;
+        _path = databasePath,
+        _databaseKey = databaseKey;
 
   final DatabaseFactory _factory;
   final String _path;
