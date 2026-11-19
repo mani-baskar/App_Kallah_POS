@@ -269,7 +269,7 @@ class _IconTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final accent = _accent(context, name);
-    final side = large ? 60.0 : 46.0;
+    final side = large ? 66.0 : 62.0;
     return Container(
       width: side,
       height: side,
@@ -278,7 +278,7 @@ class _IconTile extends StatelessWidget {
         color: accent.withValues(alpha: 0.11),
         borderRadius: BorderRadius.circular(large ? 17 : 12),
       ),
-      child: Icon(_icon(name), color: accent, size: large ? 33 : 26),
+      child: Icon(_icon(name), color: accent, size: large ? 37 : 35),
     );
   }
 }
@@ -419,45 +419,57 @@ class _KpiCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          // Two columns: prominent icon on the left, title and amount on right.
+          // Keep the existing values and scale down long amounts on narrow phones.
           Row(
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
               _IconTile(name: name),
               const SizedBox(width: 8),
               Expanded(
-                child: Text(
-                  data['title']?.toString() ?? '',
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: scheme.onSurface,
-                    fontSize: 11,
-                    fontWeight: FontWeight.w700,
-                  ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      data['title']?.toString() ?? '',
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: scheme.onSurface,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 5),
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        data['value']?.toString() ?? '',
+                        maxLines: 1,
+                        style: TextStyle(
+                          color: scheme.onSurface,
+                          fontSize: 20,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ],
-          ),
-          const SizedBox(height: 8),
-          FittedBox(
-            fit: BoxFit.scaleDown,
-            alignment: Alignment.centerLeft,
-            child: Text(
-              data['value']?.toString() ?? '',
-              maxLines: 1,
-              style: TextStyle(
-                color: scheme.onSurface,
-                fontWeight: FontWeight.w800,
-                fontSize: 20,
-              ),
-            ),
           ),
           const Spacer(),
           Text(
             data['description']?.toString() ?? '',
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
-            style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 10, height: 1.25),
+            style: TextStyle(
+              color: scheme.onSurfaceVariant,
+              fontSize: 10,
+              height: 1.25,
+            ),
           ),
         ],
       ),
@@ -525,8 +537,10 @@ class _QuickSummary extends StatelessWidget {
           children: [
             for (final item in items)
               Container(
+                key: ValueKey('dashboard-summary-' + (item['title']?.toString() ?? '')),
                 width: (constraints.maxWidth - 16) / 3,
-                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 11),
+                constraints: const BoxConstraints(minHeight: 116),
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 14),
                 decoration: BoxDecoration(
                   color: scheme.surface,
                   borderRadius: BorderRadius.circular(16),
@@ -538,21 +552,21 @@ class _QuickSummary extends StatelessWidget {
                     Icon(
                       _icon(item['icon']?.toString()),
                       color: _accent(context, item['icon']?.toString()),
-                      size: 21,
+                      size: 34,
                     ),
-                    const SizedBox(height: 5),
+                    const SizedBox(height: 8),
                     Text(
                       item['title']?.toString() ?? '',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 10),
                     ),
-                    const SizedBox(height: 2),
+                    const SizedBox(height: 4),
                     FittedBox(
                       fit: BoxFit.scaleDown,
                       child: Text(
                         item['value']?.toString() ?? '',
-                        style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800),
+                        style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800),
                       ),
                     ),
                   ],
