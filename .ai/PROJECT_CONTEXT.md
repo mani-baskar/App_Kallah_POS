@@ -265,7 +265,28 @@ Do not silently create `services/`, `repositories/`, `controllers/`, `models/`, 
   - `flutter test`: **12/12 passed**.
   - `flutter analyze`: **0 errors, 0 warnings** (only the 2 pre-existing `file_names` info lints).
   - Android builds verified on both `D:\My Project\Flutter\App_Kallah_POS` (3-ABI → `arm64` switch) and `C:\Projects\App_Kallah_POS`: `app-debug.apk` built cleanly.
-- **Activation API contract alignment (`/api/v1/devices/activate`):**
-  - `lib/activation/activation_service.dart`: Aligned request payload with live `api.kallah.in` contract (`email`, `password`, `activation_key`, `installation_key`, `platform`, `installation_instance_id`, `activation_request_id`), added `sqlite_key_hex` response parsing, numeric-safe `tenant_id`/`branch_id` parsing (`_readId`), and nested `error.message` extraction in `_serverMessage`.
-  - `lib/activation/secure_device_store.dart`: Added `getOrCreateInstallationInstanceId()` and `generateUuidV4()` using `Random.secure()` to persist a per-device UUID v4 `installation_instance_id` in secure storage.
-  - `lib/activation/Page.dart`: Disabled autocorrect/suggestions and set `TextInputType.emailAddress` on the Username/Email field.
+
+## 17. Live Device Activation Fix & Device Verification — 2026-11-19
+
+- **Problem observed:** Entering valid Admin-issued credentials on the Android device (`motorola edge 70 pro`) failed to activate and showed a generic Tamil error without entering the POS workspace.
+- **Root causes identified against live `POST https://api.kallah.in/api/v1/devices/activate`:**
+  1. **Request payload field mismatches:** `ActivationService` sent `username`, `license_key`, `device_key`, and `device_platform`, whereas the live API requires `email`, `activation_key`, `installation_key`, and `platform`.
+  2. **Missing required UUID v4 fields:** The live API rejects activation requests without a valid `installation_instance_id` (and expects `activation_request_id`).
+  3. **Response parsing mismatches:** Live API returns the 32-byte SQLCipher key under `sqlite_key_hex` (64-char hex) and returns `tenant_id` / `branch_id` as integers rather than strings.
+  4. **Hidden server error messages:** Live API returns errors as nested JSON (`{"error":{"code":"...","message":"..."},"success":false}`), which `_serverMessage` previously ignored because it only checked top-level string fields.
+  5. **Email input autocorrect:** The Username/Email `TextFormField` had autocorrect/suggestions enabled, which could alter email addresses on mobile keyboards.
+- **Fixes implemented (commit `d5a27e3`, existing files only — no new files or packages):**
+  - `lib/activation/activation_service.dart`:
+    - Updated `POST /api/v1/devices/activate` JSON body to send `email`, `password`, `activation_key` (uppercased), `installation_key` (uppercased), `platform`, `installation_instance_id`, and `activation_request_id`.
+    - Added `sqlite_key_hex` to database key extraction and added `_readId()` so both string and numeric `tenant_id` / `branch_id` values are accepted.
+    - Updated `_serverMessage()` to extract nested `error.message` / `error.detail` / `error.code` so real server errors (e.g., `Device already activated`) display clearly in the UI.
+  - `lib/activation/secure_device_store.dart`:
+    - Added `SecureDeviceStore.generateUuidV4()` (using `dart:math` `Random.secure()`, zero extra dependencies) and `getOrCreateInstallationInstanceId()` persisted under `kallah.installation.instance_id.v1` in `FlutterSecureStorage`.
+  - `lib/activation/Page.dart`:
+    - Set `autocorrect: false`, `enableSuggestions: false`, and `keyboardType: TextInputType.emailAddress` on the Username/Email field.
+- **End-to-end verification (2026-11-19):**
+  - `flutter analyze` on all 3 modified activation files: **0 issues**.
+  - Rebuilt and installed debug APK on `motorola edge 70 pro (ZD2232WCSL)`:
+    - Already-used device key accurately displayed `Device already activated` from the live API.
+    - Fresh user/device credentials from the Admin app **activated successfully end-to-end** and entered the KALLAH POS workspace (confirmed by user on device).
+  - Security: No real emails, passwords, license keys, device keys, or tokens are stored in source control.
