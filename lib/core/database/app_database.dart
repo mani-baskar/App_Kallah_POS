@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:sqflite_common/sqlite_api.dart';
 
 import 'database_tables.dart';
@@ -18,11 +20,25 @@ class AppDatabase {
   AppDatabase({
     required DatabaseFactory databaseFactory,
     required String databasePath,
+    required String databaseKey,
   })  : _factory = databaseFactory,
-        _path = databasePath;
+        _path = databasePath,
+        _databaseKey = databaseKey;
 
   final DatabaseFactory _factory;
   final String _path;
+  final String _databaseKey;
+
+  // Server-issued 32-byte per-device key; only its base64url form is held here.
+  String _keyAsHex() {
+    final bytes = base64Url.decode(base64Url.normalize(_databaseKey));
+    if (bytes.length != 32) {
+      throw ArgumentError('SQLCipher key must contain exactly 32 bytes');
+    }
+    return bytes
+        .map((value) => value.toRadixString(16).padLeft(2, '0'))
+        .join();
+  }
 
   Database? _db;
   Future<Database>? _opening;
@@ -42,6 +58,17 @@ class AppDatabase {
           version: DatabaseTables.version,
           // ஒவ்வொரு connection-க்கும் FK enforcement கட்டாயம்.
           onConfigure: (db) async {
+            // Key must be applied before the first schema/page read.
+            final keyHex = _keyAsHex();
+            await db.execute('PRAGMA key = "x' + String.fromCharCode(39) + keyHex + String.fromCharCode(39) + '"');
+
+            // Fail closed if the build accidentally loads plain SQLite.
+            final cipher = await db.rawQuery('PRAGMA cipher_version');
+            if (cipher.isEmpty || cipher.first.values.first is! String) {
+              throw UnsupportedError('SQLCipher native library is not loaded');
+            }
+            // Existing encrypted files with a wrong key must never be treated as new databases.
+            await db.rawQuery('SELECT count(*) FROM sqlite_master');
             await db.execute('PRAGMA foreign_keys = ON');
           },
           // புதிய database: 25 tables, constraints, indexes, triggers, views.

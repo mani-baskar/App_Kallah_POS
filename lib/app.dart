@@ -1,9 +1,19 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:path/path.dart' as path;
+import 'package:path_provider/path_provider.dart';
+import 'package:sqflite_common/sqlite_api.dart' show databaseFactory;
+
+import 'activation/Page.dart';
+import 'activation/activation_service.dart';
+import 'activation/secure_device_store.dart';
 import 'core/common/app_data_provider.dart';
+import 'core/database/app_database.dart';
+import 'core/database/database_tables.dart';
 import 'features/home/dashboard_page.dart';
 
 // இந்தப் பக்கத்தில் UI / navigation மட்டுமே உள்ளது.
@@ -209,7 +219,12 @@ Future<List<_Module>> _readModuleAssets(AppDataProvider provider) async {
 }
 
 class KallahApp extends StatefulWidget {
-  const KallahApp({super.key});
+  const KallahApp({super.key}) : _skipActivation = false;
+
+  // Existing UI regression tests intentionally bypass the production activation gate.
+  const KallahApp.testing({super.key}) : _skipActivation = true;
+
+  final bool _skipActivation;
 
   @override
   State<KallahApp> createState() => _KallahAppState();
@@ -220,6 +235,12 @@ class _KallahAppState extends State<KallahApp> {
   DateTime? _lastBackPressedAt;
   final _navigatorKey = GlobalKey<NavigatorState>();
   final AppDataProvider _provider = AppDataProvider.shared;
+  final ActivationService _activationService = ActivationService();
+  ActivationSession? _activationSession;
+  AppDatabase? _database;
+  Timer? _activationExpiryTimer;
+  bool _checkingActivation = true;
+  String? _activationError;
   List<_Module> _modules = <_Module>[];
   List<String> _shortcuts = List<String>.of(_defaultShortcuts);
   _ThemePreset _theme = _ThemePreset.coral;
@@ -231,7 +252,114 @@ class _KallahAppState extends State<KallahApp> {
   @override
   void initState() {
     super.initState();
+    if (widget._skipActivation) {
+      _checkingActivation = false;
+      _initialize();
+    } else {
+      _restoreActivation();
+    }
+  }
+
+  Future<AppDatabase> _openEncryptedDatabase(ActivationSession session) async {
+    final supportDirectory = await getApplicationSupportDirectory();
+    final database = AppDatabase(
+      databaseFactory: databaseFactory,
+      databasePath: path.join(
+        supportDirectory.path,
+        DatabaseTables.suggestedFileName,
+      ),
+      databaseKey: session.databaseKey,
+    );
+    await database.open();
+    return database;
+  }
+
+  Future<void> _restoreActivation() async {
+    try {
+      final session = await _activationService.restoreSession();
+      AppDatabase? database;
+      if (session != null) database = await _openEncryptedDatabase(session);
+      if (!mounted) {
+        await database?.close();
+        return;
+      }
+      setState(() {
+        _activationSession = session;
+        _database = database;
+        _checkingActivation = false;
+        _activationError = null;
+      });
+      if (session != null) {
+        _scheduleActivationExpiryCheck();
+        _initialize();
+      }
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _checkingActivation = false;
+        _activationError = error.toString();
+      });
+    }
+  }
+
+  Future<void> _completeActivation(ActivationSession session) async {
+    final database = await _openEncryptedDatabase(session);
+    try {
+      // Persist only after the database opens successfully with this key.
+      // A key mismatch therefore cannot overwrite the key protecting old data.
+      await _activationService.persistSession(session);
+    } catch (_) {
+      await database.close();
+      rethrow;
+    }
+    if (!mounted) {
+      await database.close();
+      return;
+    }
+    setState(() {
+      _activationSession = session;
+      _database = database;
+      _checkingActivation = false;
+      _activationError = null;
+      _loading = true;
+      _error = null;
+    });
+    _scheduleActivationExpiryCheck();
     _initialize();
+  }
+
+  void _scheduleActivationExpiryCheck() {
+    _activationExpiryTimer?.cancel();
+    _activationExpiryTimer = Timer.periodic(
+      const Duration(hours: 24),
+      (_) => _checkActivationExpiry(),
+    );
+  }
+
+  Future<void> _checkActivationExpiry() async {
+    final session = _activationSession;
+    if (session == null ||
+        session.expiresAt.isAfter(DateTime.now().toUtc())) {
+      return;
+    }
+    _activationExpiryTimer?.cancel();
+    final database = _database;
+    _database = null;
+    await database?.close();
+    if (!mounted) return;
+    setState(() {
+      _activationSession = null;
+      _activationError = 'License expired. Please activate this device again.';
+      _loading = true;
+    });
+  }
+
+  @override
+  void dispose() {
+    _activationExpiryTimer?.cancel();
+    _database?.close();
+    _activationService.dispose();
+    super.dispose();
   }
 
   // Module status assets-லிருந்து; theme மற்றும் icon order device preferences-லிருந்து.
@@ -1123,20 +1251,45 @@ class _KallahAppState extends State<KallahApp> {
     navigatorKey: _navigatorKey,
     debugShowCheckedModeBanner: false,
     theme: _buildTheme(_theme),
-    home: _loading
-        ? const Scaffold(
-            body: Center(child: CircularProgressIndicator()),
-          )
-        : _error != null
-            ? Scaffold(
-                body: Center(
-                  child: Padding(
-                    padding: const EdgeInsets.all(20),
-                    child: SelectableText('KALLAH modules load ஆகவில்லை: $_error'),
-                  ),
-                ),
+    home: widget._skipActivation
+        ? (_loading
+            ? const Scaffold(
+                body: Center(child: CircularProgressIndicator()),
               )
-            : _workspace(),
+            : _error != null
+                ? Scaffold(
+                    body: Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(20),
+                        child: SelectableText('KALLAH modules load ஆகவில்லை: $_error'),
+                      ),
+                    ),
+                  )
+                : _workspace())
+        : _checkingActivation
+            ? const Scaffold(
+                body: Center(child: CircularProgressIndicator()),
+              )
+            : _activationSession == null
+                ? ActivationPage(
+                    service: _activationService,
+                    initialError: _activationError,
+                    onActivated: _completeActivation,
+                  )
+                : _loading
+                    ? const Scaffold(
+                        body: Center(child: CircularProgressIndicator()),
+                      )
+                    : _error != null
+                        ? Scaffold(
+                            body: Center(
+                              child: Padding(
+                                padding: const EdgeInsets.all(20),
+                                child: SelectableText('KALLAH modules load ஆகவில்லை: $_error'),
+                              ),
+                            ),
+                          )
+                        : _workspace(),
   );
 }
 

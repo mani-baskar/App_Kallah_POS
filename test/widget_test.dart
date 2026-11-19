@@ -1,4 +1,12 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:app_kallah_pos/activation/Page.dart';
+import 'package:app_kallah_pos/activation/activation_service.dart';
 import 'package:app_kallah_pos/app.dart';
+import 'package:app_kallah_pos/core/database/app_database.dart';
+import 'package:path/path.dart' as path;
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:app_kallah_pos/core/common/app_data_provider.dart';
 import 'package:app_kallah_pos/features/home/dashboard_page.dart';
 import 'package:flutter/material.dart';
@@ -9,6 +17,73 @@ void main() {
   setUp(() {
     rootBundle.clear();
   });
+
+  testWidgets('Activation page requests all four required credentials',
+      (WidgetTester tester) async {
+    final service = ActivationService();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ActivationPage(
+          service: service,
+          onActivated: (_) async {},
+        ),
+      ),
+    );
+
+    expect(find.byKey(const ValueKey('activation-username')), findsOneWidget);
+    expect(find.byKey(const ValueKey('activation-password')), findsOneWidget);
+    expect(find.byKey(const ValueKey('activation-license-key')), findsOneWidget);
+    expect(find.byKey(const ValueKey('activation-device-key')), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('activation-submit')));
+    await tester.pumpAndSettle();
+    expect(find.text('Required'), findsNWidgets(4));
+    await tester.pumpWidget(const SizedBox.shrink());
+    service.dispose();
+  });
+
+  test('AppDatabase uses SQLCipher and rejects a wrong per-device key',
+      () async {
+    sqfliteFfiInit();
+    final directory =
+        await Directory.systemTemp.createTemp('kallah_sqlcipher_test_');
+    final databasePath = path.join(directory.path, 'kallah.db');
+    final correctKey =
+        base64UrlEncode(List<int>.generate(32, (index) => index + 1));
+    final wrongKey =
+        base64UrlEncode(List<int>.generate(32, (index) => 255 - index));
+
+    final database = AppDatabase(
+      databaseFactory: databaseFactoryFfiNoIsolate,
+      databasePath: databasePath,
+      databaseKey: correctKey,
+    );
+
+    try {
+      final opened = await database.open();
+      final cipher = await opened.rawQuery('PRAGMA cipher_version');
+      expect(cipher, isNotEmpty);
+      expect(cipher.first.values.first, isA<String>());
+      final tables = await opened.rawQuery(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'",
+      );
+      expect(tables.length, greaterThanOrEqualTo(25));
+    } finally {
+      await database.close();
+    }
+
+    final wrongDatabase = AppDatabase(
+      databaseFactory: databaseFactoryFfiNoIsolate,
+      databasePath: databasePath,
+      databaseKey: wrongKey,
+    );
+    try {
+      await expectLater(wrongDatabase.open(), throwsA(anything));
+    } finally {
+      await wrongDatabase.close();
+      await directory.delete(recursive: true);
+    }
+  });
   testWidgets('15-module UI loads with bottom navigation and layout',
       (WidgetTester tester) async {
     // மொபைல் screen-க்கு ஏற்ற அளவு.
@@ -17,7 +92,7 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
 
-    await tester.pumpWidget(const KallahApp());
+    await tester.pumpWidget(const KallahApp.testing());
     await tester.pumpAndSettle();
 
     expect(find.byKey(const ValueKey('hub-dashboard')), findsOneWidget);
@@ -49,7 +124,7 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
 
-    await tester.pumpWidget(const KallahApp());
+    await tester.pumpWidget(const KallahApp.testing());
     await tester.pumpAndSettle();
 
     void expectMainHeader({Color? primary}) {
@@ -284,7 +359,7 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
 
-    await tester.pumpWidget(const KallahApp());
+    await tester.pumpWidget(const KallahApp.testing());
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('open-drawer')));
     await tester.pumpAndSettle();
@@ -341,7 +416,7 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
 
-    await tester.pumpWidget(const KallahApp());
+    await tester.pumpWidget(const KallahApp.testing());
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('open-drawer')));
     await tester.pumpAndSettle();
