@@ -71,7 +71,7 @@ extension _PresetInfo on _ThemePreset {
       background: Color(0xFFFFFAF8),
       sidebar: Color(0xFFFFF7F3),
       selected: Color(0xFFFFECE7),
-      card: Colors.white,
+      card: null,
       onPrimary: Colors.white,
       brightness: Brightness.light,
     ),
@@ -83,7 +83,7 @@ extension _PresetInfo on _ThemePreset {
       background: Color(0xFFFFFBF4),
       sidebar: Color(0xFFFFF4E5),
       selected: Color(0xFFFFEED6),
-      card: Colors.white,
+      card: null,
       onPrimary: Colors.white,
       brightness: Brightness.light,
     ),
@@ -95,7 +95,7 @@ extension _PresetInfo on _ThemePreset {
       background: Color(0xFFF9FBFF),
       sidebar: Color(0xFFF0F5FD),
       selected: Color(0xFFE7F0FF),
-      card: Colors.white,
+      card: null,
       onPrimary: Colors.white,
       brightness: Brightness.light,
     ),
@@ -107,7 +107,7 @@ extension _PresetInfo on _ThemePreset {
       background: Color(0xFFFDFAFF),
       sidebar: Color(0xFFF8F2FE),
       selected: Color(0xFFF4EAFC),
-      card: Colors.white,
+      card: null,
       onPrimary: Colors.white,
       brightness: Brightness.light,
     ),
@@ -171,7 +171,7 @@ class _Colors {
     required this.background,
     required this.sidebar,
     required this.selected,
-    required this.card,
+    this.card,
     required this.onPrimary,
     required this.brightness,
   });
@@ -183,7 +183,7 @@ class _Colors {
   final Color background;
   final Color sidebar;
   final Color selected;
-  final Color card;
+  final Color? card;
   final Color onPrimary;
   final Brightness brightness;
 }
@@ -197,14 +197,14 @@ ThemeData _buildTheme(_ThemePreset preset) {
     onPrimary: p.onPrimary,
     secondary: p.secondary,
     surface: p.background,
-    onSurface: p.ink,
-    onSurfaceVariant: p.muted,
+    onSurface: preset.index >= 4 ? p.ink : null,
+    onSurfaceVariant: preset.index >= 4 ? p.muted : null,
     surfaceContainerLowest: p.card,
     surfaceContainerLow: p.card,
     surfaceContainer: p.card,
     surfaceContainerHigh: p.card,
     surfaceContainerHighest: p.card,
-    outline: p.muted.withValues(alpha: 0.35),
+    outline: preset.index >= 4 ? p.muted.withValues(alpha: 0.35) : null,
   );
   return ThemeData(
     useMaterial3: true,
@@ -212,8 +212,6 @@ ThemeData _buildTheme(_ThemePreset preset) {
     colorScheme: scheme,
     scaffoldBackgroundColor: p.background,
     cardColor: p.card,
-    dividerColor: p.muted.withValues(alpha: 0.22),
-    iconTheme: IconThemeData(color: p.ink),
     appBarTheme: AppBarTheme(
       backgroundColor: p.background,
       foregroundColor: p.ink,
@@ -221,7 +219,9 @@ ThemeData _buildTheme(_ThemePreset preset) {
       elevation: 0,
     ),
     drawerTheme: DrawerThemeData(backgroundColor: p.sidebar),
-    textTheme: Typography.material2021().apply(
+    textTheme: (p.brightness == Brightness.dark
+        ? Typography.material2021().white
+        : Typography.material2021().black).apply(
       bodyColor: p.ink,
       displayColor: p.ink,
     ),
@@ -725,7 +725,7 @@ class _KallahAppState extends State<KallahApp> {
     return Padding(
       padding: const EdgeInsets.only(bottom: 9),
       child: Material(
-        color: p.card.withValues(alpha: 0.70),
+        color: (p.card ?? Colors.white).withValues(alpha: 0.70),
         borderRadius: BorderRadius.circular(15),
         child: InkWell(
           key: ValueKey(keyName),
@@ -985,7 +985,7 @@ class _KallahAppState extends State<KallahApp> {
                               decoration: BoxDecoration(
                                 color: _selectedId == module.id
                                     ? null
-                                    : p.card.withValues(alpha: 0.32),
+                                    : (p.card ?? Colors.white).withValues(alpha: 0.32),
                                 gradient: _selectedId == module.id
                                     ? LinearGradient(
                                         begin: Alignment.centerLeft,
@@ -1068,7 +1068,10 @@ class _KallahAppState extends State<KallahApp> {
                                           maxLines: 2,
                                           overflow: TextOverflow.ellipsis,
                                           style: TextStyle(
-                                            color: p.ink,
+                                            color: _selectedId == module.id &&
+                                                    p.brightness == Brightness.light
+                                                ? p.primary
+                                                : p.ink,
                                             fontSize: 14,
                                             fontWeight: _selectedId == module.id
                                                 ? FontWeight.w800
