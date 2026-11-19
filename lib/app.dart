@@ -1025,31 +1025,31 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
                                   behavior: HitTestBehavior.opaque,
                                   onTap: _recordSecretAccessTap,
                                   child: Row(
-                                  key: const ValueKey('drawer-brand-lockup'),
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Text(
-                                      'KALLAH',
-                                      maxLines: 1,
-                                      style: TextStyle(
-                                        color: p.ink,
-                                        fontSize: 20,
-                                        fontWeight: FontWeight.w800,
-                                        letterSpacing: 0.8,
+                                    key: const ValueKey('drawer-brand-lockup'),
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Text(
+                                        'KALLAH',
+                                        maxLines: 1,
+                                        style: TextStyle(
+                                          color: p.ink,
+                                          fontSize: 20,
+                                          fontWeight: FontWeight.w800,
+                                          letterSpacing: 0.8,
+                                        ),
                                       ),
-                                    ),
-                                    const SizedBox(width: 8),
-                                    Text(
-                                      'POS',
-                                      maxLines: 1,
-                                      style: TextStyle(
-                                        color: p.primary,
-                                        fontSize: 20,
-                                        fontWeight: FontWeight.w800,
-                                        letterSpacing: 0.8,
+                                      const SizedBox(width: 8),
+                                      Text(
+                                        'POS',
+                                        maxLines: 1,
+                                        style: TextStyle(
+                                          color: p.primary,
+                                          fontSize: 20,
+                                          fontWeight: FontWeight.w800,
+                                          letterSpacing: 0.8,
+                                        ),
                                       ),
-                                    ),
-                                  ],
+                                    ],
                                   ),
                                 ),
                               ),
