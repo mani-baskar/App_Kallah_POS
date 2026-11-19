@@ -53,6 +53,10 @@ class ActivationService {
       throw const ActivationException('நான்கு தகவல்களையும் நிரப்பவும்.');
     }
 
+    final installationInstanceId =
+        await _secureStore.getOrCreateInstallationInstanceId();
+    final activationRequestId = SecureDeviceStore.generateUuidV4();
+
     final response = await _client
         .post(
           _baseUri.resolve(_activationPath),
@@ -61,11 +65,13 @@ class ActivationService {
             'Content-Type': 'application/json',
           },
           body: jsonEncode({
-            'username': username.trim(),
+            'email': username.trim(),
             'password': password,
-            'license_key': licenseKey.trim(),
-            'device_key': deviceKey.trim(),
-            'device_platform': Platform.operatingSystem,
+            'activation_key': licenseKey.trim().toUpperCase(),
+            'installation_key': deviceKey.trim().toUpperCase(),
+            'platform': Platform.operatingSystem,
+            'installation_instance_id': installationInstanceId,
+            'activation_request_id': activationRequestId,
           }),
         )
         .timeout(const Duration(seconds: 25));
@@ -107,9 +113,13 @@ class ActivationService {
 
     final database = data['database'];
     final nestedDatabaseKey = database is Map
-        ? (database['database_key'] ?? database['key'] ?? database['sqlite_key'])
+        ? (database['sqlite_key_hex'] ??
+            database['database_key'] ??
+            database['key'] ??
+            database['sqlite_key'])
         : null;
     final rawDatabaseKey = _readString(data, const [
+          'sqlite_key_hex',
           'database_key',
           'sqlite_key',
           'db_key',
@@ -149,8 +159,8 @@ class ActivationService {
         'bearer_token',
       ]),
       refreshToken: _readString(data, const ['refresh_token']),
-      tenantUid: _readString(data, const ['tenant_uid', 'tenant_id']),
-      branchUid: _readString(data, const ['branch_uid', 'branch_id']),
+      tenantUid: _readId(data, const ['tenant_uid', 'tenant_id']),
+      branchUid: _readId(data, const ['branch_uid', 'branch_id']),
     );
   }
 
@@ -161,7 +171,15 @@ class ActivationService {
     Map<String, dynamic> root,
     Map<String, dynamic> data,
   ) {
-    final message = _readString(data, const [
+    final nestedError = data['error'] ?? root['error'];
+    final nestedMessage = nestedError is Map
+        ? _readString(
+            Map<String, dynamic>.from(nestedError),
+            const ['message', 'detail', 'code'],
+          )
+        : null;
+    final message = nestedMessage ??
+        _readString(data, const [
           'message',
           'detail',
           'error_description',
@@ -175,6 +193,15 @@ class ActivationService {
         ]);
     return message ??
         'Activation தோல்வியடைந்தது. Keys மற்றும் license status சரிபார்க்கவும்.';
+  }
+
+  String? _readId(Map<String, dynamic> data, List<String> keys) {
+    for (final key in keys) {
+      final value = data[key];
+      if (value is String && value.trim().isNotEmpty) return value.trim();
+      if (value is num) return value.toString();
+    }
+    return null;
   }
 
   String? _readString(Map<String, dynamic> data, List<String> keys) {

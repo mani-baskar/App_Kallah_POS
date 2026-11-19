@@ -265,3 +265,7 @@ Do not silently create `services/`, `repositories/`, `controllers/`, `models/`, 
   - `flutter test`: **12/12 passed**.
   - `flutter analyze`: **0 errors, 0 warnings** (only the 2 pre-existing `file_names` info lints).
   - Android builds verified on both `D:\My Project\Flutter\App_Kallah_POS` (3-ABI → `arm64` switch) and `C:\Projects\App_Kallah_POS`: `app-debug.apk` built cleanly.
+- **Activation API contract alignment (`/api/v1/devices/activate`):**
+  - `lib/activation/activation_service.dart`: Aligned request payload with live `api.kallah.in` contract (`email`, `password`, `activation_key`, `installation_key`, `platform`, `installation_instance_id`, `activation_request_id`), added `sqlite_key_hex` response parsing, numeric-safe `tenant_id`/`branch_id` parsing (`_readId`), and nested `error.message` extraction in `_serverMessage`.
+  - `lib/activation/secure_device_store.dart`: Added `getOrCreateInstallationInstanceId()` and `generateUuidV4()` using `Random.secure()` to persist a per-device UUID v4 `installation_instance_id` in secure storage.
+  - `lib/activation/Page.dart`: Disabled autocorrect/suggestions and set `TextInputType.emailAddress` on the Username/Email field.

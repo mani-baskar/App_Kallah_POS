@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
@@ -81,7 +82,31 @@ class SecureDeviceStore {
       : _storage = storage ?? const FlutterSecureStorage();
 
   static const String _activationRecordKey = 'kallah.activation.record.v1';
+  static const String _installationInstanceKey =
+      'kallah.installation.instance_id.v1';
   final FlutterSecureStorage _storage;
+
+  Future<String> getOrCreateInstallationInstanceId() async {
+    final existing = await _storage.read(key: _installationInstanceKey);
+    if (existing != null && existing.trim().isNotEmpty) {
+      return existing.trim();
+    }
+    final generated = generateUuidV4();
+    await _storage.write(key: _installationInstanceKey, value: generated);
+    return generated;
+  }
+
+  static String generateUuidV4() {
+    final random = Random.secure();
+    final bytes = List<int>.generate(16, (_) => random.nextInt(256));
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    String hex(int start, int end) => bytes
+        .sublist(start, end)
+        .map((b) => b.toRadixString(16).padLeft(2, '0'))
+        .join();
+    return '${hex(0, 4)}-${hex(4, 6)}-${hex(6, 8)}-${hex(8, 10)}-${hex(10, 16)}';
+  }
 
   Future<ActivationSession?> readActivation() async {
     final raw = await _storage.read(key: _activationRecordKey);

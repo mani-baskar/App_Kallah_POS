@@ -151,6 +151,9 @@ class _ActivationPageState extends State<ActivationPage> {
                           key: const ValueKey('activation-username'),
                           controller: _username,
                           validator: _required,
+                          autocorrect: false,
+                          enableSuggestions: false,
+                          keyboardType: TextInputType.emailAddress,
                           textInputAction: TextInputAction.next,
                           autofillHints: const [AutofillHints.username],
                           decoration: _decoration(
