@@ -242,3 +242,26 @@ Do not silently create `services/`, `repositories/`, `controllers/`, `models/`, 
 - The Overall Sales hero card, Cash drawer full-width card, Sales Trend chart, and final three quick-summary cards (34-pixel icons; minHeight 116) remain unchanged.
 - `test/widget_test.dart` revises its existing KPI layout test to verify title above both icon and amount, icon to the left of amount in the middle row, and description beneath the icon; the earlier summary-height/icon assertions remain.
 - Verification: source-boundary and content checks plus GitHub changed-file scope comparison. Flutter/Dart SDK not available here: `flutter analyze`, widget tests and Android/Windows builds were **not executed**. A fresh Android screenshot should be used to confirm the visual spacing.
+
+## 16. Build, Provider, Test & Windows/Android Environment Fixes — 2026-11-19
+
+- **Scope & commits on `v1.0.1`:** `92c22e4`, `f74528e`, `8c21a86`, `c8ff0f4` (all approved by user).
+- **Android build fixes for Windows (`D:\` FAT32 + `C:\` Pub cache):**
+  - `android/gradle.properties`: Added `kotlin.incremental=false` to prevent Kotlin incremental compiler crash (`IllegalArgumentException: this and base files have different roots`) when the workspace is on `D:\` and Flutter Pub cache plugins (`shared_preferences_android`, etc.) are on `C:\`.
+  - `android/app/build.gradle.kts`: Added a Windows-only `afterEvaluate` rule that routes `MergeSourceSetFolders` tasks ending in `JniLibFolders` to `%TEMP%\app_kallah_pos_jni\<taskName>` (NTFS). This fixes `java.nio.file.AccessDeniedException` on `out\x86_64` caused by FAT32 `DELETE_PENDING` when switching between 3-ABI `flutter build apk --debug` and 1-ABI `flutter run` with SQLCipher Native Assets (`libsqlcipher.so`). Final APK output remains in `build/app/outputs/flutter-apk/`.
+- **Windows desktop scaffold & environment notes:**
+  - Added Flutter-generated `windows/` desktop platform scaffold (`windows/`, `.metadata`, `analysis_options.yaml`) in commit `8c21a86`.
+  - Because `D:\` is formatted as **FAT32** (which does not support Windows symlinks required by Flutter Windows plugins), run `flutter build windows` from an **NTFS** clone (e.g. `C:\Projects\App_Kallah_POS`), while Android development (`flutter run` / `flutter build apk --debug`) works directly from `D:\My Project\Flutter\App_Kallah_POS`.
+  - Windows C++ prerequisite: `flutter_secure_storage_windows` requires **C++ ATL for latest build tools (x86 & x64)** (`atlstr.h`) installed via Visual Studio Installer.
+- **Provider, Dashboard overflow, widget tests & static analysis:**
+  - `lib/core/common/app_data_provider.dart`: Lazily initializes `SharedPreferencesAsync` via `_prefs` getter so JSON-only reads (`modules`, `business`, `dashboard`) do not throw `SharedPreferencesAsyncPlatform` errors.
+  - `lib/core/common/json_loader.dart`: Caches the resolved `AssetManifest` object instead of a zone-bound `Future<AssetManifest>`.
+  - `lib/features/home/dashboard_page.dart`: Increased KPI `GridView` `mainAxisExtent` from `143` to `156` to fix the 4px bottom `RenderFlex` overflow on 2-line mobile KPI cards.
+  - `lib/app.dart`: Migrated `ReorderableListView` from deprecated `onReorder` to `onReorderItem`.
+  - `test/widget_test.dart`: Clears `rootBundle` in `setUp()`, scrolls to `layout-icon-rearrange`, passes explicit `scrollable: find.byType(Scrollable).first` to dashboard `scrollUntilVisible` calls, and verifies `drawer-brand-lockup` `SizedBox(width: 8)` directly with positive rendered spacing.
+  - Cleaned string interpolation and initializing-formal lints across `app.dart`, `dashboard_page.dart`, `activation_service.dart`, `app_database.dart`, `database_tables.dart`, and `data_inject.dart`. Existing filenames `lib/activation/Page.dart` and `lib/core/database/Default Data Injecting.dart` were intentionally not renamed.
+- **Agent rules update:** Added the mandatory detailed commit-and-push rule (`Why` / `What changed` / `Verification` on `v1.0.1`) to `.ai/AGENT_RULES.md` (`f74528e`).
+- **Verification (executed on local Flutter 3.47.9 / Dart 3.13.7 machine):**
+  - `flutter test`: **12/12 passed**.
+  - `flutter analyze`: **0 errors, 0 warnings** (only the 2 pre-existing `file_names` info lints).
+  - Android builds verified on both `D:\My Project\Flutter\App_Kallah_POS` (3-ABI → `arm64` switch) and `C:\Projects\App_Kallah_POS`: `app-debug.apk` built cleanly.
