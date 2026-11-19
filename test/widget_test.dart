@@ -197,7 +197,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('KPI cards place large icon left, amount right and description below',
+  testWidgets('KPI cards show title first, icon and value second, description last',
       (WidgetTester tester) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1.0;
@@ -214,12 +214,22 @@ void main() {
       of: upi,
       matching: find.byIcon(Icons.qr_code_2_outlined),
     );
+    final title = find.text('UPI Bills · Saved');
     final value = find.text('₹5,000.00');
     final description = find.text('Local UPI · payment not verified');
 
     expect(tester.widget<Icon>(icon).size, 35);
+    // Title has its own full-width row above both columns.
+    expect(tester.getRect(title).bottom, lessThan(tester.getRect(icon).top));
+    expect(tester.getRect(title).bottom, lessThan(tester.getRect(value).top));
+    expect(tester.getRect(title).left, lessThan(tester.getRect(icon).left));
+    // Icon and value share the middle row; neither is pushed below the other.
     expect(tester.getRect(icon).right, lessThan(tester.getRect(value).left));
+    expect(tester.getRect(icon).center.dy,
+        closeTo(tester.getRect(value).center.dy, 2.0));
+    // Full-width description stays at the bottom of the card.
     expect(tester.getRect(description).top, greaterThan(tester.getRect(icon).bottom));
+    expect(tester.getRect(description).left, lessThan(tester.getRect(icon).left));
     expect(find.text('₹6,353.00'), findsOneWidget);
     expect(tester.takeException(), isNull);
 
