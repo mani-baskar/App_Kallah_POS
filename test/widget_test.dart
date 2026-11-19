@@ -107,6 +107,43 @@ void main() {
     expect(find.byKey(const ValueKey('dashboard-trend-plot')), findsOneWidget);
   });
 
+  testWidgets('Dashboard KPI icon sizes remain readable on mobile',
+      (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(
+      const MaterialApp(home: Scaffold(body: DashboardPage())),
+    );
+    await tester.pumpAndSettle();
+
+    final heroIcon = find.descendant(
+      of: find.byKey(const ValueKey('dashboard-kpi-Overall Sales')),
+      matching: find.byIcon(Icons.storefront_rounded),
+    );
+    expect(tester.widget<Icon>(heroIcon).size, 36);
+
+    final upiIcon = find.descendant(
+      of: find.byKey(const ValueKey('dashboard-kpi-UPI Bills · Saved')),
+      matching: find.byIcon(Icons.qr_code_2_outlined),
+    );
+    expect(tester.widget<Icon>(upiIcon).size, 26);
+
+    await tester.scrollUntilVisible(
+      find.byKey(const ValueKey('dashboard-kpi-Cash drawer')),
+      160.0,
+    );
+    await tester.pumpAndSettle();
+    final cashIcon = find.descendant(
+      of: find.byKey(const ValueKey('dashboard-kpi-Cash drawer')),
+      matching: find.byIcon(Icons.point_of_sale_outlined),
+    );
+    expect(tester.widget<Icon>(cashIcon).size, 33);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('Common provider reads modules, business and dashboard data',
       (WidgetTester tester) async {
     final provider = AppDataProvider();
