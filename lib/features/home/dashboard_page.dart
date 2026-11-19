@@ -297,7 +297,8 @@ class _DashboardPageState extends State<DashboardPage> {
                       child: ColoredBox(
                         key: const ValueKey('dashboard-privacy-mask'),
                         color: Theme.of(context).scaffoldBackgroundColor,
-                        child: Center(
+                        child: Align(
+                          alignment: Alignment.topCenter,
                           child: Padding(
                             padding: const EdgeInsets.all(24),
                             child: Column(
