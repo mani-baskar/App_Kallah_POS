@@ -76,6 +76,37 @@ void main() {
   });
 
 
+  testWidgets('Redesigned dashboard keeps sourced KPIs and trend selection',
+      (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(
+      const MaterialApp(home: Scaffold(body: DashboardPage())),
+    );
+    await tester.pumpAndSettle();
+
+    // Featured, supporting and full-width cash cards reuse the same JSON.
+    expect(find.byKey(const ValueKey('dashboard-kpi-Overall Sales')), findsOneWidget);
+    expect(find.byKey(const ValueKey('dashboard-kpi-UPI Bills · Saved')), findsOneWidget);
+    expect(find.byKey(const ValueKey('dashboard-kpi-Cash drawer')), findsOneWidget);
+    expect(find.text('₹6,353.00'), findsOneWidget);
+    expect(find.text('₹5,000.00'), findsOneWidget);
+    expect(find.text('+12.4%'), findsNothing); // No invented growth metric.
+    expect(find.byKey(const ValueKey('dashboard-refresh')), findsOneWidget);
+
+    // The existing painter and previous/next controls remain interactive.
+    final previous = find.byTooltip('Previous trend point');
+    await tester.ensureVisible(previous);
+    await tester.pumpAndSettle();
+    await tester.tap(previous);
+    await tester.pumpAndSettle();
+    expect(find.text('₹1,068.00'), findsOneWidget);
+    expect(find.byKey(const ValueKey('dashboard-trend-plot')), findsOneWidget);
+  });
+
   testWidgets('Common provider reads modules, business and dashboard data',
       (WidgetTester tester) async {
     final provider = AppDataProvider();
