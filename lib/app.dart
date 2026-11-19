@@ -320,7 +320,8 @@ Future<List<_Module>> _readModuleAssets(AppDataProvider provider) async {
 class KallahApp extends StatefulWidget {
   const KallahApp({super.key})
       : _skipActivation = false,
-        authenticatePrivacy = null;
+        authenticatePrivacy = null,
+        onSecretAccessTriggered = null;
 
   // Existing UI regression tests intentionally bypass the production activation gate.
   @visibleForTesting

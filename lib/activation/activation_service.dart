@@ -274,6 +274,7 @@ class ActivationService {
         );
       }
       session = session.copyWith(deviceUid: deviceId);
+      await _secureStore.saveActivation(session);
     }
 
     final accessExpiry = session.accessTokenExpiresAt;
