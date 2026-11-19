@@ -4,16 +4,23 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../activation/activation_service.dart';
+import 'secret_db_dashboard_tab.dart';
+import 'secret_db_service.dart';
 
 class SecretAccessPage extends StatefulWidget {
   const SecretAccessPage({
     super.key,
     required this.challenge,
     required this.onVerify,
+    this.openVerifiedConsole,
+    this.onConsoleExit,
   });
 
   final SecretAccessChallenge challenge;
   final Future<void> Function(String code) onVerify;
+  // Production supplies this only after the hosting API accepts the OTP.
+  final Future<SecretDbService> Function()? openVerifiedConsole;
+  final VoidCallback? onConsoleExit;
 
   @override
   State<SecretAccessPage> createState() => _SecretAccessPageState();
@@ -25,6 +32,8 @@ class _SecretAccessPageState extends State<SecretAccessPage>
   Timer? _expiryTimer;
   int _remainingSeconds = 0;
   bool _verifying = false;
+  bool _foreground = true;
+  int _lifecycleEpoch = 0;
   String? _error;
 
   @override
@@ -53,8 +62,11 @@ class _SecretAccessPageState extends State<SecretAccessPage>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state != AppLifecycleState.resumed) {
+    _foreground = state == AppLifecycleState.resumed;
+    if (!_foreground) {
+      _lifecycleEpoch++;
       _code.clear();
+      widget.onConsoleExit?.call();
     }
   }
 
@@ -78,12 +90,21 @@ class _SecretAccessPageState extends State<SecretAccessPage>
       _verifying = true;
       _error = null;
     });
+    final verifyEpoch = _lifecycleEpoch;
     try {
       await widget.onVerify(value);
-      if (!mounted) return;
+      if (!mounted || !_foreground || verifyEpoch != _lifecycleEpoch) return;
+      final service = await widget.openVerifiedConsole?.call();
+      if (!mounted || !_foreground || verifyEpoch != _lifecycleEpoch) {
+        widget.onConsoleExit?.call();
+        return;
+      }
       await Navigator.of(context).pushReplacement<void, void>(
         MaterialPageRoute<void>(
-          builder: (_) => const SecretPage._verified(),
+          builder: (_) => SecretPage._verified(
+            service: service,
+            onExit: widget.onConsoleExit,
+          ),
         ),
       );
     } catch (error) {
@@ -219,24 +240,25 @@ class _SecretAccessPageState extends State<SecretAccessPage>
 }
 
 class SecretPage extends StatelessWidget {
-  const SecretPage._verified();
+  const SecretPage._verified({this.service, this.onExit});
+
+  final SecretDbService? service;
+  final VoidCallback? onExit;
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-        key: const ValueKey('secret-page'),
-        appBar: AppBar(title: const Text('Secret Page')),
-        body: const Center(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(Icons.verified_user_outlined, size: 48),
-              SizedBox(height: 12),
-              Text(
-                'Secret access verified',
-                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
-              ),
-            ],
-          ),
-        ),
+  Widget build(BuildContext context) {
+    final db = service;
+    if (db != null) {
+      return SecretDbConsole(
+        service: db,
+        onExit: onExit ?? () {},
       );
+    }
+    // Kept only for the existing OTP widget-test harness. Production always
+    // injects the active SQLCipher connection or fails closed.
+    return const Scaffold(
+      key: ValueKey('secret-page'),
+      body: Center(child: Text('Secret access verified')),
+    );
+  }
 }

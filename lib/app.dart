@@ -11,6 +11,7 @@ import 'package:sqflite_ffi/sqflite_ffi.dart' show sqfliteDatabaseFactoryFfi;
 
 import 'activation/Page.dart';
 import 'Secret Page/secret_page.dart';
+import 'Secret Page/secret_db_service.dart';
 import 'activation/activation_service.dart';
 import 'activation/secure_device_store.dart';
 import 'core/common/app_data_provider.dart';
@@ -790,6 +791,11 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
       await Future<void>.delayed(const Duration(milliseconds: 260));
       if (!mounted) return;
 
+      final activeDatabase = _database;
+      if (activeDatabase == null) {
+        throw StateError('Activated SQLCipher database is unavailable.');
+      }
+      var consoleActive = false;
       await _navigatorKey.currentState!.push<void>(
         MaterialPageRoute<void>(
           builder: (_) => SecretAccessPage(
@@ -798,6 +804,31 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
               requestId: challenge.requestId,
               code: code,
             ),
+            openVerifiedConsole: () async {
+              if (!mounted || _activationSession == null ||
+                  !identical(_database, activeDatabase)) {
+                throw StateError('POS activation expired. Access denied.');
+              }
+              // Reuse the exact activation-bound SQLCipher connection.
+              await activeDatabase.open();
+              if (!mounted || _activationSession == null ||
+                  !identical(_database, activeDatabase)) {
+                throw StateError('Device session expired. Access denied.');
+              }
+              consoleActive = true;
+              return SecretDbService(
+                activeDatabase,
+                isActive: () => consoleActive && mounted &&
+                    _activationSession != null &&
+                    identical(_database, activeDatabase),
+              );
+            },
+            onConsoleExit: () {
+              consoleActive = false;
+              if (!mounted) return;
+              _lockDashboardPrivacy();
+              setState(() => _selectedId = 'dashboard');
+            },
           ),
         ),
       );

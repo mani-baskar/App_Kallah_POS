@@ -334,3 +334,25 @@ Do not silently create `services/`, `repositories/`, `controllers/`, `models/`, 
 **Integration boundary:** This checkpoint changes only `mani-baskar/App_Kallah_POS`, branch `v1.0.1`. The API and Admin repositories were not modified. Therefore the two Secret Access endpoints and Admin App pending-request UI must be implemented in their own approved repositories before end-to-end OTP access can work. Until then, missing endpoints fail closed and do not open the page.
 
 **Verification:** Focused widget tests were added. Flutter/Dart executables are not available in the current editing environment, so `flutter analyze`, `flutter test`, Android build and Windows build were not run. No live API integration or device test is claimed.
+
+ 
+## 19. Secret DB Console — owner-approved 2026-11-19
+
+**Source of truth:** App_Kallah_POS / `v1.0.1`. This feature is accessible exclusively after the existing backend-confirmed Admin OTP from More → 15 KALLAH POS taps. It never bypasses network/OTP verification and does not store a second SQLCipher key.
+
+**Approved source paths:**
+- `lib/Secret Page/secret_page.dart` — preserves 4-digit server OTP gate; injects the activated AppDatabase into the verified-only console.
+- `lib/Secret Page/secret_db_dashboard_tab.dart` (NEW) — dashboard, 4 navigation tabs, 30-second idle timeout, 3 Back presses within 5 seconds, background auto-exit and in-memory session revocation. Exit navigates to root Dashboard.
+- `lib/Secret Page/secret_db_service.dart` (NEW) — schema/table introspection, counts, search/paged reads and guarded transactional inserts/updates/soft-deletes; reuses the existing AppDatabase SQLCipher connection. Mutations write a local, device-attributed `sys_audit_events` row in the same database transaction.
+- `lib/Secret Page/secret_db_tables_tab.dart` (NEW) — SQLite table selector, row search/pagination, Add/Edit and guarded Delete.
+- `lib/Secret Page/secret_db_editor_tab.dart` (NEW) — dynamic schema-based editor; PKs, stable UIDs and sync/version fields protected from update.
+- `lib/Secret Page/secret_db_export_service.dart` (NEW) — streaming CSV and ZIP32 export, one CSV per table, no SQLCipher key or .db copy.
+- `lib/Secret Page/secret_db_export_tab.dart` (NEW) — selected CSV, all-tables ZIP, explicit unencrypted export warning, save to OS Downloads when platform permits.
+- `lib/app.dart` — passes the *already activated* AppDatabase into the verified-only Secret Console, revokes access on exit and selects the POS Dashboard.
+- `test/secret_db_service_test.dart` (NEW) — SQLCipher + table discovery, master CRUD, optimistic row version, atomic audit, soft deletion, CSV/ZIP and expired-session checks.
+
+**Integrity boundary:** All 25 application tables can be read/exported. Protected finance/stock-ledger/audit/auth/system tables are **read-only** in the generic editor. Only approved master/config tables (`mst_categories`, `mst_units`, `mst_items`, `mst_branch_items`, `mst_parties`, `biz_resources`, `app_settings`, `app_modules`, `app_features`) permit direct edits. SQL hard-delete is disallowed by existing schema triggers; the editor instead updates `deleted_at_ms` in a transaction and the existing dirty trigger updates `sync_status` and `row_version`. Stale row versions reject overwrites. No schema, migrations, database keys, packages, API/Admin code or Windows native runner were changed.
+
+**Downloads caveat:** `path_provider.getDownloadsDirectory()` is reused (already installed). Modern Android scoped storage can restrict writing to public Downloads even when a directory is returned. The app must show an error rather than pretending a file downloaded. Reliable public Android Downloads/Save As requires separate approval for Android native MediaStore/SAF bridge or a new supported export package; not included in this approved file list.
+
+**Verification:** Source-level inspection of the current branch and exact path/AST-like checks. Flutter/Dart SDK not available in this execution environment; `dart format`, `flutter analyze`, `flutter test`, Android and Windows builds and physical device CSV/ZIP verification are **NOT RUN**. This checkpoint must not be marked device-accepted before those checks.
