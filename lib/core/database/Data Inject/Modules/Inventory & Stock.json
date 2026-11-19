@@ -4,5 +4,5 @@
   "group": "YOUR SHOP",
   "icon": "inventory",
   "order": 2,
-  "status": "enable"
+  "status": "disable"
 }

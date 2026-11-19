@@ -4,5 +4,6 @@
   "group": "DAILY OPERATIONS",
   "icon": "shopping_bag",
   "order": 5,
-  "status": "disabled"
+  "status": "disable"
 }
+  

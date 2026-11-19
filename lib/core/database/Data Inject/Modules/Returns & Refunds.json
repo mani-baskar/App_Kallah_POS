@@ -4,5 +4,5 @@
   "group": "DAILY OPERATIONS",
   "icon": "assignment_return",
   "order": 6,
-  "status": "enable"
+  "status": "disable"
 }
