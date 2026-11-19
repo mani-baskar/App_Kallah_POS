@@ -7,7 +7,7 @@ class JsonLoader {
   JsonLoader({AssetBundle? bundle}) : _bundle = bundle ?? rootBundle;
 
   final AssetBundle _bundle;
-  Future<AssetManifest>? _manifestFuture;
+  AssetManifest? _manifest;
 
   Future<Map<String, dynamic>> readObject(String path) async {
     final content = await _bundle.loadString(path);
@@ -19,8 +19,8 @@ class JsonLoader {
   }
 
   Future<List<Map<String, dynamic>>> readFolder(String directory) async {
-    final manifest = await (_manifestFuture ??=
-        AssetManifest.loadFromAssetBundle(_bundle));
+    final manifest =
+        _manifest ??= await AssetManifest.loadFromAssetBundle(_bundle);
     final paths = manifest
         .listAssets()
         .where(

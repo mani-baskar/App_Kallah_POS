@@ -11,12 +11,15 @@ class AppDataProvider {
     JsonLoader? jsonLoader,
     SharedPreferencesAsync? preferences,
   })  : _json = jsonLoader ?? JsonLoader(),
-        _preferences = preferences ?? SharedPreferencesAsync();
+        _preferencesCache = preferences;
 
   static final AppDataProvider shared = AppDataProvider();
 
   final JsonLoader _json;
-  final SharedPreferencesAsync _preferences;
+  SharedPreferencesAsync? _preferencesCache;
+
+  SharedPreferencesAsync get _prefs =>
+      _preferencesCache ??= SharedPreferencesAsync();
 
   static const _moduleFolder =
       'lib/core/database/Data Inject/Modules/';
@@ -42,9 +45,9 @@ class AppDataProvider {
       case 'dashboard':
         return _json.readObject(_dashboardAsset);
       case 'ui.theme':
-        return _preferences.getString(_themeKey);
+        return _prefs.getString(_themeKey);
       case 'ui.shortcuts':
-        final saved = await _preferences.getString(_shortcutsKey);
+        final saved = await _prefs.getString(_shortcutsKey);
         if (saved == null) return null;
         final decoded = jsonDecode(saved);
         if (decoded is! List || !decoded.every((item) => item is String)) {
@@ -68,13 +71,13 @@ class AppDataProvider {
         if (data is! String) {
           throw ArgumentError.value(data, 'data', 'Theme string expected');
         }
-        await _preferences.setString(_themeKey, data);
+        await _prefs.setString(_themeKey, data);
         return;
       case 'ui.shortcuts':
         if (data is! List<String>) {
           throw ArgumentError.value(data, 'data', 'Shortcut list expected');
         }
-        await _preferences.setString(_shortcutsKey, jsonEncode(data));
+        await _prefs.setString(_shortcutsKey, jsonEncode(data));
         return;
       default:
         throw UnsupportedError(

@@ -2,9 +2,13 @@ import 'package:app_kallah_pos/app.dart';
 import 'package:app_kallah_pos/core/common/app_data_provider.dart';
 import 'package:app_kallah_pos/features/home/dashboard_page.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  setUp(() {
+    rootBundle.clear();
+  });
   testWidgets('15-module UI loads with bottom navigation and layout',
       (WidgetTester tester) async {
     // மொபைல் screen-க்கு ஏற்ற அளவு.
