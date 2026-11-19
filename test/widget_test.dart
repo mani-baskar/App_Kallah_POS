@@ -99,7 +99,7 @@ void main() {
 
     // The existing painter and previous/next controls remain interactive.
     final previous = find.byTooltip('Previous trend point');
-    await tester.ensureVisible(previous);
+    await tester.scrollUntilVisible(previous, 220.0);
     await tester.pumpAndSettle();
     await tester.tap(previous);
     await tester.pumpAndSettle();
