@@ -698,6 +698,29 @@ class _KallahAppState extends State<KallahApp> {
             child: _menu(),
           ),
           appBar: AppBar(
+            // The AppBar paints behind its top system/status-bar inset.
+            // Use the same palette gradient as the Overall Sales hero.
+            backgroundColor: p.primary,
+            foregroundColor: Colors.white,
+            surfaceTintColor: Colors.transparent,
+            scrolledUnderElevation: 0,
+            systemOverlayStyle: const SystemUiOverlayStyle(
+              statusBarColor: Colors.transparent,
+              statusBarIconBrightness: Brightness.light,
+              statusBarBrightness: Brightness.dark,
+            ),
+            flexibleSpace: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [
+                    p.primary,
+                    Color.lerp(p.primary, p.secondary, 0.65)!,
+                  ],
+                ),
+              ),
+            ),
             toolbarHeight: mobile ? 72 : 68,
             leading: IconButton(
               key: const ValueKey('open-drawer'),
@@ -717,13 +740,13 @@ class _KallahAppState extends State<KallahApp> {
                         title,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+                        style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: Colors.white),
                       ),
                       Text(
                         'KALLAH · $_businessName',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 10, color: p.muted),
+                        style: TextStyle(fontSize: 10, color: Colors.white.withValues(alpha: 0.86)),
                       ),
                     ],
                   ),
@@ -733,7 +756,7 @@ class _KallahAppState extends State<KallahApp> {
             actions: [
               IconButton(
                 tooltip: 'Alerts',
-                icon: Icon(Icons.warning_amber_outlined, color: p.primary),
+                icon: const Icon(Icons.warning_amber_outlined, color: Colors.white),
                 onPressed: () => _showInfo('Alerts', 'Alerts will be connected later.'),
               ),
               IconButton(
