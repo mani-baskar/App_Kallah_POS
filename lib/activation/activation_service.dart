@@ -502,7 +502,10 @@ class ActivationService {
         response.statusCode >= 300 ||
         successFlag == false ||
         rejectedStatus) {
-      throw ActivationException(_serverMessage(root, data));
+      throw ActivationException(
+        _serverMessage(root, data),
+        statusCode: response.statusCode,
+      );
     }
     return data;
   }
