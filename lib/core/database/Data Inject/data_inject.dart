@@ -80,7 +80,7 @@ Future<JsonImportReport> injectConfiguredJson({
   for (final mapping in jsonTableMappings) {
     _validateMapping(mapping);
     if (!configuredNames.add(mapping.fileName)) {
-      throw StateError('JSON file configured more than once: ' + mapping.fileName);
+      throw StateError('JSON file configured more than once: ${mapping.fileName}');
     }
   }
 
@@ -104,11 +104,11 @@ Future<JsonImportReport> injectConfiguredJson({
     for (final batch in pending) {
       final mapping = batch.mapping;
       final table = _quoteIdentifier(mapping.tableName);
-      final schema = await txn.rawQuery('PRAGMA table_info(' + table + ')');
+      final schema = await txn.rawQuery('PRAGMA table_info($table)');
 
       if (schema.isEmpty) {
         throw StateError(
-          'SQLite table does not exist or has no columns: ' + mapping.tableName,
+          'SQLite table does not exist or has no columns: ${mapping.tableName}',
         );
       }
 
@@ -122,13 +122,13 @@ Future<JsonImportReport> injectConfiguredJson({
       for (final column in usedColumns) {
         if (!validColumns.contains(column)) {
           throw StateError(
-            'Column ' + column + ' does not exist in ' + mapping.tableName,
+            'Column $column does not exist in ${mapping.tableName}',
           );
         }
       }
 
       final uniqueWhere = mapping.uniqueBy
-          .map((column) => _quoteIdentifier(column) + ' = ?')
+          .map((column) => '${_quoteIdentifier(column)} = ?')
           .join(' AND ');
       var insertCount = 0;
       var skipCount = 0;
@@ -137,7 +137,7 @@ Future<JsonImportReport> injectConfiguredJson({
         // Check BOTH existing SQLite rows and rows imported earlier in
         // this same transaction. Matching rows are never updated or deleted.
         final found = await txn.rawQuery(
-          'SELECT 1 FROM ' + table + ' WHERE ' + uniqueWhere + ' LIMIT 1',
+          'SELECT 1 FROM $table WHERE $uniqueWhere LIMIT 1',
           [for (final column in mapping.uniqueBy) row[column]],
         );
         if (found.isNotEmpty) {
@@ -148,13 +148,7 @@ Future<JsonImportReport> injectConfiguredJson({
         final columns = row.keys.toList(growable: false);
         final placeholders = List.filled(columns.length, '?').join(', ');
         await txn.rawInsert(
-          'INSERT INTO ' +
-              table +
-              ' (' +
-              columns.map(_quoteIdentifier).join(', ') +
-              ') VALUES (' +
-              placeholders +
-              ')',
+          'INSERT INTO $table (${columns.map(_quoteIdentifier).join(', ')}) VALUES ($placeholders)',
           [for (final column in columns) row[column]],
         );
         insertCount++;
@@ -190,13 +184,13 @@ Future<JsonImportReport> injectJsonFromDeviceDirectory({
 
 void _validateMapping(JsonTableMapping mapping) {
   if (!RegExp(r'^[A-Za-z0-9_-]+\.json$').hasMatch(mapping.fileName)) {
-    throw FormatException('Invalid JSON filename: ' + mapping.fileName);
+    throw FormatException('Invalid JSON filename: ${mapping.fileName}');
   }
   _quoteIdentifier(mapping.tableName);
   if (mapping.uniqueBy.isEmpty ||
       mapping.uniqueBy.toSet().length != mapping.uniqueBy.length) {
     throw FormatException(
-      'uniqueBy must contain distinct column names: ' + mapping.fileName,
+      'uniqueBy must contain distinct column names: ${mapping.fileName}',
     );
   }
   for (final column in mapping.uniqueBy) {
@@ -210,7 +204,7 @@ List<Map<String, Object?>> _parseRows(
 ) {
   final document = jsonDecode(content);
   if (document is! List) {
-    throw FormatException(mapping.fileName + ' must contain a JSON array.');
+    throw FormatException('${mapping.fileName} must contain a JSON array.');
   }
 
   final result = <Map<String, Object?>>[];
@@ -218,7 +212,7 @@ List<Map<String, Object?>> _parseRows(
     final item = document[index];
     if (item is! Map) {
       throw FormatException(
-        mapping.fileName + ': row ' + (index + 1).toString() + ' is not an object.',
+        '${mapping.fileName}: row ${index + 1} is not an object.',
       );
     }
 
@@ -237,20 +231,18 @@ List<Map<String, Object?>> _parseRows(
         row[column] = value;
       } else {
         throw FormatException(
-          mapping.fileName + ': nested JSON is not a SQLite column value: ' +
-              column,
+          '${mapping.fileName}: nested JSON is not a SQLite column value: $column',
         );
       }
     }
 
     if (row.isEmpty) {
-      throw FormatException(mapping.fileName + ': empty row is not allowed.');
+      throw FormatException('${mapping.fileName}: empty row is not allowed.');
     }
     for (final uniqueColumn in mapping.uniqueBy) {
       if (!row.containsKey(uniqueColumn) || row[uniqueColumn] == null) {
         throw FormatException(
-          mapping.fileName + ': missing/null duplicate key ' + uniqueColumn +
-              ' at row ' + (index + 1).toString(),
+          '${mapping.fileName}: missing/null duplicate key $uniqueColumn at row ${index + 1}',
         );
       }
     }
@@ -264,7 +256,7 @@ String _quoteIdentifier(String name) {
   // Only ordinary identifiers are allowed. Never interpolate arbitrary
   // untrusted JSON into SQL names. Row VALUES are always parameterized.
   if (!RegExp(r'^[A-Za-z_][A-Za-z0-9_]*$').hasMatch(name)) {
-    throw FormatException('Unsafe SQLite identifier: ' + name);
+    throw FormatException('Unsafe SQLite identifier: $name');
   }
-  return '"' + name + '"';
+  return '"$name"';
 }

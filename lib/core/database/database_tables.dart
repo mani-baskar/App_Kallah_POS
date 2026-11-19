@@ -740,8 +740,7 @@ class _TableSpec {
   ];
 
   String get createSql =>
-      'CREATE TABLE IF NOT EXISTS ' + name + ' (\n  ' +
-      [...columns, ..._commonColumns, ...constraints].join(',\n  ') + '\n)';
+      'CREATE TABLE IF NOT EXISTS $name (\n  ${[...columns, ..._commonColumns, ...constraints].join(',\n  ')}\n)';
 
   // Metadata acknowledgement (sync_status only) ஒரு business change அல்ல.
   // PK stable; பிற columns மற்றும் deleted_at_ms அனைத்தையும் track செய்.
@@ -751,8 +750,7 @@ class _TableSpec {
   ];
 
   String get pendingIndexSql =>
-      'CREATE INDEX IF NOT EXISTS idx_' + name + '_pending '
-      'ON ' + name + ' (sync_status,last_updated)';
+      'CREATE INDEX IF NOT EXISTS idx_${name}_pending ON $name (sync_status,last_updated)';
 
   // விலை/பெயர்/quantity/metadata-வில் சிறிய மாற்றம் செய்தாலும் auto DIRTY.
   // AFTER UPDATE OF business fields: sync_status மட்டும் ACK செய்தால்
@@ -760,16 +758,16 @@ class _TableSpec {
   String get trackUpdateSql {
     final fields = trackedColumns;
     final changed = fields
-        .map((column) => 'OLD.' + column + ' IS NOT NEW.' + column)
+        .map((column) => 'OLD.$column IS NOT NEW.$column')
         .join(' OR ');
-    return 'CREATE TRIGGER IF NOT EXISTS trg_' + name + '_dirty '
-        'AFTER UPDATE OF ' + fields.join(', ') + ' ON ' + name + ' '
-        'FOR EACH ROW WHEN ' + changed + ' BEGIN '
-        'UPDATE ' + name + ' SET '
+    return 'CREATE TRIGGER IF NOT EXISTS trg_${name}_dirty '
+        'AFTER UPDATE OF ${fields.join(', ')} ON $name '
+        'FOR EACH ROW WHEN $changed BEGIN '
+        'UPDATE $name SET '
         "sync_status = 'NOT_SYNCED', "
         'row_version = OLD.row_version + 1, '
-        'last_updated = MAX(' + _utcMilliseconds + ', OLD.last_updated + 1) '
-        'WHERE ' + primaryKey + ' = NEW.' + primaryKey + '; '
+        'last_updated = MAX($_utcMilliseconds, OLD.last_updated + 1) '
+        'WHERE $primaryKey = NEW.$primaryKey; '
         'END';
   }
 
@@ -777,8 +775,8 @@ class _TableSpec {
   // அதனால் soft-delete: UPDATE table SET deleted_at_ms = <UTC ms>...
   // Purge policy future migration/approval-ல் மட்டுமே சேர்க்க வேண்டும்.
   String get preventHardDeleteSql =>
-      'CREATE TRIGGER IF NOT EXISTS trg_' + name + '_no_delete '
-      'BEFORE DELETE ON ' + name + ' FOR EACH ROW BEGIN '
+      'CREATE TRIGGER IF NOT EXISTS trg_${name}_no_delete '
+      'BEFORE DELETE ON $name FOR EACH ROW BEGIN '
       "SELECT RAISE(ABORT, 'Hard delete not allowed; use deleted_at_ms'); "
       'END';
 }

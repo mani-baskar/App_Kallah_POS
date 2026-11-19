@@ -18,10 +18,9 @@ class AppDatabase {
   AppDatabase({
     required DatabaseFactory databaseFactory,
     required String databasePath,
-    required String databaseKey,
+    required this._databaseKey,
   })  : _factory = databaseFactory,
-        _path = databasePath,
-        _databaseKey = databaseKey;
+        _path = databasePath;
 
   final DatabaseFactory _factory;
   final String _path;

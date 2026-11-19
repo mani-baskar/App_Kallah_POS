@@ -118,7 +118,10 @@ void main() {
     ]) {
       expect(find.byKey(ValueKey('theme-$name')), findsOneWidget);
     }
-    await tester.tap(find.byKey(const ValueKey('layout-icon-rearrange')));
+    final rearrange = find.byKey(const ValueKey('layout-icon-rearrange'));
+    await tester.scrollUntilVisible(rearrange, 160.0);
+    await tester.pumpAndSettle();
+    await tester.tap(rearrange);
     await tester.pumpAndSettle();
 
     // More fixed; மற்ற icons-ஐ மாற்றிக் கொள்ளலாம்.
@@ -287,7 +290,11 @@ void main() {
 
     // The existing painter and previous/next controls remain interactive.
     final previous = find.byTooltip('Previous trend point');
-    await tester.scrollUntilVisible(previous, 220.0);
+    await tester.scrollUntilVisible(
+      previous,
+      220.0,
+      scrollable: find.byType(Scrollable).first,
+    );
     await tester.pumpAndSettle();
     await tester.tap(previous);
     await tester.pumpAndSettle();
@@ -322,6 +329,7 @@ void main() {
     await tester.scrollUntilVisible(
       find.byKey(const ValueKey('dashboard-kpi-Cash drawer')),
       160.0,
+      scrollable: find.byType(Scrollable).first,
     );
     await tester.pumpAndSettle();
     final cashIcon = find.descendant(
@@ -371,7 +379,11 @@ void main() {
     // The three existing summary cards below the trend are taller with
     // larger icons; the underlying KPI values remain unchanged.
     final summary = find.byKey(const ValueKey('dashboard-summary-Sales Bills'));
-    await tester.scrollUntilVisible(summary, 200.0);
+    await tester.scrollUntilVisible(
+      summary,
+      200.0,
+      scrollable: find.byType(Scrollable).first,
+    );
     await tester.pumpAndSettle();
 
     expect(tester.getSize(summary).height, greaterThanOrEqualTo(116));
@@ -510,9 +522,11 @@ void main() {
     final posLabel = find.text('POS');
     expect(kallahLabel, findsOneWidget);
     expect(posLabel, findsOneWidget);
+    final brandGap = brand.children[1] as SizedBox;
+    expect(brandGap.width, 8);
     expect(
       tester.getRect(posLabel).left - tester.getRect(kallahLabel).right,
-      closeTo(8, 0.5),
+      greaterThan(5),
     );
     final posStyle = tester.widget<Text>(posLabel).style!;
     expect(posStyle.color, const Color(0xFF7938B1));

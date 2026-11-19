@@ -307,7 +307,7 @@ Future<List<_Module>> _readModuleAssets(AppDataProvider provider) async {
   for (final data in loaded) {
     final module = _Module.fromJson(data, 'modules');
     if (!seen.add(module.id)) {
-      throw FormatException('Duplicate module id: ' + module.id);
+      throw FormatException('Duplicate module id: ${module.id}');
     }
     modules.add(module);
   }
@@ -1633,7 +1633,6 @@ class _IconArrangePageState extends State<_IconArrangePage> {
   }
 
   void _reorder(int oldIndex, int newIndex) {
-    if (newIndex > oldIndex) newIndex -= 1;
     setState(() {
       final id = _selected.removeAt(oldIndex);
       _selected.insert(newIndex, id);
@@ -1684,7 +1683,7 @@ class _IconArrangePageState extends State<_IconArrangePage> {
             physics: const NeverScrollableScrollPhysics(),
             buildDefaultDragHandles: false,
             itemCount: _selected.length,
-            onReorder: _reorder,
+            onReorderItem: _reorder,
             itemBuilder: (context, index) {
               final id = _selected[index];
               return Card(

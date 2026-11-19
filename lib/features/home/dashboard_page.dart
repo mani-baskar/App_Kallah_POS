@@ -70,7 +70,7 @@ class _DashboardPageState extends State<DashboardPage> {
   ) {
     final scheme = Theme.of(context).colorScheme;
     final selector = DropdownButtonFormField<String>(
-      key: ValueKey('dashboard-period-' + _period!),
+      key: ValueKey('dashboard-period-${_period!}'),
       initialValue: _period,
       isExpanded: true,
       icon: const Icon(Icons.keyboard_arrow_down_rounded),
@@ -151,7 +151,7 @@ class _DashboardPageState extends State<DashboardPage> {
       return Center(
         child: Padding(
           padding: const EdgeInsets.all(16),
-          child: SelectableText('Dashboard data error: ' + _error!),
+          child: SelectableText('Dashboard data error: ${_error!}'),
         ),
       );
     }
@@ -206,7 +206,7 @@ class _DashboardPageState extends State<DashboardPage> {
                   itemCount: otherCards.length,
                   gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                     crossAxisCount: columns,
-                    mainAxisExtent: 143,
+                    mainAxisExtent: 156,
                     mainAxisSpacing: 10,
                     crossAxisSpacing: 10,
                   ),
@@ -221,7 +221,7 @@ class _DashboardPageState extends State<DashboardPage> {
               if (chart != null) ...[
                 const SizedBox(height: 18),
                 _TrendCard(
-                  key: ValueKey('dashboard-trend-' + _period!),
+                  key: ValueKey('dashboard-trend-${_period!}'),
                   data: chart,
                 ),
               ],
@@ -292,7 +292,7 @@ class _FeaturedKpiCard extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final color = scheme.primary;
     return Container(
-      key: ValueKey('dashboard-kpi-' + (data['title']?.toString() ?? '')),
+      key: ValueKey('dashboard-kpi-${data['title']?.toString() ?? ''}'),
       constraints: const BoxConstraints(minHeight: 147),
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
@@ -402,7 +402,7 @@ class _KpiCard extends StatelessWidget {
     final name = data['icon']?.toString();
     final accent = _accent(context, name);
     return Container(
-      key: ValueKey('dashboard-kpi-' + (data['title']?.toString() ?? '')),
+      key: ValueKey('dashboard-kpi-${data['title']?.toString() ?? ''}'),
       decoration: BoxDecoration(
         color: Color.alphaBlend(accent.withValues(alpha: 0.035), scheme.surface),
         borderRadius: BorderRadius.circular(19),
@@ -480,7 +480,7 @@ class _CashCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     return Container(
-      key: ValueKey('dashboard-kpi-' + (data['title']?.toString() ?? '')),
+      key: ValueKey('dashboard-kpi-${data['title']?.toString() ?? ''}'),
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
         color: scheme.primary.withValues(alpha: 0.055),
@@ -532,7 +532,7 @@ class _QuickSummary extends StatelessWidget {
           children: [
             for (final item in items)
               Container(
-                key: ValueKey('dashboard-summary-' + (item['title']?.toString() ?? '')),
+                key: ValueKey('dashboard-summary-${item['title']?.toString() ?? ''}'),
                 width: (constraints.maxWidth - 16) / 3,
                 constraints: const BoxConstraints(minHeight: 116),
                 padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 14),
@@ -786,7 +786,7 @@ class _LinePainter extends CustomPainter {
       final y = top + height * row / 4;
       final amount = ceiling * (4 - row) / 4;
       final label = amount >= 1000
-          ? (amount / 1000).toStringAsFixed(amount % 1000 == 0 ? 0 : 1) + 'K'
+          ? '${(amount / 1000).toStringAsFixed(amount % 1000 == 0 ? 0 : 1)}K'
           : amount.toStringAsFixed(0);
       final tp = TextPainter(
         text: TextSpan(text: label, style: TextStyle(fontSize: 9, color: axisText)),

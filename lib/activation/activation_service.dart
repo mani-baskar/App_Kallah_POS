@@ -79,9 +79,7 @@ class ActivationService {
       root = Map<String, dynamic>.from(decoded);
     } on FormatException {
       throw ActivationException(
-        'Activation server சரியான JSON response தரவில்லை (HTTP ' +
-            response.statusCode.toString() +
-            ').',
+        'Activation server சரியான JSON response தரவில்லை (HTTP ${response.statusCode}).',
       );
     }
 
