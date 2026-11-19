@@ -419,48 +419,43 @@ class _KpiCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Two columns: prominent icon on the left, title and amount on right.
-          // Keep the existing values and scale down long amounts on narrow phones.
+          // Row 1: full-width title, separate from the icon and amount.
+          Text(
+            data['title']?.toString() ?? '',
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              color: scheme.onSurface,
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          const SizedBox(height: 5),
+          // Row 2: larger icon on the left, amount on the right.
           Row(
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
               _IconTile(name: name),
               const SizedBox(width: 8),
               Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      data['title']?.toString() ?? '',
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: scheme.onSurface,
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
-                      ),
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    data['value']?.toString() ?? '',
+                    maxLines: 1,
+                    style: TextStyle(
+                      color: scheme.onSurface,
+                      fontSize: 20,
+                      fontWeight: FontWeight.w800,
                     ),
-                    const SizedBox(height: 5),
-                    FittedBox(
-                      fit: BoxFit.scaleDown,
-                      alignment: Alignment.centerLeft,
-                      child: Text(
-                        data['value']?.toString() ?? '',
-                        maxLines: 1,
-                        style: TextStyle(
-                          color: scheme.onSurface,
-                          fontSize: 20,
-                          fontWeight: FontWeight.w800,
-                        ),
-                      ),
-                    ),
-                  ],
+                  ),
                 ),
               ),
             ],
           ),
           const Spacer(),
+          // Row 3: full-width description at the bottom.
           Text(
             data['description']?.toString() ?? '',
             maxLines: 2,
