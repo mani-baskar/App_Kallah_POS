@@ -183,3 +183,25 @@ Do not silently create `services/`, `repositories/`, `controllers/`, `models/`, 
 - Local-first: future sales/purchase operations should save transactionally to
   local database and use separately approved background synchronization;
   remote calls must not block local UI when offline operation is permitted.
+
+
+## 11. Approved Dashboard visual refresh — 2026-11-19
+
+**User approval:** The user approved the previously displayed premium dashboard reference image and explicitly limited edits to four existing files. No folder, file, package, business logic, database or API additions were authorized.
+
+**Modified existing files only:**
+1. `lib/features/home/dashboard_page.dart` — existing provider-driven Dashboard screen: one gradient hero for the supplied Overall Sales KPI; compact responsive two-/three-/four-column KPI cards; full-width Cash drawer card; improved date picker, shaded sales trend graph and three quick summary values. Reuses the existing CustomPainter, period selection, tap/arrow chart selection and source keys.
+2. `lib/app.dart` — reused shared header and existing theme selection; refined title/logo spacing and made the shared mobile bottom shortcuts a rounded, theme-aware navigation bar. Retained More, drawer, dynamic shortcuts and icon rearrangement.
+3. `test/widget_test.dart` — retained prior tests, added widget assertions for highlighted/source-backed KPIs, no fabricated percentage, refresh and trend selection.
+4. `.ai/PROJECT_CONTEXT.md` — this handoff note.
+
+**Data and integrity:**
+- The one source for display data remains `AppDataProvider.shared.read('dashboard')` backed by the existing `lib/core/database/Data Inject/Modules/Dashboard.json`. The JSON data was not modified.
+- The mockup's sample "+12.4%" comparison is intentionally **not** displayed because no comparable prior-period source field exists. A later percentage feature would require an separately approved data contract and calculation.
+- Existing Today / Last 7 Days / Last 30 Days labels, monetary values, posted-versus-saved descriptions, current-session cash drawer, and warning semantics are unchanged.
+- The color palette is derived from the user's selected global Flutter theme (Coral Red, Sunrise Orange, Ocean Blue, Royal Purple); the visual concept is most closely matched when Royal Purple is selected.
+- No new Flutter dependencies, SQL writes, provider migrations, route behavior or native platform changes.
+
+**Verification boundary:** File contents and affected source contracts were checked; the execution environment has no Flutter or Dart executable, so `flutter analyze`, `flutter test` and Android/Windows builds were **not executed** during this update. Those checks remain required on a configured Flutter development machine.
+
+**Strict next steps:** Do not create folders/files, add growth metrics, alter database schema, or change unrelated features based solely on this visual refresh. Ask for explicit file-level approval for future changes.
