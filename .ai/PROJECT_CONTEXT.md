@@ -205,3 +205,11 @@ Do not silently create `services/`, `repositories/`, `controllers/`, `models/`, 
 **Verification boundary:** File contents and affected source contracts were checked; the execution environment has no Flutter or Dart executable, so `flutter analyze`, `flutter test` and Android/Windows builds were **not executed** during this update. Those checks remain required on a configured Flutter development machine.
 
 **Strict next steps:** Do not create folders/files, add growth metrics, alter database schema, or change unrelated features based solely on this visual refresh. Ask for explicit file-level approval for future changes.
+
+## 12. Dashboard KPI icon sizing — approved 2026-11-19
+
+- User reviewed the refreshed Android Dashboard screenshot and approved making KPI card icons slightly larger, limited to existing Dashboard, widget test and this handoff document.
+- `lib/features/home/dashboard_page.dart`: reused `_IconTile` with **standard icon 21 → 26 logical pixels** and **tile 38 → 46**, **Cash drawer icon 29 → 33** and **tile 54 → 60**; existing Overall Sales hero storefront icon increased **31 → 36** without changing its tile or card structure.
+- `test/widget_test.dart`: added a focused mobile test for hero, UPI and Cash drawer icon sizes.
+- No card grid sizing, headings, labels, KPI values, business JSON, `lib/app.dart`, theme definitions, SQLite, packages, folders or other modules changed.
+- Verification: exact code replacements and test source manually reviewed. Flutter/Dart SDK absent from this execution environment; `flutter analyze`, `flutter test`, Android and Windows builds were not run. Verify on a Flutter-equipped machine before calling it device-tested.
