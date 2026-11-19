@@ -590,37 +590,57 @@ class _KallahAppState extends State<KallahApp> {
     );
   }
 
+  // Shared mobile navigation: keep the existing shortcuts and More behavior.
+  // Only appearance changes; palette remains the single theme source.
   Widget _bottomButton(String id, {bool more = false}) {
     final p = _theme.palette;
     final selected = !more && _selectedId == id;
     return Expanded(
-      child: InkWell(
-        key: ValueKey(more ? 'hub-more' : 'hub-$id'),
-        onTap: more
-            ? () => _scaffoldKey.currentState?.openDrawer()
-            : () => _navigate(id),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 8),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                more ? Icons.apps_outlined : _shortcutIcon(id),
-                color: selected ? p.primary : p.muted,
-                size: 21,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 2),
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            key: ValueKey(more ? 'hub-more' : 'hub-$id'),
+            borderRadius: BorderRadius.circular(17),
+            onTap: more
+                ? () => _scaffoldKey.currentState?.openDrawer()
+                : () => _navigate(id),
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 170),
+              padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 7),
+              decoration: BoxDecoration(
+                gradient: selected
+                    ? LinearGradient(
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                        colors: [p.primary, p.secondary],
+                      )
+                    : null,
+                borderRadius: BorderRadius.circular(17),
               ),
-              const SizedBox(height: 3),
-              Text(
-                more ? 'More' : _shortcutTitle(id),
-                overflow: TextOverflow.ellipsis,
-                maxLines: 1,
-                style: TextStyle(
-                  fontSize: 10,
-                  fontWeight: selected ? FontWeight.bold : FontWeight.normal,
-                  color: selected ? p.primary : p.muted,
-                ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    more ? Icons.apps_rounded : _shortcutIcon(id),
+                    color: selected ? Colors.white : p.muted,
+                    size: 22,
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    more ? 'More' : _shortcutTitle(id),
+                    overflow: TextOverflow.ellipsis,
+                    maxLines: 1,
+                    style: TextStyle(
+                      fontSize: 10,
+                      fontWeight: selected ? FontWeight.w800 : FontWeight.w500,
+                      color: selected ? Colors.white : p.muted,
+                    ),
+                  ),
+                ],
               ),
-            ],
+            ),
           ),
         ),
       ),
@@ -629,13 +649,23 @@ class _KallahAppState extends State<KallahApp> {
 
   Widget _bottomNavigation() {
     final p = _theme.palette;
-    return Container(
-      decoration: BoxDecoration(
-        color: p.background,
-        border: Border(top: BorderSide(color: p.primary.withValues(alpha: 0.23))),
-      ),
-      child: SafeArea(
-        top: false,
+    return SafeArea(
+      top: false,
+      child: Container(
+        margin: const EdgeInsets.fromLTRB(10, 0, 10, 7),
+        padding: const EdgeInsets.all(5),
+        decoration: BoxDecoration(
+          color: Theme.of(context).colorScheme.surface,
+          borderRadius: BorderRadius.circular(24),
+          border: Border.all(color: p.primary.withValues(alpha: 0.12)),
+          boxShadow: [
+            BoxShadow(
+              color: p.primary.withValues(alpha: 0.10),
+              blurRadius: 18,
+              offset: const Offset(0, 4),
+            ),
+          ],
+        ),
         child: Row(
           children: [
             for (final id in _shortcuts)
@@ -668,7 +698,7 @@ class _KallahAppState extends State<KallahApp> {
             child: _menu(),
           ),
           appBar: AppBar(
-            toolbarHeight: mobile ? 66 : 64,
+            toolbarHeight: mobile ? 72 : 68,
             leading: IconButton(
               key: const ValueKey('open-drawer'),
               icon: const Icon(Icons.menu),
@@ -677,8 +707,8 @@ class _KallahAppState extends State<KallahApp> {
             titleSpacing: 0,
             title: Row(
               children: [
-                _brand(size: 29),
-                const SizedBox(width: 7),
+                _brand(size: 32),
+                const SizedBox(width: 9),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -687,7 +717,7 @@ class _KallahAppState extends State<KallahApp> {
                         title,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
+                        style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
                       ),
                       Text(
                         'KALLAH · $_businessName',
