@@ -4,7 +4,7 @@ import 'package:sqflite_common/sqlite_api.dart';
 
 import 'database_tables.dart';
 
-// KALLAH POS — local SQLite connection மற்றும் Version-1 schema lifecycle.
+// KALLAH POS — local SQLite connection மற்றும் Version-2 schema lifecycle.
 //
 // முக்கியமான பிரிவுகள்:
 //   database_tables.dart -> CREATE TABLE/INDEX/VIEW/TRIGGER definitions
@@ -19,12 +19,16 @@ class AppDatabase {
     required DatabaseFactory databaseFactory,
     required String databasePath,
     required this._databaseKey,
+    this.deviceId,
   })  : _factory = databaseFactory,
         _path = databasePath;
 
   final DatabaseFactory _factory;
   final String _path;
   final String _databaseKey;
+  final int? deviceId;
+
+  static const Set<String> _localOnlyTables = {'sys_audit_events'};
 
   // Server-issued 32-byte per-device key; only its base64url form is held here.
   String _keyAsHex() {
@@ -72,13 +76,24 @@ class AppDatabase {
           onCreate: (db, version) async {
             await DatabaseTables.create(db);
           },
-          // தற்போதைய schema version=1. Future v2 migrations முதலில்
-          // user approval + explicit migration script பெற்ற பிறகே சேர்க்க வேண்டும்.
+          // Version 1 -> 2: existing audit rows பாதுகாக்கப்படும்.
+          // புதிய column nullable; பழைய event-களுக்கு device_id இல்லை.
           onUpgrade: (db, oldVersion, newVersion) async {
-            throw UnsupportedError(
-              'No approved KALLAH migration from version '
-              '$oldVersion to $newVersion',
-            );
+            if (oldVersion < 2 && newVersion >= 2) {
+              await db.execute(
+                'ALTER TABLE sys_audit_events ADD COLUMN device_id INTEGER',
+              );
+              await db.execute(
+                'CREATE INDEX IF NOT EXISTS idx_audit_device_date '
+                'ON sys_audit_events(device_id,event_at_ms DESC)',
+              );
+            }
+            if (newVersion > 2) {
+              throw UnsupportedError(
+                'No approved KALLAH migration from version '
+                '$oldVersion to $newVersion',
+              );
+            }
           },
         ),
       );
@@ -107,6 +122,7 @@ class AppDatabase {
     int limit = 100,
   }) async {
     DatabaseTables.primaryKeyFor(table); // SQL identifier whitelist
+    if (_localOnlyTables.contains(table)) return const <Map<String, Object?>>[];
     if (limit < 1 || limit > 1000) {
       throw RangeError.range(limit, 1, 1000, 'limit');
     }
@@ -138,6 +154,9 @@ class AppDatabase {
     required int expectedRowVersion,
   }) async {
     final pk = DatabaseTables.primaryKeyFor(table); // safe known identifier
+    if (_localOnlyTables.contains(table)) {
+      throw ArgumentError.value(table, 'table', 'Local-only table cannot be synced');
+    }
     if (localId <= 0 || expectedRowVersion < 1) {
       throw ArgumentError('Invalid local ID / expected row version');
     }
@@ -151,6 +170,46 @@ class AppDatabase {
     return affected == 1;
     // Only sync_status changes: business-update trigger does not fire.
     // last_updated/row_version are not altered by acknowledgement.
+  }
+
+
+  // Local-only audit event. The verified hosting Device ID identifies the writer.
+  // sys_audit_events is deliberately excluded from all outbound sync reads.
+  Future<int> recordAuditEvent({
+    required String auditUid,
+    required String entityType,
+    required String entityUid,
+    required String action,
+    int? branchId,
+    int? actorUserId,
+    int? eventAtMs,
+    Map<String, Object?>? details,
+  }) async {
+    final currentDeviceId = deviceId;
+    if (currentDeviceId == null || currentDeviceId <= 0) {
+      throw StateError('A verified hosting Device ID is required for local audit');
+    }
+    if (auditUid.trim().isEmpty ||
+        entityType.trim().isEmpty ||
+        entityUid.trim().isEmpty ||
+        action.trim().isEmpty) {
+      throw ArgumentError('Audit UID, entity type, entity UID and action are required');
+    }
+
+    final db = await open();
+    return db.insert('sys_audit_events', {
+      'audit_uid': auditUid,
+      'branch_id': branchId,
+      'actor_user_id': actorUserId,
+      'device_id': currentDeviceId,
+      'entity_type': entityType,
+      'entity_uid': entityUid,
+      'action': action,
+      'event_at_ms':
+          eventAtMs ?? DateTime.now().toUtc().millisecondsSinceEpoch,
+      'details_json': details == null ? null : jsonEncode(details),
+      'sync_status': 'SYNCED',
+    });
   }
 
   Future<void> close() async {
