@@ -42,6 +42,59 @@ void main() {
     expect(find.byKey(const ValueKey('save-layout')), findsOneWidget);
   });
 
+  testWidgets('Shared main header uses selected-theme gradient on mobile and desktop',
+      (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(const KallahApp());
+    await tester.pumpAndSettle();
+
+    void expectMainHeader({Color? primary}) {
+      final appBar = tester.widget<AppBar>(find.byType(AppBar));
+      expect(appBar.primary, isTrue); // Includes the top system-bar inset.
+      expect(appBar.foregroundColor, Colors.white);
+      expect(appBar.systemOverlayStyle?.statusBarColor, Colors.transparent);
+      expect(appBar.systemOverlayStyle?.statusBarIconBrightness, Brightness.light);
+
+      final background = appBar.flexibleSpace;
+      expect(background, isA<DecoratedBox>());
+      final decoration = (background! as DecoratedBox).decoration as BoxDecoration;
+      final gradient = decoration.gradient! as LinearGradient;
+      final scheme = Theme.of(tester.element(find.byType(AppBar))).colorScheme;
+      expect(gradient.begin, Alignment.topLeft);
+      expect(gradient.end, Alignment.bottomRight);
+      expect(gradient.colors.first, scheme.primary);
+      expect(gradient.colors.first, appBar.backgroundColor);
+      expect(gradient.colors.last, Color.lerp(scheme.primary, scheme.secondary, 0.65));
+      if (primary != null) expect(gradient.colors.first, primary);
+    }
+
+    expectMainHeader();
+
+    // Selecting an existing Layout preset must recolor the shared header,
+    // without a separate hardcoded Dashboard color.
+    await tester.tap(find.byKey(const ValueKey('open-drawer')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('menu-layout')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('theme-orchid')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.close));
+    await tester.pumpAndSettle();
+
+    expectMainHeader(primary: const Color(0xFF7938B1));
+    expect(find.byKey(const ValueKey('hub-more')), findsOneWidget);
+
+    // The common AppBar should retain its gradient at Windows-sized widths.
+    tester.view.physicalSize = const Size(1152, 768);
+    await tester.pumpAndSettle();
+    expectMainHeader(primary: const Color(0xFF7938B1));
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('Dashboard reads three periods and KPI values from JSON',
       (WidgetTester tester) async {
     // Dashboard data: JSON assets மட்டும்; SQLite/API mock தேவையில்லை.
