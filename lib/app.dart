@@ -27,7 +27,16 @@ const _groups = <String>[
 ];
 const _defaultShortcuts = <String>['dashboard', 'inventory', 'sales', 'people'];
 
-enum _ThemePreset { coral, sunrise, ocean, orchid }
+enum _ThemePreset {
+  coral,
+  sunrise,
+  ocean,
+  orchid,
+  midnightGold,
+  mochaLatte,
+  silverMist,
+  sakuraRose,
+}
 
 extension _PresetInfo on _ThemePreset {
   String get title => switch (this) {
@@ -35,6 +44,10 @@ extension _PresetInfo on _ThemePreset {
     _ThemePreset.sunrise => 'Sunrise Orange',
     _ThemePreset.ocean => 'Ocean Blue',
     _ThemePreset.orchid => 'Royal Purple',
+    _ThemePreset.midnightGold => 'Midnight Gold',
+    _ThemePreset.mochaLatte => 'Mocha Latte',
+    _ThemePreset.silverMist => 'Silver Mist',
+    _ThemePreset.sakuraRose => 'Sakura Rose',
   };
 
   String get description => switch (this) {
@@ -42,6 +55,10 @@ extension _PresetInfo on _ThemePreset {
     _ThemePreset.sunrise => 'Soft cream · warm orange',
     _ThemePreset.ocean => 'Bright white · deep blue',
     _ThemePreset.orchid => 'Pearl white · purple',
+    _ThemePreset.midnightGold => 'Dark · charcoal black · champagne gold',
+    _ThemePreset.mochaLatte => 'Light · warm cream · coffee brown',
+    _ThemePreset.silverMist => 'Light · pearl grey · slate blue',
+    _ThemePreset.sakuraRose => 'Light · blush pink · dusty rose',
   };
 
   // நிறங்களை வேறு screen-களில் hardcode செய்யாமல் ஒரே இடத்தில் வைத்துள்ளோம்.
@@ -54,6 +71,9 @@ extension _PresetInfo on _ThemePreset {
       background: Color(0xFFFFFAF8),
       sidebar: Color(0xFFFFF7F3),
       selected: Color(0xFFFFECE7),
+      card: Colors.white,
+      onPrimary: Colors.white,
+      brightness: Brightness.light,
     ),
     _ThemePreset.sunrise => const _Colors(
       primary: Color(0xFFC45113),
@@ -63,6 +83,9 @@ extension _PresetInfo on _ThemePreset {
       background: Color(0xFFFFFBF4),
       sidebar: Color(0xFFFFF4E5),
       selected: Color(0xFFFFEED6),
+      card: Colors.white,
+      onPrimary: Colors.white,
+      brightness: Brightness.light,
     ),
     _ThemePreset.ocean => const _Colors(
       primary: Color(0xFF225DBC),
@@ -72,6 +95,9 @@ extension _PresetInfo on _ThemePreset {
       background: Color(0xFFF9FBFF),
       sidebar: Color(0xFFF0F5FD),
       selected: Color(0xFFE7F0FF),
+      card: Colors.white,
+      onPrimary: Colors.white,
+      brightness: Brightness.light,
     ),
     _ThemePreset.orchid => const _Colors(
       primary: Color(0xFF7938B1),
@@ -81,6 +107,57 @@ extension _PresetInfo on _ThemePreset {
       background: Color(0xFFFDFAFF),
       sidebar: Color(0xFFF8F2FE),
       selected: Color(0xFFF4EAFC),
+      card: Colors.white,
+      onPrimary: Colors.white,
+      brightness: Brightness.light,
+    ),
+    _ThemePreset.midnightGold => const _Colors(
+      primary: Color(0xFF8F6F34),
+      secondary: Color(0xFF80602B),
+      ink: Color(0xFFF4EFE5),
+      muted: Color(0xFFB7AD9D),
+      background: Color(0xFF171614),
+      sidebar: Color(0xFF211F1A),
+      selected: Color(0xFF3A3020),
+      card: Color(0xFF2B2822),
+      onPrimary: Colors.white,
+      brightness: Brightness.dark,
+    ),
+    _ThemePreset.mochaLatte => const _Colors(
+      primary: Color(0xFF76533A),
+      secondary: Color(0xFF8D6748),
+      ink: Color(0xFF34271F),
+      muted: Color(0xFF78685D),
+      background: Color(0xFFFBF6EF),
+      sidebar: Color(0xFFF3EBDD),
+      selected: Color(0xFFEADBC8),
+      card: Color(0xFFFFFCF8),
+      onPrimary: Colors.white,
+      brightness: Brightness.light,
+    ),
+    _ThemePreset.silverMist => const _Colors(
+      primary: Color(0xFF536D86),
+      secondary: Color(0xFF405B73),
+      ink: Color(0xFF293744),
+      muted: Color(0xFF687987),
+      background: Color(0xFFF4F6F8),
+      sidebar: Color(0xFFE9EEF2),
+      selected: Color(0xFFDCE5ED),
+      card: Colors.white,
+      onPrimary: Colors.white,
+      brightness: Brightness.light,
+    ),
+    _ThemePreset.sakuraRose => const _Colors(
+      primary: Color(0xFFB05272),
+      secondary: Color(0xFF93405F),
+      ink: Color(0xFF3E2932),
+      muted: Color(0xFF826D76),
+      background: Color(0xFFFFF6F8),
+      sidebar: Color(0xFFFCECEF),
+      selected: Color(0xFFF5DCE4),
+      card: Color(0xFFFFFCFD),
+      onPrimary: Colors.white,
+      brightness: Brightness.light,
     ),
   };
 }
@@ -94,6 +171,9 @@ class _Colors {
     required this.background,
     required this.sidebar,
     required this.selected,
+    required this.card,
+    required this.onPrimary,
+    required this.brightness,
   });
 
   final Color primary;
@@ -103,20 +183,37 @@ class _Colors {
   final Color background;
   final Color sidebar;
   final Color selected;
+  final Color card;
+  final Color onPrimary;
+  final Brightness brightness;
 }
 
 ThemeData _buildTheme(_ThemePreset preset) {
   final p = preset.palette;
   final scheme = ColorScheme.fromSeed(
     seedColor: p.primary,
+    brightness: p.brightness,
     primary: p.primary,
+    onPrimary: p.onPrimary,
     secondary: p.secondary,
     surface: p.background,
+    onSurface: p.ink,
+    onSurfaceVariant: p.muted,
+    surfaceContainerLowest: p.card,
+    surfaceContainerLow: p.card,
+    surfaceContainer: p.card,
+    surfaceContainerHigh: p.card,
+    surfaceContainerHighest: p.card,
+    outline: p.muted.withValues(alpha: 0.35),
   );
   return ThemeData(
     useMaterial3: true,
+    brightness: p.brightness,
     colorScheme: scheme,
     scaffoldBackgroundColor: p.background,
+    cardColor: p.card,
+    dividerColor: p.muted.withValues(alpha: 0.22),
+    iconTheme: IconThemeData(color: p.ink),
     appBarTheme: AppBarTheme(
       backgroundColor: p.background,
       foregroundColor: p.ink,
@@ -124,7 +221,7 @@ ThemeData _buildTheme(_ThemePreset preset) {
       elevation: 0,
     ),
     drawerTheme: DrawerThemeData(backgroundColor: p.sidebar),
-    textTheme: Typography.material2021().black.apply(
+    textTheme: Typography.material2021().apply(
       bodyColor: p.ink,
       displayColor: p.ink,
     ),
@@ -628,7 +725,7 @@ class _KallahAppState extends State<KallahApp> {
     return Padding(
       padding: const EdgeInsets.only(bottom: 9),
       child: Material(
-        color: Colors.white.withValues(alpha: 0.70),
+        color: p.card.withValues(alpha: 0.70),
         borderRadius: BorderRadius.circular(15),
         child: InkWell(
           key: ValueKey(keyName),
@@ -888,7 +985,7 @@ class _KallahAppState extends State<KallahApp> {
                               decoration: BoxDecoration(
                                 color: _selectedId == module.id
                                     ? null
-                                    : Colors.white.withValues(alpha: 0.32),
+                                    : p.card.withValues(alpha: 0.32),
                                 gradient: _selectedId == module.id
                                     ? LinearGradient(
                                         begin: Alignment.centerLeft,
@@ -960,8 +1057,8 @@ class _KallahAppState extends State<KallahApp> {
                                           module.icon,
                                           size: 22,
                                           color: _selectedId == module.id
-                                              ? Colors.white
-                                              : p.primary,
+                                              ? p.onPrimary
+                                               : p.primary,
                                         ),
                                       ),
                                       const SizedBox(width: 12),
@@ -971,9 +1068,7 @@ class _KallahAppState extends State<KallahApp> {
                                           maxLines: 2,
                                           overflow: TextOverflow.ellipsis,
                                           style: TextStyle(
-                                            color: _selectedId == module.id
-                                                ? p.primary
-                                                : p.ink,
+                                            color: p.ink,
                                             fontSize: 14,
                                             fontWeight: _selectedId == module.id
                                                 ? FontWeight.w800
@@ -1062,7 +1157,7 @@ class _KallahAppState extends State<KallahApp> {
                 children: [
                   Icon(
                     more ? Icons.apps_rounded : _shortcutIcon(id),
-                    color: selected ? Colors.white : p.muted,
+                    color: selected ? p.onPrimary : p.muted,
                     size: 22,
                   ),
                   const SizedBox(height: 3),
@@ -1073,7 +1168,7 @@ class _KallahAppState extends State<KallahApp> {
                     style: TextStyle(
                       fontSize: 10,
                       fontWeight: selected ? FontWeight.w800 : FontWeight.w500,
-                      color: selected ? Colors.white : p.muted,
+                      color: selected ? p.onPrimary : p.muted,
                     ),
                   ),
                 ],
@@ -1149,7 +1244,7 @@ class _KallahAppState extends State<KallahApp> {
             // The AppBar paints behind its top system/status-bar inset.
             // Use the same palette gradient as the Overall Sales hero.
             backgroundColor: p.primary,
-            foregroundColor: Colors.white,
+            foregroundColor: p.onPrimary,
             surfaceTintColor: Colors.transparent,
             scrolledUnderElevation: 0,
             systemOverlayStyle: const SystemUiOverlayStyle(
@@ -1188,13 +1283,13 @@ class _KallahAppState extends State<KallahApp> {
                         title,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: Colors.white),
+                        style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: p.onPrimary),
                       ),
                       Text(
                         'KALLAH · $_businessName',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 10, color: Colors.white.withValues(alpha: 0.86)),
+                        style: TextStyle(fontSize: 10, color: p.onPrimary.withValues(alpha: 0.86)),
                       ),
                     ],
                   ),
@@ -1204,7 +1299,7 @@ class _KallahAppState extends State<KallahApp> {
             actions: [
               IconButton(
                 tooltip: 'Alerts',
-                icon: const Icon(Icons.warning_amber_outlined, color: Colors.white),
+                icon: Icon(Icons.warning_amber_outlined, color: p.onPrimary),
                 onPressed: () => _showInfo('Alerts', 'Alerts will be connected later.'),
               ),
               IconButton(
@@ -1293,7 +1388,7 @@ class _KallahAppState extends State<KallahApp> {
   );
 }
 
-// Drawer-ன் Layout page: 4 preset cards + icon rearrange.
+// Drawer-ன் Layout page: 8 preset cards + icon rearrange.
 class _LayoutPage extends StatefulWidget {
   const _LayoutPage({
     required this.businessName,

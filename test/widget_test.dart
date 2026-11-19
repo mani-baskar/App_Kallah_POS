@@ -105,8 +105,17 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('menu-layout')));
     await tester.pumpAndSettle();
 
-    // Layout screen-ல் நான்கு themes-உம் icon arrange option-உம் இருக்க வேண்டும்.
-    for (final name in ['coral', 'sunrise', 'ocean', 'orchid']) {
+    // Layout screen-ல் எட்டு themes-உம் icon arrange option-உம் இருக்க வேண்டும்.
+    for (final name in [
+      'coral',
+      'sunrise',
+      'ocean',
+      'orchid',
+      'midnightGold',
+      'mochaLatte',
+      'silverMist',
+      'sakuraRose',
+    ]) {
       expect(find.byKey(ValueKey('theme-$name')), findsOneWidget);
     }
     await tester.tap(find.byKey(const ValueKey('layout-icon-rearrange')));
@@ -115,6 +124,57 @@ void main() {
     // More fixed; மற்ற icons-ஐ மாற்றிக் கொள்ளலாம்.
     expect(find.text('More'), findsWidgets);
     expect(find.byKey(const ValueKey('save-layout')), findsOneWidget);
+  });
+
+
+  testWidgets('Added themes apply one dark and three light palettes',
+      (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(const KallahApp.testing());
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('open-drawer')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('menu-layout')));
+    await tester.pumpAndSettle();
+
+    const expected = <String, Brightness>{
+      'midnightGold': Brightness.dark,
+      'mochaLatte': Brightness.light,
+      'silverMist': Brightness.light,
+      'sakuraRose': Brightness.light,
+    };
+    const backgrounds = <String, Color>{
+      'midnightGold': Color(0xFF171614),
+      'mochaLatte': Color(0xFFFBF6EF),
+      'silverMist': Color(0xFFF4F6F8),
+      'sakuraRose': Color(0xFFFFF6F8),
+    };
+    const cardSurfaces = <String, Color>{
+      'midnightGold': Color(0xFF2B2822),
+      'mochaLatte': Color(0xFFFFFCF8),
+      'silverMist': Colors.white,
+      'sakuraRose': Color(0xFFFFFCFD),
+    };
+
+    for (final entry in expected.entries) {
+      final card = find.byKey(ValueKey('theme-${entry.key}'));
+      await tester.ensureVisible(card);
+      await tester.tap(card);
+      await tester.pumpAndSettle();
+
+      final theme = Theme.of(tester.element(card));
+      expect(theme.brightness, entry.value);
+      expect(theme.scaffoldBackgroundColor, backgrounds[entry.key]);
+      expect(theme.colorScheme.surface, backgrounds[entry.key]);
+      expect(theme.cardColor, cardSurfaces[entry.key]);
+      expect(theme.colorScheme.surfaceContainerLow, cardSurfaces[entry.key]);
+      expect(theme.colorScheme.onPrimary, Colors.white);
+      expect(tester.takeException(), isNull);
+    }
   });
 
   testWidgets('Shared main header uses selected-theme gradient on mobile and desktop',
