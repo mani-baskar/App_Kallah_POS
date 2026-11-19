@@ -213,3 +213,12 @@ Do not silently create `services/`, `repositories/`, `controllers/`, `models/`, 
 - `test/widget_test.dart`: added a focused mobile test for hero, UPI and Cash drawer icon sizes.
 - No card grid sizing, headings, labels, KPI values, business JSON, `lib/app.dart`, theme definitions, SQLite, packages, folders or other modules changed.
 - Verification: exact code replacements and test source manually reviewed. Flutter/Dart SDK absent from this execution environment; `flutter analyze`, `flutter test`, Android and Windows builds were not run. Verify on a Flutter-equipped machine before calling it device-tested.
+
+## 13. Common header gradient — approved 2026-11-19
+
+- User explicitly approved updating **only** `lib/app.dart`, `test/widget_test.dart`, and `.ai/PROJECT_CONTEXT.md` on `v1.0.1` so the common main-header region and the space above it use the same selected-theme gradient as the Overall Sales hero card.
+- `lib/app.dart`: the existing `_workspace` AppBar now paints its full surface, including the top system/status-bar inset (`primary: true` remains default), through `flexibleSpace: DecoratedBox` with `LinearGradient(topLeft → bottomRight, [p.primary, Color.lerp(p.primary, p.secondary, 0.65)!])`. This reuses the existing `_ThemePreset.palette`, without adding another color source.
+- AppBar background fallback is `p.primary`, with white foreground/title/menu/help/alert icons and white 86%-opacity business subtitle for contrast. System status bar background is transparent with light Android icons; the Layout/arrange subpage header is unchanged.
+- `test/widget_test.dart`: added a focused widget test to inspect the AppBar gradient and status-bar configuration, change theme using existing More → Layout → Royal Purple flow, and check mobile/desktop viewport behavior.
+- Only the common main module header appearance was changed; `lib/main.dart`, Dashboard KPI code, date range, cash values, JSON/provider data, bottom navigation, drawer behavior, theme persistence, database, API and every other file are untouched.
+- **Verification:** source read/patch checks and final repository scope comparison. Flutter/Dart SDK is not available in the execution environment: widget tests, `flutter analyze`, Android and Windows builds are **not run** here. This does not establish pixel-perfect Android status-bar output; verify visually after a fresh device build.
