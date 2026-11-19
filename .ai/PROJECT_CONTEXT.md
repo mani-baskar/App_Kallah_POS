@@ -305,3 +305,32 @@ Do not silently create `services/`, `repositories/`, `controllers/`, `models/`, 
 - test/widget_test.dart: Existing dashboard layout/data tests use the explicit testing-only unlocked constructor. Added coverage for default masking (including chart coverage and semantics), successful unlock, failed/cancelled auth, 30-second idle hide, touch-reset timer, and immediate lifecycle lock.
 - No user biometric data or device credentials are stored by KALLAH. The Android OS owns and verifies those credentials.
 - Verification boundary: source/lock/path checks were reviewed before commit. This execution environment has Git but no Flutter/Dart SDK, so flutter pub get, dart format, flutter analyze, flutter test and Android APK build are NOT RUN here. Windows runner/build was deliberately not touched or run. A Flutter-equipped Windows machine must run the recorded checks and verify on an Android device.
+
+
+## 15. Secret Page OTP gate — POS-side implementation checkpoint
+
+**User-approved behavior (2026-11-19):**
+- In the More drawer, tapping the existing **KALLAH POS** brand lockup 15 consecutive times within a 4-second sequence triggers the hosting API request.
+- POS does not generate, store, compare or bypass the OTP locally.
+- The hosting API must create a request bound to the authenticated POS device and make it available to the enrolled Admin App.
+- The Admin App displays the server-generated four-digit one-time code after the existing Admin confirmation flow.
+- POS opens the OTP entry screen only after the API confirms that the request was created.
+- Secret Page opens only after the hosting API returns `verified: true`.
+- Wrong/expired OTP, missing internet, API failure or missing activation/session must deny access. There is no offline fallback.
+
+**POS files changed in this checkpoint:**
+- `lib/app.dart` — exact More drawer KALLAH POS tap target, 15-tap counter, request trigger and navigation.
+- `lib/activation/activation_service.dart` — authenticated request/verify calls and access-token refresh using the existing auth refresh endpoint.
+- `lib/activation/secure_device_store.dart` — persist server `device_id` and access-token expiry with the existing protected activation record; older records attempt authenticated device-status recovery.
+- `lib/Secret Page/secret_page.dart` — OTP entry, expiry countdown, fail-closed verification and verified destination page.
+- `test/widget_test.dart` — 15-tap, successful OTP, and wrong/offline OTP widget tests.
+
+**Required API contract for the companion backend work:**
+- `POST /api/v1/devices/secret-access/request` — authenticated POS bearer session; create a device-bound pending request and return `request_id`, `status: "pending"`, and `expires_at`. The OTP itself must never be returned to POS.
+- `POST /api/v1/devices/secret-access/verify` — authenticated POS bearer session; accept `request_id` and four-digit `code`; atomically enforce request/device binding, expiry, attempt limit and one-time use; return `verified: true` only on success.
+- The API must reuse the existing platform-admin OTP challenge/phone-confirmation security pattern and make the pending POS request visible to the existing foreground Admin App polling flow. Store only a protected OTP verifier, not plaintext.
+- Existing `POST /api/v1/auth/refresh` and `GET /api/v1/devices/status` are reused to maintain the POS device session.
+
+**Integration boundary:** This checkpoint changes only `mani-baskar/App_Kallah_POS`, branch `v1.0.1`. The API and Admin repositories were not modified. Therefore the two Secret Access endpoints and Admin App pending-request UI must be implemented in their own approved repositories before end-to-end OTP access can work. Until then, missing endpoints fail closed and do not open the page.
+
+**Verification:** Focused widget tests were added. Flutter/Dart executables are not available in the current editing environment, so `flutter analyze`, `flutter test`, Android build and Windows build were not run. No live API integration or device test is claimed.

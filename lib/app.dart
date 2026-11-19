@@ -10,6 +10,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:sqflite_ffi/sqflite_ffi.dart' show sqfliteDatabaseFactoryFfi;
 
 import 'activation/Page.dart';
+import 'Secret Page/secret_page.dart';
 import 'activation/activation_service.dart';
 import 'activation/secure_device_store.dart';
 import 'core/common/app_data_provider.dart';
@@ -323,12 +324,17 @@ class KallahApp extends StatefulWidget {
 
   // Existing UI regression tests intentionally bypass the production activation gate.
   @visibleForTesting
-  const KallahApp.testing({super.key, this.authenticatePrivacy})
-      : _skipActivation = true;
+  const KallahApp.testing({
+    super.key,
+    this.authenticatePrivacy,
+    this.onSecretAccessTriggered,
+  }) : _skipActivation = true;
 
   final bool _skipActivation;
   @visibleForTesting
   final Future<bool> Function()? authenticatePrivacy;
+  @visibleForTesting
+  final VoidCallback? onSecretAccessTriggered;
 
   @override
   State<KallahApp> createState() => _KallahAppState();
@@ -347,6 +353,9 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
   ActivationSession? _activationSession;
   AppDatabase? _database;
   Timer? _activationExpiryTimer;
+  Timer? _secretAccessTapResetTimer;
+  int _secretAccessTapCount = 0;
+  bool _requestingSecretAccess = false;
   bool _checkingActivation = true;
   String? _activationError;
   List<_Module> _modules = <_Module>[];
@@ -530,6 +539,7 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     _dashboardPrivacyIdleTimer?.cancel();
     _activationExpiryTimer?.cancel();
+    _secretAccessTapResetTimer?.cancel();
     _database?.close();
     _activationService.dispose();
     super.dispose();
@@ -709,6 +719,68 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
         ],
       ),
     );
+  }
+
+  // More drawer-ல் KALLAH POS lockup-ஐ 4 seconds-க்குள் 15 முறை tap
+  // செய்தால் மட்டுமே hosting API-க்கு Secret Access request அனுப்பப்படும்.
+  void _recordSecretAccessTap() {
+    if (_requestingSecretAccess) return;
+
+    _secretAccessTapCount++;
+    _secretAccessTapResetTimer?.cancel();
+    _secretAccessTapResetTimer = Timer(const Duration(seconds: 4), () {
+      _secretAccessTapCount = 0;
+    });
+
+    if (_secretAccessTapCount < 15) return;
+    _secretAccessTapCount = 0;
+    _secretAccessTapResetTimer?.cancel();
+
+    final testHook = widget.onSecretAccessTriggered;
+    if (testHook != null) {
+      testHook();
+      return;
+    }
+    unawaited(_requestSecretAccess());
+  }
+
+  Future<void> _requestSecretAccess() async {
+    if (_requestingSecretAccess) return;
+    if (_activationSession == null) {
+      _showInfo(
+        'Secret access unavailable',
+        'இந்த POS device activate செய்யப்பட்ட பிறகே Secret Access request செய்ய முடியும்.',
+      );
+      return;
+    }
+
+    setState(() => _requestingSecretAccess = true);
+    try {
+      final challenge = await _activationService.requestSecretAccess();
+      if (!mounted) return;
+
+      _scaffoldKey.currentState?.closeDrawer();
+      await Future<void>.delayed(const Duration(milliseconds: 260));
+      if (!mounted) return;
+
+      await _navigatorKey.currentState!.push<void>(
+        MaterialPageRoute<void>(
+          builder: (_) => SecretAccessPage(
+            challenge: challenge,
+            onVerify: (code) => _activationService.verifySecretAccess(
+              requestId: challenge.requestId,
+              code: code,
+            ),
+          ),
+        ),
+      );
+    } catch (error) {
+      if (mounted) {
+        _showInfo('Secret access unavailable', error.toString());
+      }
+    } finally {
+      if (mounted) setState(() => _requestingSecretAccess = false);
+    }
   }
 
   // Android Back: Drawer திறந்திருந்தால் முதலில் அதை மட்டும் மூடுகிறோம்.
@@ -945,7 +1017,13 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
                               FittedBox(
                                 fit: BoxFit.scaleDown,
                                 alignment: Alignment.centerLeft,
-                                child: Row(
+                                child: GestureDetector(
+                                  key: const ValueKey(
+                                    'drawer-secret-access-trigger',
+                                  ),
+                                  behavior: HitTestBehavior.opaque,
+                                  onTap: _recordSecretAccessTap,
+                                  child: Row(
                                   key: const ValueKey('drawer-brand-lockup'),
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
@@ -971,6 +1049,7 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
                                       ),
                                     ),
                                   ],
+                                  ),
                                 ),
                               ),
                               const SizedBox(height: 3),

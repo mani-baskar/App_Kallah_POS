@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:app_kallah_pos/activation/Page.dart';
 import 'package:app_kallah_pos/activation/activation_service.dart';
+import 'package:app_kallah_pos/Secret Page/secret_page.dart';
 import 'package:app_kallah_pos/app.dart';
 import 'package:app_kallah_pos/core/database/app_database.dart';
 import 'package:path/path.dart' as path;
@@ -645,6 +646,111 @@ void main() {
     expect(posStyle.fontSize, 20);
     expect(posStyle.fontWeight, FontWeight.w800);
     expect(tester.takeException(), isNull);
+  });
+
+
+  testWidgets('More drawer KALLAH POS triggers only on 15 consecutive taps',
+      (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    var triggers = 0;
+    await tester.pumpWidget(
+      KallahApp.testing(onSecretAccessTriggered: () => triggers++),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('open-drawer')));
+    await tester.pumpAndSettle();
+
+    final target = find.byKey(
+      const ValueKey('drawer-secret-access-trigger'),
+    );
+    expect(target, findsOneWidget);
+
+    for (var i = 0; i < 14; i++) {
+      await tester.tap(target);
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    expect(triggers, 0);
+
+    await tester.tap(target);
+    await tester.pump();
+    expect(triggers, 1);
+
+    // A pause resets the sequence; isolated taps cannot trigger access.
+    await tester.pump(const Duration(seconds: 5));
+    for (var i = 0; i < 14; i++) {
+      await tester.tap(target);
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    expect(triggers, 1);
+  });
+
+  testWidgets('Secret Page opens only after the OTP verifier accepts the code',
+      (WidgetTester tester) async {
+    var verifiedCode = '';
+    final challenge = SecretAccessChallenge(
+      requestId: 'test-request',
+      expiresAt: DateTime.now().toUtc().add(const Duration(seconds: 90)),
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SecretAccessPage(
+          challenge: challenge,
+          onVerify: (code) async {
+            verifiedCode = code;
+          },
+        ),
+      ),
+    );
+    expect(find.byKey(const ValueKey('secret-page')), findsNothing);
+
+    await tester.enterText(
+      find.byKey(const ValueKey('secret-access-code')),
+      '0123',
+    );
+    await tester.tap(find.byKey(const ValueKey('secret-access-verify')));
+    await tester.pumpAndSettle();
+
+    expect(verifiedCode, '0123');
+    expect(find.byKey(const ValueKey('secret-page')), findsOneWidget);
+  });
+
+  testWidgets('Wrong OTP or unavailable internet never opens Secret Page',
+      (WidgetTester tester) async {
+    final challenge = SecretAccessChallenge(
+      requestId: 'test-request',
+      expiresAt: DateTime.now().toUtc().add(const Duration(seconds: 90)),
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SecretAccessPage(
+          challenge: challenge,
+          onVerify: (_) async {
+            throw const ActivationException(
+              'Internet connection required or OTP is invalid.',
+            );
+          },
+        ),
+      ),
+    );
+
+    await tester.enterText(
+      find.byKey(const ValueKey('secret-access-code')),
+      '9999',
+    );
+    await tester.tap(find.byKey(const ValueKey('secret-access-verify')));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text('Internet connection required or OTP is invalid.'),
+      findsOneWidget,
+    );
+    expect(find.byKey(const ValueKey('secret-page')), findsNothing);
   });
 
 }

@@ -16,6 +16,8 @@ class ActivationSession {
     this.refreshToken,
     this.tenantUid,
     this.branchUid,
+    this.deviceUid,
+    this.accessTokenExpiresAt,
   });
 
   final String username;
@@ -27,6 +29,31 @@ class ActivationSession {
   final String? refreshToken;
   final String? tenantUid;
   final String? branchUid;
+  final String? deviceUid;
+  final DateTime? accessTokenExpiresAt;
+
+  ActivationSession copyWith({
+    String? accessToken,
+    String? refreshToken,
+    String? tenantUid,
+    String? branchUid,
+    String? deviceUid,
+    DateTime? accessTokenExpiresAt,
+  }) =>
+      ActivationSession(
+        username: username,
+        licenseKey: licenseKey,
+        deviceKey: deviceKey,
+        databaseKey: databaseKey,
+        expiresAt: expiresAt,
+        accessToken: accessToken ?? this.accessToken,
+        refreshToken: refreshToken ?? this.refreshToken,
+        tenantUid: tenantUid ?? this.tenantUid,
+        branchUid: branchUid ?? this.branchUid,
+        deviceUid: deviceUid ?? this.deviceUid,
+        accessTokenExpiresAt:
+            accessTokenExpiresAt ?? this.accessTokenExpiresAt,
+      );
 
   Map<String, Object?> toJson() => {
         'username': username,
@@ -38,6 +65,9 @@ class ActivationSession {
         'refresh_token': refreshToken,
         'tenant_uid': tenantUid,
         'branch_uid': branchUid,
+        'device_id': deviceUid,
+        'access_token_expires_at':
+            accessTokenExpiresAt?.toUtc().toIso8601String(),
       };
 
   static ActivationSession? fromJson(Map<String, dynamic> json) {
@@ -54,6 +84,10 @@ class ActivationSession {
     final expiryText = readString('expires_at');
     final expiresAt =
         expiryText == null ? null : DateTime.tryParse(expiryText)?.toUtc();
+    final accessExpiryText = readString('access_token_expires_at');
+    final accessTokenExpiresAt = accessExpiryText == null
+        ? null
+        : DateTime.tryParse(accessExpiryText)?.toUtc();
 
     if (username == null ||
         licenseKey == null ||
@@ -73,6 +107,8 @@ class ActivationSession {
       refreshToken: readString('refresh_token'),
       tenantUid: readString('tenant_uid'),
       branchUid: readString('branch_uid'),
+      deviceUid: readString('device_id'),
+      accessTokenExpiresAt: accessTokenExpiresAt,
     );
   }
 }

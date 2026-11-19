@@ -28,6 +28,12 @@ class ActivationService {
             ));
 
   static const String _activationPath = '/api/v1/devices/activate';
+  static const String _deviceStatusPath = '/api/v1/devices/status';
+  static const String _refreshPath = '/api/v1/auth/refresh';
+  static const String _secretAccessRequestPath =
+      '/api/v1/devices/secret-access/request';
+  static const String _secretAccessVerifyPath =
+      '/api/v1/devices/secret-access/verify';
 
   final SecureDeviceStore _secureStore;
   final http.Client _client;
@@ -161,11 +167,217 @@ class ActivationService {
       refreshToken: _readString(data, const ['refresh_token']),
       tenantUid: _readId(data, const ['tenant_uid', 'tenant_id']),
       branchUid: _readId(data, const ['branch_uid', 'branch_id']),
+      deviceUid: _readId(data, const ['device_id']),
+      accessTokenExpiresAt: _readTokenExpiry(data['expires_in']),
     );
   }
 
   Future<void> persistSession(ActivationSession session) =>
       _secureStore.saveActivation(session);
+
+  Future<SecretAccessChallenge> requestSecretAccess() async {
+    final session = await _sessionWithFreshAccessToken();
+    final response = await _client
+        .post(
+          _baseUri.resolve(_secretAccessRequestPath),
+          headers: {
+            'Accept': 'application/json',
+            'Content-Type': 'application/json',
+            'Authorization': 'Bearer ${session.accessToken}',
+          },
+          body: jsonEncode({'purpose': 'secret_page'}),
+        )
+        .timeout(const Duration(seconds: 15));
+    final data = _responseData(response, 'Secret access request');
+    final requestId = _readString(data, const ['request_id']);
+    final status = (data['status'] ?? '').toString().toLowerCase();
+    final expiresAt = _readExpiry(data['expires_at']);
+
+    if (requestId == null ||
+        status != 'pending' ||
+        expiresAt == null ||
+        !expiresAt.isAfter(DateTime.now().toUtc())) {
+      throw const ActivationException(
+        'Hosting API சரியான pending OTP request-ஐ உருவாக்கவில்லை.',
+      );
+    }
+    return SecretAccessChallenge(
+      requestId: requestId,
+      expiresAt: expiresAt,
+    );
+  }
+
+  Future<void> verifySecretAccess({
+    required String requestId,
+    required String code,
+  }) async {
+    if (requestId.trim().isEmpty ||
+        !RegExp(r'^[0-9]{4}$').hasMatch(code)) {
+      throw const ActivationException('4 இலக்க OTP-ஐ சரியாக உள்ளிடவும்.');
+    }
+
+    final session = await _sessionWithFreshAccessToken();
+    final response = await _client
+        .post(
+          _baseUri.resolve(_secretAccessVerifyPath),
+          headers: {
+            'Accept': 'application/json',
+            'Content-Type': 'application/json',
+            'Authorization': 'Bearer ${session.accessToken}',
+          },
+          body: jsonEncode({
+            'request_id': requestId,
+            'code': code,
+          }),
+        )
+        .timeout(const Duration(seconds: 15));
+    final data = _responseData(response, 'Secret access verification');
+    if (data['verified'] != true) {
+      throw const ActivationException(
+        'OTP சரிபார்க்கப்படவில்லை. Secret Page திறக்கப்படாது.',
+      );
+    }
+  }
+
+  Future<ActivationSession> _sessionWithFreshAccessToken() async {
+    var session = await _secureStore.readActivation();
+    if (session == null ||
+        !session.expiresAt.isAfter(DateTime.now().toUtc())) {
+      throw const ActivationException(
+        'இந்த POS device activate செய்யப்படவில்லை அல்லது license காலாவதியாகிவிட்டது.',
+      );
+    }
+
+    // Older saved sessions did not persist device_id. Recover it only through
+    // the existing authenticated status endpoint; never infer it locally.
+    if (session.deviceUid == null) {
+      final token = session.accessToken;
+      if (token == null) {
+        throw const ActivationException(
+          'Device identity இல்லை. POS device-ஐ மீண்டும் activate செய்யவும்.',
+        );
+      }
+      final statusResponse = await _client
+          .get(
+            _baseUri.resolve(_deviceStatusPath),
+            headers: {
+              'Accept': 'application/json',
+              'Authorization': 'Bearer $token',
+            },
+          )
+          .timeout(const Duration(seconds: 15));
+      final statusData = _responseData(statusResponse, 'Device session');
+      final deviceId = _readId(statusData, const ['device_id']);
+      if (deviceId == null) {
+        throw const ActivationException(
+          'Hosting API device ID வழங்கவில்லை. மீண்டும் activate செய்யவும்.',
+        );
+      }
+      session = session.copyWith(deviceUid: deviceId);
+    }
+
+    final accessExpiry = session.accessTokenExpiresAt;
+    if (session.accessToken != null &&
+        accessExpiry != null &&
+        accessExpiry.isAfter(
+          DateTime.now().toUtc().add(const Duration(seconds: 30)),
+        )) {
+      return session;
+    }
+
+    final deviceId = int.tryParse(session.deviceUid ?? '');
+    final refreshToken = session.refreshToken;
+    if (deviceId == null || deviceId <= 0 || refreshToken == null) {
+      throw const ActivationException(
+        'Online session காலாவதியாகிவிட்டது. Device-ஐ மீண்டும் activate செய்யவும்.',
+      );
+    }
+
+    final refreshResponse = await _client
+        .post(
+          _baseUri.resolve(_refreshPath),
+          headers: const {
+            'Accept': 'application/json',
+            'Content-Type': 'application/json',
+          },
+          body: jsonEncode({
+            'refresh_token': refreshToken,
+            'device_id': deviceId,
+          }),
+        )
+        .timeout(const Duration(seconds: 15));
+    final refreshed = _responseData(refreshResponse, 'Session refresh');
+    final accessToken = _readString(refreshed, const [
+      'access_token',
+      'token',
+      'bearer_token',
+    ]);
+    final rotatedRefreshToken =
+        _readString(refreshed, const ['refresh_token']);
+    final expiresIn = refreshed['expires_in'];
+    if (accessToken == null ||
+        rotatedRefreshToken == null ||
+        expiresIn is! num ||
+        expiresIn <= 0) {
+      throw const ActivationException(
+        'Hosting API புதிய authenticated session வழங்கவில்லை.',
+      );
+    }
+
+    final updated = session.copyWith(
+      accessToken: accessToken,
+      refreshToken: rotatedRefreshToken,
+      deviceUid: deviceId.toString(),
+      accessTokenExpiresAt: _readTokenExpiry(expiresIn),
+    );
+    await _secureStore.saveActivation(updated);
+    return updated;
+  }
+
+  Map<String, dynamic> _responseData(
+    http.Response response,
+    String operation,
+  ) {
+    Map<String, dynamic> root;
+    try {
+      final decoded = jsonDecode(response.body);
+      if (decoded is! Map) throw const FormatException();
+      root = Map<String, dynamic>.from(decoded);
+    } on FormatException {
+      throw ActivationException(
+        '$operation: Hosting API சரியான JSON response தரவில்லை '
+        '(HTTP ${response.statusCode}).',
+      );
+    }
+
+    final nested = root['data'] ?? root['result'] ?? root['activation'];
+    final data = nested is Map ? Map<String, dynamic>.from(nested) : root;
+    final statusText =
+        (data['status'] ?? root['status'] ?? '').toString().toLowerCase();
+    final successFlag = data['success'] ?? root['success'];
+    final rejectedStatus = const {
+      'failed',
+      'failure',
+      'error',
+      'denied',
+      'rejected',
+      'inactive',
+      'expired',
+    }.contains(statusText);
+
+    if (response.statusCode < 200 ||
+        response.statusCode >= 300 ||
+        successFlag == false ||
+        rejectedStatus) {
+      throw ActivationException(_serverMessage(root, data));
+    }
+    return data;
+  }
+
+  DateTime? _readTokenExpiry(Object? value) {
+    if (value is! num || value <= 0) return null;
+    return DateTime.now().toUtc().add(Duration(seconds: value.toInt()));
+  }
 
   String _serverMessage(
     Map<String, dynamic> root,
@@ -262,4 +474,14 @@ class ActivationService {
   }
 
   void dispose() => _client.close();
+}
+
+class SecretAccessChallenge {
+  const SecretAccessChallenge({
+    required this.requestId,
+    required this.expiresAt,
+  });
+
+  final String requestId;
+  final DateTime expiresAt;
 }
