@@ -4,7 +4,7 @@ import 'package:sqflite_common/sqlite_api.dart';
 
 import 'database_tables.dart';
 
-// KALLAH POS — local SQLite connection மற்றும் Version-2 schema lifecycle.
+// KALLAH POS — local SQLite connection மற்றும் Version-3 schema lifecycle.
 //
 // முக்கியமான பிரிவுகள்:
 //   database_tables.dart -> CREATE TABLE/INDEX/VIEW/TRIGGER definitions
@@ -20,6 +20,8 @@ class AppDatabase {
     required String databasePath,
     required String databaseKey,
     this.deviceId,
+    this.branchUid,
+    this.tenantUid,
   })  : _factory = databaseFactory,
         _path = databasePath,
         _databaseKey = databaseKey;
@@ -28,6 +30,8 @@ class AppDatabase {
   final String _path;
   final String _databaseKey;
   final int? deviceId;
+  final String? branchUid;
+  final String? tenantUid;
 
   static const Set<String> _localOnlyTables = {'sys_audit_events'};
 
@@ -89,7 +93,11 @@ class AppDatabase {
                 'ON sys_audit_events(device_id,event_at_ms DESC)',
               );
             }
-            if (newVersion > 2) {
+            if (oldVersion < 3 && newVersion >= 3) {
+              await DatabaseTables.createSyncQueue(db);
+              await DatabaseTables.refreshDirtyTriggers(db);
+            }
+            if (newVersion > 3) {
               throw UnsupportedError(
                 'No approved KALLAH migration from version '
                 '$oldVersion to $newVersion',
@@ -98,8 +106,24 @@ class AppDatabase {
           },
         ),
       );
-      _db = opened;
-      return opened;
+      try {
+        if (deviceId != null || branchUid != null) {
+          if (deviceId == null || deviceId! <= 0 ||
+              branchUid == null || branchUid!.trim().isEmpty) {
+            throw StateError('Verified sync device/branch identity is incomplete');
+          }
+          await DatabaseTables.installSyncCaptureTriggers(
+            opened,
+            deviceId: deviceId!,
+            branchUid: branchUid!,
+          );
+        }
+        _db = opened;
+        return opened;
+      } catch (_) {
+        await opened.close();
+        rethrow;
+      }
     } finally {
       _opening = null;
     }
@@ -173,6 +197,312 @@ class AppDatabase {
     // last_updated/row_version are not altered by acknowledgement.
   }
 
+
+
+
+  // Convert this device's local numeric foreign keys into portable parent UIDs.
+  // The server MUST resolve ref_uids, never trust cross-device *_id integers.
+  Future<Map<String, dynamic>> portablePushChanges(
+    Map<String, Object?> queueEntry,
+  ) async {
+    final tableName = queueEntry['table_name'] as String;
+    DatabaseTables.primaryKeyFor(tableName);
+    final decoded = jsonDecode(queueEntry['changes_json'] as String);
+    if (decoded is! Map) {
+      throw const FormatException('Invalid queued changes_json');
+    }
+    final changes = Map<String, dynamic>.from(decoded);
+    final snapshot = changes['new'];
+    if (snapshot is! Map) {
+      throw const FormatException('Queued new values missing');
+    }
+    final values = Map<String, dynamic>.from(snapshot);
+    final db = await open();
+    final fks = await db.rawQuery('PRAGMA foreign_key_list($tableName)');
+    final resolved = <String, String>{};
+    for (final fk in fks) {
+      final field = fk['from'] as String;
+      final rawLocalId = values[field];
+      if (rawLocalId == null) continue;
+      if (rawLocalId is! int) {
+        throw FormatException('Invalid foreign-key value in $tableName.$field');
+      }
+      final parentTable = fk['table'] as String;
+      final parentPk = DatabaseTables.primaryKeyFor(parentTable);
+      final parentUid = DatabaseTables.recordUidColumnFor(parentTable);
+      final parents = await db.query(
+        parentTable,
+        columns: [parentUid],
+        where: '$parentPk=?',
+        whereArgs: [rawLocalId],
+        limit: 1,
+      );
+      if (parents.isEmpty) {
+        throw StateError('Missing local parent for $tableName.$field');
+      }
+      resolved[field] = parents.single[parentUid] as String;
+    }
+    return {...changes, 'ref_uids': resolved};
+  }
+
+  // 2-second worker reads only persisted outbox events. No UI / network coupling.
+  Future<List<Map<String, Object?>>> pendingPush({int limit = 10}) async {
+    if (limit < 1 || limit > 100) {
+      throw RangeError.range(limit, 1, 100, 'limit');
+    }
+    final db = await open();
+    return db.query(
+      'sync_queue',
+      where: "direction='PUSH' AND status='PENDING'",
+      orderBy: 'id ASC',
+      limit: limit,
+    );
+  }
+
+  // ACK only after hosting says APPLIED, never merely HTTP 200/RECEIVED.
+  Future<void> acknowledgePush(String eventUid) async {
+    final db = await open();
+    await db.transaction((txn) async {
+      final entries = await txn.query(
+        'sync_queue',
+        where: "event_uid=? AND direction='PUSH' AND status='PENDING'",
+        whereArgs: [eventUid],
+        limit: 1,
+      );
+      if (entries.isEmpty) return;
+      final event = entries.single;
+      final table = event['table_name'] as String;
+      final recordUid = event['record_uid'] as String;
+      final uidField = DatabaseTables.recordUidColumnFor(table);
+      if (_localOnlyTables.contains(table)) {
+        throw StateError('Local-only event cannot be acknowledged');
+      }
+
+      await txn.update(
+        'sync_queue',
+        {'status': 'SYNCED'},
+        where: 'event_uid=?',
+        whereArgs: [eventUid],
+      );
+      // A later local edit may still be pending; an old ACK must not hide it.
+      final outstanding = await txn.rawQuery(
+        'SELECT 1 FROM sync_queue WHERE direction=? AND table_name=? '
+        "AND record_uid=? AND status!='SYNCED' LIMIT 1",
+        ['PUSH', table, recordUid],
+      );
+      if (outstanding.isEmpty) {
+        await txn.update(
+          table,
+          const {'sync_status': 'SYNCED'},
+          where: '$uidField=? AND sync_status=?',
+          whereArgs: [recordUid, 'NOT_SYNCED'],
+        );
+      }
+    });
+  }
+
+  Future<void> markPushConflict(String eventUid) async {
+    final db = await open();
+    await db.update(
+      'sync_queue',
+      const {'status': 'CONFLICT'},
+      where: "event_uid=? AND direction='PUSH' AND status='PENDING'",
+      whereArgs: [eventUid],
+    );
+  }
+
+  // PULL cursor is persisted inside the existing changes_json column.
+  // The server must issue a monotonically increasing, branch-scoped sequence.
+  Future<int> lastPulledSequence() async {
+    final db = await open();
+    final rows = await db.query(
+      'sync_queue',
+      columns: ['changes_json'],
+      where: "direction='PULL' AND status='SYNCED'",
+      orderBy: 'id DESC',
+      limit: 1,
+    );
+    if (rows.isEmpty) return 0;
+    final data = jsonDecode(rows.first['changes_json'] as String);
+    if (data is! Map || data['server_sequence'] is! int) {
+      throw const FormatException('Persisted PULL sequence missing');
+    }
+    return data['server_sequence'] as int;
+  }
+
+  // A PULL is saved and applied in ONE transaction. The APPLYING marker
+  // suppresses both dirty and PUSH-capture triggers during remote writes.
+  // Local FK integers are never trusted from a different device.
+  Future<bool> applyPulledEvent({
+    required String eventUid,
+    required String tableName,
+    required String recordUid,
+    required String sourceDeviceUid,
+    required String sourceBranchUid,
+    required int serverSequence,
+    required Map<String, dynamic> changes,
+  }) async {
+    final uidField = DatabaseTables.recordUidColumnFor(tableName);
+    if (_localOnlyTables.contains(tableName) ||
+        eventUid.isEmpty ||
+        recordUid.isEmpty ||
+        serverSequence < 1) {
+      throw ArgumentError('Invalid incoming sync event');
+    }
+    final scope = branchUid;
+    if (scope != null && sourceBranchUid != scope) {
+      throw StateError('Incoming event is outside the activated branch');
+    }
+
+    final db = await open();
+    return db.transaction<bool>((txn) async {
+      final previous = await txn.query(
+        'sync_queue',
+        columns: ['status'],
+        where: 'event_uid=?',
+        whereArgs: [eventUid],
+        limit: 1,
+      );
+      if (previous.isNotEmpty) {
+        return previous.first['status'] == 'SYNCED';
+      }
+
+      await txn.insert('sync_queue', {
+        'event_uid': eventUid,
+        'direction': 'PULL',
+        'table_name': tableName,
+        'record_uid': recordUid,
+        'changes_json': jsonEncode({
+          ...changes,
+          'server_sequence': serverSequence,
+        }),
+        'device_uid': sourceDeviceUid,
+        'branch_uid': sourceBranchUid,
+        'created_at': DateTime.now().toUtc().millisecondsSinceEpoch,
+        'status': 'APPLYING',
+      });
+      Future<bool> conflict() async {
+        await txn.update(
+          'sync_queue',
+          const {'status': 'CONFLICT'},
+          where: 'event_uid=?',
+          whereArgs: [eventUid],
+        );
+        return false;
+      }
+
+      final pending = await txn.rawQuery(
+        'SELECT 1 FROM sync_queue WHERE table_name=? AND record_uid=? '
+        "AND direction='PUSH' AND status!='SYNCED' LIMIT 1",
+        [tableName, recordUid],
+      );
+      if (pending.isNotEmpty) return conflict();
+
+      final op = changes['op'];
+      if (op != 'INSERT' && op != 'UPDATE') return conflict();
+      final supplied = changes['new'];
+      if (supplied is! Map) return conflict();
+      final values = Map<String, dynamic>.from(supplied);
+      final old = changes['old'] is Map
+          ? Map<String, dynamic>.from(changes['old'] as Map)
+          : <String, dynamic>{};
+      if (values.containsKey(uidField) && values[uidField] != recordUid) {
+        return conflict();
+      }
+      if (tenantUid != null &&
+          values.containsKey('tenant_uid') &&
+          values['tenant_uid'] != tenantUid) {
+        return conflict();
+      }
+
+      final existing = await txn.query(
+        tableName,
+        where: '$uidField=?',
+        whereArgs: [recordUid],
+        limit: 1,
+      );
+      if (existing.isEmpty && op != 'INSERT') return conflict();
+
+      final tableInfo = await txn.rawQuery('PRAGMA table_info($tableName)');
+      final columns = {
+        for (final row in tableInfo) row['name'] as String,
+      };
+      final fks = await txn.rawQuery('PRAGMA foreign_key_list($tableName)');
+      final references = <String, String>{
+        for (final fk in fks)
+          fk['from'] as String: fk['table'] as String,
+      };
+      final refUids = changes['ref_uids'] is Map
+          ? Map<String, dynamic>.from(changes['ref_uids'] as Map)
+          : <String, dynamic>{};
+      final writes = <String, Object?>{};
+
+      for (final entry in values.entries) {
+        final column = entry.key;
+        if (!columns.contains(column) ||
+            column == DatabaseTables.primaryKeyFor(tableName) ||
+            const {'last_updated', 'row_version', 'sync_status'}
+                .contains(column)) {
+          return conflict();
+        }
+        if (column == uidField) continue;
+        final incoming = entry.value;
+        // Skip unchanged columns; their source-device FK IDs are not portable.
+        if (existing.isNotEmpty && old.containsKey(column) &&
+            old[column] == incoming) {
+          continue;
+        }
+        if (references.containsKey(column) && incoming != null) {
+          final foreignUid = refUids[column];
+          if (foreignUid is! String || foreignUid.isEmpty) {
+            return conflict();
+          }
+          final parentTable = references[column]!;
+          final parentUidColumn =
+              DatabaseTables.recordUidColumnFor(parentTable);
+          final parentPk = DatabaseTables.primaryKeyFor(parentTable);
+          final parent = await txn.query(
+            parentTable,
+            columns: [parentPk],
+            where: '$parentUidColumn=?',
+            whereArgs: [foreignUid],
+            limit: 1,
+          );
+          if (parent.isEmpty) return conflict();
+          writes[column] = parent.single[parentPk];
+        } else if (incoming is String || incoming is num || incoming == null) {
+          writes[column] = incoming;
+        } else if (column.endsWith('_json') &&
+            (incoming is Map || incoming is List)) {
+          writes[column] = jsonEncode(incoming);
+        } else {
+          return conflict();
+        }
+      }
+
+      if (existing.isEmpty) {
+        await txn.insert(tableName, {
+          ...writes,
+          uidField: recordUid,
+          'sync_status': 'SYNCED',
+        });
+      } else {
+        await txn.update(
+          tableName,
+          {...writes, 'sync_status': 'SYNCED'},
+          where: '$uidField=?',
+          whereArgs: [recordUid],
+        );
+      }
+      await txn.update(
+        'sync_queue',
+        const {'status': 'SYNCED'},
+        where: 'event_uid=?',
+        whereArgs: [eventUid],
+      );
+      return true;
+    });
+  }
 
   // Local-only audit event. The verified hosting Device ID identifies the writer.
   // sys_audit_events is deliberately excluded from all outbound sync reads.

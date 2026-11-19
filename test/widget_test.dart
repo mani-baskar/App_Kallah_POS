@@ -753,4 +753,94 @@ void main() {
     expect(find.byKey(const ValueKey('secret-page')), findsNothing);
   });
 
+  test('SQLite outbox and inbound PULL are atomic and do not echo', () async {
+    sqfliteFfiInit();
+    final directory = await Directory.systemTemp.createTemp('kallah_sync_');
+    final databasePath = path.join(directory.path, 'sync.db');
+    final key = base64UrlEncode(List<int>.generate(32, (i) => i + 1));
+    final database = AppDatabase(
+      databaseFactory: databaseFactoryFfiNoIsolate,
+      databasePath: databasePath,
+      databaseKey: key,
+      deviceId: 7,
+      branchUid: 'branch-1',
+      tenantUid: 'tenant-1',
+    );
+
+    try {
+      final db = await database.open();
+      await db.insert('org_branches', {
+        'branch_uid': 'branch-1',
+        'tenant_uid': 'tenant-1',
+        'branch_code': 'B1',
+        'name': 'Tea Shop',
+        'business_type': 'tea',
+      });
+      var queued = await db.query('sync_queue', orderBy: 'id ASC');
+      expect(queued.length, 1);
+      expect(queued.first['direction'], 'PUSH');
+      expect(queued.first['status'], 'PENDING');
+
+      await db.update(
+        'org_branches',
+        {'name': 'Tea and Coffee'},
+        where: 'branch_uid=?',
+        whereArgs: ['branch-1'],
+      );
+      queued = await db.query('sync_queue', orderBy: 'id ASC');
+      expect(queued.length, 2);
+      final firstUid = queued.first['event_uid'] as String;
+      final secondUid = queued.last['event_uid'] as String;
+      await database.acknowledgePush(firstUid);
+      var branch = (await db.query('org_branches')).single;
+      expect(branch['sync_status'], 'NOT_SYNCED');
+
+      await database.acknowledgePush(secondUid);
+      branch = (await db.query('org_branches')).single;
+      expect(branch['sync_status'], 'SYNCED');
+
+      final applied = await database.applyPulledEvent(
+        eventUid: 'remote-event-1',
+        tableName: 'org_branches',
+        recordUid: 'branch-1',
+        sourceDeviceUid: '8',
+        sourceBranchUid: 'branch-1',
+        serverSequence: 1,
+        changes: {
+          'op': 'UPDATE',
+          'old': {'name': 'Tea and Coffee'},
+          'new': {'name': 'Coffee Shop'},
+        },
+      );
+      expect(applied, isTrue);
+      expect(await database.lastPulledSequence(), 1);
+      branch = (await db.query('org_branches')).single;
+      expect(branch['name'], 'Coffee Shop');
+      expect(branch['sync_status'], 'SYNCED');
+      queued = await db.query('sync_queue', orderBy: 'id ASC');
+      expect(queued.length, 3);
+      expect(queued.last['direction'], 'PULL');
+      expect(queued.last['status'], 'SYNCED');
+      expect((await database.pendingPush()).length, 0);
+
+      final replay = await database.applyPulledEvent(
+        eventUid: 'remote-event-1',
+        tableName: 'org_branches',
+        recordUid: 'branch-1',
+        sourceDeviceUid: '8',
+        sourceBranchUid: 'branch-1',
+        serverSequence: 1,
+        changes: {
+          'op': 'UPDATE',
+          'new': {'name': 'Coffee Shop'},
+        },
+      );
+      expect(replay, isTrue);
+      expect((await db.query('sync_queue')).length, 3);
+    } finally {
+      await database.close();
+      await directory.delete(recursive: true);
+    }
+  });
+
 }

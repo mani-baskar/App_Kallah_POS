@@ -192,6 +192,11 @@ class ActivationService {
   Future<void> persistSession(ActivationSession session) =>
       _secureStore.saveActivation(session);
 
+  // Keep sync requests on the current verified/rotated bearer token.
+  // The worker never stores activation secrets in SQLite.
+  Future<ActivationSession> sessionForSync() =>
+      _sessionWithFreshAccessToken();
+
   // App startup / resume / periodic check: Hosting remains the authority for
   // device, tenant, branch, license and current session status.
   Future<ActivationSession> validateDeviceSession(

@@ -27,7 +27,7 @@ import 'package:sqflite_common/sqlite_api.dart';
 class DatabaseTables {
   DatabaseTables._();
 
-  static const int version = 2;
+  static const int version = 3;
   static const String suggestedFileName = 'kallah.db';
 
   static const _tables = <_TableSpec>[
@@ -678,6 +678,73 @@ class DatabaseTables {
     throw ArgumentError.value(table, 'table', 'Unknown KALLAH table');
   }
 
+// Single device-local outbox/inbox: ten columns and no additional folder.
+  static Future<void> createSyncQueue(Database db) async {
+    await db.execute(
+      "CREATE TABLE IF NOT EXISTS sync_queue ("
+      "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+      "event_uid TEXT NOT NULL UNIQUE, "
+      "direction TEXT NOT NULL CHECK(direction IN ('PUSH','PULL')), "
+      "table_name TEXT NOT NULL, "
+      "record_uid TEXT NOT NULL, "
+      "changes_json TEXT NOT NULL, "
+      "device_uid TEXT NOT NULL, "
+      "branch_uid TEXT NOT NULL, "
+      "created_at INTEGER NOT NULL, "
+      "status TEXT NOT NULL DEFAULT 'PENDING' "
+      "CHECK(status IN ('PENDING','APPLYING','SYNCED','CONFLICT'))"
+      ")",
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_sync_queue_pending '
+      'ON sync_queue(direction,status,id)',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_sync_queue_record '
+      'ON sync_queue(table_name,record_uid,direction,status)',
+    );
+  }
+
+  static Future<void> refreshDirtyTriggers(Database db) async {
+    for (final table in _tables) {
+      await db.execute('DROP TRIGGER IF EXISTS trg_${table.name}_dirty');
+      await db.execute(table.trackUpdateSql);
+    }
+  }
+
+  static String recordUidColumnFor(String table) {
+    return primaryKeyFor(table).replaceFirst(RegExp(r'_id$'), '_uid');
+  }
+
+  // The verified activation identity is embedded in capture triggers on open.
+  // SQL literals are escaped; no credentials or database keys are persisted.
+  static Future<void> installSyncCaptureTriggers(
+    Database db, {
+    required int deviceId,
+    required String branchUid,
+  }) async {
+    if (deviceId <= 0 || branchUid.trim().isEmpty) {
+      throw ArgumentError('Verified device ID and branch UID required');
+    }
+    final deviceSql = "'${deviceId.toString()}'";
+    final branchSql = "'${branchUid.replaceAll("'", "''")}'";
+    await db.transaction((txn) async {
+      for (final table in _tables) {
+        if (table.name == 'sys_audit_events') continue;
+        await txn.execute(
+          'DROP TRIGGER IF EXISTS trg_${table.name}_sync_insert',
+        );
+        await txn.execute(
+          'DROP TRIGGER IF EXISTS trg_${table.name}_sync_update',
+        );
+        await txn.execute(table.syncInsertSql(deviceSql, branchSql));
+        await txn.execute(table.syncUpdateSql(deviceSql, branchSql));
+        // v2 records written before the outbox existed need initial snapshots.
+        await txn.execute(table.syncBackfillSql(deviceSql, branchSql));
+      }
+    });
+  }
+
   // புதிய database உருவான முதல் version-ல் மட்டும் create செய்யவும்.
   // sqflite onCreate callback ஒரு transaction-ல் இயங்குகிறது.
   static Future<void> create(Database db) async {
@@ -685,6 +752,7 @@ class DatabaseTables {
     for (final table in _tables) {
       await db.execute(table.createSql);
     }
+    await createSyncQueue(db);
     for (final table in _tables) {
       for (final index in table.indexes) {
         await db.execute(index);
@@ -764,13 +832,72 @@ class _TableSpec {
         .join(' OR ');
     return 'CREATE TRIGGER IF NOT EXISTS trg_${name}_dirty '
         'AFTER UPDATE OF ${fields.join(', ')} ON $name '
-        'FOR EACH ROW WHEN $changed BEGIN '
+        'FOR EACH ROW WHEN ($changed) AND NOT EXISTS ('
+        "SELECT 1 FROM sync_queue WHERE direction='PULL' "
+        "AND status='APPLYING') BEGIN "
         'UPDATE $name SET '
         "sync_status = 'NOT_SYNCED', "
         'row_version = OLD.row_version + 1, '
         'last_updated = MAX($_utcMilliseconds, OLD.last_updated + 1) '
         'WHERE $primaryKey = NEW.$primaryKey; '
         'END';
+  }
+
+
+  // Automatic per-row INSERT/UPDATE capture. A multi-column edit is one event.
+  String snapshotJsonSql(String alias) {
+    final fields = trackedColumns;
+    return "json_object(${fields.expand((column) => ["'$column'", '$alias.$column']).join(', ')})";
+  }
+
+  String syncInsertSql(String deviceSql, String branchSql) {
+    final uidField = primaryKey.replaceFirst(RegExp(r'_id$'), '_uid');
+    return 'CREATE TRIGGER trg_${name}_sync_insert '
+        'AFTER INSERT ON $name FOR EACH ROW '
+        'WHEN NOT EXISTS (SELECT 1 FROM sync_queue '
+        "WHERE direction='PULL' AND status='APPLYING') "
+        'BEGIN INSERT INTO sync_queue '
+        '(event_uid,direction,table_name,record_uid,changes_json,'
+        'device_uid,branch_uid,created_at,status) VALUES '
+        '(lower(hex(randomblob(16))),'
+        "'PUSH','$name',NEW.$uidField,"
+        "json_object('op','INSERT','new',${snapshotJsonSql('NEW')}),"
+        "$deviceSql,$branchSql,$_utcMilliseconds,'PENDING'); END";
+  }
+
+  String syncUpdateSql(String deviceSql, String branchSql) {
+    final uidField = primaryKey.replaceFirst(RegExp(r'_id$'), '_uid');
+    final fields = trackedColumns;
+    final changed = fields
+        .map((column) => 'OLD.$column IS NOT NEW.$column')
+        .join(' OR ');
+    return 'CREATE TRIGGER trg_${name}_sync_update '
+        'AFTER UPDATE OF ${fields.join(', ')} ON $name FOR EACH ROW '
+        'WHEN ($changed) AND NOT EXISTS (SELECT 1 FROM sync_queue '
+        "WHERE direction='PULL' AND status='APPLYING') "
+        'BEGIN INSERT INTO sync_queue '
+        '(event_uid,direction,table_name,record_uid,changes_json,'
+        'device_uid,branch_uid,created_at,status) VALUES '
+        '(lower(hex(randomblob(16))),'
+        "'PUSH','$name',NEW.$uidField,"
+        "json_object('op','UPDATE','old',${snapshotJsonSql('OLD')},"
+        "'new',${snapshotJsonSql('NEW')}),"
+        "$deviceSql,$branchSql,$_utcMilliseconds,'PENDING'); END";
+  }
+
+  String syncBackfillSql(String deviceSql, String branchSql) {
+    final uidField = primaryKey.replaceFirst(RegExp(r'_id$'), '_uid');
+    return 'INSERT INTO sync_queue '
+        '(event_uid,direction,table_name,record_uid,changes_json,'
+        'device_uid,branch_uid,created_at,status) '
+        'SELECT lower(hex(randomblob(16))),'
+        "'PUSH','$name',t.$uidField,"
+        "json_object('op','INSERT','new',${snapshotJsonSql('t')}),"
+        "$deviceSql,$branchSql,$_utcMilliseconds,'PENDING' "
+        'FROM $name AS t WHERE t.sync_status = '
+        "'NOT_SYNCED' AND NOT EXISTS (SELECT 1 FROM sync_queue AS q "
+        "WHERE q.table_name='$name' AND q.record_uid=t.$uidField "
+        "AND q.direction='PUSH')";
   }
 
   // DELETE செய்தால் server-க்கு அந்த record நீக்கப்பட்டது தெரியாது.

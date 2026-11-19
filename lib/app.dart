@@ -15,6 +15,7 @@ import 'Secret Page/secret_db_service.dart';
 import 'activation/activation_service.dart';
 import 'activation/secure_device_store.dart';
 import 'core/common/app_data_provider.dart';
+import 'core/common/sync_engine.dart';
 import 'core/database/app_database.dart';
 import 'core/database/database_tables.dart';
 import 'features/home/dashboard_page.dart';
@@ -354,6 +355,7 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
   bool _dashboardPrivacyAuthenticating = false;
   ActivationSession? _activationSession;
   AppDatabase? _database;
+  SyncEngine? _syncEngine;
   Timer? _activationExpiryTimer;
   Timer? _secretAccessTapResetTimer;
   int _secretAccessTapCount = 0;
@@ -387,6 +389,11 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
     // returns failure when that prompt is interrupted by backgrounding.
     if (state != AppLifecycleState.resumed && !_dashboardPrivacyAuthenticating) {
       _lockDashboardPrivacy();
+    }
+    if (state == AppLifecycleState.resumed) {
+      _syncEngine?.start();
+    } else {
+      _syncEngine?.stop();
     }
     if (state == AppLifecycleState.resumed &&
         !widget._skipActivation &&
@@ -457,9 +464,26 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
       ),
       databaseKey: session.databaseKey,
       deviceId: int.tryParse(session.deviceUid ?? ''),
+      branchUid: session.branchUid,
+      tenantUid: session.tenantUid,
     );
     await database.open();
     return database;
+  }
+
+  void _startSyncWorker(AppDatabase database) {
+    _syncEngine?.dispose();
+    final engine = SyncEngine(
+      database: database,
+      sessionProvider: _activationService.sessionForSync,
+    );
+    _syncEngine = engine;
+    engine.start();
+  }
+
+  void _stopSyncWorker() {
+    _syncEngine?.dispose();
+    _syncEngine = null;
   }
 
   Future<void> _restoreActivation() async {
@@ -482,7 +506,8 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
         _checkingActivation = false;
         _activationError = null;
       });
-      if (session != null) {
+      if (session != null && database != null) {
+        _startSyncWorker(database);
         _scheduleActivationExpiryCheck();
         _initialize();
       }
@@ -519,6 +544,7 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
       _loading = true;
       _error = null;
     });
+    _startSyncWorker(database);
     _scheduleActivationExpiryCheck();
     _initialize();
   }
@@ -547,6 +573,7 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
       setState(() => _activationSession = verified);
     } catch (error) {
       _activationExpiryTimer?.cancel();
+      _stopSyncWorker();
       final database = _database;
       _database = null;
       await database?.close();
@@ -568,6 +595,7 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
     _dashboardPrivacyIdleTimer?.cancel();
     _activationExpiryTimer?.cancel();
     _secretAccessTapResetTimer?.cancel();
+    _stopSyncWorker();
     _database?.close();
     _activationService.dispose();
     super.dispose();

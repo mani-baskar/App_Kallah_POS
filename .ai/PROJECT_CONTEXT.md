@@ -356,3 +356,24 @@ Do not silently create `services/`, `repositories/`, `controllers/`, `models/`, 
 **Downloads caveat:** `path_provider.getDownloadsDirectory()` is reused (already installed). Modern Android scoped storage can restrict writing to public Downloads even when a directory is returned. The app must show an error rather than pretending a file downloaded. Reliable public Android Downloads/Save As requires separate approval for Android native MediaStore/SAF bridge or a new supported export package; not included in this approved file list.
 
 **Verification:** Source-level inspection of the current branch and exact path/AST-like checks. Flutter/Dart SDK not available in this execution environment; `dart format`, `flutter analyze`, `flutter test`, Android and Windows builds and physical device CSV/ZIP verification are **NOT RUN**. This checkpoint must not be marked device-accepted before those checks.
+
+
+## 20. Two-second local-first queue sync — client implementation, 2026-11-19
+
+**Owner decision:** No WebSocket now. Every two seconds while the POS app is in the foreground, one non-overlapping Dart worker independently checks PUSH and PULL. Billing never awaits network. Existing 25 encrypted SQLite tables stay under one AppDatabase manager.
+
+**Local schema v3:** Exactly one new local table, `sync_queue`, with 10 columns: `id`, `event_uid`, `direction` (PUSH/PULL), `table_name`, `record_uid`, `changes_json`, `device_uid`, `branch_uid`, `created_at`, and `status`. Includes indexes, v2→v3 migration and trigger-based auto-capture for INSERT/UPDATE/soft-delete on 24 synced business tables. `sys_audit_events` stays local only. Migration backfills existing dirty rows into the queue; verified device/branch identity is used in generated trigger values. PULL application is atomic and guarded against generating another PUSH.
+
+**Files:** `lib/core/database/database_tables.dart`, `lib/core/database/app_database.dart`, `lib/core/common/sync_engine.dart` (only new Dart file), `lib/activation/activation_service.dart`, `lib/app.dart`, and `test/widget_test.dart`. No new folders or packages. Existing secure device storage and common data provider are reused without modification because device ID and local-first read interfaces already exist.
+
+**Client-facing API contract for future hosting work:**
+- POST `/api/v1/sync/push`: idempotent by `event_uid`, scoped to verified tenant/branch/device. Respond with same `event_uid` and `status: APPLIED` only after a durable, conflict-checked business transaction. RECEIVED is not sufficient to mark a local row SYNCED.
+- GET `/api/v1/sync/pull?after=N&limit=50`: returns ordered `events` with `server_sequence`, event/record/table/device/branch UIDs and `changes`; outbound events carry `ref_uids` for cross-device foreign-key translation, and inbound events require `ref_uids` mapped to local integer IDs. Never reuse another device's numeric FK IDs.
+- If hosting returns HTTP 404/501, the app retains local events and suspends unsupported endpoint requests until sync restart, rather than hammering shared hosting.
+- Pushes are one-by-one in FIFO order; push and pull network calls can run concurrently, with SQLite transactions serialized. Conflicting local/remote updates are retained, never silently overwritten.
+
+**Important limits:** This repository contains only Flutter code; hosting queue, Python worker and these API endpoints have NOT been implemented or deployed. Cross-device working sync is therefore NOT yet verified or usable in production. Sales/Purchase screens are not yet connected to real billing transactions through AppDataProvider; a future user-approved business module must preserve main-table + queue atomicity and cross-table bill grouping. Stock 10 vs concurrent offline sales 12 requires server-side validation/stock policy. Two-second timer operates while app is running/foreground, not as a guaranteed background OS service. Windows runtime and Android device validation remain pending.
+
+**Verification:** Added a source-level SQLCipher queue/PULL/ACK/duplicate test in `test/widget_test.dart`. Flutter SDK unavailable in the current execution container; formatter, analyzer, widget tests, mobile and Windows builds remain **NOT RUN**. Do not claim end-to-end sync until backend API and actual device tests pass.
+
+**Delivery contract:** Hosting PULL responses must exclude events originating from the requesting device; otherwise the local PUSH event UID deduplicates the event but does not advance its PULL cursor. Remote stock validation, group-atomic bill application and per-branch ordering are hosting prerequisites.
