@@ -276,4 +276,83 @@ void main() {
     );
   });
 
+
+  testWidgets('Premium drawer preserves active modules, footer, and exit confirmation',
+      (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(const KallahApp());
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('open-drawer')));
+    await tester.pumpAndSettle();
+
+    final drawer = tester.widget<Drawer>(find.byType(Drawer));
+    expect(drawer.width, 300);
+    final shape = drawer.shape! as RoundedRectangleBorder;
+    final radius = shape.borderRadius as BorderRadius;
+    expect(radius.topRight, const Radius.circular(26));
+    expect(radius.bottomRight, const Radius.circular(26));
+    expect(find.byKey(const ValueKey('drawer-header-gradient')), findsOneWidget);
+    expect(find.text('YOUR SHOP'), findsOneWidget);
+    expect(find.byKey(const ValueKey('module-dashboard')), findsOneWidget);
+    expect(find.byKey(const ValueKey('menu-layout')), findsOneWidget);
+    expect(find.byKey(const ValueKey('menu-exit')), findsOneWidget);
+
+    final activeTile = tester.widget<Ink>(
+      find.byKey(const ValueKey('drawer-tile-dashboard')),
+    );
+    final activeDecoration = activeTile.decoration! as BoxDecoration;
+    expect(activeDecoration.gradient, isA<LinearGradient>());
+
+    await tester.tap(find.byTooltip('Close menu'));
+    await tester.pumpAndSettle();
+    expect(find.text('YOUR SHOP'), findsNothing);
+
+    await tester.tap(find.byKey(const ValueKey('open-drawer')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('menu-exit')));
+    await tester.pumpAndSettle();
+    expect(find.text('Exit KALLAH?'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Drawer remains responsive on Windows-sized view and theme change',
+      (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(1152, 768);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(const KallahApp());
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('open-drawer')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('module-dashboard')), findsOneWidget);
+    expect(find.byKey(const ValueKey('menu-layout')), findsOneWidget);
+    expect(find.byKey(const ValueKey('menu-exit')), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('menu-layout')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('theme-orchid')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.close));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('open-drawer')));
+    await tester.pumpAndSettle();
+    final header = tester.widget<DecoratedBox>(
+      find.byKey(const ValueKey('drawer-header-gradient')),
+    );
+    final gradient = (header.decoration as BoxDecoration).gradient as LinearGradient;
+    expect(gradient.colors.first,
+        const Color(0xFF7938B1).withValues(alpha: 0.23));
+    expect(find.byKey(const ValueKey('drawer-tile-dashboard')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
 }

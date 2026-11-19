@@ -488,104 +488,391 @@ class _KallahAppState extends State<KallahApp> {
     ),
   );
 
-  Widget _menu() {
+
+  // One shared action tile keeps the fixed drawer footer easy to maintain.
+  Widget _drawerAction({
+    required String keyName,
+    required IconData icon,
+    required String title,
+    required VoidCallback onTap,
+  }) {
     final p = _theme.palette;
-    return SafeArea(
-      child: Column(
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 17, 9, 8),
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 9),
+      child: Material(
+        color: Colors.white.withValues(alpha: 0.70),
+        borderRadius: BorderRadius.circular(15),
+        child: InkWell(
+          key: ValueKey(keyName),
+          borderRadius: BorderRadius.circular(15),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
             child: Row(
               children: [
-                _brand(size: 33),
-                const SizedBox(width: 9),
+                Container(
+                  width: 38,
+                  height: 38,
+                  decoration: BoxDecoration(
+                    color: p.primary.withValues(alpha: 0.11),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Icon(icon, size: 22, color: p.primary),
+                ),
+                const SizedBox(width: 13),
                 Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text(
-                        'KALLAH',
-                        style: TextStyle(fontWeight: FontWeight.w800, letterSpacing: 1.2),
-                      ),
-                      Text(
-                        _businessName,
-                        overflow: TextOverflow.ellipsis,
-                        maxLines: 2,
-                        style: TextStyle(fontSize: 10, color: p.muted),
-                      ),
-                    ],
+                  child: Text(
+                    title,
+                    style: TextStyle(
+                      color: p.ink,
+                      fontSize: 15,
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
                 ),
-                IconButton(
-                  tooltip: 'Close menu',
-                  onPressed: () => _scaffoldKey.currentState?.closeDrawer(),
-                  icon: const Icon(Icons.close),
-                ),
+                Icon(Icons.chevron_right_rounded, color: p.primary, size: 24),
               ],
             ),
           ),
-          Expanded(
-            child: ListView(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              children: [
-                for (final group in _groups)
-                  if (_enabledModules.any((m) => m.group == group)) ...[
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(13, 17, 8, 8),
-                      child: Text(
-                        group,
-                        style: TextStyle(
-                          fontSize: 10,
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: 1.0,
-                          color: p.primary,
+        ),
+      ),
+    );
+  }
+
+  Widget _menu() {
+    final p = _theme.palette;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            Color.lerp(p.sidebar, p.background, 0.65)!,
+            p.sidebar,
+            Color.lerp(p.sidebar, p.selected, 0.35)!,
+          ],
+        ),
+      ),
+      child: SafeArea(
+        child: Column(
+          children: [
+            SizedBox(
+              height: 142,
+              child: Stack(
+                clipBehavior: Clip.hardEdge,
+                children: [
+                  Positioned.fill(
+                    child: DecoratedBox(
+                      key: const ValueKey('drawer-header-gradient'),
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                          colors: [
+                            p.primary.withValues(alpha: 0.23),
+                            p.selected.withValues(alpha: 0.65),
+                            p.background,
+                          ],
                         ),
                       ),
                     ),
-                    for (final module in _enabledModules.where((m) => m.group == group))
-                      ListTile(
-                        key: ValueKey('module-${module.id}'),
-                        dense: true,
-                        minTileHeight: 46,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(9),
+                  ),
+                  // Layered curves echo the approved reference without new assets.
+                  Positioned(
+                    left: -60,
+                    right: -45,
+                    top: -115,
+                    child: Container(
+                      height: 181,
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                          colors: [
+                            p.primary.withValues(alpha: 0.38),
+                            p.secondary.withValues(alpha: 0.13),
+                          ],
                         ),
-                        leading: Icon(module.icon, size: 20),
-                        title: Text(module.title, style: const TextStyle(fontSize: 13)),
-                        selected: _selectedId == module.id,
-                        selectedColor: p.primary,
-                        selectedTileColor: p.selected,
-                        onTap: () {
-                          _scaffoldKey.currentState?.closeDrawer();
-                          _navigate(module.id);
-                        },
+                        borderRadius: const BorderRadius.only(
+                          bottomLeft: Radius.elliptical(220, 93),
+                          bottomRight: Radius.elliptical(190, 94),
+                        ),
                       ),
-                  ],
-              ],
+                    ),
+                  ),
+                  Positioned(
+                    left: -50,
+                    right: -55,
+                    top: -122,
+                    child: Container(
+                      height: 165,
+                      decoration: BoxDecoration(
+                        color: p.background.withValues(alpha: 0.23),
+                        borderRadius: const BorderRadius.only(
+                          bottomLeft: Radius.elliptical(210, 78),
+                          bottomRight: Radius.elliptical(190, 83),
+                        ),
+                      ),
+                    ),
+                  ),
+                  Positioned(
+                    left: 16,
+                    right: 10,
+                    bottom: 19,
+                    child: Row(
+                      children: [
+                        CircleAvatar(
+                          radius: 24,
+                          backgroundColor: Colors.white,
+                          child: _brand(size: 39),
+                        ),
+                        const SizedBox(width: 10),
+                        Container(
+                          width: 2,
+                          height: 42,
+                          color: p.primary.withValues(alpha: 0.23),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'KALLAH',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: p.ink,
+                                  fontSize: 20,
+                                  fontWeight: FontWeight.w800,
+                                  letterSpacing: 0.8,
+                                ),
+                              ),
+                              const SizedBox(height: 3),
+                              Text(
+                                _businessName,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: p.muted,
+                                  fontSize: 11,
+                                  height: 1.2,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 3),
+                        Container(
+                          width: 42,
+                          height: 42,
+                          decoration: BoxDecoration(
+                            color: p.selected,
+                            shape: BoxShape.circle,
+                          ),
+                          child: IconButton(
+                            tooltip: 'Close menu',
+                            padding: EdgeInsets.zero,
+                            iconSize: 23,
+                            icon: Icon(Icons.close_rounded, color: p.primary),
+                            onPressed: () => _scaffoldKey.currentState?.closeDrawer(),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
             ),
-          ),
-          const Divider(height: 1),
-          ListTile(
-            key: const ValueKey('menu-layout'),
-            leading: Icon(Icons.palette_outlined, color: p.primary),
-            title: const Text('Layout', style: TextStyle(fontWeight: FontWeight.w700)),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () {
-              _scaffoldKey.currentState?.closeDrawer();
-              _openLayout();
-            },
-          ),
-          ListTile(
-            key: const ValueKey('menu-exit'),
-            leading: const Icon(Icons.exit_to_app_outlined),
-            title: const Text('Exit'),
-            onTap: () {
-              _scaffoldKey.currentState?.closeDrawer();
-              _exitApp();
-            },
-          ),
-          const SizedBox(height: 10),
-        ],
+            Expanded(
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(14, 2, 14, 8),
+                children: [
+                  for (final group in _groups)
+                    if (_enabledModules.any((m) => m.group == group)) ...[
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(9, 13, 7, 15),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              group,
+                              style: TextStyle(
+                                color: p.primary,
+                                fontSize: 11,
+                                fontWeight: FontWeight.w800,
+                                letterSpacing: 1.0,
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            Row(
+                              children: [
+                                Container(
+                                  width: 41,
+                                  height: 3,
+                                  decoration: BoxDecoration(
+                                    color: p.primary,
+                                    borderRadius: BorderRadius.circular(3),
+                                  ),
+                                ),
+                                Expanded(
+                                  child: Container(
+                                    height: 1,
+                                    color: p.primary.withValues(alpha: 0.15),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                      for (final module in _enabledModules.where((m) => m.group == group))
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 8),
+                          child: Material(
+                            color: Colors.transparent,
+                            borderRadius: BorderRadius.circular(16),
+                            child: Ink(
+                              key: ValueKey('drawer-tile-${module.id}'),
+                              decoration: BoxDecoration(
+                                color: _selectedId == module.id
+                                    ? null
+                                    : Colors.white.withValues(alpha: 0.32),
+                                gradient: _selectedId == module.id
+                                    ? LinearGradient(
+                                        begin: Alignment.centerLeft,
+                                        end: Alignment.centerRight,
+                                        colors: [
+                                          p.selected,
+                                          Color.lerp(p.selected, p.primary, 0.13)!,
+                                        ],
+                                      )
+                                    : null,
+                                borderRadius: BorderRadius.circular(16),
+                                border: Border.all(
+                                  color: _selectedId == module.id
+                                      ? p.primary.withValues(alpha: 0.25)
+                                      : Colors.transparent,
+                                ),
+                                boxShadow: _selectedId == module.id
+                                    ? [
+                                        BoxShadow(
+                                          color: p.primary.withValues(alpha: 0.11),
+                                          blurRadius: 13,
+                                          offset: const Offset(0, 4),
+                                        ),
+                                      ]
+                                    : null,
+                              ),
+                              child: InkWell(
+                                key: ValueKey('module-${module.id}'),
+                                borderRadius: BorderRadius.circular(16),
+                                onTap: () {
+                                  _scaffoldKey.currentState?.closeDrawer();
+                                  _navigate(module.id);
+                                },
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 11,
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      Container(
+                                        width: 4,
+                                        height: 40,
+                                        decoration: BoxDecoration(
+                                          color: _selectedId == module.id
+                                              ? p.primary
+                                              : Colors.transparent,
+                                          borderRadius: BorderRadius.circular(3),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 9),
+                                      Container(
+                                        width: 40,
+                                        height: 40,
+                                        decoration: BoxDecoration(
+                                          color: _selectedId == module.id
+                                              ? null
+                                              : p.primary.withValues(alpha: 0.10),
+                                          gradient: _selectedId == module.id
+                                              ? LinearGradient(
+                                                  begin: Alignment.topLeft,
+                                                  end: Alignment.bottomRight,
+                                                  colors: [p.primary, p.secondary],
+                                                )
+                                              : null,
+                                          borderRadius: BorderRadius.circular(12),
+                                        ),
+                                        child: Icon(
+                                          module.icon,
+                                          size: 22,
+                                          color: _selectedId == module.id
+                                              ? Colors.white
+                                              : p.primary,
+                                        ),
+                                      ),
+                                      const SizedBox(width: 12),
+                                      Expanded(
+                                        child: Text(
+                                          module.title,
+                                          maxLines: 2,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            color: _selectedId == module.id
+                                                ? p.primary
+                                                : p.ink,
+                                            fontSize: 14,
+                                            fontWeight: _selectedId == module.id
+                                                ? FontWeight.w800
+                                                : FontWeight.w600,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 0, 14, 5),
+              child: Column(
+                children: [
+                  Container(
+                    height: 1,
+                    color: p.primary.withValues(alpha: 0.21),
+                  ),
+                  const SizedBox(height: 12),
+                  _drawerAction(
+                    keyName: 'menu-layout',
+                    icon: Icons.palette_outlined,
+                    title: 'Layout',
+                    onTap: () {
+                      _scaffoldKey.currentState?.closeDrawer();
+                      _openLayout();
+                    },
+                  ),
+                  _drawerAction(
+                    keyName: 'menu-exit',
+                    icon: Icons.exit_to_app_outlined,
+                    title: 'Exit',
+                    onTap: () {
+                      _scaffoldKey.currentState?.closeDrawer();
+                      _exitApp();
+                    },
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -692,9 +979,19 @@ class _KallahAppState extends State<KallahApp> {
         final mobile = layout.maxWidth < 620;
         return Scaffold(
           key: _scaffoldKey,
+          drawerScrimColor: Colors.black.withValues(alpha: 0.58),
           drawer: Drawer(
             width: 300,
             backgroundColor: p.sidebar,
+            elevation: 16,
+            shadowColor: p.primary.withValues(alpha: 0.22),
+            clipBehavior: Clip.antiAlias,
+            shape: const RoundedRectangleBorder(
+              borderRadius: BorderRadius.only(
+                topRight: Radius.circular(26),
+                bottomRight: Radius.circular(26),
+              ),
+            ),
             child: _menu(),
           ),
           appBar: AppBar(
