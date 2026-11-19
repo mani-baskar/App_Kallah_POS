@@ -232,3 +232,13 @@ Do not silently create `services/`, `repositories/`, `controllers/`, `models/`, 
 - The three existing bottom quick summaries (Sales Bills, Collections, Cash drawer) now use 34-pixel icons (was 21), `minHeight: 116` logical pixels, more padding/spacing and stable `dashboard-summary-*` widget keys for focused tests.
 - `test/widget_test.dart` updates existing icon-size assertions and adds a mobile geometry/summary-height regression test. All previous test cases retained.
 - **Verification boundary:** exact source replacements, widget keys and prior logic reviewed, with GitHub branch/changed-path check. Flutter/Dart SDK is not available in the execution environment; `flutter analyze`, `flutter test`, Android and Windows builds were **not run**. Device screenshot/layout validation is still needed.
+
+## 15. KPI title-first three-row correction — approved 2026-11-19
+
+- The user rejected the previous alignment because titles sat squeezed beside the enlarged icon. The approved correction is explicit: **row 1 = full-width title; row 2 = existing large icon on the left and amount on the right; row 3 = full-width small description at the card bottom**.
+- Changed existing files only: `lib/features/home/dashboard_page.dart`, `test/widget_test.dart`, and `.ai/PROJECT_CONTEXT.md`; no file/folder addition, renaming or deletion.
+- In `lib/features/home/dashboard_page.dart`, only existing `_KpiCard` layout changed: the title Text now appears directly under the card's Column in its own first row, the middle Row uses existing `_IconTile` and right-side `Expanded` + `FittedBox(scaleDown)` for long source values, and bottom description uses existing `Spacer` and text style.
+- Existing KPI grid extent (143 logical pixels), 62-pixel normal icon tile / 35-pixel icon glyph, theme colors, icon mappings, values, JSON/provider read contract, dates and other 14 modules are unchanged.
+- The Overall Sales hero card, Cash drawer full-width card, Sales Trend chart, and final three quick-summary cards (34-pixel icons; minHeight 116) remain unchanged.
+- `test/widget_test.dart` revises its existing KPI layout test to verify title above both icon and amount, icon to the left of amount in the middle row, and description beneath the icon; the earlier summary-height/icon assertions remain.
+- Verification: source-boundary and content checks plus GitHub changed-file scope comparison. Flutter/Dart SDK not available here: `flutter analyze`, widget tests and Android/Windows builds were **not executed**. A fresh Android screenshot should be used to confirm the visual spacing.
