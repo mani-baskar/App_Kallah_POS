@@ -11,11 +11,9 @@ import 'database_tables.dart';
 //   app_database.dart     -> ஒரே connection, version, transactions, pending sync
 //   app_data_provider.dart -> எதிர்கால UI ↔ SQLite bridge (இப்போது JSON மட்டும்)
 //
-// Android/Windows: SQLite database factory மற்றும் அந்த platform-ன்
-// ApplicationSupportDirectory-ல் இருக்கும் முழு database path ஆகியவற்றை
-// app startup-ல் inject செய்ய வேண்டும். இந்த இரண்டு dependencies-உம்
-// இன்னும் wire செய்யப்படவில்லை; இங்கே platform/plugin-ஐ guess செய்யவில்லை.
-// இப்போது SQLite schema definition மட்டும்; API/cloud sync implement இல்லை.
+// Android/Windows: main.dart-ல் sqflite_ffi factory register செய்யப்படுகிறது.
+// app.dart ApplicationSupportDirectory path மற்றும் activation-ல் கிடைக்கும்
+// per-device key-ஐ இங்கே inject செய்கிறது. SQLCipher build pubspec hooks-ல் தேர்வு.
 class AppDatabase {
   AppDatabase({
     required DatabaseFactory databaseFactory,
@@ -60,7 +58,7 @@ class AppDatabase {
           onConfigure: (db) async {
             // Key must be applied before the first schema/page read.
             final keyHex = _keyAsHex();
-            await db.execute('PRAGMA key = "x' + String.fromCharCode(39) + keyHex + String.fromCharCode(39) + '"');
+            await db.execute("PRAGMA key = \"x'$keyHex'\"");
 
             // Fail closed if the build accidentally loads plain SQLite.
             final cipher = await db.rawQuery('PRAGMA cipher_version');
