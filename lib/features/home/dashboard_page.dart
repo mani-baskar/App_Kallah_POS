@@ -1,14 +1,12 @@
-import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
-// Dashboard.json மட்டுமே data source. SQLite, API, totals calculation கிடையாது.
-// JSON-ல் உள்ள காலங்கள், cards, descriptions, chart points அப்படியே render ஆகும்.
-const dashboardAsset =
-    'lib/core/database/Data Inject/Modules/Dashboard.json';
+import '../../core/common/app_data_provider.dart';
+
+// Period cards/chart data common AppDataProvider வழியாக வருகிறது.
+// இதன் UI-க்கு JSON file path-மும் எதிர்கால SQLite table-மும் தெரியாது.
 
 class DashboardPage extends StatefulWidget {
   const DashboardPage({super.key});
@@ -26,25 +24,25 @@ class _DashboardPageState extends State<DashboardPage> {
   @override
   void initState() {
     super.initState();
-    _loadJson();
+    _loadData();
   }
 
-  // bundled JSON-ஐ மட்டும் வாசிக்கிறோம். File-ஐ மாற்றினால் app rebuild வேண்டும்.
-  Future<void> _loadJson() async {
+  // Provider தரும் current dashboard snapshot-ஐ வாசிக்கிறோம்.
+  Future<void> _loadData() async {
     setState(() {
       _loading = true;
       _error = null;
     });
     try {
-      final decoded = jsonDecode(await rootBundle.loadString(dashboardAsset));
+      final decoded = await AppDataProvider.shared.read('dashboard');
       if (decoded is! Map<String, dynamic> ||
           decoded['dashboard'] is! Map<String, dynamic>) {
-        throw const FormatException('dashboard object missing in JSON');
+        throw const FormatException('dashboard object missing in provider result');
       }
       final config = decoded['dashboard'] as Map<String, dynamic>;
       final periods = config['periods'];
       if (periods is! Map<String, dynamic> || periods.isEmpty) {
-        throw const FormatException('dashboard.periods missing in JSON');
+        throw const FormatException('dashboard.periods missing in provider result');
       }
       final requested = _period ?? config['defaultPeriod'];
       final selected = requested is String && periods.containsKey(requested)
@@ -75,7 +73,7 @@ class _DashboardPageState extends State<DashboardPage> {
       return Center(
         child: Padding(
           padding: const EdgeInsets.all(16),
-          child: SelectableText('Dashboard JSON error: ' + _error!),
+          child: SelectableText('Dashboard data error: ' + _error!),
         ),
       );
     }
@@ -92,7 +90,7 @@ class _DashboardPageState extends State<DashboardPage> {
       builder: (context, limits) {
         final columns = limits.maxWidth >= 780 ? 4 : 2;
         return RefreshIndicator(
-          onRefresh: _loadJson,
+          onRefresh: _loadData,
           child: ListView(
             key: const ValueKey('dashboard-list'),
             padding: const EdgeInsets.fromLTRB(12, 14, 12, 24),
@@ -130,8 +128,8 @@ class _DashboardPageState extends State<DashboardPage> {
                     ),
                   ),
                   IconButton(
-                    tooltip: 'Refresh dashboard JSON',
-                    onPressed: _loadJson,
+                    tooltip: 'Refresh dashboard',
+                    onPressed: _loadData,
                     icon: const Icon(Icons.refresh),
                   ),
                 ],
@@ -305,7 +303,7 @@ class _TrendCardState extends State<_TrendCard> {
             if (active == null)
               const Padding(
                 padding: EdgeInsets.symmetric(vertical: 18),
-                child: Text('No chart points in JSON'),
+                child: Text('No chart points'),
               )
             else ...[
               const SizedBox(height: 10),

@@ -1,4 +1,5 @@
 import 'package:app_kallah_pos/app.dart';
+import 'package:app_kallah_pos/core/common/app_data_provider.dart';
 import 'package:app_kallah_pos/features/home/dashboard_page.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -68,6 +69,35 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('dashboard-trend-plot')), findsOneWidget);
+  });
+
+
+  testWidgets('Common provider reads modules, business and dashboard data',
+      (WidgetTester tester) async {
+    final provider = AppDataProvider();
+
+    final moduleData = await provider.read('modules');
+    expect(moduleData, isA<List<Map<String, dynamic>>>());
+    final modules = moduleData as List<Map<String, dynamic>>;
+    expect(modules.length, 15);
+    expect(modules.any((m) => m['id'] == 'dashboard'), isTrue);
+
+    final business = await provider.read('business');
+    expect(business, isA<Map<String, dynamic>>());
+    expect((business as Map<String, dynamic>)['name'], isNotEmpty);
+
+    final dashboardData = await provider.read('dashboard');
+    expect(dashboardData, isA<Map<String, dynamic>>());
+    final periods =
+        (dashboardData as Map<String, dynamic>)['dashboard']['periods']
+            as Map<String, dynamic>;
+    expect(periods.keys, containsAll(['today', 'last_7_days', 'last_30_days']));
+
+    // JSON assets read-only; business write must fail clearly.
+    await expectLater(
+      provider.write('sales', data: {'amount': 100}),
+      throwsA(isA<UnsupportedError>()),
+    );
   });
 
 }

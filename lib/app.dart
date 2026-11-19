@@ -1,17 +1,13 @@
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:shared_preferences/shared_preferences.dart';
-
+import 'core/common/app_data_provider.dart';
 import 'features/home/dashboard_page.dart';
 
 // இந்தப் பக்கத்தில் UI / navigation மட்டுமே உள்ளது.
 // Module JSON-ஐ SQLite-ல் inject செய்யவோ, business tables உருவாக்கவோ மாட்டோம்.
-const _modulesFolder = 'lib/core/database/Data Inject/Modules/';
-const _businessFile = 'lib/core/database/Data Inject/business.json';
 const _logo = 'assets/Kallah Logo.png';
 const _groups = <String>[
   'YOUR SHOP',
@@ -20,8 +16,6 @@ const _groups = <String>[
   'BUSINESS MANAGEMENT',
 ];
 const _defaultShortcuts = <String>['dashboard', 'inventory', 'sales', 'people'];
-const _themeStorageKey = 'kallah.ui.theme.v1';
-const _shortcutsStorageKey = 'kallah.ui.shortcuts.v1';
 
 enum _ThemePreset { coral, sunrise, ocean, orchid }
 
@@ -194,31 +188,19 @@ IconData _iconFor(String name) => switch (name) {
   _ => Icons.widgets_outlined,
 };
 
-// AssetManifest-லிருந்து JSON files-ஐ கண்டுபிடிக்கிறோம்.
-// புதிய module JSON சேர்க்கும்போது Dart-ல் 15 filenames எழுதத் தேவையில்லை.
-Future<List<_Module>> _readModuleAssets() async {
-  final manifest = await AssetManifest.loadFromAssetBundle(rootBundle);
-  final files = manifest.listAssets()
-      .where((file) =>
-          file.startsWith(_modulesFolder) &&
-          file.endsWith('.json') &&
-          !file.substring(_modulesFolder.length).contains('/'))
-      .toList()..sort();
-
-  if (files.isEmpty) {
-    throw StateError('Modules JSON assets இல்லை. pubspec.yaml பார்க்கவும்.');
+// Module data-வை common provider-லிருந்து பெற்று UI metadata-ஆக மாற்றுகிறோம்.
+// Asset discovery, JSON decoding இரண்டும் core/common/json_loader.dart-ல்.
+Future<List<_Module>> _readModuleAssets(AppDataProvider provider) async {
+  final loaded = await provider.read('modules');
+  if (loaded is! List<Map<String, dynamic>>) {
+    throw const FormatException('Modules data must be a list of JSON objects');
   }
-
   final modules = <_Module>[];
   final seen = <String>{};
-  for (final file in files) {
-    final parsed = jsonDecode(await rootBundle.loadString(file));
-    if (parsed is! Map<String, dynamic>) {
-      throw FormatException('JSON object தேவை: $file');
-    }
-    final module = _Module.fromJson(parsed, file);
+  for (final data in loaded) {
+    final module = _Module.fromJson(data, 'modules');
     if (!seen.add(module.id)) {
-      throw FormatException('Duplicate module id: ${module.id}');
+      throw FormatException('Duplicate module id: ' + module.id);
     }
     modules.add(module);
   }
@@ -237,7 +219,7 @@ class _KallahAppState extends State<KallahApp> {
   final _scaffoldKey = GlobalKey<ScaffoldState>();
   DateTime? _lastBackPressedAt;
   final _navigatorKey = GlobalKey<NavigatorState>();
-  final SharedPreferencesAsync _prefs = SharedPreferencesAsync();
+  final AppDataProvider _provider = AppDataProvider.shared;
   List<_Module> _modules = <_Module>[];
   List<String> _shortcuts = List<String>.of(_defaultShortcuts);
   _ThemePreset _theme = _ThemePreset.coral;
@@ -255,18 +237,20 @@ class _KallahAppState extends State<KallahApp> {
   // Module status assets-லிருந்து; theme மற்றும் icon order device preferences-லிருந்து.
   Future<void> _initialize() async {
     try {
-      final modules = await _readModuleAssets();
-      final business = jsonDecode(await rootBundle.loadString(_businessFile));
+      final modules = await _readModuleAssets(_provider);
+      final business = await _provider.read('business');
       final name = business is Map ? business['name'] : null;
       if (name is! String || name.trim().isEmpty) {
         throw const FormatException('business.json-ல் name தேவை');
       }
 
       String? storedTheme;
-      String? storedShortcuts;
+      List<String>? storedShortcuts;
       try {
-        storedTheme = await _prefs.getString(_themeStorageKey);
-        storedShortcuts = await _prefs.getString(_shortcutsStorageKey);
+        final savedTheme = await _provider.read('ui.theme');
+        final savedShortcuts = await _provider.read('ui.shortcuts');
+        if (savedTheme is String) storedTheme = savedTheme;
+        if (savedShortcuts is List<String>) storedShortcuts = savedShortcuts;
       } catch (_) {
         // Preferences-ஐ படிக்க முடியாவிட்டாலும் app navigation ஓடட்டும்.
       }
@@ -275,21 +259,14 @@ class _KallahAppState extends State<KallahApp> {
         (value) => value.name == storedTheme,
       );
       var shortcuts = List<String>.of(_defaultShortcuts);
-      if (storedShortcuts != null) {
-        try {
-          final decoded = jsonDecode(storedShortcuts);
-          if (decoded is List &&
-              decoded.length >= 2 &&
-              decoded.length <= 5 &&
-              decoded.every((e) => e is String) &&
-              decoded.toSet().length == decoded.length &&
-              decoded.every((e) =>
-                  e == 'people' || modules.any((m) => m.id == e))) {
-            shortcuts = decoded.cast<String>();
-          }
-        } catch (_) {
-          // பழைய/invalid preference என்றால் default shortcut order போதும்.
-        }
+      if (storedShortcuts != null &&
+          storedShortcuts.length >= 2 &&
+          storedShortcuts.length <= 5 &&
+          storedShortcuts.toSet().length == storedShortcuts.length &&
+          storedShortcuts.every(
+            (id) => id == 'people' || modules.any((m) => m.id == id),
+          )) {
+        shortcuts = List<String>.of(storedShortcuts);
       }
 
       if (!mounted) return;
@@ -355,7 +332,7 @@ class _KallahAppState extends State<KallahApp> {
   Future<bool> _chooseTheme(_ThemePreset next) async {
     setState(() => _theme = next);
     try {
-      await _prefs.setString(_themeStorageKey, next.name);
+      await _provider.write('ui.theme', data: next.name);
       return true;
     } catch (_) {
       return false;
@@ -374,7 +351,7 @@ class _KallahAppState extends State<KallahApp> {
       return false;
     }
     try {
-      await _prefs.setString(_shortcutsStorageKey, jsonEncode(next));
+      await _provider.write('ui.shortcuts', data: next);
       if (!mounted) return true;
       setState(() => _shortcuts = List<String>.of(next));
       return true;

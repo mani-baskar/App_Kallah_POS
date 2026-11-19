@@ -156,3 +156,30 @@ Do not silently create `services/`, `repositories/`, `controllers/`, `models/`, 
   only OS-level fullscreen mode configured for this task.
 - Out of scope: SQL table creation, default data injection, module business logic,
   backend, auth, licensing, sales metrics and real POS operations.
+
+
+## 10. Common Data Provider — approved 2026-11-19
+
+- New folder: `lib/core/common/` with exactly two files:
+  - `app_data_provider.dart`: shared read/write entry point, resource registry,
+    current UI preference persistence; future adapters must preserve data shape.
+  - `json_loader.dart`: centralized Flutter asset JSON decode and folder discovery.
+- No `sqlite_loader.dart` file, SQLite queries, schema changes, or database
+  initialization were approved in this phase.
+- Current provider reads: `modules`, `business`, `dashboard`, `ui.theme`,
+  and `ui.shortcuts`. Only the two UI preferences can currently be written.
+- Existing preferences keys remain `kallah.ui.theme.v1` and
+  `kallah.ui.shortcuts.v1` to preserve themes/navigation after upgrading.
+- Existing `lib/app.dart` and `lib/features/home/dashboard_page.dart` have
+  been migrated to call `AppDataProvider.shared`; they do not load JSON
+  assets or access preferences directly.
+- UI components must access data only through the provider for future modules.
+  The separate, existing developer-only `data_inject.dart` SQLite import
+  utility was not modified or activated.
+- Bundled JSON assets are read-only. Writes to unsupported resources throw
+  `UnsupportedError` instead of pretending to save.
+- Future local SQLite/database migration: map approved tables/views to the
+  same data contract via the provider; do not couple screen widgets to SQL.
+- Local-first: future sales/purchase operations should save transactionally to
+  local database and use separately approved background synchronization;
+  remote calls must not block local UI when offline operation is permitted.
