@@ -3,7 +3,7 @@
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
     <application
         android:allowBackup="false"
-        android:label="app_kallah_pos"
+        android:label="KALLAH POS"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
         <activity

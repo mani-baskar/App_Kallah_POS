@@ -36,6 +36,7 @@ void main() {
     expect(find.byKey(const ValueKey('activation-password')), findsOneWidget);
     expect(find.byKey(const ValueKey('activation-license-key')), findsOneWidget);
     expect(find.byKey(const ValueKey('activation-device-key')), findsOneWidget);
+    expect(find.text('KALLAH POS'), findsOneWidget);
 
     await tester.tap(find.byKey(const ValueKey('activation-submit')));
     await tester.pumpAndSettle();
@@ -98,11 +99,13 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byKey(const ValueKey('hub-dashboard')), findsOneWidget);
+    expect(find.byKey(const ValueKey('kallah-header-logo')), findsOneWidget);
     expect(find.byKey(const ValueKey('hub-more')), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('hub-more')));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('menu-layout')), findsOneWidget);
     expect(find.byKey(const ValueKey('menu-exit')), findsOneWidget);
+    expect(find.byKey(const ValueKey('kallah-app-version')), findsOneWidget);
 
     await tester.tap(find.byKey(const ValueKey('menu-layout')));
     await tester.pumpAndSettle();

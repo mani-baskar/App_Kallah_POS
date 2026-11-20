@@ -258,7 +258,7 @@ class _ActivationPageState extends State<ActivationPage> {
                         Center(
                           child: Image.asset(
                             'assets/Kallah Logo.png',
-                            height: 58,
+                            height: 84,
                             fit: BoxFit.contain,
                             errorBuilder: (_, _, _) => Icon(
                               Icons.storefront_rounded,

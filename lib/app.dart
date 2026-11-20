@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:local_auth/local_auth.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path/path.dart' as path;
 import 'package:path_provider/path_provider.dart';
 import 'package:sqflite_ffi/sqflite_ffi.dart' show sqfliteDatabaseFactoryFfi;
@@ -370,6 +371,7 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
   List<String> _shortcuts = List<String>.of(_defaultShortcuts);
   _ThemePreset _theme = _ThemePreset.coral;
   String _businessName = 'Your business';
+  String _appVersion = 'Unavailable';
   String _selectedId = 'dashboard';
   String? _error;
   bool _loading = true;
@@ -378,11 +380,23 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    unawaited(_loadAppVersion());
     if (widget._skipActivation) {
       _checkingActivation = false;
       _initialize();
     } else {
       _restoreActivation();
+    }
+  }
+
+  Future<void> _loadAppVersion() async {
+    try {
+      final info = await PackageInfo.fromPlatform();
+      if (mounted) {
+        setState(() => _appVersion = '${info.version}+${info.buildNumber}');
+      }
+    } catch (_) {
+      // Package information can be absent from widget tests.
     }
   }
 
@@ -1455,6 +1469,14 @@ Future<void> _reloadSystemModules() async {
                       _exitApp();
                     },
                   ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 8, 16, 16),
+                    child: Text(
+                      'KALLAH POS · Version $_appVersion',
+                      key: const ValueKey('kallah-app-version'),
+                      style: TextStyle(fontSize: 11, color: p.muted),
+                    ),
+                  ),
                 ],
               ),
             ),
@@ -1617,8 +1639,18 @@ Future<void> _reloadSystemModules() async {
             titleSpacing: 0,
             title: Row(
               children: [
-                _brand(size: 32),
-                const SizedBox(width: 9),
+                Container(
+                  key: const ValueKey('kallah-header-logo'),
+                  width: 42,
+                  height: 42,
+                  padding: const EdgeInsets.all(4),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: _brand(size: 34),
+                ),
+                const SizedBox(width: 10),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -1704,6 +1736,43 @@ Future<void> _reloadSystemModules() async {
     );
   }
 
+  Widget _startupSplash() => Scaffold(
+    backgroundColor: Colors.white,
+    body: Center(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Image.asset(
+            _logo,
+            key: const ValueKey('kallah-splash-logo'),
+            width: 116,
+            height: 116,
+            fit: BoxFit.contain,
+          ),
+          const SizedBox(height: 18),
+          const Text(
+            'KALLAH POS',
+            style: TextStyle(
+              color: Color(0xFF08265F),
+              fontSize: 21,
+              fontWeight: FontWeight.w800,
+              letterSpacing: 1,
+            ),
+          ),
+          const SizedBox(height: 24),
+          const SizedBox(
+            width: 23,
+            height: 23,
+            child: CircularProgressIndicator(
+              strokeWidth: 2.5,
+              color: Color(0xFFFF7900),
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+
   @override
   Widget build(BuildContext context) => MaterialApp(
     title: 'KALLAH POS',
@@ -1712,9 +1781,7 @@ Future<void> _reloadSystemModules() async {
     theme: _buildTheme(_theme),
     home: widget._skipActivation
         ? (_loading
-            ? const Scaffold(
-                body: Center(child: CircularProgressIndicator()),
-              )
+            ? _startupSplash()
             : _error != null
                 ? Scaffold(
                     body: Center(
@@ -1726,9 +1793,7 @@ Future<void> _reloadSystemModules() async {
                   )
                 : _workspace())
         : _checkingActivation
-            ? const Scaffold(
-                body: Center(child: CircularProgressIndicator()),
-              )
+            ? _startupSplash()
             : _activationSession == null
                 ? ActivationPage(
                     service: _activationService,
@@ -1736,9 +1801,7 @@ Future<void> _reloadSystemModules() async {
                     onActivated: _completeActivation,
                   )
                 : _loading
-                    ? const Scaffold(
-                        body: Center(child: CircularProgressIndicator()),
-                      )
+                    ? _startupSplash()
                     : _error != null
                         ? Scaffold(
                             body: Center(

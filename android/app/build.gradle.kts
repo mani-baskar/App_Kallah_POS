@@ -4,6 +4,18 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
+// Development APKs must retain their existing signing identity for in-place updates.
+// Set all four environment variables below only when using a verified production
+// signing certificate. Never commit a keystore or password.
+val releaseStorePath = System.getenv("KALLAH_RELEASE_KEYSTORE_PATH")
+val releaseStorePassword = System.getenv("KALLAH_RELEASE_STORE_PASSWORD")
+val releaseKeyAlias = System.getenv("KALLAH_RELEASE_KEY_ALIAS")
+val releaseKeyPassword = System.getenv("KALLAH_RELEASE_KEY_PASSWORD")
+val hasReleaseSigning = !releaseStorePath.isNullOrBlank() &&
+    !releaseStorePassword.isNullOrBlank() &&
+    !releaseKeyAlias.isNullOrBlank() &&
+    !releaseKeyPassword.isNullOrBlank()
+
 android {
     namespace = "com.example.app_kallah_pos"
     compileSdk = flutter.compileSdkVersion
@@ -29,11 +41,26 @@ android {
         versionName = flutter.versionName
     }
 
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("kallahRelease") {
+                storeFile = file(releaseStorePath!!)
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            // Existing debug-signed installations need the same machine's debug
+            // certificate. This fallback is only for local development/test updates.
+            signingConfig = if (hasReleaseSigning) {
+                signingConfigs.getByName("kallahRelease")
+            } else {
+                signingConfigs.getByName("debug")
+            }
         }
     }
 }

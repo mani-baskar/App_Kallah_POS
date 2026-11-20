@@ -485,3 +485,42 @@ Do not silently create `services/`, `repositories/`, `controllers/`, `models/`, 
 **Unchanged:** Hosting OTP gate, SQLCipher connection, SQLite tables and migrations, permission/CRUD restrictions, cross-tab navigation, search, 40-record pagination, 30-second session timeout, three-Back exit, CSV/ZIP and all API/Admin repositories. No new file/folder, packages or native platform changes.
 
 **Verification status:** Source-level checks and source-contract review only at code authoring time. This execution environment has no Flutter/Dart toolchain; `dart format`, `flutter analyze`, `flutter test`, real Android touch drag and Windows mouse UAT must be run separately before acceptance. Do not claim a device-tested feature solely from the code commit.
+
+## KALLAH POS app branding and version — approved 2026-11-20
+
+**Scope:** User approved original attached KALLAH handshake/rupee logo,
+consistent Flutter startup/header/activation, Android/Windows native
+identities/icons, and safe version tracking. Reuse existing files/structure.
+Only new path is the already-approved native drawable launch_logo.png.
+No changes to API, Admin, database, sync, or other branches.
+
+- `pubspec.yaml`: `1.0.1+2` is the release version/build number.
+  Android versionName/versionCode already come from Flutter Gradle; Windows
+  Runner.rc already derives the file/product versions from Flutter CMake macros.
+  Increase *both* app version and build number for future releases.
+- `lib/app.dart`: shared logo with white contrast backing in common header,
+  branded startup/activation-check loading widget, existing More drawer version
+  label via the already-installed package_info_plus dependency.
+- `lib/activation/Page.dart`: larger logo, reuse same asset reference.
+  Original artwork is source for the Flutter logo and platform icon rasters.
+- Android manifest label is `KALLAH POS`, while its existing applicationId
+  remains `com.example.app_kallah_pos`. Android launch layouts use a white
+  background and centered `launch_logo`; Android 12+ OS splash may derive
+  its image from the launcher icon instead.
+- Windows taskbar icon/resource metadata/window title updated to KALLAH POS.
+  Windows executable remains `app_kallah_pos.exe` for compatibility.
+- APK updates without uninstall require the SAME applicationId and SAME
+  signing certificate AND a higher versionCode. The repo previously signed
+  release APKs using the debug key. Gradle preserves that local development
+  fallback, and accepts optional KALLAH_RELEASE_KEYSTORE_PATH,
+  KALLAH_RELEASE_STORE_PASSWORD, KALLAH_RELEASE_KEY_ALIAS and
+  KALLAH_RELEASE_KEY_PASSWORD for a verified production key. Never save
+  secrets in GitHub. A new production certificate cannot upgrade an
+  already-installed debug-signed APK; check installed and new APK signing
+  fingerprints before distributing. No production keystore was provided.
+- No automatic update polling/download/install implementation was approved
+  in this branding update; app release metadata alone cannot auto-install.
+- Validation boundary: source and exact-path review only. Flutter/Dart/Android
+  SDKs and Windows build tools are not installed in this execution container;
+  flutter analyze, tests, APK/AAB, Windows builds and in-place device
+  update cannot be honestly declared passed.
