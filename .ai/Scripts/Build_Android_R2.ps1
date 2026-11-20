@@ -191,6 +191,25 @@ try {
                 Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } |
                 Select-Object -First 1
             if ($signer) {
+                $hasJava = (-not [string]::IsNullOrWhiteSpace($env:JAVA_HOME) -and
+                    (Test-Path -LiteralPath (Join-Path $env:JAVA_HOME 'bin\java.exe') -PathType Leaf)) -or
+                    ($null -ne (Get-Command java.exe -ErrorAction SilentlyContinue))
+                if (-not $hasJava) {
+                    $jdkCandidates = @(
+                        'C:\Program Files\Android\Android Studio\jbr',
+                        'C:\Program Files\Android\Android Studio\jre'
+                    )
+                    if ($env:LOCALAPPDATA) {
+                        $jdkCandidates += (Join-Path $env:LOCALAPPDATA 'Programs\Android Studio\jbr')
+                    }
+                    foreach ($jdk in $jdkCandidates) {
+                        if (Test-Path -LiteralPath (Join-Path $jdk 'bin\java.exe') -PathType Leaf) {
+                            $env:JAVA_HOME = $jdk
+                            Write-Host "Using Android Studio JDK for apksigner: $jdk" -ForegroundColor Cyan
+                            break
+                        }
+                    }
+                }
                 Write-Host 'APK certificate / signature verification:' -ForegroundColor Cyan
                 & $signer verify --print-certs $readyApk
                 if ($LASTEXITCODE -ne 0) { throw 'APK signing verification failed; do not upload.' }
