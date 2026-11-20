@@ -388,3 +388,16 @@ Do not silently create `services/`, `repositories/`, `controllers/`, `models/`, 
 - The design reuses `Theme.of(context).colorScheme` so the selected KALLAH theme drives accent colors; it does not hardcode a new palette, add image assets, or replace a functional screen with a static image.
 - **Preserved:** server-verified OTP entry; existing encrypted `AppDatabase`; 30-second idle auto-close; three Back presses; activity/lifecycle revocation; database table schema, CRUD, ZIP/CSV logic, permissions and local-first sync.
 - **Verification:** source-level compile-risk and wiring checks only; `dart format`, `flutter analyze`, `flutter test`, Android and Windows builds have not run in this editing environment, which has no Flutter/Dart executable. Validate visual sizes and data behavior with a real device build before marking accepted.
+
+
+## 22. Secret DB Console — Android public Downloads export (2026-11-20)
+
+**Goal:** CSV/ZIP files exported from the OTP-gated Secret DB Console must be visible in the device's public Files → Downloads folder, not in the application's private data/download directory.
+
+**Modified files only:**
+- `lib/Secret Page/secret_db_export_tab.dart`: keep generating the CSV/ZIP using the approved existing exporter in temporary app storage, then send the finished file path + safe filename to the Android native MethodChannel `kallah/secret_db_exports`. Treat success as a publicly saved file only after the native API returns a `content://` URI. Show `Downloads/<filename>` in the UI. On Windows, retain `path_provider.getDownloadsDirectory()`. The temporary plaintext export is deleted in the existing finally clause. Do not silently fallback to app-private storage.
+- `android/app/src/main/kotlin/com/example/app_kallah_pos/MainActivity.kt`: add MethodChannel `saveToPublicDownloads` using Android 10+ `MediaStore.Downloads`, `RELATIVE_PATH=Download` and `IS_PENDING` until a 64-KiB-buffer file stream completes; publish the file and return its content URI. Validate that the source file is in the application's cache and filename ends in CSV/ZIP. On failure delete incomplete public media. No broad storage permissions, no new plugin, no SDK/manifest changes.
+
+**Scope/compatibility:** Android API 29+ public Downloads. Android API 28 or earlier fail with an explicit unsupported message rather than claiming a saved file. Windows uses its actual user Downloads directory. The existing owner confirmation explicitly warns that CSV/ZIP exports are unencrypted. No DB data, SQLCipher key, OTP logic, navigation, export formats or APIs changed.
+
+**Verification:** source/contract checks only in this session; Flutter/Dart and Android Gradle builds were unavailable. Physical mobile test required: Files → Downloads shows selected CSV and All CSV ZIP and the exported content is intact. `getDownloadsDirectory()` on Android may return an app-specific path and is intentionally no longer used for Android.

@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'secret_db_export_service.dart';
@@ -14,6 +15,9 @@ class SecretDbExportTab extends StatefulWidget {
 }
 
 class _SecretDbExportTabState extends State<SecretDbExportTab> {
+  static const MethodChannel _publicDownloads =
+      MethodChannel('kallah/secret_db_exports');
+
   late final Future<List<String>> names;
   final exported = <String>[];
   String? selected;
@@ -53,22 +57,47 @@ class _SecretDbExportTabState extends State<SecretDbExportTab> {
       temporary = all
           ? await exporter.allTablesZip(directory)
           : await exporter.selectedCsv(selected!, directory);
-      // Do not silently claim public Downloads saved if the OS denies access.
-      final downloads = await getDownloadsDirectory();
-      if (downloads == null) {
-        throw StateError(
-          'Downloads location is unavailable. Saving needs Android file-picker support.',
-        );
-      }
-      if (!await downloads.exists()) await downloads.create(recursive: true);
       final base = temporary.uri.pathSegments.last;
       final stamp = DateTime.now().millisecondsSinceEpoch;
       final filename = '${stamp}_$base';
-      final saved = await temporary.copy('${downloads.path}/$filename');
+      String savedLocation;
+
+      if (Platform.isAndroid) {
+        // path_provider.getDownloadsDirectory() can point to an app-private
+        // directory on Android. MediaStore saves to the PUBLIC Downloads
+        // collection, visible in Files / Downloads on Android 10+.
+        final uri = await _publicDownloads.invokeMethod<String>(
+          'saveToPublicDownloads',
+          <String, String>{
+            'sourcePath': temporary.path,
+            'displayName': filename,
+          },
+        );
+        if (uri == null || Uri.tryParse(uri)?.scheme != 'content') {
+          throw StateError('Android did not confirm a public Downloads file.');
+        }
+        savedLocation = 'Downloads/$filename';
+      } else {
+        // Windows keeps using its normal user Downloads directory.
+        final downloads = await getDownloadsDirectory();
+        if (downloads == null) {
+          throw StateError('Downloads folder unavailable on this device.');
+        }
+        if (!await downloads.exists()) {
+          await downloads.create(recursive: true);
+        }
+        final saved = await temporary.copy(
+          '${downloads.path}${Platform.pathSeparator}$filename',
+        );
+        savedLocation = saved.path;
+      }
+
       if (!mounted) return;
       setState(() {
-        message = 'Saved to ${saved.path}';
-        exported.insert(0, saved.path);
+        message = Platform.isAndroid
+            ? 'Saved to Downloads: $filename. Open Files > Downloads.'
+            : 'Saved to $savedLocation';
+        exported.insert(0, savedLocation);
       });
     } catch (e) {
       if (mounted) {
@@ -328,8 +357,8 @@ class _SecretDbExportTabState extends State<SecretDbExportTab> {
                       child: Text(
                         'Export All creates one ZIP containing a CSV for '
                         'each SQLite table. SQLCipher keys and the database '
-                        'file are never included. On Android, saving in '
-                        'public Downloads depends on scoped-storage access.',
+                        'file are never included. Android 10+ saves them '
+                        'to the public Downloads folder, visible in Files.',
                         style: theme.textTheme.bodySmall?.copyWith(
                           color: colors.onSurfaceVariant,
                           height: 1.4,
