@@ -8,6 +8,7 @@ import 'package:local_auth/local_auth.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path/path.dart' as path;
 import 'package:path_provider/path_provider.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'package:sqflite_ffi/sqflite_ffi.dart' show sqfliteDatabaseFactoryFfi;
 
 import 'activation/Page.dart';
@@ -1161,16 +1162,107 @@ Future<void> _reloadSystemModules() async {
     onSecretTap: _recordSecretAccessTap,
   );
 
-  void _showAbout() => _showInfo(
-        'About KALLAH POS',
-        'Developed by dnatechy\n'
-        'Product: KALLAH\n'
-        'Version: $_appVersion\n'
-        'Website: https://kallah.in\n'
-        'Support: support@dnatechy.com\n'
-        'Platforms: Android / Windows\n'
-        '© 2026 DNA Techy',
+  Future<void> _openAboutLink(Uri uri) async {
+    try {
+      if (await launchUrl(uri, mode: LaunchMode.externalApplication)) return;
+    } catch (_) {
+      // A device may not have an email client or browser installed.
+    }
+    if (!mounted) return;
+    final context = _navigatorKey.currentContext;
+    if (context != null) {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        const SnackBar(content: Text('No app available to open this link.')),
       );
+    }
+  }
+
+  Widget _aboutLink({
+    required String keyName,
+    required String text,
+    required Uri target,
+  }) {
+    return TextButton(
+      key: ValueKey(keyName),
+      style: TextButton.styleFrom(
+        foregroundColor: _theme.palette.primary,
+        padding: EdgeInsets.zero,
+        minimumSize: Size.zero,
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        textStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+      ),
+      onPressed: () => unawaited(_openAboutLink(target)),
+      child: Text(text),
+    );
+  }
+
+  Widget _aboutInfoRow(String prefix, Widget value) => Padding(
+    padding: const EdgeInsets.only(bottom: 5),
+    child: Wrap(
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: 3,
+      children: [
+        Text(prefix, style: const TextStyle(fontSize: 14)),
+        value,
+      ],
+    ),
+  );
+
+  void _showAbout() {
+    showDialog<void>(
+      context: _navigatorKey.currentContext!,
+      builder: (dialog) => AlertDialog(
+        title: const Text('About KALLAH POS'),
+        content: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 350),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _aboutInfoRow(
+                'Developed by',
+                _aboutLink(
+                  keyName: 'about-developer-link',
+                  text: 'dnatechy',
+                  target: Uri.parse('https://dnatechy.com'),
+                ),
+              ),
+              _aboutInfoRow('Product:', const Text('KALLAH')),
+              _aboutInfoRow('Version:', Text(_appVersion)),
+              _aboutInfoRow(
+                'Website:',
+                _aboutLink(
+                  keyName: 'about-website-link',
+                  text: 'https://kallah.in',
+                  target: Uri.parse('https://kallah.in'),
+                ),
+              ),
+              _aboutInfoRow(
+                'Support:',
+                _aboutLink(
+                  keyName: 'about-email-link',
+                  text: 'support@dnatechy.com',
+                  target: Uri(
+                    scheme: 'mailto',
+                    path: 'support@dnatechy.com',
+                    queryParameters: const {'subject': 'KALLAH POS Support'},
+                  ),
+                ),
+              ),
+              _aboutInfoRow('Platforms:', const Text('Android / Windows')),
+              const Text('© 2026 DNA Techy', style: TextStyle(fontSize: 14)),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialog).pop(),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
+    );
+  }
 
   Widget _desktopSidebar() {
     final p = _theme.palette;
@@ -1200,18 +1292,34 @@ Future<void> _reloadSystemModules() async {
             child: SafeArea(
               top: false,
               child: expanded
-                  ? ListTile(
+                  ? InkWell(
                       key: const ValueKey('menu-about'),
-                      leading: Icon(Icons.info_outline, color: p.primary),
-                      title: Text(
-                        'About KALLAH POS',
-                        style: TextStyle(
-                          color: p.ink,
-                          fontWeight: FontWeight.w700,
+                      onTap: _showAbout,
+                      child: SizedBox(
+                        height: 40,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 13),
+                          child: Row(
+                            children: [
+                              Icon(Icons.info_outline, size: 20, color: p.primary),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Text(
+                                  'About KALLAH POS',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    color: p.ink,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                              Icon(Icons.chevron_right, size: 18, color: p.muted),
+                            ],
+                          ),
                         ),
                       ),
-                      trailing: Icon(Icons.chevron_right, color: p.muted),
-                      onTap: _showAbout,
                     )
                   : Tooltip(
                       message: 'About KALLAH POS',
@@ -1219,9 +1327,9 @@ Future<void> _reloadSystemModules() async {
                         key: const ValueKey('menu-about'),
                         onTap: _showAbout,
                         child: SizedBox(
-                          height: 52,
+                          height: 40,
                           width: double.infinity,
-                          child: Icon(Icons.info_outline, color: p.primary),
+                          child: Icon(Icons.info_outline, size: 20, color: p.primary),
                         ),
                       ),
                     ),
@@ -1364,21 +1472,37 @@ Future<void> _reloadSystemModules() async {
                         color: p.sidebar,
                         child: SafeArea(
                           top: false,
-                          child: ListTile(
+                          child: InkWell(
                             key: const ValueKey('menu-about'),
-                            leading: Icon(Icons.info_outline, color: p.primary),
-                            title: Text(
-                              'About KALLAH POS',
-                              style: TextStyle(
-                                color: p.ink,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                            trailing: Icon(Icons.chevron_right, color: p.muted),
                             onTap: () {
                               _scaffoldKey.currentState?.closeDrawer();
                               _showAbout();
                             },
+                            child: SizedBox(
+                              height: 40,
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(horizontal: 13),
+                                child: Row(
+                                  children: [
+                                    Icon(Icons.info_outline, size: 20, color: p.primary),
+                                    const SizedBox(width: 10),
+                                    Expanded(
+                                      child: Text(
+                                        'About KALLAH POS',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: 13,
+                                          color: p.ink,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                    ),
+                                    Icon(Icons.chevron_right, size: 18, color: p.muted),
+                                  ],
+                                ),
+                              ),
+                            ),
                           ),
                         ),
                       ),
@@ -1411,25 +1535,16 @@ Future<void> _reloadSystemModules() async {
               ),
             ),
             toolbarHeight: mobile ? 72 : 68,
-            leading: IconButton(
-              key: const ValueKey('open-drawer'),
-              tooltip: mobile
-                  ? 'Open menu'
-                  : (_desktopSidebarExpanded ? 'Collapse menu' : 'Expand menu'),
-              icon: Icon(
-                mobile
-                    ? Icons.menu
-                    : (_desktopSidebarExpanded
-                        ? Icons.menu_open_rounded
-                        : Icons.menu_rounded),
-              ),
-              onPressed: mobile
-                  ? () => _scaffoldKey.currentState?.openDrawer()
-                  : () => setState(
-                        () => _desktopSidebarExpanded = !_desktopSidebarExpanded,
-                      ),
-            ),
-            titleSpacing: 0,
+            automaticallyImplyLeading: false,
+            leading: mobile
+                ? IconButton(
+                    key: const ValueKey('open-drawer'),
+                    tooltip: 'Open menu',
+                    icon: const Icon(Icons.menu),
+                    onPressed: () => _scaffoldKey.currentState?.openDrawer(),
+                  )
+                : null,
+            titleSpacing: mobile ? 0 : 18,
             title: Row(
               children: [
                 Container(
