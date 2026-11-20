@@ -365,7 +365,14 @@ class DataImportService {
             'tenant_uid=? AND item_code=? AND deleted_at_ms IS NULL',
             [tenant, value]) != null;
       case ImportType.prices:
-        return true; // A price row is not a new product. Product must exist.
+        final item = await _get(txn, 'mst_items',
+            'tenant_uid=? AND item_code=? AND deleted_at_ms IS NULL',
+            [tenant, value]);
+        if (item == null) throw StateError('Unknown product: ' + value);
+        final currentPrice = await _get(txn, 'mst_branch_items',
+            'branch_id=? AND item_id=? AND deleted_at_ms IS NULL',
+            [await _branchId(txn), item['item_id']]);
+        return currentPrice != null;
       case ImportType.customers:
       case ImportType.suppliers:
         final old = await _get(txn, 'mst_parties',
