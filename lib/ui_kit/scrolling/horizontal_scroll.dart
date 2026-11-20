@@ -37,7 +37,7 @@ class UiHorizontalScroll<T> extends StatefulWidget {
   final double? height;
   final double? itemWidth;
   final double spacing;
-  final EdgeInsetsGeometry padding;
+  final EdgeInsets padding;
   final ScrollController? controller;
 
   @override
@@ -62,7 +62,6 @@ class _UiHorizontalScrollState<T> extends State<UiHorizontalScroll<T>> {
   }
 
   void _reorder(int oldIndex, int newIndex) {
-    if (oldIndex < newIndex) newIndex -= 1;
     if (oldIndex == newIndex) return;
     setState(() {
       final item = _displayItems.removeAt(oldIndex);
@@ -123,12 +122,12 @@ class _UiHorizontalScrollState<T> extends State<UiHorizontalScroll<T>> {
     return SizedBox(
       height: height,
       child: ReorderableListView.builder(
-        controller: widget.controller,
+        scrollController: widget.controller,
         scrollDirection: Axis.horizontal,
         padding: widget.padding,
         buildDefaultDragHandles: false,
         itemCount: _displayItems.length,
-        onReorder: _reorder,
+        onReorderItem: _reorder,
         proxyDecorator: (child, index, animation) => Material(
           type: MaterialType.transparency,
           child: child,
