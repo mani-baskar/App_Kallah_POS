@@ -153,6 +153,24 @@ class ActivationService {
       );
     }
 
+    final tenantUid = _readId(data, const ['tenant_uid', 'tenant_id']);
+    final branchUid = _readId(data, const ['branch_uid', 'branch_id']);
+    final deviceUid = _readId(data, const ['device_id']);
+
+    final sameInstallation = existingSession != null &&
+        (existingSession.tenantUid == null ||
+            existingSession.tenantUid == tenantUid) &&
+        (existingSession.branchUid == null ||
+            existingSession.branchUid == branchUid) &&
+        (existingSession.deviceUid == null ||
+            existingSession.deviceUid == deviceUid);
+    if (existingSession != null && !sameInstallation) {
+      throw const ActivationException(
+        'இந்த credentials வேறொரு tenant / branch / device-க்கு சொந்தமானது. '
+        'பழைய local data பாதுகாப்பிற்காக login நிறுத்தப்பட்டது.',
+      );
+    }
+
     final database = data['database'];
     final nestedDatabaseKey = database is Map
         ? (database['sqlite_key_hex'] ??
@@ -168,14 +186,19 @@ class ActivationService {
         ]) ??
         (nestedDatabaseKey is String ? nestedDatabaseKey : null);
 
-    if (rawDatabaseKey == null) {
+    final String databaseKey;
+    if (rawDatabaseKey != null) {
+      databaseKey = _normalizeDatabaseKey(rawDatabaseKey);
+    } else if (sameInstallation) {
+      // Same enrolled device re-authenticating after the 10-minute key window:
+      // reuse the existing per-device SQLCipher key stored in secure storage.
+      databaseKey = existingSession.databaseKey;
+    } else {
       throw const ActivationException(
         'Activation response-ல் per-device database_key இல்லை. '
         'Database பாதுகாப்புக்காக activation நிறுத்தப்பட்டது.',
       );
     }
-
-    final databaseKey = _normalizeDatabaseKey(rawDatabaseKey);
     final expiresAt = _readExpiry(
       data['expires_at'] ??
           data['license_expires_at'] ??
@@ -201,9 +224,9 @@ class ActivationService {
         'bearer_token',
       ]),
       refreshToken: _readString(data, const ['refresh_token']),
-      tenantUid: _readId(data, const ['tenant_uid', 'tenant_id']),
-      branchUid: _readId(data, const ['branch_uid', 'branch_id']),
-      deviceUid: _readId(data, const ['device_id']),
+      tenantUid: tenantUid,
+      branchUid: branchUid,
+      deviceUid: deviceUid,
       accessTokenExpiresAt: _readTokenExpiry(data['expires_in']),
       offlineLease: _readString(data, const ['offline_lease']),
       offlineLeaseExpiresAt: _readExpiry(data['offline_lease_expires_at']),
