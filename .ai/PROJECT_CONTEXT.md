@@ -418,3 +418,22 @@ Do not silently create `services/`, `repositories/`, `controllers/`, `models/`, 
 **Verification:** API focused suite 24/24 PASS (11 recovery, 10 startup/app-update, 3 normal Secret Access). Current-source POS recovery/fresh-reactivation service tests 6/6 PASS and four relevant activation/drawer/OTP widget checks PASS in an isolated build copy because an existing flutter_tester locks the original Windows SQLCipher DLL. Changed-file analyzer PASS. The current-source rerun includes the fresh-session test added in `9ce95a8`. A live recovery request-route probe now returns JSON (route is present), and the connected phone is on the POS Dashboard after reactivation; an invalid-session physical recovery plus completed Admin OTP exchange is not yet accepted.
 
 **User delivery rule 2:** Root `AGENTS.md` now requires detailed context documentation, a descriptive commit title/body, push to the task's authorized branch, and explicit reporting of validation and remaining work after every implementation. Preserve unrelated local changes.
+
+ 
+## 22. Hourly lightweight SYSTEM Sync — 2026-11-20
+
+**Owner scope:** System Sync remains separate from the existing two-second business PUSH/PULL worker. No promotional announcements, incoming order requests, WebView, generic notification center or frequent alerts are implemented. They require a later, separately approved Dart worker.
+
+**Lifecycle:** While the POS is activated and in the foreground, run an immediate check at startup, every hour during continuous use, and after a background/resume gap of at least one hour. Stop the timer in the background and on expiry/logout. Network requests have a bounded timeout and never block local billing.
+
+**One authenticated API:** `GET /api/v1/devices/system-sync`, with the installed app version and last catalog/notices SHA-256 revisions. API responds with the activated device scope, authoritative license expiry and effective module/feature permissions. Full catalogs/notices only transfer if their revision changed; a no-change request is small. Existing 10-minute activation security checks remain separate and unchanged. Catalog is UI cache only, not local permission grants.
+
+**New Flutter folder/file:** `lib/core/system_sync/system_sync.dart`. Owns the hourly timer/network/cache, app update/renewal/extension condition evaluator, once/repeat close policy and two shared UI widgets (`SystemSyncLoadingLine`, `SystemNoticeBar`). The three-pixel moving theme-colored line appears directly under the shared AppBar only while an hourly API check runs; system-only notices appear under the line and above current page content. Multiple notices swipe horizontally and each has an X. No notice means zero empty banner height.
+
+**Existing files:** `lib/app.dart` wires lifecycle, header gap and re-reading enabled modules; `lib/core/common/app_data_provider.dart` overlays server-owned SQLite modules over the existing JSON asset metadata, with JSON fallback before first successful sync; `lib/core/database/app_database.dart` atomically projects module/feature records into existing SQLCipher `app_modules` and `app_features`, suppressing re-PUSH and preserving branch FK. `pubspec.yaml` adds `package_info_plus` to obtain the installed Android/Windows app version without a hardcoded build number. `test/widget_test.dart` adds local catalog/no-echo and UI tests. No new local SQLite table or database version increment.
+
+**System notices only:** app-update notices until a target installed version, license renewal when 1–30 days remain, and one-time notice if server expiry increased since the last locally persisted authenticated snapshot. Dismissed `once` IDs and last revisions are stored as scoped non-secret SharedPreferences; `repeat` closes the current view, then can appear again on refresh/reopen.
+
+**API dependency:** Companion `dnatechy/App_api.kallah.in:Publish` adds the system-sync route, effective permission projection and optional app-update notice table migration. The migration is operator-applied; no hosted SQL or live deployment occurs merely because the GitHub branch is pushed. Promotion/order notification engines are explicitly out of scope.
+
+**Verification:** Source inspection and focused test additions only. Flutter/Dart executable and native Android/Windows runtimes are unavailable here. Run `flutter pub get` to refresh the pre-existing `pubspec.lock`, then `dart format`, `flutter analyze`, `flutter test` and physical/Windows UAT. Do not represent these as passed or live until they actually run.

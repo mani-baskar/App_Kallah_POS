@@ -132,6 +132,186 @@ class AppDatabase {
     }
   }
 
+
+  // System catalog is display-only, always supplied by the scoped hosting API.
+  // Incoming modules/features never become outgoing business PUSH events.
+  Future<bool> hasSystemCatalog() async {
+    final db = await open();
+    final rows = await db.query('app_modules', columns: ['module_id'], limit: 1);
+    return rows.isNotEmpty;
+  }
+
+  Future<List<Map<String, Object?>>> readSystemModules() async {
+    final db = await open();
+    return db.query('app_modules', orderBy: 'display_order ASC');
+  }
+
+  Future<List<Map<String, Object?>>> readSystemFeatures() async {
+    final db = await open();
+    if (branchUid == null) return const [];
+    final branch = await db.query(
+      'org_branches',
+      columns: ['branch_id'],
+      where: 'branch_uid=? AND tenant_uid=?',
+      whereArgs: [branchUid, tenantUid],
+      limit: 1,
+    );
+    if (branch.isEmpty) return const [];
+    return db.query('app_features',
+        where: 'branch_id=?',
+        whereArgs: [branch.single['branch_id']],
+        orderBy: 'feature_key ASC');
+  }
+
+  Future<void> applySystemCatalog({
+    required List<Map<String, dynamic>> modules,
+    required List<Map<String, dynamic>> features,
+    required List<Map<String, dynamic>> assetModules,
+  }) async {
+    final activeBranch = branchUid;
+    final activeTenant = tenantUid;
+    if (activeBranch == null || activeTenant == null ||
+        deviceId == null || deviceId! <= 0 ||
+        modules.isEmpty || modules.length > 50 || features.length > 500) {
+      throw StateError('Incomplete activated system catalog scope');
+    }
+    final moduleKeys = <String>{};
+    for (final module in modules) {
+      final key = module['module_key'];
+      if (key is! String || key.isEmpty || key.length > 64 ||
+          !RegExp(r'^[a-z][a-z0-9_]*$').hasMatch(key) ||
+          module['enabled'] is! bool || !moduleKeys.add(key)) {
+        throw const FormatException('Invalid system module snapshot');
+      }
+    }
+    final featureKeys = <String>{};
+    for (final feature in features) {
+      final key = feature['feature_key'];
+      final parent = feature['module_key'];
+      if (key is! String || key.isEmpty || key.length > 100 ||
+          !RegExp(r'^[a-z][a-z0-9_.]*$').hasMatch(key) ||
+          parent is! String || !moduleKeys.contains(parent) ||
+          feature['enabled'] is! bool || !featureKeys.add(key)) {
+        throw const FormatException('Invalid system feature snapshot');
+      }
+    }
+    final metadata = {
+      for (final asset in assetModules)
+        if (asset['id'] is String) asset['id'] as String: asset,
+    };
+    final db = await open();
+    await db.transaction((txn) async {
+      final branches = await txn.query('org_branches',
+          columns: ['branch_id'],
+          where: 'tenant_uid=? AND branch_uid=? AND is_active=1',
+          whereArgs: [activeTenant, activeBranch],
+          limit: 1);
+      if (branches.length != 1) {
+        throw StateError('Hosting-owned branch must be provisioned first');
+      }
+      final branchId = branches.single['branch_id'] as int;
+      final markerUid = (await txn.rawQuery(
+          'SELECT lower(hex(randomblob(16))) AS uid')).single['uid'] as String;
+      await txn.insert('sync_queue', {
+        'event_uid': markerUid,
+        'direction': 'PULL',
+        'table_name': 'app_modules',
+        'record_uid': activeBranch,
+        'changes_json': '{}',
+        'device_uid': deviceId.toString(),
+        'branch_uid': activeBranch,
+        'created_at': DateTime.now().toUtc().millisecondsSinceEpoch,
+        'status': 'APPLYING',
+      });
+      final moduleIds = <String, int>{};
+      for (final item in modules) {
+        final key = item['module_key'] as String;
+        final asset = metadata[key] ?? const <String, dynamic>{};
+        final values = <String, Object?>{
+          'title': asset['title'] is String ? asset['title'] : key,
+          'group_key': asset['group'] is String
+              ? asset['group'] : 'BUSINESS MANAGEMENT',
+          'icon_key': asset['icon'] is String
+              ? asset['icon'] : 'widgets',
+          'display_order': asset['order'] is int ? asset['order'] : 999,
+          'enabled': item['enabled'] == true ? 1 : 0,
+          'sync_status': 'SYNCED',
+        };
+        final previous = await txn.query('app_modules',
+            columns: ['module_id'],
+            where: 'module_key=?', whereArgs: [key], limit: 1);
+        if (previous.isEmpty) {
+          moduleIds[key] = await txn.insert('app_modules', {
+            ...values,
+            'module_uid': 'system:module:$key',
+            'module_key': key,
+          });
+        } else {
+          final id = previous.single['module_id'] as int;
+          await txn.update('app_modules', values,
+              where: 'module_id=?', whereArgs: [id]);
+          moduleIds[key] = id;
+        }
+      }
+      // Only previously server-managed modules may be disabled by absence.
+      for (final previous in await txn.query('app_modules',
+          columns: ['module_id', 'module_key'],
+          where: "module_uid LIKE 'system:module:%'")) {
+        if (!moduleKeys.contains(previous['module_key'])) {
+          await txn.update('app_modules',
+              const {'enabled': 0, 'sync_status': 'SYNCED'},
+              where: 'module_id=?', whereArgs: [previous['module_id']]);
+        }
+      }
+      for (final item in features) {
+        final moduleId = moduleIds[item['module_key']]!;
+        final code = item['feature_key'] as String;
+        final values = <String, Object?>{
+          'enabled': item['enabled'] == true ? 1 : 0,
+          'config_json': jsonEncode({
+            'reason_code': item['reason_code'] is String
+                ? item['reason_code'] : '',
+          }),
+          'sync_status': 'SYNCED',
+        };
+        final previous = await txn.query('app_features',
+            columns: ['feature_id'],
+            where: 'module_id=? AND branch_id=? AND feature_key=?',
+            whereArgs: [moduleId, branchId, code], limit: 1);
+        if (previous.isEmpty) {
+          await txn.insert('app_features', {
+            ...values,
+            'feature_uid': 'system:feature:$activeBranch:$code',
+            'module_id': moduleId,
+            'branch_id': branchId,
+            'feature_key': code,
+          });
+        } else {
+          await txn.update('app_features', values,
+              where: 'feature_id=?',
+              whereArgs: [previous.single['feature_id']]);
+        }
+      }
+      for (final previous in await txn.query('app_features',
+          columns: ['feature_id', 'feature_key'],
+          where: "branch_id=? AND feature_uid LIKE 'system:feature:%'",
+          whereArgs: [branchId])) {
+        if (!featureKeys.contains(previous['feature_key'])) {
+          await txn.update('app_features',
+              const {'enabled': 0, 'sync_status': 'SYNCED'},
+              where: 'feature_id=?', whereArgs: [previous['feature_id']]);
+        }
+      }
+      // These are server-owned UI projections, never mobile-origin commands.
+      await txn.delete('sync_queue',
+          where: "direction='PUSH' AND branch_uid=? "
+              "AND table_name IN ('app_modules','app_features')",
+          whereArgs: [activeBranch]);
+      await txn.delete('sync_queue',
+          where: 'event_uid=?', whereArgs: [markerUid]);
+    });
+  }
+
   // Upsert the hosting-owned active branch by its stable remote UID.
   // Preserve the local branch_id primary key used by local sales/stock FKs.
   Future<void> upsertHostedBranch({

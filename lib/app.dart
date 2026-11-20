@@ -16,6 +16,7 @@ import 'activation/activation_service.dart';
 import 'activation/secure_device_store.dart';
 import 'core/common/app_data_provider.dart';
 import 'core/common/sync_engine.dart';
+import 'core/system_sync/system_sync.dart';
 import 'core/database/app_database.dart';
 import 'core/database/database_tables.dart';
 import 'features/home/dashboard_page.dart';
@@ -356,6 +357,9 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
   ActivationSession? _activationSession;
   AppDatabase? _database;
   SyncEngine? _syncEngine;
+  SystemSync? _systemSync;
+  bool _systemSyncLoading = false;
+  List<SystemNotice> _systemNotices = [];
   Timer? _activationExpiryTimer;
   Timer? _secretAccessTapResetTimer;
   int _secretAccessTapCount = 0;
@@ -392,8 +396,10 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
     }
     if (state == AppLifecycleState.resumed) {
       _syncEngine?.start();
+      _systemSync?.resume();
     } else {
       _syncEngine?.stop();
+      _systemSync?.pause();
     }
     if (state == AppLifecycleState.resumed &&
         !widget._skipActivation &&
@@ -515,6 +521,52 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
     _syncEngine = null;
   }
 
+Future<void> _reloadSystemModules() async {
+    final loaded = await _readModuleAssets(_provider);
+    if (!mounted) return;
+    setState(() {
+      _modules = loaded;
+      if (_selectedId != 'people' &&
+          !_enabledModules.any((m) => m.id == _selectedId)) {
+        _selectedId = _enabledModules.any((m) => m.id == 'dashboard')
+            ? 'dashboard'
+            : (_enabledModules.isEmpty ? '' : _enabledModules.first.id);
+      }
+    });
+  }
+
+  void _startSystemSync(AppDatabase database, ActivationSession session) {
+    _systemSync?.dispose();
+    _provider.bindDatabase(database);
+    final worker = SystemSync(
+      database: database,
+      initialSession: session,
+      sessionProvider: _activationService.sessionForSync,
+      provider: _provider,
+      onState: (loading, notices) {
+        if (!mounted) return;
+        setState(() {
+          _systemSyncLoading = loading;
+          _systemNotices = notices;
+        });
+      },
+      onCatalogChanged: _reloadSystemModules,
+      onSessionRejected: () {
+        if (mounted) unawaited(_checkActivationExpiry());
+      },
+    );
+    _systemSync = worker;
+    worker.start();
+  }
+
+  void _stopSystemSync() {
+    _systemSync?.dispose();
+    _systemSync = null;
+    _provider.bindDatabase(null);
+    _systemSyncLoading = false;
+    _systemNotices = [];
+  }
+
   Future<void> _restoreActivation() async {
     AppDatabase? database;
     try {
@@ -538,6 +590,7 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
       });
       if (session != null && database != null) {
         _startSyncWorker(database);
+        _startSystemSync(database, session);
         _scheduleActivationExpiryCheck();
         _initialize();
       }
@@ -580,6 +633,7 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
       _error = null;
     });
     _startSyncWorker(database);
+    _startSystemSync(database, verifiedSession);
     _scheduleActivationExpiryCheck();
     _initialize();
   }
@@ -614,6 +668,7 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
     } catch (error) {
       _activationExpiryTimer?.cancel();
       _stopSyncWorker();
+      _stopSystemSync();
       final database = _database;
       _database = null;
       await database?.close();
@@ -636,6 +691,7 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
     _activationExpiryTimer?.cancel();
     _secretAccessTapResetTimer?.cancel();
     _stopSyncWorker();
+    _stopSystemSync();
     _database?.close();
     _activationService.dispose();
     super.dispose();
@@ -1603,8 +1659,20 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
           ),
           // Dashboard மட்டும் JSON-ல் உள்ள KPI/chart data-வை render செய்யும்.
           // மற்ற 14 modules தொடர்ந்து placeholder-ஆகவே இருக்கும்.
-          body: _selectedId == 'dashboard'
-              ? DashboardPage(
+          body: Column(
+            children: [
+              SystemSyncLoadingLine(active: _systemSyncLoading),
+              if (_systemNotices.isNotEmpty)
+                SystemNoticeBar(
+                  notices: _systemNotices,
+                  onDismiss: (notice) {
+                    final worker = _systemSync;
+                    if (worker != null) unawaited(worker.dismiss(notice));
+                  },
+                ),
+              Expanded(
+                child: _selectedId == 'dashboard'
+                    ? DashboardPage(
                   privacyUnlocked: _dashboardPrivacyUnlocked,
                   privacyAuthenticating: _dashboardPrivacyAuthenticating,
                   onPrivacyToggle: _toggleDashboardPrivacy,
@@ -1625,6 +1693,9 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
                     ],
                   ),
                 ),
+              ),
+            ],
+          ),
           bottomNavigationBar: mobile ? _bottomNavigation() : null,
           ),
         );

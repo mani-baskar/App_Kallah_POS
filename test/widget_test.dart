@@ -9,6 +9,7 @@ import 'package:app_kallah_pos/core/database/app_database.dart';
 import 'package:path/path.dart' as path;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:app_kallah_pos/core/common/app_data_provider.dart';
+import 'package:app_kallah_pos/core/system_sync/system_sync.dart';
 import 'package:app_kallah_pos/features/home/dashboard_page.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -837,6 +838,120 @@ void main() {
       );
       expect(replay, isTrue);
       expect((await db.query('sync_queue')).length, 3);
+    } finally {
+      await database.close();
+      await directory.delete(recursive: true);
+    }
+  });
+
+  testWidgets('System notice is under header and each notice can be closed',
+      (WidgetTester tester) async {
+    final notices = <SystemNotice>[
+      SystemNotice.fromJson({
+        'id': 'test-update',
+        'kind': 'app_update',
+        'title': 'New app version',
+        'message': 'Version 1.0.2 available',
+        'dismiss_policy': 'repeat',
+        'condition': {'until_app_version': '1.0.2'},
+      }),
+      SystemNotice.fromJson({
+        'id': 'test-renewal',
+        'kind': 'license_renewal',
+        'title': 'Renewal',
+        'message': 'License expires soon',
+        'dismiss_policy': 'repeat',
+        'condition': {'max_days_remaining': 30},
+      }),
+    ];
+    String? dismissed;
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        appBar: AppBar(title: const Text('KALLAH POS')),
+        body: Column(children: [
+          const SystemSyncLoadingLine(active: false),
+          SystemNoticeBar(
+            notices: notices,
+            onDismiss: (note) => dismissed = note.id,
+          ),
+          const Expanded(child: Text('Sales page content')),
+        ]),
+      ),
+    ));
+    expect(find.text('New app version'), findsOneWidget);
+    expect(find.text('Sales page content'), findsOneWidget);
+    await tester.tap(
+        find.byKey(const ValueKey('system-notice-dismiss-test-update')));
+    expect(dismissed, 'test-update');
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('System Sync indicator appears only while the request runs',
+      (WidgetTester tester) async {
+    await tester.pumpWidget(const MaterialApp(
+      home: Scaffold(body: SystemSyncLoadingLine(active: true)),
+    ));
+    expect(tester.getSize(find.byType(SystemSyncLoadingLine)).height, 3);
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.pumpWidget(const MaterialApp(
+      home: Scaffold(body: SystemSyncLoadingLine(active: false)),
+    ));
+    expect(tester.getSize(find.byType(SystemSyncLoadingLine)).height, 0);
+    expect(tester.takeException(), isNull);
+  });
+
+  test('Server system catalog is applied without creating a new PUSH',
+      () async {
+    sqfliteFfiInit();
+    final directory = await Directory.systemTemp.createTemp('kallah_system_');
+    final dbPath = path.join(directory.path, 'kallah.db');
+    final key = base64UrlEncode(List<int>.generate(32, (i) => i + 1));
+    final database = AppDatabase(
+      databaseFactory: databaseFactoryFfiNoIsolate,
+      databasePath: dbPath,
+      databaseKey: key,
+      deviceId: 12,
+      tenantUid: '11',
+      branchUid: '22',
+    );
+    try {
+      await database.open();
+      await database.upsertHostedBranch(
+        hostedTenantUid: '11',
+        hostedBranchUid: '22',
+        hostedBranchCode: 'B1',
+        hostedBranchName: 'Local Shop',
+        hostedBusinessType: 'tea',
+      );
+      final modules = [
+        {'module_key': 'sales', 'enabled': true},
+        {'module_key': 'dashboard', 'enabled': false},
+      ];
+      final features = [
+        {'module_key': 'sales', 'feature_key': 'sales.view',
+          'enabled': true, 'reason_code': 'ROLE_GRANTED'},
+      ];
+      final assets = <Map<String, dynamic>>[
+        {'id': 'sales', 'title': 'Sales & Billing',
+          'group': 'YOUR SHOP', 'icon': 'point_of_sale', 'order': 3},
+        {'id': 'dashboard', 'title': 'Dashboard',
+          'group': 'YOUR SHOP', 'icon': 'space_dashboard', 'order': 1},
+      ];
+      await database.applySystemCatalog(
+          modules: modules, features: features, assetModules: assets);
+      expect(await database.hasSystemCatalog(), isTrue);
+      final local = await database.readSystemModules();
+      expect(local.length, 2);
+      expect(local.firstWhere((m) => m['module_key'] == 'sales')['enabled'], 1);
+      final featureRows = await database.readSystemFeatures();
+      expect(featureRows.length, 1);
+      expect(featureRows.single['feature_key'], 'sales.view');
+      expect(await database.pendingPush(), isEmpty);
+      await database.applySystemCatalog(
+          modules: modules, features: features, assetModules: assets);
+      expect((await database.readSystemModules()).length, 2);
+      expect((await database.readSystemFeatures()).length, 1);
+      expect(await database.pendingPush(), isEmpty);
     } finally {
       await database.close();
       await directory.delete(recursive: true);

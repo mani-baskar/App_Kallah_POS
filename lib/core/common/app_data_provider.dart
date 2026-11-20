@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'json_loader.dart';
+import '../database/app_database.dart';
 
 // UI-க்கு JSON file path / future SQLite table தெரிய வேண்டியதில்லை.
 // ஒரே read/write entry point; புதிய resource mappings இங்கே சேர்க்க வேண்டும்.
@@ -16,6 +17,11 @@ class AppDataProvider {
   static final AppDataProvider shared = AppDataProvider();
 
   final JsonLoader _json;
+  AppDatabase? _database;
+
+  // The activated database is a read-only display source for server modules.
+  // The existing bundled JSON remains the fallback before first sync.
+  void bindDatabase(AppDatabase? database) => _database = database;
   SharedPreferencesAsync? _preferencesCache;
 
   SharedPreferencesAsync get _prefs =>
@@ -39,7 +45,43 @@ class AppDataProvider {
   }) async {
     switch (resource) {
       case 'modules':
-        return _json.readFolder(_moduleFolder);
+        final assets = await _json.readFolder(_moduleFolder);
+        final db = _database;
+        if (db == null) return assets;
+        final rows = await db.readSystemModules();
+        if (rows.isEmpty) return assets;
+        final overrides = {
+          for (final row in rows) row['module_key']: row,
+        };
+        final assetKeys = <String>{};
+        final merged = <Map<String, dynamic>>[];
+        for (final item in assets) {
+          final key = item['id'];
+          if (key is String) assetKeys.add(key);
+          final override = overrides[key];
+          merged.add({
+            ...item,
+            if (override != null)
+              'status': override['enabled'] == 1 ? 'enable' : 'disable',
+          });
+        }
+        for (final row in rows) {
+          if (assetKeys.contains(row['module_key'])) continue;
+          merged.add({
+            'id': row['module_key'],
+            'title': row['title'],
+            'group': row['group_key'],
+            'icon': row['icon_key'],
+            'order': row['display_order'],
+            'status': row['enabled'] == 1 ? 'enable' : 'disable',
+          });
+        }
+        return merged;
+      case 'features':
+        final db = _database;
+        return db == null
+            ? <Map<String, Object?>>[]
+            : db.readSystemFeatures();
       case 'business':
         return _json.readObject(_businessAsset);
       case 'dashboard':
