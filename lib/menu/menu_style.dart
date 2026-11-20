@@ -3,33 +3,33 @@ import 'package:flutter/material.dart';
 /// Stable identifiers, independent of app colour themes and module permissions.
 /// Access control is deliberately not decided by this local enum: future paid
 /// styles must use verified plan entitlements from the hosting API.
-enum MenuStyle {
+enum KallahMenuStyle {
   classic,
   premiumCurve;
 
   String get id => switch (this) {
-    MenuStyle.classic => 'classic',
-    MenuStyle.premiumCurve => 'premium_curve',
+    KallahMenuStyle.classic => 'classic',
+    KallahMenuStyle.premiumCurve => 'premium_curve',
   };
 
   String get title => switch (this) {
-    MenuStyle.classic => 'Classic',
-    MenuStyle.premiumCurve => 'Premium Curve',
+    KallahMenuStyle.classic => 'Classic',
+    KallahMenuStyle.premiumCurve => 'Premium Curve',
   };
 
   String get description => switch (this) {
-    MenuStyle.classic => 'Simple, clean navigation',
-    MenuStyle.premiumCurve => 'Signature curved premium menu',
+    KallahMenuStyle.classic => 'Simple, clean navigation',
+    KallahMenuStyle.premiumCurve => 'Signature curved premium menu',
   };
 
   /// Display metadata only. Never grant access based on this local value.
   String get minimumPlan => 'mini';
 
-  static MenuStyle fromStorage(String? id) {
-    for (final style in MenuStyle.values) {
+  static KallahMenuStyle fromStorage(String? id) {
+    for (final style in KallahMenuStyle.values) {
       if (style.id == id) return style;
     }
-    return MenuStyle.premiumCurve;
+    return KallahMenuStyle.premiumCurve;
   }
 }
 
