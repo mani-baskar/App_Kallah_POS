@@ -114,9 +114,9 @@ class _ActivationPageState extends State<ActivationPage> {
         );
       }
 
-      // Reuse the same hosting OTP flow as the active-app secret entry.
-      // The current server rejects expired licenses; do not bypass it locally.
-      final challenge = await widget.service.requestSecretAccess();
+      // Recover without refreshing the inactive business login. The separate
+      // API verifies the original identity and still requires Admin OTP approval.
+      final challenge = await widget.service.requestSecretAccess(recovery: true);
       if (!mounted) return;
 
       await Navigator.of(context).push<void>(
@@ -126,6 +126,7 @@ class _ActivationPageState extends State<ActivationPage> {
             onVerify: (code) => widget.service.verifySecretAccess(
               requestId: challenge.requestId,
               code: code,
+              recovery: true,
             ),
             openVerifiedConsole: () async {
               // Strictly after server OTP confirmation: reopen the SAME
@@ -171,19 +172,7 @@ class _ActivationPageState extends State<ActivationPage> {
       );
     } catch (error) {
       if (!mounted) return;
-      // Server-side expired-license recovery has not been implemented.
-      // Keep the prior encrypted DB untouched and explain the limitation.
-      final message = error.toString();
-      final expired = message.toLowerCase().contains('license expired') ||
-          message.contains('license காலாவதியாகிவிட்டது') ||
-          message.contains('license காலாவதியானது');
-      setState(() {
-        _error = expired
-            ? 'License expired. Hosting API இன்னும் expired-license '
-                'recovery OTP-ஐ அனுமதிக்கவில்லை. Admin-authorized recovery '
-                'API support தேவை. Local database மாற்றப்படவில்லை.'
-            : message;
-      });
+      setState(() => _error = error.toString());
     } finally {
       if (mounted) setState(() => _requestingSecretRecovery = false);
     }
@@ -191,7 +180,9 @@ class _ActivationPageState extends State<ActivationPage> {
 
   Future<void> _submit() async {
     if (_loading || _requestingSecretRecovery ||
-        !_formKey.currentState!.validate()) return;
+        !_formKey.currentState!.validate()) {
+      return;
+    }
 
     setState(() {
       _loading = true;
@@ -291,6 +282,21 @@ class _ActivationPageState extends State<ActivationPage> {
                           ),
                         ),
                         const SizedBox(height: 5),
+                        if (_requestingSecretRecovery) ...[
+                          const Center(
+                            child: SizedBox(
+                              height: 20,
+                              width: 20,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          const Text(
+                            'Requesting Admin OTP...',
+                            textAlign: TextAlign.center,
+                          ),
+                          const SizedBox(height: 8),
+                        ],
                         Text(
                           'Activate this device to continue',
                           textAlign: TextAlign.center,

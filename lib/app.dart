@@ -553,8 +553,11 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
 
   Future<void> _completeActivation(ActivationSession session) async {
     // Activation success-க்கு பிறகு current device/license status-ஐ hosting-ல் உறுதி செய்.
-    final verifiedSession =
-        await _activationService.validateDeviceSession(session);
+    // Fresh activation session-ஐ பழைய stored (revoked/expired) session override செய்யக் கூடாது.
+    final verifiedSession = await _activationService.validateDeviceSession(
+      session,
+      preferStoredSession: false,
+    );
     final database = await _openEncryptedDatabase(verifiedSession);
     try {
       await _ensureHostedBranch(database, verifiedSession);

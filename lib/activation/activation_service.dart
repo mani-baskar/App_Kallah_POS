@@ -54,6 +54,10 @@ class ActivationService {
       '/api/v1/devices/secret-access/request';
   static const String _secretAccessVerifyPath =
       '/api/v1/devices/secret-access/verify';
+  static const String _secretRecoveryRequestPath =
+      '/api/v1/devices/secret-access/recovery/request';
+  static const String _secretRecoveryVerifyPath =
+      '/api/v1/devices/secret-access/recovery/verify';
 
   final SecureDeviceStore _secureStore;
   final http.Client _client;
@@ -245,16 +249,19 @@ class ActivationService {
   // App startup / resume / periodic check: Hosting remains the authority for
   // device, tenant, branch, license and current session status.
   Future<ActivationSession> validateDeviceSession(
-    ActivationSession session,
-  ) async {
+    ActivationSession session, {
+    bool preferStoredSession = true,
+  }) async {
     // Do not reuse a previous online response after an offline/failed check.
     _verifiedBranchDetails = null;
     ActivationSession latest = session;
-    try {
-      final stored = await _secureStore.readActivation();
-      if (stored != null) latest = stored;
-    } catch (_) {
-      // Fall back to caller-provided session if secure storage read fails.
+    if (preferStoredSession) {
+      try {
+        final stored = await _secureStore.readActivation();
+        if (stored != null) latest = stored;
+      } catch (_) {
+        // Fall back to caller-provided session if secure storage read fails.
+      }
     }
     final now = DateTime.now().toUtc();
     if (!latest.expiresAt.isAfter(now)) {
@@ -352,11 +359,11 @@ class ActivationService {
       await _secureStore.saveActivation(verified);
       return verified;
     } on SocketException {
-      return _useCachedOfflineLease(session);
+      return _useCachedOfflineLease(latest);
     } on TimeoutException {
-      return _useCachedOfflineLease(session);
+      return _useCachedOfflineLease(latest);
     } on http.ClientException {
-      return _useCachedOfflineLease(session);
+      return _useCachedOfflineLease(latest);
     }
   }
 
@@ -478,17 +485,44 @@ class ActivationService {
     return null;
   }
 
-  Future<SecretAccessChallenge> requestSecretAccess() async {
-    final session = await _sessionWithFreshAccessToken();
+  Future<({ActivationSession session, String? instanceId})>
+  _secretAccessIdentity(bool recovery) async {
+    if (!recovery) {
+      return (session: await _sessionWithFreshAccessToken(), instanceId: null);
+    }
+    // A historical signed token identifies this installation only. The recovery
+    // API still requires fresh Admin approval and OTP; it issues no login token.
+    final saved = await _secureStore.readActivation();
+    final instanceId = await _secureStore.readInstallationInstanceId();
+    if (saved == null ||
+        saved.accessToken == null ||
+        saved.accessToken!.trim().isEmpty ||
+        instanceId == null) {
+      throw const ActivationException(
+        'Saved POS identity இல்லை. Admin recovery-க்கு original device identity தேவை.',
+      );
+    }
+    return (session: saved, instanceId: instanceId);
+  }
+
+  Future<SecretAccessChallenge> requestSecretAccess({
+    bool recovery = false,
+  }) async {
+    final identity = await _secretAccessIdentity(recovery);
     final response = await _client
         .post(
-          _baseUri.resolve(_secretAccessRequestPath),
+          _baseUri.resolve(
+            recovery ? _secretRecoveryRequestPath : _secretAccessRequestPath,
+          ),
           headers: {
             'Accept': 'application/json',
             'Content-Type': 'application/json',
-            'Authorization': 'Bearer ${session.accessToken}',
+            'Authorization': 'Bearer ${identity.session.accessToken}',
           },
-          body: jsonEncode({'purpose': 'secret_page'}),
+          body: jsonEncode({
+            'purpose': 'secret_page',
+            'installation_instance_id': ?identity.instanceId,
+          }),
         )
         .timeout(const Duration(seconds: 15));
     final data = _responseData(response, 'Secret access request');
@@ -504,33 +538,33 @@ class ActivationService {
         'Hosting API சரியான pending OTP request-ஐ உருவாக்கவில்லை.',
       );
     }
-    return SecretAccessChallenge(
-      requestId: requestId,
-      expiresAt: expiresAt,
-    );
+    return SecretAccessChallenge(requestId: requestId, expiresAt: expiresAt);
   }
 
   Future<void> verifySecretAccess({
     required String requestId,
     required String code,
+    bool recovery = false,
   }) async {
-    if (requestId.trim().isEmpty ||
-        !RegExp(r'^[0-9]{4}$').hasMatch(code)) {
+    if (requestId.trim().isEmpty || !RegExp(r'^[0-9]{4}$').hasMatch(code)) {
       throw const ActivationException('4 இலக்க OTP-ஐ சரியாக உள்ளிடவும்.');
     }
 
-    final session = await _sessionWithFreshAccessToken();
+    final identity = await _secretAccessIdentity(recovery);
     final response = await _client
         .post(
-          _baseUri.resolve(_secretAccessVerifyPath),
+          _baseUri.resolve(
+            recovery ? _secretRecoveryVerifyPath : _secretAccessVerifyPath,
+          ),
           headers: {
             'Accept': 'application/json',
             'Content-Type': 'application/json',
-            'Authorization': 'Bearer ${session.accessToken}',
+            'Authorization': 'Bearer ${identity.session.accessToken}',
           },
           body: jsonEncode({
             'request_id': requestId,
             'code': code,
+            'installation_instance_id': ?identity.instanceId,
           }),
         )
         .timeout(const Duration(seconds: 15));

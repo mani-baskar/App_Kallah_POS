@@ -142,6 +142,11 @@ class SecureDeviceStore {
       'kallah.installation.instance_id.v1';
   final FlutterSecureStorage _storage;
 
+  Future<String?> readInstallationInstanceId() async {
+    final value = await _storage.read(key: _installationInstanceKey);
+    return value == null || value.trim().isEmpty ? null : value.trim();
+  }
+
   Future<String> getOrCreateInstallationInstanceId() async {
     final existing = await _storage.read(key: _installationInstanceKey);
     if (existing != null && existing.trim().isNotEmpty) {
