@@ -117,6 +117,9 @@ class _SecretDbConsoleState extends State<SecretDbConsole>
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final lightAccent = Color.lerp(colors.surface, colors.primary, 0.08)!;
     final pages = <Widget>[
       SecretDbDashboardTab(
         service: widget.service,
@@ -132,62 +135,217 @@ class _SecretDbConsoleState extends State<SecretDbConsole>
       ),
       SecretDbExportTab(service: widget.service),
     ];
+
     return PopScope(
       canPop: false,
-      onPopInvokedWithResult: (didPop, _) { if (!didPop) _back(); },
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _back();
+      },
       child: Focus(
         autofocus: true,
-        onKeyEvent: (_, _) { _activity(); return KeyEventResult.ignored; },
+        onKeyEvent: (_, _) {
+          _activity();
+          return KeyEventResult.ignored;
+        },
         child: Listener(
           behavior: HitTestBehavior.translucent,
           onPointerDown: (_) => _activity(),
           child: NotificationListener<ScrollNotification>(
-            onNotification: (_) { _activity(); return false; },
+            onNotification: (_) {
+              _activity();
+              return false;
+            },
             child: Scaffold(
               key: const ValueKey('secret-page'),
+              backgroundColor: colors.surface,
               appBar: AppBar(
                 automaticallyImplyLeading: false,
-                title: const Column(
+                backgroundColor: colors.surface,
+                surfaceTintColor: Colors.transparent,
+                elevation: 0,
+                toolbarHeight: 90,
+                titleSpacing: 14,
+                title: Column(
+                  mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('Secret DB Console'),
-                    Text('Local SQLCipher • Admin OTP verified',
-                        style: TextStyle(fontSize: 12)),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.storefront_outlined,
+                            size: 18, color: colors.primary),
+                        const SizedBox(width: 6),
+                        Text(
+                          'KALLAH POS',
+                          style: theme.textTheme.labelMedium?.copyWith(
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 0.4,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      'Secret DB Console',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.titleLarge?.copyWith(
+                        fontSize: 20,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    Text(
+                      'Local SQLCipher • Admin OTP verified',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        fontSize: 10,
+                        color: colors.onSurfaceVariant,
+                      ),
+                    ),
                   ],
                 ),
                 actions: [
-                  Center(child: Padding(
-                    padding: const EdgeInsets.only(right: 16),
-                    child: Chip(
-                      avatar: const Icon(Icons.timer_outlined, size: 17),
-                      label: Text('00:${seconds.toString().padLeft(2, '0')}'),
+                  Center(
+                    child: Container(
+                      key: const ValueKey('secret-console-countdown'),
+                      margin: const EdgeInsets.only(right: 14),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 9),
+                      decoration: BoxDecoration(
+                        border: Border.all(
+                          color: Color.lerp(
+                              colors.outlineVariant, colors.primary, 0.3)!,
+                        ),
+                        borderRadius: BorderRadius.circular(13),
+                        color: Color.lerp(
+                            colors.surface, colors.primary, 0.025),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.timer_outlined,
+                              size: 18, color: colors.primary),
+                          const SizedBox(width: 6),
+                          Text(
+                            '00:${seconds.toString().padLeft(2, '0')}',
+                            style: theme.textTheme.labelLarge?.copyWith(
+                              color: colors.primary,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
-                  )),
+                  ),
                 ],
               ),
-              body: Column(children: [
-                Padding(
-                  padding: const EdgeInsets.all(8),
-                  child: Text(
-                    '3 consecutive Back presses to exit • 30 seconds idle auto-close',
-                    style: Theme.of(context).textTheme.bodySmall,
-                    textAlign: TextAlign.center,
+              body: Column(
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(14, 3, 14, 8),
+                    child: Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 11, vertical: 8),
+                      decoration: BoxDecoration(
+                        color: lightAccent,
+                        borderRadius: BorderRadius.circular(22),
+                      ),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(Icons.info_outline,
+                              size: 15, color: colors.primary),
+                          const SizedBox(width: 7),
+                          Flexible(
+                            child: Text(
+                              '3 consecutive Back presses to exit • 30 seconds idle auto-close',
+                              textAlign: TextAlign.center,
+                              maxLines: 2,
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                color: colors.onSurfaceVariant,
+                                fontSize: 11,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  Expanded(child: pages[tab]),
+                ],
+              ),
+              bottomNavigationBar: DecoratedBox(
+                decoration: BoxDecoration(
+                  border: Border(
+                    top: BorderSide(color: colors.outlineVariant),
                   ),
                 ),
-                Expanded(child: pages[tab]),
-              ]),
-              bottomNavigationBar: NavigationBar(
-                selectedIndex: tab,
-                onDestinationSelected: (index) {
-                  _activity();
-                  setState(() => tab = index);
-                },
-                destinations: const [
-                  NavigationDestination(icon: Icon(Icons.dashboard_outlined), label: 'Dashboard'),
-                  NavigationDestination(icon: Icon(Icons.table_rows_outlined), label: 'Tables'),
-                  NavigationDestination(icon: Icon(Icons.edit_note_outlined), label: 'Editor'),
-                  NavigationDestination(icon: Icon(Icons.download_outlined), label: 'Export'),
-                ],
+                child: NavigationBarTheme(
+                  data: NavigationBarThemeData(
+                    indicatorColor: Color.lerp(
+                        colors.surface, colors.primary, 0.14),
+                    iconTheme: WidgetStateProperty.resolveWith((states) {
+                      final selected =
+                          states.contains(WidgetState.selected);
+                      return IconThemeData(
+                        color: selected
+                            ? colors.primary
+                            : colors.onSurfaceVariant,
+                        size: 23,
+                      );
+                    }),
+                    labelTextStyle: WidgetStateProperty.resolveWith((states) {
+                      final selected =
+                          states.contains(WidgetState.selected);
+                      return TextStyle(
+                        color: selected
+                            ? colors.primary
+                            : colors.onSurfaceVariant,
+                        fontSize: 12,
+                        fontWeight: selected
+                            ? FontWeight.w700
+                            : FontWeight.w500,
+                      );
+                    }),
+                  ),
+                  child: NavigationBar(
+                    key: const ValueKey('secret-console-navigation'),
+                    selectedIndex: tab,
+                    height: 72,
+                    backgroundColor: colors.surface,
+                    surfaceTintColor: Colors.transparent,
+                    labelBehavior:
+                        NavigationDestinationLabelBehavior.alwaysShow,
+                    onDestinationSelected: (index) {
+                      _activity();
+                      setState(() => tab = index);
+                    },
+                    destinations: const [
+                      NavigationDestination(
+                        icon: Icon(Icons.dashboard_outlined),
+                        selectedIcon: Icon(Icons.dashboard),
+                        label: 'Dashboard',
+                      ),
+                      NavigationDestination(
+                        icon: Icon(Icons.table_rows_outlined),
+                        selectedIcon: Icon(Icons.table_rows),
+                        label: 'Tables',
+                      ),
+                      NavigationDestination(
+                        icon: Icon(Icons.edit_note_outlined),
+                        selectedIcon: Icon(Icons.edit_note),
+                        label: 'Editor',
+                      ),
+                      NavigationDestination(
+                        icon: Icon(Icons.download_outlined),
+                        selectedIcon: Icon(Icons.download),
+                        label: 'Export',
+                      ),
+                    ],
+                  ),
+                ),
               ),
             ),
           ),
@@ -211,83 +369,288 @@ class SecretDbDashboardTab extends StatefulWidget {
 
 class _SecretDbDashboardTabState extends State<SecretDbDashboardTab> {
   late Future<List<SecretTable>> summary;
+
   @override
   void initState() {
     super.initState();
     summary = widget.service.summary();
   }
 
-  void _refresh() => setState(() => summary = widget.service.summary());
+  void _refresh() {
+    setState(() => summary = widget.service.summary());
+  }
+
+  Widget _metric(
+    BuildContext context,
+    String label,
+    int value,
+    IconData icon,
+  ) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    return Container(
+      height: 86,
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+      decoration: BoxDecoration(
+        color: Color.lerp(colors.surface, colors.primary, 0.04),
+        borderRadius: BorderRadius.circular(17),
+        border: Border.all(
+          color: Color.lerp(colors.outlineVariant, colors.primary, 0.12)!,
+        ),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 37,
+            height: 37,
+            decoration: BoxDecoration(
+              color: Color.lerp(colors.surface, colors.primary, 0.12),
+              borderRadius: BorderRadius.circular(13),
+            ),
+            child: Icon(icon, color: colors.primary, size: 21),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '$value',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.headlineSmall?.copyWith(
+                    fontWeight: FontWeight.w800,
+                    height: 1.1,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodySmall,
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) => FutureBuilder<List<SecretTable>>(
-    future: summary,
-    builder: (context, snapshot) {
-      if (snapshot.hasError) {
-        return Center(child: Text('Database read failed: ${snapshot.error}'));
-      }
-      if (!snapshot.hasData) {
-        return const Center(child: CircularProgressIndicator());
-      }
-      final data = snapshot.requireData;
-      final populated = data.where((t) => t.count > 0).length;
-      final total = data.fold<int>(0, (sum, t) => sum + t.count);
-      Widget metric(String label, String count, IconData icon) => Card(
-        child: Padding(
-          padding: const EdgeInsets.all(13),
-          child: Row(children: [
-            Icon(icon, color: Theme.of(context).colorScheme.primary),
-            const SizedBox(width: 8),
-            Expanded(child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(count, style: Theme.of(context).textTheme.titleLarge),
-                Text(label, style: Theme.of(context).textTheme.bodySmall),
-              ],
-            )),
-          ]),
-        ),
+        future: summary,
+        builder: (context, snapshot) {
+          if (snapshot.hasError) {
+            return Center(
+              child: Padding(
+                padding: const EdgeInsets.all(18),
+                child: Text('Database read failed: ${snapshot.error}'),
+              ),
+            );
+          }
+          if (!snapshot.hasData) {
+            return const Center(child: CircularProgressIndicator());
+          }
+
+          final theme = Theme.of(context);
+          final colors = theme.colorScheme;
+          final data = snapshot.requireData;
+          final populated = data.where((table) => table.count > 0).length;
+          final total =
+              data.fold<int>(0, (sum, table) => sum + table.count);
+          final outline = colors.outlineVariant;
+
+          return ListView(
+            key: const ValueKey('secret-dashboard-overview'),
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 20),
+            children: [
+              Row(
+                children: [
+                  Icon(Icons.bar_chart_rounded,
+                      size: 23, color: colors.primary),
+                  const SizedBox(width: 9),
+                  Expanded(
+                    child: Text(
+                      'Database Overview',
+                      style: theme.textTheme.titleLarge?.copyWith(
+                        fontSize: 19,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    onPressed: _refresh,
+                    tooltip: 'Refresh table counts',
+                    icon: const Icon(Icons.refresh),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: _metric(context, 'Tables',
+                        data.length, Icons.table_chart_outlined),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: _metric(context, 'With Data',
+                        populated, Icons.fact_check_outlined),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    child: _metric(context, 'Empty',
+                        data.length - populated, Icons.inbox_outlined),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: _metric(context, 'Records',
+                        total, Icons.storage_outlined),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 17),
+              Row(
+                children: [
+                  Expanded(
+                    child: FilledButton.icon(
+                      onPressed: widget.onTables,
+                      style: FilledButton.styleFrom(
+                        minimumSize: const Size(0, 46),
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                      ),
+                      icon: const Icon(Icons.table_rows, size: 18),
+                      label: const Text(
+                        'Browse Tables',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: widget.onExport,
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: const Size(0, 46),
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                      ),
+                      icon: const Icon(Icons.file_download_outlined, size: 18),
+                      label: const Text(
+                        'Export CSV',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 22),
+              Row(
+                children: [
+                  Icon(Icons.layers_outlined,
+                      size: 21, color: colors.primary),
+                  const SizedBox(width: 8),
+                  Text(
+                    'Records per Table',
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Container(
+                decoration: BoxDecoration(
+                  color: colors.surface,
+                  borderRadius: BorderRadius.circular(17),
+                  border: Border.all(color: outline),
+                ),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(17),
+                  child: Column(
+                    children: [
+                      for (var index = 0; index < data.length; index++) ...[
+                        if (index > 0)
+                          Divider(
+                            height: 1,
+                            indent: 14,
+                            endIndent: 14,
+                            color: outline,
+                          ),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 14, vertical: 10),
+                          child: Row(
+                            children: [
+                              Icon(
+                                Icons.table_chart_outlined,
+                                color: colors.onSurfaceVariant,
+                                size: 23,
+                              ),
+                              const SizedBox(width: 13),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      data[index].name,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: theme.textTheme.bodyMedium
+                                          ?.copyWith(
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                    Text(
+                                      data[index].canEdit
+                                          ? 'Editable master table'
+                                          : 'Read only / protected',
+                                      style: theme.textTheme.bodySmall
+                                          ?.copyWith(
+                                        color: colors.onSurfaceVariant,
+                                        fontSize: 11,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Container(
+                                constraints: const BoxConstraints(
+                                    minWidth: 36, minHeight: 29),
+                                alignment: Alignment.center,
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 8, vertical: 4),
+                                decoration: BoxDecoration(
+                                  color: Color.lerp(
+                                      colors.surface, colors.primary, 0.08),
+                                  borderRadius: BorderRadius.circular(30),
+                                ),
+                                child: Text(
+                                  '${data[index].count}',
+                                  style: theme.textTheme.labelMedium?.copyWith(
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          );
+        },
       );
-      return ListView(padding: const EdgeInsets.all(14), children: [
-        Row(children: [
-          Expanded(child: Text('Database Overview',
-              style: Theme.of(context).textTheme.titleLarge)),
-          IconButton(onPressed: _refresh, icon: const Icon(Icons.refresh),
-              tooltip: 'Refresh table counts'),
-        ]),
-        Row(children: [
-          Expanded(child: metric('Tables', '${data.length}', Icons.table_chart_outlined)),
-          Expanded(child: metric('With Data', '$populated', Icons.fact_check_outlined)),
-        ]),
-        Row(children: [
-          Expanded(child: metric('Empty', '${data.length - populated}', Icons.inbox_outlined)),
-          Expanded(child: metric('Records', '$total', Icons.storage_outlined)),
-        ]),
-        const SizedBox(height: 12),
-        Row(children: [
-          Expanded(child: FilledButton.icon(
-            onPressed: widget.onTables,
-            icon: const Icon(Icons.table_rows),
-            label: const Text('Browse Tables'),
-          )),
-          const SizedBox(width: 8),
-          Expanded(child: OutlinedButton.icon(
-            onPressed: widget.onExport,
-            icon: const Icon(Icons.file_download_outlined),
-            label: const Text('Export CSV'),
-          )),
-        ]),
-        const SizedBox(height: 16),
-        Text('Records per Table', style: Theme.of(context).textTheme.titleMedium),
-        for (final table in data)
-          ListTile(
-            dense: true,
-            leading: Icon(table.count > 0 ? Icons.table_rows_outlined : Icons.table_chart_outlined),
-            title: Text(table.name),
-            trailing: Text('${table.count}'),
-            subtitle: Text(table.canEdit ? 'Editable master table' : 'Read only / protected'),
-          ),
-      ]);
-    },
-  );
 }

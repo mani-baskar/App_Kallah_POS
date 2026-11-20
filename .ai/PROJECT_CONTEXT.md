@@ -377,3 +377,14 @@ Do not silently create `services/`, `repositories/`, `controllers/`, `models/`, 
 **Verification:** Added a source-level SQLCipher queue/PULL/ACK/duplicate test in `test/widget_test.dart`. Flutter SDK unavailable in the current execution container; formatter, analyzer, widget tests, mobile and Windows builds remain **NOT RUN**. Do not claim end-to-end sync until backend API and actual device tests pass.
 
 **Delivery contract:** Hosting PULL responses must exclude events originating from the requesting device; otherwise the local PUSH event UID deduplicates the event but does not advance its PULL cursor. Remote stock validation, group-atomic bill application and per-branch ordering are hosting prerequisites.
+
+
+## 21. Secret DB Console — approved UI polish from visual mockup (2026-11-20)
+
+- **Scope:** `mani-baskar/App_Kallah_POS`, branch `v1.0.1`; three existing Secret DB Console UI files plus this project-context document. No new files/folders/packages/SQL migrations or changes to API/Admin.
+- `lib/Secret Page/secret_db_dashboard_tab.dart`: compact KALLAH POS/Secret DB Console title and subtitle, primary-color outlined 30-second countdown, pale status hint, coordinated four-tab bottom navigation with selected-color pill, refreshed dashboard title, two-by-two compact metric cards, themed action buttons and a grouped/outlined list of tables with small count badges.
+- `lib/Secret Page/secret_db_tables_tab.dart`: themed Table Explorer heading, rounded table selector and search field, compact result count and Add action, a meaningful empty-state illustration with conditional Add Record button, and visually unified record cards. Read-only tables never display a write button. Existing search, pagination, editor navigation, soft-delete confirmation and service calls are unchanged.
+- `lib/Secret Page/secret_db_export_tab.dart`: themed Export & Insights heading, rounded table selector, full-width CSV/ZIP actions, a friendly no-export empty state, styled exported-file history and a concise platform storage warning. File handling, warning confirmation, scoped-storage failure message and exporter service remain unchanged.
+- The design reuses `Theme.of(context).colorScheme` so the selected KALLAH theme drives accent colors; it does not hardcode a new palette, add image assets, or replace a functional screen with a static image.
+- **Preserved:** server-verified OTP entry; existing encrypted `AppDatabase`; 30-second idle auto-close; three Back presses; activity/lifecycle revocation; database table schema, CRUD, ZIP/CSV logic, permissions and local-first sync.
+- **Verification:** source-level compile-risk and wiring checks only; `dart format`, `flutter analyze`, `flutter test`, Android and Windows builds have not run in this editing environment, which has no Flutter/Dart executable. Validate visual sizes and data behavior with a real device build before marking accepted.
