@@ -268,10 +268,9 @@ class SystemSync {
           users: users.map((v) =>
               Map<String, dynamic>.from(v as Map)).toList(),
         );
-        final assets = await provider.read('modules');
-        if (assets is! List<Map<String, dynamic>>) {
-          throw const FormatException('Module metadata unavailable');
-        }
+        // JSON is only a one-time metadata seed for new SQLite module rows;
+        // it must never determine the activated device's menu.
+        final assets = await provider.readModuleSeedMetadata();
         await database.applySystemCatalog(
           modules: modules.map((v) => Map<String, dynamic>.from(v as Map)).toList(),
           features: features.map((v) => Map<String, dynamic>.from(v as Map)).toList(),
@@ -280,6 +279,22 @@ class SystemSync {
         await onCatalogChanged();
         _catalogRevision = data['catalog_revision'] as String;
         await _prefs.setString('$_key.catalog', _catalogRevision!);
+      }
+      // Plans/limits ride the existing hourly response. No business action
+      // makes a separate API call. Old API responses can omit these fields.
+      final rawPlan = data['plan'];
+      final rawLimits = data['plan_limits'];
+      if (rawPlan != null || rawLimits != null) {
+        if ((rawPlan != null && rawPlan is! Map) ||
+            (rawLimits != null && rawLimits is! Map)) {
+          throw const FormatException('Invalid plan sync payload');
+        }
+        await database.applySystemPlan(
+          plan: rawPlan == null ? null :
+              Map<String, dynamic>.from(rawPlan as Map),
+          limits: rawLimits == null ? null :
+              Map<String, dynamic>.from(rawLimits as Map),
+        );
       }
       if (data['notices_changed'] == true) {
         final rawNotices = data['notices'];

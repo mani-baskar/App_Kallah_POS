@@ -22,6 +22,11 @@ class AppDataProvider {
   // The activated database is a read-only display source for server modules.
   // The existing bundled JSON remains the fallback before first sync.
   void bindDatabase(AppDatabase? database) => _database = database;
+  // Used ONLY while creating a never-seen module row in SQLite.
+  // Activated navigation must call read('modules'), not this helper.
+  Future<List<Map<String, dynamic>>> readModuleSeedMetadata() =>
+      _json.readFolder(_moduleFolder);
+
   SharedPreferencesAsync? _preferencesCache;
 
   SharedPreferencesAsync get _prefs =>
@@ -46,38 +51,27 @@ class AppDataProvider {
   }) async {
     switch (resource) {
       case 'modules':
-        final assets = await _json.readFolder(_moduleFolder);
         final db = _database;
-        if (db == null) return assets;
+        // Unactivated preview/widget tests keep the bundled JSON catalogue.
+        if (db == null) return _json.readFolder(_moduleFolder);
+        // Once activated, SQLite is the sole source of names/order/icons/
+        // visibility. An empty table is NOT replaced with JSON menu items.
         final rows = await db.readSystemModules();
-        if (rows.isEmpty) return assets;
-        final overrides = {
-          for (final row in rows) row['module_key']: row,
-        };
-        final assetKeys = <String>{};
-        final merged = <Map<String, dynamic>>[];
-        for (final item in assets) {
-          final key = item['id'];
-          if (key is String) assetKeys.add(key);
-          final override = overrides[key];
-          merged.add({
-            ...item,
-            if (override != null)
-              'status': override['enabled'] == 1 ? 'enable' : 'disable',
-          });
-        }
-        for (final row in rows) {
-          if (assetKeys.contains(row['module_key'])) continue;
-          merged.add({
-            'id': row['module_key'],
-            'title': row['title'],
-            'group': row['group_key'],
-            'icon': row['icon_key'],
-            'order': row['display_order'],
-            'status': row['enabled'] == 1 ? 'enable' : 'disable',
-          });
-        }
-        return merged;
+        return <Map<String, dynamic>>[
+          for (final row in rows)
+            <String, dynamic>{
+              'id': row['module_key'],
+              'title': row['title'],
+              'group': row['group_key'],
+              'icon': row['icon_key'],
+              'order': row['display_order'],
+              'status': row['enabled'] == 1 ? 'enable' : 'disable',
+            },
+        ];
+      case 'plan.current':
+      case 'plan.import_limits':
+        final db = _database;
+        return db == null ? null : db.readSystemPlan(resource);
       case 'features':
         final db = _database;
         return db == null
@@ -98,6 +92,8 @@ class AppDataProvider {
                   'label': row['label'],
                   'platform': row['platform'],
                   'status': row['status'],
+                  'assigned_user': row['assigned_user_name'],
+                  'assigned_role': row['assigned_role_code'],
                 },
         ];
         final rawUsers = roster?['users'];

@@ -253,8 +253,8 @@ ThemeData _buildTheme(_ThemePreset preset) {
   );
 }
 
-// ஒவ்வொரு JSON file-லும் இதே பெயர்கள் இருக்க வேண்டும்.
-// status=disable என்ற module drawer, bottom bar இரண்டிலும் தெரியாது.
+// After device activation, module title/icon/group/order/visibility all come
+// from app_modules SQLite. JSON serves only pre-activation previews or seeds.
 class _Module {
   const _Module({
     required this.id,
@@ -321,7 +321,7 @@ IconData _iconFor(String name) => switch (name) {
 };
 
 // Module data-வை common provider-லிருந்து பெற்று UI metadata-ஆக மாற்றுகிறோம்.
-// Asset discovery, JSON decoding இரண்டும் core/common/json_loader.dart-ல்.
+// Active navigation never reads the module JSON files directly.
 Future<List<_Module>> _readModuleAssets(AppDataProvider provider) async {
   final loaded = await provider.read('modules');
   if (loaded is! List<Map<String, dynamic>>) {
@@ -576,13 +576,14 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
     _syncEngine = null;
   }
 
-Future<void> _reloadSystemModules() async {
+  Future<void> _reloadSystemModules() async {
     final loaded = await _readModuleAssets(_provider);
     if (!mounted) return;
     setState(() {
       _modules = loaded;
-      if (_selectedId != 'people' &&
-          !_enabledModules.any((m) => m.id == _selectedId)) {
+      if ((_selectedId == 'people' && !_peopleEnabled) ||
+          (_selectedId != 'people' &&
+              !_enabledModules.any((m) => m.id == _selectedId))) {
         _selectedId = _enabledModules.any((m) => m.id == 'dashboard')
             ? 'dashboard'
             : (_enabledModules.isEmpty ? '' : _enabledModules.first.id);
@@ -752,7 +753,7 @@ Future<void> _reloadSystemModules() async {
     super.dispose();
   }
 
-  // Module status assets-லிருந்து; theme மற்றும் icon order device preferences-லிருந்து.
+  // Activated menu is sourced exclusively from local SQLite app_modules.
   Future<void> _initialize() async {
     try {
       final modules = await _readModuleAssets(_provider);
@@ -1030,6 +1031,9 @@ Future<void> _reloadSystemModules() async {
           ),
         ),
       );
+      // The verified local DB editor may change module title/visibility.
+      // Refresh menus immediately on return; do not query hosting.
+      if (mounted && _database != null) await _reloadSystemModules();
     } catch (error) {
       if (mounted) {
         _showInfo('Secret access unavailable', error.toString());
