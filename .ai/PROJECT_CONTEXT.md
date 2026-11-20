@@ -725,3 +725,13 @@ remains deliberately deferred to Phase 2.
   Run \`flutter pub get\`, \`flutter analyze\`,
   \`flutter test test/sqlite_system_sync_test.dart test/widget_test.dart\`,
   and Android/Windows smoke tests on the user's dev machine.
+
+## 2026-11-21 — Stock-only WhatsApp attachment smoke test (owner-approved)
+
+- Approved files: NEW `lib/core/common/whatsapp_share.dart`; MODIFY `lib/app.dart`, `pubspec.yaml`, `pubspec.lock` (dependency resolution intended), and `.ai/PROJECT_CONTEXT.md`. No new folder and no change to SQLite, API/Admin, existing stock data or navigation.
+- `WhatsAppShare.shareAttachment` shares PNG/JPEG/PDF bytes plus a caption using the Android native share sheet (`share_plus`). It optionally accepts a phone number, validates 10–15 digits and copies the normalized number to the clipboard for manual pasting in the WhatsApp recipient picker.
+- IMPORTANT limitation: a free, supported WhatsApp integration cannot reliably preselect a specific recipient AND attach a file. Passing `contact` does NOT silently route the attachment to that person's chat. Some WhatsApp versions may discard accompanying caption. Users explicitly select WhatsApp, choose their recipient, and tap Send. No send confirmation is inferred from the share-sheet result.
+- The existing `inventory`/Stock placeholder area in `lib/app.dart` now shows exactly two centered smoke-test buttons. Image: existing `assets/Kallah Logo.png` plus dummy English caption, with optional contact dialog. PDF: in-memory demo invoice DEMO-001, total INR 200, with dummy caption and no preselected contact. Neither action reads/writes business SQLite nor creates a real invoice.
+- The buttons use the common sharing function, retain the existing global theme and navigation, and do not modify `lib/features/modules/inventory/`. The PDF uses package `pdf`, and native attachment share uses `share_plus`; prior `path_provider`/Flutter asset plumbing is reused.
+- Local build and Android/Windows manual share acceptance require the user's Flutter workstation. This execution environment has no Dart/Flutter installed, so `flutter analyze`, `flutter pub get`, device share and PDF rendering are NOT yet verified. Regenerate `pubspec.lock` using `flutter pub get` on the workstation before a release build; do not handcraft a lock with guessed package hashes.
+- Follow-up after user device test: decide whether a contact-specific workflow requires a separately approved native integration. No additional Dart file, platform manifest, role/feature change or production sharing automation is authorized by this test.

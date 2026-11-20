@@ -1,11 +1,14 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:local_auth/local_auth.dart';
 import 'package:package_info_plus/package_info_plus.dart';
+import 'package:pdf/pdf.dart';
+import 'package:pdf/widgets.dart' as pw;
 import 'package:path/path.dart' as path;
 import 'package:path_provider/path_provider.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -17,6 +20,7 @@ import 'Secret Page/secret_db_service.dart';
 import 'activation/activation_service.dart';
 import 'activation/secure_device_store.dart';
 import 'core/common/app_data_provider.dart';
+import 'core/common/whatsapp_share.dart';
 import 'core/common/sync_engine.dart';
 import 'core/system_sync/system_sync.dart';
 import 'core/database/app_database.dart';
@@ -381,6 +385,7 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
   SyncEngine? _syncEngine;
   SystemSync? _systemSync;
   bool _systemSyncLoading = false;
+  bool _stockShareBusy = false;
   List<SystemNotice> _systemNotices = [];
   Timer? _activationExpiryTimer;
   Timer? _secretAccessTapResetTimer;
@@ -1432,6 +1437,157 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
     );
   }
 
+
+  // Stock module-only smoke test. No sales rows or customer details are used.
+  Future<String?> _stockImageRecipient() async {
+    var typedNumber = '';
+    return showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Image WhatsApp test'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('Enter a test phone number, or leave it blank to choose the recipient in WhatsApp.'),
+            const SizedBox(height: 12),
+            TextField(
+              autofocus: true,
+              keyboardType: TextInputType.phone,
+              decoration: const InputDecoration(
+                labelText: 'Contact (optional)',
+                hintText: '+91 98765 43210',
+                border: OutlineInputBorder(),
+                helperText: 'Number is copied for pasting; WhatsApp cannot auto-select it with a file.',
+                helperMaxLines: 2,
+              ),
+              onChanged: (value) => typedNumber = value,
+              onSubmitted: (_) => Navigator.of(dialogContext).pop(typedNumber.trim()),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(typedNumber.trim()),
+            child: const Text('Continue'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<Uint8List> _stockDemoPdf() async {
+    final document = pw.Document();
+    document.addPage(
+      pw.Page(
+        pageFormat: PdfPageFormat.a4,
+        build: (_) => pw.Column(
+          crossAxisAlignment: pw.CrossAxisAlignment.start,
+          children: [
+            pw.Text('KALLAH POS', style: pw.TextStyle(
+              fontSize: 26, fontWeight: pw.FontWeight.bold,
+            )),
+            pw.SizedBox(height: 8),
+            pw.Text('DUMMY INVOICE - NOT A REAL SALE'),
+            pw.Divider(),
+            pw.Text('Invoice: DEMO-001'),
+            pw.Text('Item: Sample product'),
+            pw.Text('Quantity: 2'),
+            pw.Text('Unit price: INR 100.00'),
+            pw.SizedBox(height: 12),
+            pw.Text('Total: INR 200.00', style: pw.TextStyle(
+              fontWeight: pw.FontWeight.bold,
+            )),
+            pw.SizedBox(height: 24),
+            pw.Text('KALLAH POS WhatsApp PDF sharing test only.'),
+          ],
+        ),
+      ),
+    );
+    return document.save();
+  }
+
+  Future<void> _shareStockTest({required bool pdf}) async {
+    if (_stockShareBusy) return;
+    String? recipient;
+    if (!pdf) {
+      final entered = await _stockImageRecipient();
+      if (!mounted || entered == null) return;
+      recipient = entered.isEmpty ? null : entered;
+    }
+    setState(() => _stockShareBusy = true);
+    try {
+      final Uint8List bytes;
+      if (pdf) {
+        bytes = await _stockDemoPdf();
+      } else {
+        final image = await rootBundle.load(_logo);
+        bytes = image.buffer.asUint8List(image.offsetInBytes, image.lengthInBytes);
+      }
+      if (!mounted) return;
+      await WhatsAppShare.shareAttachment(
+        bytes: bytes,
+        filename: pdf ? 'kallah_demo_invoice.pdf' : 'kallah_demo_image.png',
+        mimeType: pdf ? 'application/pdf' : 'image/png',
+        caption: pdf
+            ? 'KALLAH POS test invoice DEMO-001. Dummy total INR 200.'
+            : 'KALLAH POS image sharing test. This is a dummy image.',
+        contact: recipient,
+      );
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('WhatsApp sharing could not start: $error')),
+      );
+    } finally {
+      if (mounted) setState(() => _stockShareBusy = false);
+    }
+  }
+
+  Widget _stockShareTestPage() => Center(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.share_outlined, size: 42, color: Theme.of(context).colorScheme.primary),
+              const SizedBox(height: 12),
+              Text('WhatsApp Share Test', style: Theme.of(context).textTheme.titleLarge),
+              const SizedBox(height: 18),
+              SizedBox(
+                width: 260,
+                child: FilledButton.icon(
+                  key: const ValueKey('stock-whatsapp-image'),
+                  onPressed: _stockShareBusy ? null : () => _shareStockTest(pdf: false),
+                  icon: const Icon(Icons.image_outlined),
+                  label: const Text('1. Image + Caption'),
+                ),
+              ),
+              const SizedBox(height: 10),
+              SizedBox(
+                width: 260,
+                child: OutlinedButton.icon(
+                  key: const ValueKey('stock-whatsapp-pdf'),
+                  onPressed: _stockShareBusy ? null : () => _shareStockTest(pdf: true),
+                  icon: const Icon(Icons.picture_as_pdf_outlined),
+                  label: const Text('2. PDF + Caption'),
+                ),
+              ),
+              const SizedBox(height: 12),
+              const Text(
+                'Choose WhatsApp from the system Share sheet and select the contact. '
+                'Sharing never sends a message automatically.',
+                textAlign: TextAlign.center,
+              ),
+            ],
+          ),
+        ),
+      );
+
   Widget _workspace() {
     final current = _module(_selectedId);
     final title = _selectedId == 'people' ? 'People' : current?.title ?? 'KALLAH';
@@ -1628,6 +1784,8 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
                 )
               : _selectedId == 'administration' && _database != null
                   ? DataImportPage(database: _database!)
+              : _selectedId == 'inventory'
+                  ? _stockShareTestPage()
               : Center(
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
