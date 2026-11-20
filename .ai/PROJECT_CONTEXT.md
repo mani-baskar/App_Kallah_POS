@@ -576,3 +576,20 @@ that can be manually uploaded to Cloudflare R2.
   output folders are not new tracked source structure.
 - Validation: code and GitHub tree review. Cannot run PowerShell 5/Windows,
   Flutter/Gradle, Android Studio ADB, or actual APK install in this container.
+
+
+## 24. Correction: Branch roster MUST populate real SQLCipher tables (2026-11-20)
+
+**Latest owner approval overrides earlier JSON-cache approach.** Previous section 23's `app_settings` JSON-only roster implementation was not accepted. Store hosting-owned records directly in existing `org_users` and `org_user_branches`, plus a small, NEW local `org_devices` SQLite table. Do not copy phone/email/passwords, device keys or user sessions. This is still hourly System Sync; no Sales History, business PUSH/PULL, promotional alerts, orders or other changes.
+
+**Minimal local schema v4:** `org_devices` has exactly FIVE columns: `device_id INTEGER PRIMARY KEY` (internal hosted ID), `branch_id INTEGER REFERENCES org_branches(branch_id)`, `device_label TEXT NOT NULL` (exact hosting Admin name), `platform TEXT`, `status TEXT`. No duplicate tenant/device UID or credentials. Its physical table is created for fresh databases and by the v3→v4 migration, with one branch index. It has no business sync capture triggers; hosting is authoritative.
+
+**Identity mapping:** API System Sync already supplies branch-scoped `branch_devices` and `branch_users`. Client validates them (up to 100 devices, 300 users; active device must be present). In ONE atomic transaction under existing PULL/APPLYING guard, real `org_devices`, `org_users` and `org_user_branches` tables are UPSERTed. Hosted user_id is preserved as SQLite user_id; stable `user_uid` and assignment UID values are generated from verified tenant/branch/user context. Role/status are normalized to the existing uppercase SQLite CHECK values. Local branch_id is looked up from the verified `org_branches` row. Disappearing devices are removed from the server-only `org_devices`; missing branch assignments are soft-deleted and unassigned server users are tombstoned only when no other active assignment remains. Foreign keys and other tenants' data must not be altered. Collision with unrelated local user IDs fails closed.
+
+**Legacy cleanup:** Old `app_settings` key `system.branch_roster.v1` is cleared/tombstoned after a successful physical-table save; `readSystemRoster` and `hasSystemRoster` now read actual SQLite tables. Old v3 catalog revisions force first refresh because the physical roster has not yet been populated. No JSON settings as the roster source of truth.
+
+**UI contract:** `AppDataProvider.read('branch.devices')` / `read('branch.roster')` deliberately hide device_id from UI maps, returning `label`, `platform`, `status`. The visible name is exactly `org_devices.device_label` from the Admin-assigned hosting label, NOT a device number. Numeric ID is internal for matching and FK only. No new screen is created in this task.
+
+**Source files only:** `lib/core/database/database_tables.dart`, `lib/core/database/app_database.dart`, `lib/core/common/app_data_provider.dart`, `test/widget_test.dart`, `.ai/PROJECT_CONTEXT.md`. API companion `Publish` adjusts only `app/modules/devices/system_sync.py`, `.ai/tests/test_device_system_sync.py` and `.ai/ChatGPTHandBook.md` for safe device label fallback and all registered active branch devices (including those not yet activated). No new Dart file/folder or hosting SQL migration.
+
+**Validation:** SQLite CREATE/FK SQL tested separately. New Flutter regression checks real database rows, 4 devices, 2 users, FK integrity, removal, no PUSH echo, and label-only UI; API regression checks exact labels, safe missing-label fallback and unactivated registered devices. Flutter/Dart runtime, SQLCipher native, and live API hosting UAT remain **NOT RUN** until performed.

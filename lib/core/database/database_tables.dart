@@ -27,7 +27,7 @@ import 'package:sqflite_common/sqlite_api.dart';
 class DatabaseTables {
   DatabaseTables._();
 
-  static const int version = 3;
+  static const int version = 4;
   static const String suggestedFileName = 'kallah.db';
 
   static const _tables = <_TableSpec>[
@@ -679,6 +679,25 @@ class DatabaseTables {
   }
 
 // Single device-local outbox/inbox: ten columns and no additional folder.
+  // Server-owned branch devices. Only the hosted identity and UI label are
+  // stored; credentials/install keys/sessions are never cached in SQLite.
+  // Intentionally NOT in _tables: it must never create outbound PUSH events.
+  static Future<void> createSystemDevices(Database db) async {
+    await db.execute(
+      'CREATE TABLE IF NOT EXISTS org_devices ('
+      'device_id INTEGER PRIMARY KEY, '
+      'branch_id INTEGER NOT NULL REFERENCES org_branches(branch_id), '
+      'device_label TEXT NOT NULL, '
+      "platform TEXT NOT NULL CHECK(platform IN ('android','windows','web')), "
+      "status TEXT NOT NULL CHECK(status IN ('active','disabled'))"
+      ')',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_org_devices_branch '
+      'ON org_devices(branch_id)',
+    );
+  }
+
   static Future<void> createSyncQueue(Database db) async {
     await db.execute(
       "CREATE TABLE IF NOT EXISTS sync_queue ("
@@ -753,6 +772,7 @@ class DatabaseTables {
       await db.execute(table.createSql);
     }
     await createSyncQueue(db);
+    await createSystemDevices(db);
     for (final table in _tables) {
       for (final index in table.indexes) {
         await db.execute(index);

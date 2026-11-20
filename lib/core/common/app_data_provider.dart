@@ -84,22 +84,32 @@ class AppDataProvider {
             ? <Map<String, Object?>>[]
             : db.readSystemFeatures();
       case 'branch.roster':
-        final db = _database;
-        final roster = db == null ? null : await db.readSystemRoster();
-        return roster ?? <String, dynamic>{
-          'devices': <Map<String, Object?>>[],
-          'users': <Map<String, Object?>>[],
-        };
       case 'branch.devices':
-        final db = _database;
-        final roster = db == null ? null : await db.readSystemRoster();
-        final records = roster?['devices'];
-        return records is List ? records : <Map<String, Object?>>[];
       case 'branch.users':
         final db = _database;
         final roster = db == null ? null : await db.readSystemRoster();
-        final records = roster?['users'];
-        return records is List ? records : <Map<String, Object?>>[];
+        final rawDevices = roster?['devices'];
+        final devices = <Map<String, Object?>>[
+          if (rawDevices is List)
+            for (final row in rawDevices)
+              if (row is Map)
+                <String, Object?>{
+                  // Device ID stays internal. UI uses the Admin device label.
+                  'label': row['label'],
+                  'platform': row['platform'],
+                  'status': row['status'],
+                },
+        ];
+        final rawUsers = roster?['users'];
+        final users = rawUsers is List
+            ? rawUsers
+            : <Map<String, Object?>>[];
+        if (resource == 'branch.devices') return devices;
+        if (resource == 'branch.users') return users;
+        return <String, Object?>{
+          'devices': devices,
+          'users': users,
+        };
       case 'business':
         return _json.readObject(_businessAsset);
       case 'dashboard':

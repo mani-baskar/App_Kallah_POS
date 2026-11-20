@@ -961,7 +961,7 @@ void main() {
     }
   });
 
-  test('System Sync stores four branch devices and assigned users only',
+  test('System Sync populates real org_devices, org_users and assignments',
       () async {
     sqfliteFfiInit();
     final directory = await Directory.systemTemp.createTemp(
@@ -978,7 +978,7 @@ void main() {
     );
     final provider = AppDataProvider()..bindDatabase(database);
     try {
-      await database.open();
+      final db = await database.open();
       await database.upsertHostedBranch(
         hostedTenantUid: 'tenant-A',
         hostedBranchUid: 'branch-1',
@@ -986,8 +986,17 @@ void main() {
         hostedBranchName: 'Branch One',
         hostedBusinessType: 'tea',
       );
+      final branch = (await db.query('org_branches')).single;
+      final branchId = branch['branch_id'] as int;
+
       final devices = [
-        for (final id in [21, 22, 23, 24])
+        <String, dynamic>{
+          'device_id': 21,
+          'label': 'Main Cash Counter',
+          'platform': 'android',
+          'status': 'active',
+        },
+        for (final id in [22, 23, 24])
           <String, dynamic>{
             'device_id': id,
             'label': 'Counter $id',
@@ -1001,49 +1010,82 @@ void main() {
           'role_code': 'manager', 'status': 'active',
         },
         {
-          'user_id': 43, 'display_name': 'Employee',
+          'user_id': 43, 'display_name': 'Employee One',
           'role_code': 'employee', 'status': 'active',
         },
       ];
+
       expect(await database.hasSystemRoster(), isFalse);
       await database.applySystemRoster(devices: devices, users: users);
       expect(await database.hasSystemRoster(), isTrue);
-      final stored = await database.readSystemRoster();
-      expect(stored?['tenant_uid'], 'tenant-A');
-      expect(stored?['branch_uid'], 'branch-1');
-      expect((stored?['devices'] as List).length, 4);
-      expect((stored?['users'] as List).length, 2);
 
-      final providerDevices = await provider.read('branch.devices') as List;
-      final providerUsers = await provider.read('branch.users') as List;
-      expect(providerDevices.length, 4);
-      expect(providerUsers.length, 2);
-      expect(providerUsers.last['user_id'], 43);
+      // Physical tables, not a JSON blob inside app_settings.
+      final physicalDevices = await db.query(
+        'org_devices', orderBy: 'device_id ASC');
+      expect(physicalDevices.length, 4);
+      expect(physicalDevices.first.keys.toSet(), {
+        'device_id', 'branch_id', 'device_label', 'platform', 'status',
+      });
+      expect(physicalDevices.first['device_label'], 'Main Cash Counter');
+      expect(physicalDevices.first['device_id'], 21);
+      expect(physicalDevices.every((d) => d['branch_id'] == branchId), isTrue);
+
+      final physicalUsers = await db.query(
+        'org_users', where: 'deleted_at_ms IS NULL', orderBy: 'user_id');
+      expect(physicalUsers.length, 2);
+      expect(physicalUsers.first['user_id'], 42);
+      expect(physicalUsers.first['display_name'], 'Branch Manager');
+      expect(physicalUsers.first['status'], 'ACTIVE');
+      expect(physicalUsers.every((u) => u['tenant_uid'] == 'tenant-A'),
+          isTrue);
+      final assignments = await db.query(
+        'org_user_branches', where: 'deleted_at_ms IS NULL',
+        orderBy: 'user_id');
+      expect(assignments.length, 2);
+      expect(assignments.first['role_code'], 'MANAGER');
+      expect(assignments.first['user_id'], 42);
+      expect(assignments.every((a) => a['branch_id'] == branchId), isTrue);
+
+      // UI receives the exact admin-provided label and never the numeric ID.
+      final labels = await provider.read('branch.devices') as List;
+      expect(labels.length, 4);
+      expect(labels.first['label'], 'Main Cash Counter');
+      expect(labels.first.containsKey('device_id'), isFalse);
+      final uiRoster = await provider.read('branch.roster') as Map;
+      expect((uiRoster['devices'] as List).first.containsKey('device_id'),
+          isFalse);
+      final people = await provider.read('branch.users') as List;
+      expect(people.length, 2);
+      expect(people.first['display_name'], 'Branch Manager');
+
+      // Repeating the same authoritative snapshot must UPSERT, not duplicate.
+      await database.applySystemRoster(devices: devices, users: users);
+      expect((await db.query('org_devices')).length, 4);
+      expect((await db.query('org_users')).length, 2);
+      expect((await db.query('org_user_branches')).length, 2);
       expect(await database.pendingPush(), isEmpty);
-      final rawDb = await database.open();
-      final settings = await rawDb.query(
-        'app_settings',
-        where: "setting_key='system.branch_roster.v1'",
-      );
-      expect(settings.length, 1);
-      expect(settings.single['sync_status'], 'SYNCED');
-      expect(settings.single['scope_uid'], 'branch-1');
+      expect((await db.query('app_settings',
+        where: "setting_key='system.branch_roster.v1' "
+               'AND deleted_at_ms IS NULL')).length, 0);
 
-      // A revoked device and reassigned user disappear in the next server
-      // snapshot. The authoritative roster replaces, never merges, rows.
+      // Revoke one device and remove one assignment on hosting.
       await database.applySystemRoster(
         devices: devices.where((d) => d['device_id'] != 24).toList(),
         users: users.where((u) => u['user_id'] != 43).toList(),
       );
-      expect((await provider.read('branch.devices') as List).length, 3);
+      expect((await db.query('org_devices')).length, 3);
+      expect((await db.query('org_user_branches',
+          where: 'deleted_at_ms IS NULL')).length, 1);
+      expect((await db.query('org_user_branches',
+          where: 'user_id=? AND deleted_at_ms IS NOT NULL',
+          whereArgs: [43])).length, 1);
+      expect((await db.query('org_users',
+          where: 'user_id=? AND deleted_at_ms IS NOT NULL',
+          whereArgs: [43])).length, 1);
       expect((await provider.read('branch.users') as List).length, 1);
       expect(await database.pendingPush(), isEmpty);
-      expect((await rawDb.query(
-        'app_settings',
-        where: "setting_key='system.branch_roster.v1'",
-      )).length, 1);
 
-      // Missing current activated device is not a valid branch roster.
+      // A malicious/outdated roster cannot replace the active device/branch.
       await expectLater(
         database.applySystemRoster(
           devices: devices.where((d) => d['device_id'] != 21).toList(),
@@ -1051,14 +1093,14 @@ void main() {
         ),
         throwsFormatException,
       );
-      expect((await provider.read('branch.devices') as List).length, 3);
-      provider.bindDatabase(null);
-      expect(await provider.read('branch.devices'), isEmpty);
+      expect((await db.query('org_devices')).length, 3);
+      expect(await db.rawQuery('PRAGMA foreign_key_check'), isEmpty);
     } finally {
       provider.bindDatabase(null);
       await database.close();
       await directory.delete(recursive: true);
     }
   });
+
 
 }

@@ -4,7 +4,7 @@ import 'package:sqflite_common/sqlite_api.dart';
 
 import 'database_tables.dart';
 
-// KALLAH POS — local SQLite connection மற்றும் Version-3 schema lifecycle.
+// KALLAH POS — local SQLite connection மற்றும் Version-4 schema lifecycle.
 //
 // முக்கியமான பிரிவுகள்:
 //   database_tables.dart -> CREATE TABLE/INDEX/VIEW/TRIGGER definitions
@@ -80,7 +80,7 @@ class AppDatabase {
             await db.rawQuery('SELECT count(*) FROM sqlite_master');
             await db.execute('PRAGMA foreign_keys = ON');
           },
-          // புதிய database: 25 tables, constraints, indexes, triggers, views.
+          // புதிய database: business tables + server-owned org_devices.
           onCreate: (db, version) async {
             await DatabaseTables.create(db);
           },
@@ -100,7 +100,10 @@ class AppDatabase {
               await DatabaseTables.createSyncQueue(db);
               await DatabaseTables.refreshDirtyTriggers(db);
             }
-            if (newVersion > 3) {
+            if (oldVersion < 4 && newVersion >= 4) {
+              await DatabaseTables.createSystemDevices(db);
+            }
+            if (newVersion > 4) {
               throw UnsupportedError(
                 'No approved KALLAH migration from version '
                 '$oldVersion to $newVersion',
@@ -134,8 +137,8 @@ class AppDatabase {
 
 
 
-  // Read-only branch identity roster, stored in one existing app_settings row.
-  // This is display metadata: it NEVER grants permissions or verifies a user.
+  // Hosting -> device only. The visible UI label is device_label; numeric
+  // device_id is retained only as a stable database identity (never rendered).
   static const _rosterSettingKey = 'system.branch_roster.v1';
   static const _rosterDeviceKeys = <String>{
     'device_id', 'label', 'platform', 'status',
@@ -144,155 +147,284 @@ class AppDatabase {
     'user_id', 'display_name', 'role_code', 'status',
   };
 
+  // Reads the actual normalized SQLite rows, NOT the old app_settings JSON.
   Future<Map<String, dynamic>?> readSystemRoster() async {
-    if (tenantUid == null || branchUid == null) return null;
+    final activeTenant = tenantUid, activeBranch = branchUid;
+    final currentDeviceId = deviceId;
+    if (activeTenant == null || activeBranch == null ||
+        currentDeviceId == null || currentDeviceId <= 0) return null;
     final db = await open();
-    final rows = await db.query(
-      'app_settings',
-      columns: ['value_json'],
-      where: 'scope_type=? AND scope_uid=? AND setting_key=? '
-          'AND setting_uid=? AND deleted_at_ms IS NULL',
-      whereArgs: [
-        'BRANCH', branchUid, _rosterSettingKey,
-        'system:branch-roster:$branchUid',
-      ],
-      limit: 1,
+    final devices = await db.rawQuery(
+      'SELECT d.device_id, d.device_label, d.platform, d.status '
+      'FROM org_devices d JOIN org_branches b ON b.branch_id=d.branch_id '
+      'WHERE b.tenant_uid=? AND b.branch_uid=? AND b.is_active=1 '
+      'ORDER BY d.device_id',
+      [activeTenant, activeBranch],
     );
-    if (rows.isEmpty) return null;
-    try {
-      final decoded = jsonDecode(rows.single['value_json'] as String);
-      if (decoded is! Map ||
-          decoded['version'] != 1 ||
-          decoded['tenant_uid'] != tenantUid ||
-          decoded['branch_uid'] != branchUid ||
-          decoded['devices'] is! List ||
-          decoded['users'] is! List) {
-        return null;
-      }
-      return Map<String, dynamic>.from(decoded);
-    } catch (error) {
-      if (error is FormatException || error is TypeError) return null;
-      rethrow;
-    }
+    if (!devices.any((d) => d['device_id'] == currentDeviceId)) return null;
+
+    final users = await db.rawQuery(
+      'SELECT u.user_id, u.display_name, u.status, ub.role_code '
+      'FROM org_user_branches ub '
+      'JOIN org_branches b ON b.branch_id=ub.branch_id '
+      'JOIN org_users u ON u.user_id=ub.user_id '
+      'WHERE b.tenant_uid=? AND b.branch_uid=? AND b.is_active=1 '
+      'AND u.tenant_uid=? AND ub.deleted_at_ms IS NULL '
+      'AND u.deleted_at_ms IS NULL ORDER BY u.user_id',
+      [activeTenant, activeBranch, activeTenant],
+    );
+    return <String, dynamic>{
+      'version': 2,
+      'tenant_uid': activeTenant,
+      'branch_uid': activeBranch,
+      'devices': [
+        for (final row in devices)
+          <String, Object?>{
+            'device_id': row['device_id'],
+            'label': row['device_label'],
+            'platform': row['platform'],
+            'status': row['status'],
+          },
+      ],
+      'users': [
+        for (final row in users)
+          <String, Object?>{
+            'user_id': row['user_id'],
+            'display_name': row['display_name'],
+            'role_code': (row['role_code'] as String).toLowerCase(),
+            'status': (row['status'] as String).toLowerCase(),
+          },
+      ],
+    };
   }
 
-  Future<bool> hasSystemRoster() async =>
-      (await readSystemRoster()) != null;
+  Future<bool> hasSystemRoster() async => (await readSystemRoster()) != null;
 
-  // One transaction, including the PULL marker that suppresses all sync
-  // capture/dirty triggers. No extra table and no mirrored login secrets.
+  // One atomic SQLite transaction updates three REAL relational tables:
+  // org_devices, org_users and org_user_branches. Existing branch FK is kept.
+  // The PULL/APPLYING marker stops all local business PUSH/dirty triggers.
   Future<void> applySystemRoster({
     required List<Map<String, dynamic>> devices,
     required List<Map<String, dynamic>> users,
   }) async {
     final activeTenant = tenantUid;
     final activeBranch = branchUid;
-    if (activeTenant == null || activeBranch == null ||
-        deviceId == null || deviceId! <= 0 ||
+    final currentDeviceId = deviceId;
+    if (activeTenant == null || activeTenant.isEmpty ||
+        activeBranch == null || activeBranch.isEmpty ||
+        currentDeviceId == null || currentDeviceId <= 0 ||
         devices.isEmpty || devices.length > 100 || users.length > 300) {
-      throw const FormatException('Invalid branch roster scope or size');
+      throw const FormatException('Invalid activated branch roster');
     }
+
     final deviceIds = <int>{};
     for (final item in devices) {
       final id = item['device_id'];
-      final name = item['label'];
-      final platform = item['platform'];
-      final status = item['status'];
+      final label = item['label'];
       if (id is! int || id <= 0 || !deviceIds.add(id) ||
-          name is! String || name.trim().isEmpty || name.length > 160 ||
-          platform is! String ||
-          !const {'android', 'windows', 'web'}.contains(platform) ||
-          status != 'active' ||
-          item.keys.any((k) => !_rosterDeviceKeys.contains(k))) {
+          label is! String || label.trim().isEmpty || label.length > 160 ||
+          !const {'android', 'windows', 'web'}.contains(item['platform']) ||
+          item['status'] != 'active' ||
+          item.keys.any((key) => !_rosterDeviceKeys.contains(key))) {
         throw const FormatException('Invalid branch device row');
       }
     }
-    if (!deviceIds.contains(deviceId)) {
-      throw const FormatException('Current activated device missing from roster');
+    if (!deviceIds.contains(currentDeviceId)) {
+      throw const FormatException('Activated device missing in server roster');
     }
     final userIds = <int>{};
     for (final item in users) {
       final id = item['user_id'];
       final name = item['display_name'];
-      final role = item['role_code'];
-      final status = item['status'];
       if (id is! int || id <= 0 || !userIds.add(id) ||
           name is! String || name.trim().isEmpty || name.length > 140 ||
-          role is! String || !const {
-            'owner', 'manager', 'senior_employee', 'employee'
-          }.contains(role) ||
-          status is! String ||
-          !const {'active', 'disabled'}.contains(status) ||
-          item.keys.any((k) => !_rosterUserKeys.contains(k))) {
-        throw const FormatException('Invalid branch user row');
+          !const {'owner','manager','senior_employee','employee'}
+              .contains(item['role_code']) ||
+          !const {'active','disabled'}.contains(item['status']) ||
+          item.keys.any((key) => !_rosterUserKeys.contains(key))) {
+        throw const FormatException('Invalid branch employee row');
       }
     }
+
     final db = await open();
     await db.transaction((txn) async {
       final branches = await txn.query(
-        'org_branches',
-        columns: ['branch_id'],
+        'org_branches', columns: ['branch_id'],
         where: 'tenant_uid=? AND branch_uid=? AND is_active=1',
-        whereArgs: [activeTenant, activeBranch],
-        limit: 1,
+        whereArgs: [activeTenant, activeBranch], limit: 1,
       );
       if (branches.length != 1) {
-        throw StateError('Activated branch is not provisioned locally');
+        throw StateError('Activated branch must exist before system sync');
       }
-
-      final uid = 'system:branch-roster:$activeBranch';
-      final row = await txn.query('app_settings',
-          columns: ['setting_id', 'setting_uid'],
-          where: 'scope_type=? AND scope_uid=? AND setting_key=?',
-          whereArgs: ['BRANCH', activeBranch, _rosterSettingKey],
-          limit: 1);
-      if (row.isNotEmpty && row.single['setting_uid'] != uid) {
-        throw StateError('Reserved system roster key has an unexpected owner');
-      }
+      final localBranchId = branches.single['branch_id'] as int;
+      final now = DateTime.now().toUtc().millisecondsSinceEpoch;
       final markerUid = (await txn.rawQuery(
-          'SELECT lower(hex(randomblob(16))) AS uid'))
-          .single['uid'] as String;
+        'SELECT lower(hex(randomblob(16))) AS uid',
+      )).single['uid'] as String;
       await txn.insert('sync_queue', {
         'event_uid': markerUid,
         'direction': 'PULL',
-        'table_name': 'app_settings',
-        'record_uid': uid,
+        'table_name': 'org_users',
+        'record_uid': activeBranch,
         'changes_json': '{}',
-        'device_uid': deviceId.toString(),
+        'device_uid': currentDeviceId.toString(),
         'branch_uid': activeBranch,
-        'created_at': DateTime.now().toUtc().millisecondsSinceEpoch,
+        'created_at': now,
         'status': 'APPLYING',
       });
-      final value = jsonEncode({
-        'version': 1,
-        'tenant_uid': activeTenant,
-        'branch_uid': activeBranch,
-        'devices': devices,
-        'users': users,
-      });
-      final fields = <String, Object?>{
-        'value_json': value,
-        'sync_status': 'SYNCED',
-        'deleted_at_ms': null,
-      };
-      if (row.isEmpty) {
-        await txn.insert('app_settings', {
-          'setting_uid': uid,
-          'scope_type': 'BRANCH',
-          'scope_uid': activeBranch,
-          'setting_key': _rosterSettingKey,
-          ...fields,
-        });
-      } else {
-        await txn.update('app_settings', fields,
-            where: 'setting_id=?',
-            whereArgs: [row.single['setting_id']]);
+
+      // Five columns only. Device ID is a primary key / FK identity, not
+      // a user-visible label. All branch IDs are trusted local FK values.
+      for (final item in devices) {
+        final hostedId = item['device_id'] as int;
+        final existing = await txn.query(
+          'org_devices', columns: ['branch_id'],
+          where: 'device_id=?', whereArgs: [hostedId], limit: 1,
+        );
+        if (existing.isNotEmpty &&
+            existing.single['branch_id'] != localBranchId) {
+          throw StateError('Device ID belongs to another local branch');
+        }
+        final values = <String, Object?>{
+          'device_label': (item['label'] as String).trim(),
+          'platform': item['platform'],
+          'status': item['status'],
+        };
+        if (existing.isEmpty) {
+          await txn.insert('org_devices', {
+            'device_id': hostedId,
+            'branch_id': localBranchId,
+            ...values,
+          });
+        } else {
+          await txn.update('org_devices', values,
+              where: 'device_id=? AND branch_id=?',
+              whereArgs: [hostedId, localBranchId]);
+        }
       }
-      // Keep this reserved system metadata out of business PUSH permanently.
+      final localDevices = await txn.query('org_devices',
+          columns: ['device_id'],
+          where: 'branch_id=?', whereArgs: [localBranchId]);
+      for (final existing in localDevices) {
+        final id = existing['device_id'] as int;
+        if (!deviceIds.contains(id)) {
+          await txn.delete('org_devices',
+              where: 'device_id=? AND branch_id=?',
+              whereArgs: [id, localBranchId]);
+        }
+      }
+
+      // Preserve the hosted user_id in the actual org_users table, so all
+      // current and future relational FKs reference a consistent identity.
+      // Fail closed instead of hijacking a pre-existing colliding local row.
+      for (final item in users) {
+        final hostedId = item['user_id'] as int;
+        final uid = 'system:user:$activeTenant:$hostedId';
+        final byId = await txn.query('org_users',
+            columns: ['user_id', 'user_uid', 'tenant_uid'],
+            where: 'user_id=?', whereArgs: [hostedId], limit: 1);
+        final byUid = await txn.query('org_users',
+            columns: ['user_id'],
+            where: 'user_uid=?', whereArgs: [uid], limit: 1);
+        if ((byId.isNotEmpty &&
+                (byId.single['tenant_uid'] != activeTenant ||
+                 byId.single['user_uid'] != uid)) ||
+            (byUid.isNotEmpty && byUid.single['user_id'] != hostedId)) {
+          throw StateError('Existing local user identity conflict');
+        }
+        final values = <String, Object?>{
+          'display_name': (item['display_name'] as String).trim(),
+          'status': (item['status'] as String).toUpperCase(),
+          'sync_status': 'SYNCED',
+          'deleted_at_ms': null,
+        };
+        if (byId.isEmpty) {
+          await txn.insert('org_users', {
+            'user_id': hostedId,
+            'user_uid': uid,
+            'tenant_uid': activeTenant,
+            ...values,
+          });
+        } else {
+          await txn.update('org_users', values,
+              where: 'user_id=?', whereArgs: [hostedId]);
+        }
+        final link = await txn.query('org_user_branches',
+            columns: ['user_branch_id'],
+            where: 'user_id=? AND branch_id=?',
+            whereArgs: [hostedId, localBranchId], limit: 1);
+        final assignment = <String, Object?>{
+          'role_code': (item['role_code'] as String).toUpperCase(),
+          'deleted_at_ms': null,
+          'sync_status': 'SYNCED',
+        };
+        if (link.isEmpty) {
+          await txn.insert('org_user_branches', {
+            'user_branch_uid': 'system:assignment:$activeBranch:$hostedId',
+            'user_id': hostedId,
+            'branch_id': localBranchId,
+            ...assignment,
+          });
+        } else {
+          await txn.update('org_user_branches', assignment,
+              where: 'user_branch_id=?',
+              whereArgs: [link.single['user_branch_id']]);
+        }
+      }
+
+      // Removed assignments are soft-deleted, preserving historical FKs.
+      // Users shared by another local branch remain untouched.
+      final links = await txn.query('org_user_branches',
+          columns: ['user_branch_id', 'user_id'],
+          where: 'branch_id=? AND deleted_at_ms IS NULL',
+          whereArgs: [localBranchId]);
+      for (final link in links) {
+        if (!userIds.contains(link['user_id'])) {
+          await txn.update('org_user_branches',
+              {'deleted_at_ms': now, 'sync_status': 'SYNCED'},
+              where: 'user_branch_id=?',
+              whereArgs: [link['user_branch_id']]);
+        }
+      }
+      final hostedUsers = await txn.query('org_users',
+          columns: ['user_id'],
+          where: 'tenant_uid=? AND user_uid LIKE ? AND deleted_at_ms IS NULL',
+          whereArgs: [activeTenant, 'system:user:$activeTenant:%']);
+      for (final user in hostedUsers) {
+        final id = user['user_id'] as int;
+        if (userIds.contains(id)) continue;
+        final assignedElsewhere = await txn.query('org_user_branches',
+            columns: ['user_branch_id'],
+            where: 'user_id=? AND deleted_at_ms IS NULL',
+            whereArgs: [id], limit: 1);
+        if (assignedElsewhere.isEmpty) {
+          await txn.update('org_users',
+              {'deleted_at_ms': now, 'status': 'DISABLED',
+               'sync_status': 'SYNCED'},
+              where: 'user_id=?', whereArgs: [id]);
+        }
+      }
+
+      // Retire v3's incorrect JSON-only roster without hard-deleting the
+      // legacy app_settings row (which has a no-hard-delete trigger).
+      final oldCache = await txn.query('app_settings',
+          columns: ['setting_id'],
+          where: 'scope_type=? AND scope_uid=? AND setting_key=? '
+                 'AND deleted_at_ms IS NULL',
+          whereArgs: ['BRANCH', activeBranch, _rosterSettingKey]);
+      for (final row in oldCache) {
+        await txn.update('app_settings', {
+          'value_json': '{}',
+          'deleted_at_ms': now,
+          'sync_status': 'SYNCED',
+        }, where: 'setting_id=?', whereArgs: [row['setting_id']]);
+      }
+
+      // Clear only old roster metadata echoes, not business events.
       await txn.delete('sync_queue',
           where: "direction='PUSH' AND table_name='app_settings' "
                  'AND record_uid=? AND branch_uid=?',
-          whereArgs: [uid, activeBranch]);
+          whereArgs: ['system:branch-roster:$activeBranch', activeBranch]);
       await txn.delete('sync_queue',
           where: 'event_uid=?', whereArgs: [markerUid]);
     });
