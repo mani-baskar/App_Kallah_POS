@@ -110,14 +110,14 @@ class MenuDrawer extends StatelessWidget {
               ),
             ),
             Padding(
-              padding: const EdgeInsets.fromLTRB(14, 0, 14, 5),
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 2),
               child: Column(
                 children: [
                   Container(
                     height: 1,
                     color: p.primary.withValues(alpha: 0.21),
                   ),
-                  const SizedBox(height: 12),
+                  const SizedBox(height: 5),
                   _action(
                     keyName: 'menu-layout',
                     icon: Icons.palette_outlined,
@@ -131,11 +131,11 @@ class MenuDrawer extends StatelessWidget {
                     onTap: onExit,
                   ),
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(20, 8, 16, 16),
+                    padding: const EdgeInsets.fromLTRB(4, 2, 4, 5),
                     child: Text(
                       'KALLAH POS · Version $appVersion',
                       key: const ValueKey('kallah-app-version'),
-                      style: TextStyle(fontSize: 11, color: p.muted),
+                      style: TextStyle(fontSize: 10, color: p.muted),
                     ),
                   ),
                 ],
@@ -160,25 +160,18 @@ class MenuDrawer extends StatelessWidget {
         child: Column(
           children: [
             Padding(
-              padding: const EdgeInsets.symmetric(vertical: 12),
+              padding: const EdgeInsets.symmetric(vertical: 6),
               child: Tooltip(
                 message: 'Expand menu',
                 child: InkWell(
                   key: const ValueKey('sidebar-expand'),
                   borderRadius: BorderRadius.circular(12),
                   onTap: onClose,
-                  child: Padding(
-                    padding: const EdgeInsets.all(5),
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(10),
-                      child: Image.asset(
-                        logoAsset,
-                        width: 38,
-                        height: 38,
-                        fit: BoxFit.contain,
-                        errorBuilder: (_, _, _) =>
-                            Icon(Icons.currency_rupee, color: p.primary, size: 38),
-                      ),
+                  child: SizedBox(
+                    width: 48,
+                    height: 48,
+                    child: Center(
+                      child: Icon(Icons.menu_rounded, size: 27, color: p.primary),
                     ),
                   ),
                 ),
@@ -269,7 +262,7 @@ class MenuDrawer extends StatelessWidget {
     required VoidCallback onTap,
   }) {
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 2),
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 1),
       child: Tooltip(
         message: tooltip,
         child: InkWell(
@@ -277,7 +270,7 @@ class MenuDrawer extends StatelessWidget {
           borderRadius: BorderRadius.circular(11),
           onTap: onTap,
           child: SizedBox(
-            height: 43,
+            height: 38,
             child: Center(
               child: Icon(icon, size: 22, color: palette.primary),
             ),
@@ -453,7 +446,7 @@ class MenuDrawer extends StatelessWidget {
     final p = palette;
     if (!_premium) {
       return Padding(
-        padding: const EdgeInsets.only(bottom: 6),
+        padding: const EdgeInsets.only(bottom: 3),
         child: Material(
           color: Colors.transparent,
           borderRadius: BorderRadius.circular(9),
@@ -462,7 +455,7 @@ class MenuDrawer extends StatelessWidget {
             borderRadius: BorderRadius.circular(9),
             onTap: onTap,
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
               child: Row(
                 children: [
                   Icon(icon, size: 22, color: p.primary),
@@ -486,7 +479,7 @@ class MenuDrawer extends StatelessWidget {
       );
     }
     return Padding(
-      padding: const EdgeInsets.only(bottom: 9),
+      padding: const EdgeInsets.only(bottom: 3),
       child: Material(
         color: (p.card ?? Colors.white).withValues(alpha: 0.70),
         borderRadius: BorderRadius.circular(15),
@@ -495,30 +488,30 @@ class MenuDrawer extends StatelessWidget {
           borderRadius: BorderRadius.circular(15),
           onTap: onTap,
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
             child: Row(
               children: [
                 Container(
-                  width: 38,
-                  height: 38,
+                  width: 30,
+                  height: 30,
                   decoration: BoxDecoration(
                     color: p.primary.withValues(alpha: 0.11),
-                    borderRadius: BorderRadius.circular(12),
+                    borderRadius: BorderRadius.circular(9),
                   ),
-                  child: Icon(icon, size: 22, color: p.primary),
+                  child: Icon(icon, size: 19, color: p.primary),
                 ),
-                const SizedBox(width: 13),
+                const SizedBox(width: 11),
                 Expanded(
                   child: Text(
                     title,
                     style: TextStyle(
                       color: p.ink,
-                      fontSize: 15,
+                      fontSize: 14,
                       fontWeight: FontWeight.w700,
                     ),
                   ),
                 ),
-                Icon(Icons.chevron_right_rounded, color: p.primary, size: 24),
+                Icon(Icons.chevron_right_rounded, color: p.primary, size: 20),
               ],
             ),
           ),
