@@ -13,12 +13,12 @@ void main() {
   });
 
   test('Menu style IDs and unknown preference fallback preserve premium UI', () {
-    expect(MenuStyle.classic.id, 'classic');
-    expect(MenuStyle.premiumCurve.id, 'premium_curve');
-    expect(MenuStyle.fromStorage(null), MenuStyle.premiumCurve);
-    expect(MenuStyle.fromStorage('unknown_future_style'), MenuStyle.premiumCurve);
-    expect(MenuStyle.fromStorage('classic'), MenuStyle.classic);
-    expect(MenuStyle.values, hasLength(2));
+    expect(KallahMenuStyle.classic.id, 'classic');
+    expect(KallahMenuStyle.premiumCurve.id, 'premium_curve');
+    expect(KallahMenuStyle.fromStorage(null), KallahMenuStyle.premiumCurve);
+    expect(KallahMenuStyle.fromStorage('unknown_future_style'), KallahMenuStyle.premiumCurve);
+    expect(KallahMenuStyle.fromStorage('classic'), KallahMenuStyle.classic);
+    expect(KallahMenuStyle.values, hasLength(2));
   });
 
   test('Menu preference is independent of existing theme and shortcuts',
