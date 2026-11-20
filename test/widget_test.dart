@@ -152,9 +152,21 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('menu-about')));
     await tester.pumpAndSettle();
     expect(find.text('About KALLAH POS'), findsOneWidget);
-    expect(find.textContaining('Developed by dnatechy'), findsOneWidget);
-    expect(find.textContaining('support@dnatechy.com'), findsOneWidget);
-    expect(find.textContaining('Version:'), findsOneWidget);
+    expect(find.text('Developed by'), findsOneWidget);
+    expect(find.text('dnatechy'), findsOneWidget);
+    expect(find.text('https://kallah.in'), findsOneWidget);
+    expect(find.text('support@dnatechy.com'), findsOneWidget);
+    expect(find.byKey(const ValueKey('about-developer-link')), findsOneWidget);
+    expect(find.byKey(const ValueKey('about-website-link')), findsOneWidget);
+    expect(find.byKey(const ValueKey('about-email-link')), findsOneWidget);
+    expect(find.text('Version:'), findsOneWidget);
+    final context = tester.element(find.byKey(const ValueKey('about-website-link')));
+    final accent = Theme.of(context).colorScheme.primary;
+    for (final key in ['about-developer-link', 'about-website-link', 'about-email-link']) {
+      final button = tester.widget<TextButton>(find.byKey(ValueKey(key)));
+      expect(button.style!.foregroundColor!.resolve({}), accent);
+      expect(button.onPressed, isNotNull);
+    }
   });
 
   testWidgets('Added themes apply one dark and three light palettes',
@@ -638,16 +650,26 @@ void main() {
     expect(find.byKey(const ValueKey('menu-layout')), findsOneWidget);
     expect(find.byKey(const ValueKey('menu-about')), findsOneWidget);
     expect(find.byKey(const ValueKey('hub-more')), findsNothing);
+    expect(find.byKey(const ValueKey('open-drawer')), findsNothing);
     expect(find.byKey(const ValueKey('drawer-header-gradient')), findsNothing);
 
-    // Top-left menu control expands and collapses the permanent sidebar.
-    await tester.tap(find.byKey(const ValueKey('open-drawer')));
+    // No duplicate hamburger in the tablet / Windows AppBar.
+    final appBar = tester.widget<AppBar>(find.byType(AppBar).first);
+    expect(appBar.leading, isNull);
+    expect(appBar.automaticallyImplyLeading, isFalse);
+    expect(find.byIcon(Icons.menu_rounded), findsOneWidget);
+
+    // Hamburger replaces the compact sidebar logo and opens the full menu.
+    await tester.tap(find.byKey(const ValueKey('sidebar-expand')));
     await tester.pumpAndSettle();
     expect(tester.getSize(sidebar).width, 300);
     expect(find.byKey(const ValueKey('compact-sidebar')), findsNothing);
     expect(find.byKey(const ValueKey('drawer-header-gradient')), findsOneWidget);
     expect(find.byKey(const ValueKey('menu-exit')), findsOneWidget);
     expect(find.byKey(const ValueKey('menu-about')), findsOneWidget);
+    expect(tester.getSize(find.byKey(const ValueKey('menu-layout'))).height, lessThan(48));
+    expect(tester.getSize(find.byKey(const ValueKey('menu-exit'))).height, lessThan(48));
+    expect(tester.getSize(find.byKey(const ValueKey('menu-about'))).height, lessThan(48));
 
     await tester.tap(find.byKey(const ValueKey('menu-layout')));
     await tester.pumpAndSettle();
@@ -681,9 +703,10 @@ void main() {
     expect(tester.widget<Text>(posLabel).style!.color,
         const Color(0xFF7938B1));
 
-    await tester.tap(find.byKey(const ValueKey('open-drawer')));
+    await tester.tap(find.byTooltip('Close menu'));
     await tester.pumpAndSettle();
     expect(tester.getSize(sidebar).width, 76);
+    expect(find.byKey(const ValueKey('open-drawer')), findsNothing);
     expect(find.byKey(const ValueKey('compact-sidebar')), findsOneWidget);
 
     // Narrower tablet-size layout still uses the persistent collapsed sidebar.
