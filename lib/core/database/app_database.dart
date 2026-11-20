@@ -4,7 +4,7 @@ import 'package:sqflite_common/sqlite_api.dart';
 
 import 'database_tables.dart';
 
-// KALLAH POS — local SQLite connection மற்றும் Version-4 schema lifecycle.
+// KALLAH POS — local SQLite connection மற்றும் Version-5 schema lifecycle.
 //
 // முக்கியமான பிரிவுகள்:
 //   database_tables.dart -> CREATE TABLE/INDEX/VIEW/TRIGGER definitions
@@ -103,7 +103,16 @@ class AppDatabase {
             if (oldVersion < 4 && newVersion >= 4) {
               await DatabaseTables.createSystemDevices(db);
             }
-            if (newVersion > 4) {
+            if (oldVersion < 5 && newVersion >= 5) {
+              final columns = await db.rawQuery('PRAGMA table_info(org_devices)');
+              if (!columns.any((row) => row['name'] == 'assigned_user_id')) {
+                await db.execute(
+                  'ALTER TABLE org_devices ADD COLUMN '
+                  'assigned_user_id INTEGER REFERENCES org_users(user_id)',
+                );
+              }
+            }
+            if (newVersion > 5) {
               throw UnsupportedError(
                 'No approved KALLAH migration from version '
                 '$oldVersion to $newVersion',
@@ -141,7 +150,7 @@ class AppDatabase {
   // device_id is retained only as a stable database identity (never rendered).
   static const _rosterSettingKey = 'system.branch_roster.v1';
   static const _rosterDeviceKeys = <String>{
-    'device_id', 'label', 'platform', 'status',
+    'device_id', 'label', 'platform', 'status', 'assigned_user_id',
   };
   static const _rosterUserKeys = <String>{
     'user_id', 'display_name', 'role_code', 'status',
@@ -155,8 +164,15 @@ class AppDatabase {
         currentDeviceId == null || currentDeviceId <= 0) return null;
     final db = await open();
     final devices = await db.rawQuery(
-      'SELECT d.device_id, d.device_label, d.platform, d.status '
+      'SELECT d.device_id, d.device_label, d.platform, d.status, '
+      'd.assigned_user_id, u.display_name AS assigned_user_name, '
+      'ub.role_code AS assigned_role_code '
       'FROM org_devices d JOIN org_branches b ON b.branch_id=d.branch_id '
+      'LEFT JOIN org_users u ON u.user_id=d.assigned_user_id '
+      "AND u.tenant_uid=b.tenant_uid AND u.status='ACTIVE' "
+      'AND u.deleted_at_ms IS NULL '
+      'LEFT JOIN org_user_branches ub ON ub.user_id=u.user_id '
+      'AND ub.branch_id=b.branch_id AND ub.deleted_at_ms IS NULL '
       'WHERE b.tenant_uid=? AND b.branch_uid=? AND b.is_active=1 '
       'ORDER BY d.device_id',
       [activeTenant, activeBranch],
@@ -184,6 +200,9 @@ class AppDatabase {
             'label': row['device_label'],
             'platform': row['platform'],
             'status': row['status'],
+            'assigned_user_id': row['assigned_user_id'],
+            'assigned_user_name': row['assigned_user_name'],
+            'assigned_role_code': row['assigned_role_code'],
           },
       ],
       'users': [
@@ -193,6 +212,11 @@ class AppDatabase {
             'display_name': row['display_name'],
             'role_code': (row['role_code'] as String).toLowerCase(),
             'status': (row['status'] as String).toLowerCase(),
+            'assigned_devices': [
+              for (final device in devices)
+                if (device['assigned_user_id'] == row['user_id'])
+                  device['device_label'],
+            ],
           },
       ],
     };
@@ -243,6 +267,14 @@ class AppDatabase {
           !const {'active','disabled'}.contains(item['status']) ||
           item.keys.any((key) => !_rosterUserKeys.contains(key))) {
         throw const FormatException('Invalid branch employee row');
+      }
+    }
+
+    // Assignment must point to a user in the same hosted branch roster.
+    for (final item in devices) {
+      final assigned = item['assigned_user_id'];
+      if (assigned != null && (assigned is! int || !userIds.contains(assigned))) {
+        throw const FormatException('Invalid device user assignment');
       }
     }
 
@@ -370,6 +402,15 @@ class AppDatabase {
               where: 'user_branch_id=?',
               whereArgs: [link.single['user_branch_id']]);
         }
+      }
+
+      // Apply device FK only AFTER hosted users and branch roles exist.
+      // An omitted assignment intentionally clears old stale mapping.
+      for (final item in devices) {
+        await txn.update('org_devices',
+            {'assigned_user_id': item['assigned_user_id']},
+            where: 'device_id=? AND branch_id=?',
+            whereArgs: [item['device_id'], localBranchId]);
       }
 
       // Removed assignments are soft-deleted, preserving historical FKs.
@@ -529,29 +570,29 @@ class AppDatabase {
       for (final item in modules) {
         final key = item['module_key'] as String;
         final asset = metadata[key] ?? const <String, dynamic>{};
-        final values = <String, Object?>{
-          'title': asset['title'] is String ? asset['title'] : key,
-          'group_key': asset['group'] is String
-              ? asset['group'] : 'BUSINESS MANAGEMENT',
-          'icon_key': asset['icon'] is String
-              ? asset['icon'] : 'widgets',
-          'display_order': asset['order'] is int ? asset['order'] : 999,
-          'enabled': item['enabled'] == true ? 1 : 0,
-          'sync_status': 'SYNCED',
-        };
+        final enabled = item['enabled'] == true ? 1 : 0;
         final previous = await txn.query('app_modules',
             columns: ['module_id'],
             where: 'module_key=?', whereArgs: [key], limit: 1);
         if (previous.isEmpty) {
+          // The bundled JSON supplies a default for NEW SQLite rows only.
           moduleIds[key] = await txn.insert('app_modules', {
-            ...values,
             'module_uid': 'system:module:$key',
             'module_key': key,
+            'title': asset['title'] is String ? asset['title'] : key,
+            'group_key': asset['group'] is String
+                ? asset['group'] : 'BUSINESS MANAGEMENT',
+            'icon_key': asset['icon'] is String
+                ? asset['icon'] : 'widgets',
+            'display_order': asset['order'] is int ? asset['order'] : 999,
+            'enabled': enabled, 'sync_status': 'SYNCED',
           });
         } else {
           final id = previous.single['module_id'] as int;
-          await txn.update('app_modules', values,
-              where: 'module_id=?', whereArgs: [id]);
+          // Menu metadata stays SQLite-owned across hourly snapshots.
+          await txn.update('app_modules', {
+            'enabled': enabled, 'sync_status': 'SYNCED',
+          }, where: 'module_id=?', whereArgs: [id]);
           moduleIds[key] = id;
         }
       }

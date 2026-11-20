@@ -27,7 +27,7 @@ import 'package:sqflite_common/sqlite_api.dart';
 class DatabaseTables {
   DatabaseTables._();
 
-  static const int version = 4;
+  static const int version = 5;
   static const String suggestedFileName = 'kallah.db';
 
   static const _tables = <_TableSpec>[
@@ -686,6 +686,7 @@ class DatabaseTables {
     await db.execute(
       'CREATE TABLE IF NOT EXISTS org_devices ('
       'device_id INTEGER PRIMARY KEY, '
+        'assigned_user_id INTEGER REFERENCES org_users(user_id), '
       'branch_id INTEGER NOT NULL REFERENCES org_branches(branch_id), '
       'device_label TEXT NOT NULL, '
       "platform TEXT NOT NULL CHECK(platform IN ('android','windows','web')), "
