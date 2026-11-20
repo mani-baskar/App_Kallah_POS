@@ -1091,6 +1091,14 @@ class AppDatabase {
       }
 
       if (existing.isEmpty) {
+        // Imported profiles use negative local IDs on every device. A PULL
+        // must not allocate a positive ID reserved for hosted system roster.
+        if (tableName == 'org_users' && recordUid.startsWith('import:')) {
+          final minRows = await txn.rawQuery(
+              'SELECT COALESCE(MIN(user_id),0) AS minimum FROM org_users');
+          final minimum = minRows.single['minimum'] as int;
+          writes['user_id'] = minimum <= 0 ? minimum - 1 : -1;
+        }
         await txn.insert(tableName, {
           ...writes,
           uidField: recordUid,
