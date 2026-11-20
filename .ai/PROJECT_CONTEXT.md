@@ -640,3 +640,35 @@ database schema change, API/Admin edit, or Windows executable rename.
   R2 script package check, and existing widget test references. No actual
   Android build, Flutter analyzer, widget test runtime, or device activation
   performed in this tool environment; do not report these as passed.
+
+## Windows desktop release script / concise Build Scripts guide — 2026-11-20
+
+User expressly approved creating two new files inside existing `.ai/Scripts/`
+to build Windows desktop and document how to run Android/Windows build scripts.
+No Windows CMake, runner, Flutter source, API/Admin, release signing, folder
+structure or version changes.
+
+- NEW `.ai/Scripts/Build_Windows_R2.ps1`: run from repo root with
+  `powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".ai\Scripts\Build_Windows_R2.ps1"`.
+  Windows-only, checks optional Git branch `v1.0.1`, fixed CMake binary name
+  `app_kallah_pos` and `pubspec.yaml` version/build; uses Flutter PATH or
+  conventional Flutter SDK paths. Runs pub get once, then
+  `flutter build windows --release --no-pub` with step durations.
+- Windows needs Visual Studio with C++ Desktop tools and Windows SDK; native
+  SQLCipher dependencies may also require MSVC ATL headers (`atlstr.h`).
+  Build failures remain visible; script does not run clean or modify source.
+- Checks runner executable, `flutter_windows.dll`, `data/`; ZIPs the
+  COMPLETE Windows Release directory, not only `app_kallah_pos.exe`.
+  Checks ZIP contents, generates SHA-256 and local `release-info.json`,
+  and prints R2 object key for manual upload to bucket `kallah`:
+  `app-updates/kallah-pos/windows/releases/kallah-pos-windows-v1.0.0-b2.zip`
+  for current `pubspec.yaml` version `1.0.0+2`. This is a portable ZIP,
+  NOT a Windows installer and NOT an auto-update system. EXE is unsigned.
+- NEW `.ai/Scripts/README.md`: short commands for both Windows/Android
+  builds, Android optional ADB `-InstallOnPhone`, R2 upload paths,
+  signing/Windows warnings and release-version instructions.
+- All staged output is in existing gitignored `build/` directories;
+  scripts never upload automatically or touch hosting. Verification:
+  GitHub source/tree and intended file scope checks only; no Windows,
+  PowerShell, Flutter, SQLCipher or application runtime here. Build and
+  Windows smoke tests remain to be run on user's development computer.
