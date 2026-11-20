@@ -48,7 +48,7 @@ try {
 
     $gradleFile = Join-Path $repoRoot 'android\app\build.gradle.kts'
     $gradleText = Get-Content -LiteralPath $gradleFile -Raw
-    if ($gradleText -notmatch 'applicationId\s*=\s*"com\.example\.app_kallah_pos"') {
+    if ($gradleText -notmatch 'applicationId\s*=\s*"com\.dnatechy\.kallahpos"') {
         throw 'Application ID differs from the approved existing app. Stop and verify update compatibility.'
     }
 
@@ -146,11 +146,17 @@ try {
     }
 
     Write-Host "Building KALLAH POS $displayVersion (Flutter $versionName, build $buildNumber)" -ForegroundColor Cyan
+    $pubTimer = [System.Diagnostics.Stopwatch]::StartNew()
     & $flutterExe pub get
+    $pubTimer.Stop()
+    Write-Host "Dependency resolution duration: $($pubTimer.Elapsed)" -ForegroundColor Cyan
     if ($LASTEXITCODE -ne 0) { throw "flutter pub get failed ($LASTEXITCODE)." }
 
-    # One universal APK; no ABI splits. pubspec.yaml remains the single source of version/build.
-    & $flutterExe build apk --release
+    # One universal APK; skip the redundant second pub get after running it above.
+    $buildTimer = [System.Diagnostics.Stopwatch]::StartNew()
+    & $flutterExe build apk --release --no-pub
+    $buildTimer.Stop()
+    Write-Host "Release compilation duration: $($buildTimer.Elapsed)" -ForegroundColor Cyan
     if ($LASTEXITCODE -ne 0) { throw "flutter build apk --release failed ($LASTEXITCODE)." }
 
     $sourceApk = Join-Path $repoRoot 'build\app\outputs\flutter-apk\app-release.apk'

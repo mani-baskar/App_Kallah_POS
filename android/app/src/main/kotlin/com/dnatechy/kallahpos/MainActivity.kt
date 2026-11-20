@@ -1,4 +1,4 @@
-package com.example.app_kallah_pos
+package com.dnatechy.kallahpos
 
 import android.content.ContentValues
 import android.os.Build

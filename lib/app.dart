@@ -1247,7 +1247,44 @@ Future<void> _reloadSystemModules() async {
                 bottomRight: Radius.circular(26),
               ),
             ),
-            child: _menu(topInset: MediaQuery.paddingOf(context).top),
+            child: Column(
+              children: [
+                Expanded(
+                  child: _menu(topInset: MediaQuery.paddingOf(context).top),
+                ),
+                Material(
+                  color: p.sidebar,
+                  child: SafeArea(
+                    top: false,
+                    child: ListTile(
+                      key: const ValueKey('menu-about'),
+                      leading: Icon(Icons.info_outline, color: p.primary),
+                      title: Text(
+                        'About KALLAH POS',
+                        style: TextStyle(
+                          color: p.ink,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      trailing: Icon(Icons.chevron_right, color: p.muted),
+                      onTap: () {
+                        _scaffoldKey.currentState?.closeDrawer();
+                        _showInfo(
+                          'About KALLAH POS',
+                          'Developed by dnatechy\n'
+                          'Product: KALLAH\n'
+                          'Version: $_appVersion\n'
+                          'Website: https://kallah.in\n'
+                          'Support: support@dnatechy.com\n'
+                          'Platforms: Android / Windows\n'
+                          '© 2026 DNA Techy',
+                        );
+                      },
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
           appBar: AppBar(
             // The AppBar paints behind its top system/status-bar inset.

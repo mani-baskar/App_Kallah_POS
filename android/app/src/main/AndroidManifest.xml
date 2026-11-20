@@ -6,6 +6,13 @@
         android:label="KALLAH POS"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
+        <!-- Public informational metadata; authenticity comes from APK signing. -->
+        <meta-data android:name="com.dnatechy.kallahpos.developer" android:value="dnatechy" />
+        <meta-data android:name="com.dnatechy.kallahpos.brand" android:value="KALLAH" />
+        <meta-data android:name="com.dnatechy.kallahpos.website" android:value="https://kallah.in" />
+        <meta-data android:name="com.dnatechy.kallahpos.support_email" android:value="support@dnatechy.com" />
+        <meta-data android:name="com.dnatechy.kallahpos.platforms" android:value="Android / Windows" />
+        <meta-data android:name="com.dnatechy.kallahpos.copyright" android:value="Copyright 2026 DNA Techy" />
         <activity
             android:name=".MainActivity"
             android:exported="true"

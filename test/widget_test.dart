@@ -135,6 +135,28 @@ void main() {
   });
 
 
+  testWidgets('More About identifies KALLAH POS developer and support',
+      (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(const KallahApp.testing());
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('hub-more')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('menu-about')), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('menu-about')));
+    await tester.pumpAndSettle();
+    expect(find.text('About KALLAH POS'), findsOneWidget);
+    expect(find.textContaining('Developed by dnatechy'), findsOneWidget);
+    expect(find.textContaining('support@dnatechy.com'), findsOneWidget);
+    expect(find.textContaining('Version:'), findsOneWidget);
+  });
+
   testWidgets('Added themes apply one dark and three light palettes',
       (WidgetTester tester) async {
     tester.view.physicalSize = const Size(390, 844);

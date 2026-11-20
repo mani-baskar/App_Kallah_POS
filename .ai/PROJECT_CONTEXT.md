@@ -593,3 +593,50 @@ that can be manually uploaded to Cloudflare R2.
 **Source files only:** `lib/core/database/database_tables.dart`, `lib/core/database/app_database.dart`, `lib/core/common/app_data_provider.dart`, `test/widget_test.dart`, `.ai/PROJECT_CONTEXT.md`. API companion `Publish` adjusts only `app/modules/devices/system_sync.py`, `.ai/tests/test_device_system_sync.py` and `.ai/ChatGPTHandBook.md` for safe device label fallback and all registered active branch devices (including those not yet activated). No new Dart file/folder or hosting SQL migration.
 
 **Validation:** SQLite CREATE/FK SQL tested separately. New Flutter regression checks real database rows, 4 devices, 2 users, FK integrity, removal, no PUSH echo, and label-only UI; API regression checks exact labels, safe missing-label fallback and unactivated registered devices. Flutter/Dart runtime, SQLCipher native, and live API hosting UAT remain **NOT RUN** until performed.
+
+
+## KALLAH POS final Android package identity and developer metadata — 2026-11-20
+
+User approved the prior explicit eight-path proposal and the single Kotlin
+MainActivity folder move. Approved permanent Android applicationId and namespace:
+`com.dnatechy.kallahpos`. The UI brand remains KALLAH POS, product remains
+KALLAH, and developer is **dnatechy**. No pubspec/Dart package rename,
+database schema change, API/Admin edit, or Windows executable rename.
+
+- Android `build.gradle.kts` changed both namespace and applicationId. The
+  existing signing configuration was preserved. With a changed applicationId,
+  Android sees this as a NEW APP: old `com.example.app_kallah_pos` and new
+  `com.dnatechy.kallahpos` can coexist. SQLite, SecureStorage, and activation
+  from the old app do not migrate automatically. Do NOT uninstall the old app
+  before exporting/preserving important business data. A fresh activation and
+  potentially additional licensed device slot may be required. All future
+  upgrades of the *new* ID must use the SAME package ID and signing certificate
+  with increasing build number.
+- Kotlin `MainActivity.kt` moved from
+  `android/app/src/main/kotlin/com/example/app_kallah_pos/` to the user-approved
+  `android/app/src/main/kotlin/com/dnatechy/kallahpos/` and updated its package
+  declaration. Existing download MethodChannel `kallah/secret_db_exports`
+  and MediaStore logic were preserved byte-for-byte.
+- AndroidManifest keeps launcher label `KALLAH POS` and stores
+  non-authoritative application metadata: `dnatechy`, `KALLAH`,
+  `https://kallah.in`, `support@dnatechy.com`, Android/Windows and
+  Copyright 2026 DNA Techy. Android OS Settings may not surface these fields;
+  APK signatures, not metadata strings, establish publisher authenticity.
+- The newer `lib/menu/` architecture was preserved unchanged (not included
+  in user's approval). More's About item was added by composing the existing
+  `MenuDrawer` inside `lib/app.dart`; it displays developer, product, version,
+  website, support and copyright without a new Dart file. Existing premium/
+  classic menu selection and Secret Access trigger remain untouched.
+- Windows `Runner.rc` CompanyName changed to `dnatechy`; legal copyright
+  changed to `Copyright (C) 2026 DNA Techy`; executable stays unchanged.
+- Existing `.ai/Scripts/Build_Android_R2.ps1` now checks the new package ID
+  and reports pub resolve/build timings. Its build invokes `--no-pub` because
+  `flutter pub get` was just executed, avoiding redundant dependency resolution;
+  first Gradle/Android native release build and uncached downloads remain slow.
+- Existing `test/widget_test.dart` includes a new More->About developer
+  information regression test. Existing root `pubspec.yaml` remains at
+  version `1.0.0+2`, displayed as `1.0` to users.
+- Validation: source diff, exact path scope, Kotlin and Manifest consistency,
+  R2 script package check, and existing widget test references. No actual
+  Android build, Flutter analyzer, widget test runtime, or device activation
+  performed in this tool environment; do not report these as passed.
