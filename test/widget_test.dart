@@ -1092,6 +1092,7 @@ void main() {
       expect(physicalDevices.length, 4);
       expect(physicalDevices.first.keys.toSet(), {
         'device_id', 'branch_id', 'device_label', 'platform', 'status',
+        'assigned_user_id',
       });
       expect(physicalDevices.first['device_label'], 'Main Cash Counter');
       expect(physicalDevices.first['device_id'], 21);
@@ -1169,5 +1170,115 @@ void main() {
     }
   });
 
+
+
+  testWidgets('SQLite menu label and disable state are reflected in the drawer',
+      (WidgetTester tester) async {
+    sqfliteFfiInit();
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final folder = await Directory.systemTemp.createTemp('kallah_menu_sql_');
+    final database = AppDatabase(
+      databaseFactory: databaseFactoryFfiNoIsolate,
+      databasePath: path.join(folder.path, 'menu.db'),
+      databaseKey: base64UrlEncode(List<int>.generate(32, (i) => i + 1)),
+      tenantUid: 'tenant-menu', branchUid: 'branch-menu', deviceId: 9,
+    );
+    final provider = AppDataProvider()..bindDatabase(database);
+
+    const palette = MenuPalette(
+      primary: Color(0xFF225DBC), secondary: Color(0xFF0684AF),
+      ink: Color(0xFF192941), muted: Color(0xFF657284),
+      background: Colors.white, sidebar: Colors.white,
+      selected: Color(0xFFE7F0FF), card: Colors.white,
+      onPrimary: Colors.white, brightness: Brightness.light,
+    );
+    Future<void> showMenu() async {
+      final rows = await provider.read('modules') as List<Map<String, dynamic>>;
+      await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 300,
+            child: MenuDrawer(
+              style: KallahMenuStyle.classic,
+              palette: palette,
+              groups: const ['YOUR SHOP'],
+              modules: [
+                for (final row in rows)
+                  if (row['status'] == 'enable')
+                    MenuModule(
+                      id: row['id'] as String,
+                      title: row['title'] as String,
+                      group: row['group'] as String,
+                      icon: Icons.apps_outlined,
+                    ),
+              ],
+              selectedId: 'dashboard',
+              businessName: 'Demo Shop',
+              appVersion: '1.0',
+              logoAsset: 'assets/Kallah Logo.png',
+              topInset: 0,
+              onNavigate: (_) {},
+              onLayout: () {},
+              onExit: () {},
+              onClose: () {},
+              onSecretTap: () {},
+            ),
+          ),
+        ),
+      ));
+      await tester.pumpAndSettle();
+    }
+
+    try {
+      await database.open();
+      await database.upsertHostedBranch(
+        hostedTenantUid: 'tenant-menu', hostedBranchUid: 'branch-menu',
+        hostedBranchCode: 'B1', hostedBranchName: 'Demo Shop',
+        hostedBusinessType: 'retail',
+      );
+      await database.applySystemCatalog(
+        modules: [
+          {'module_key': 'dashboard', 'enabled': true},
+          {'module_key': 'sales', 'enabled': true},
+          {'module_key': 'suppliers', 'enabled': false},
+        ],
+        features: const [],
+        assetModules: [
+          {'id': 'dashboard', 'title': 'Dashboard', 'group': 'YOUR SHOP',
+            'icon': 'space_dashboard', 'order': 1},
+          {'id': 'sales', 'title': 'Sales & Billing', 'group': 'YOUR SHOP',
+            'icon': 'point_of_sale', 'order': 2},
+          {'id': 'suppliers', 'title': 'Suppliers', 'group': 'YOUR SHOP',
+            'icon': 'local_shipping', 'order': 3},
+        ],
+      );
+      await showMenu();
+      expect(find.text('Sales & Billing'), findsOneWidget);
+      expect(find.text('Suppliers'), findsNothing);
+
+      final db = await database.open();
+      await db.update('app_modules', {'title': 'Express Checkout'},
+          where: 'module_key=?', whereArgs: ['sales']);
+      await showMenu();
+      expect(find.text('Express Checkout'), findsOneWidget);
+      expect(find.text('Sales & Billing'), findsNothing);
+
+      await db.update('app_modules', {'enabled': 0},
+          where: 'module_key=?', whereArgs: ['sales']);
+      await showMenu();
+      expect(find.text('Express Checkout'), findsNothing);
+      expect(find.text('Dashboard'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    } finally {
+      await tester.pumpWidget(const SizedBox.shrink());
+      provider.bindDatabase(null);
+      await database.close();
+      await folder.delete(recursive: true);
+    }
+  });
 
 }

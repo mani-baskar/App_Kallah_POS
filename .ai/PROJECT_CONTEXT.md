@@ -672,3 +672,56 @@ structure or version changes.
   GitHub source/tree and intended file scope checks only; no Windows,
   PowerShell, Flutter, SQLCipher or application runtime here. Build and
   Windows smoke tests remain to be run on user's development computer.
+
+
+## Phase 1 SQLite-first system metadata — 2026-11-21
+
+User approved local-only execution: all app operations use encrypted SQLite
+for plan, device/role lookup and module navigation. Hosting is permitted only
+to deliver periodic SystemSync snapshots; import feature/role/limit gating
+remains deliberately deferred to Phase 2.
+
+- Existing APP repo/branch only: \`mani-baskar/App_Kallah_POS\` / \`v1.0.1\`.
+  API \`Publish\` and Admin \`Dev_v01\` were NOT modified or deployed.
+- \`lib/core/database/database_tables.dart\`: schema version 5. Existing
+  \`org_devices\` gets nullable \`assigned_user_id\` foreign key to \`org_users\`.
+  \`lib/core/database/app_database.dart\` migrates v4 databases by adding the
+  column if absent, without rebuilding or deleting existing device rows.
+- \`applySystemRoster\` accepts optional \`branch_devices[].assigned_user_id\`
+  and checks each non-null ID against its own branch's user roster. Assignments
+  update only after the corresponding users/roles have been upserted. Absence
+  clears stale mappings. \`readSystemRoster\` exposes assigned display name/
+  role; \`AppDataProvider.read('branch.devices')\` displays labels/name/role
+  without exposing internal device ID. \`branch.users\` includes assigned
+  device labels.
+- \`applySystemPlan\` stores \`plan.current\` and \`plan.import_limits\` as
+  branch-scoped, SYNCED \`app_settings\` entries using the existing PULL
+  suppression marker; no duplicate table and no outgoing PUSH.
+  \`readSystemPlan\` and \`AppDataProvider.read('plan.current')\` or
+  \`read('plan.import_limits')\` read only local encrypted SQLite.
+- Expected additive hourly API response fields (NOT implemented on hosting):
+  \`data.plan = {"code":"gold","name":"Gold","status":"ACTIVE","valid_until":"2027-11-20T00:00:00Z"}\`;
+  \`data.plan_limits = {"employees":12,"products":4000}\`;
+  \`data.branch_devices[n].assigned_user_id = <branch user_id or null>\`.
+  For these to sync, \`catalog_changed=true\` must accompany changed
+  assignment data, or the existing system sync digest must invalidate; plan
+  snapshots may be supplied every hourly response.
+  Older server responses without these fields remain accepted but leave
+  plan values missing and devices unassigned. No plan value is invented.
+- Active device navigation reads \`app_modules\` exclusively: \`title\`,
+  \`group_key\`, \`icon_key\`, \`display_order\`, \`enabled\`. JSON remains a
+  one-time seed for new records and a pre-activation testing fallback only.
+  Hourly catalog sync updates existing rows' \`enabled\` state but preserves
+  SQLite name/icon/order/group. Menu refreshes after hourly catalog sync and
+  verified Secret Console returns; People hub disappears if its modules
+  are all disabled.
+- \`test/sqlite_system_sync_test.dart\` (NEW) tests local plan snapshots,
+  device-user mapping and revocation, SQLite module changes and v4->v5
+  migration. \`test/widget_test.dart\` updates the expected device schema
+  and exercises module label/visibility through a SQL-backed drawer.
+- Verification boundary: GitHub source inspection and exact-path patches
+  performed; no Flutter/Dart SDK is present in this execution environment,
+  so analyzer, widget tests and Android/Windows builds have NOT been run.
+  Run \`flutter pub get\`, \`flutter analyze\`,
+  \`flutter test test/sqlite_system_sync_test.dart test/widget_test.dart\`,
+  and Android/Windows smoke tests on the user's dev machine.
