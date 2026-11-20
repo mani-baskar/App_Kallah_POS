@@ -18,6 +18,7 @@ class MenuDrawer extends StatelessWidget {
     required this.appVersion,
     required this.logoAsset,
     required this.topInset,
+    this.compact = false,
     required this.onNavigate,
     required this.onLayout,
     required this.onExit,
@@ -34,6 +35,8 @@ class MenuDrawer extends StatelessWidget {
   final String appVersion;
   final String logoAsset;
   final double topInset;
+  /// Persistent sidebar icon-only mode for tablet and Windows.
+  final bool compact;
   final ValueChanged<String> onNavigate;
   final VoidCallback onLayout;
   final VoidCallback onExit;
@@ -44,6 +47,7 @@ class MenuDrawer extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (compact) return _compactMenu();
     final p = palette;
     return DecoratedBox(
       decoration: BoxDecoration(
@@ -138,6 +142,146 @@ class MenuDrawer extends StatelessWidget {
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+
+
+  // Reuse the same enabled modules and navigation callbacks as the full menu.
+  // No duplicate module permissions or independently managed menu data.
+  Widget _compactMenu() {
+    final p = palette;
+    return ColoredBox(
+      key: const ValueKey('compact-sidebar'),
+      color: p.sidebar,
+      child: SafeArea(
+        top: false,
+        child: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 12),
+              child: Tooltip(
+                message: 'Expand menu',
+                child: InkWell(
+                  key: const ValueKey('sidebar-expand'),
+                  borderRadius: BorderRadius.circular(12),
+                  onTap: onClose,
+                  child: Padding(
+                    padding: const EdgeInsets.all(5),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(10),
+                      child: Image.asset(
+                        logoAsset,
+                        width: 38,
+                        height: 38,
+                        fit: BoxFit.contain,
+                        errorBuilder: (_, _, _) =>
+                            Icon(Icons.currency_rupee, color: p.primary, size: 38),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            Divider(height: 1, color: p.primary.withValues(alpha: 0.15)),
+            Expanded(
+              child: ListView(
+                key: const ValueKey('compact-sidebar-modules'),
+                padding: const EdgeInsets.fromLTRB(9, 8, 9, 8),
+                children: [
+                  for (final group in groups)
+                    if (modules.any((m) => m.group == group)) ...[
+                      if (group != groups.first)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 7),
+                          child: Divider(
+                            height: 1,
+                            color: p.primary.withValues(alpha: 0.15),
+                          ),
+                        ),
+                      for (final module in modules.where((m) => m.group == group))
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 5),
+                          child: Tooltip(
+                            message: module.title,
+                            child: Material(
+                              color: Colors.transparent,
+                              borderRadius: BorderRadius.circular(12),
+                              child: Ink(
+                                decoration: BoxDecoration(
+                                  color: selectedId == module.id ? p.selected : null,
+                                  borderRadius: BorderRadius.circular(12),
+                                  border: selectedId == module.id
+                                      ? Border.all(
+                                          color: p.primary.withValues(alpha: 0.23),
+                                        )
+                                      : null,
+                                ),
+                                child: InkWell(
+                                  key: ValueKey('module-${module.id}'),
+                                  borderRadius: BorderRadius.circular(12),
+                                  onTap: () => onNavigate(module.id),
+                                  child: SizedBox(
+                                    height: 46,
+                                    child: Center(
+                                      child: Icon(
+                                        module.icon,
+                                        size: 23,
+                                        color: selectedId == module.id
+                                            ? p.primary
+                                            : p.muted,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                ],
+              ),
+            ),
+            Divider(height: 1, color: p.primary.withValues(alpha: 0.15)),
+            _compactAction(
+              keyName: 'menu-layout',
+              tooltip: 'Layout',
+              icon: Icons.palette_outlined,
+              onTap: onLayout,
+            ),
+            _compactAction(
+              keyName: 'menu-exit',
+              tooltip: 'Exit',
+              icon: Icons.exit_to_app_outlined,
+              onTap: onExit,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _compactAction({
+    required String keyName,
+    required String tooltip,
+    required IconData icon,
+    required VoidCallback onTap,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 2),
+      child: Tooltip(
+        message: tooltip,
+        child: InkWell(
+          key: ValueKey(keyName),
+          borderRadius: BorderRadius.circular(11),
+          onTap: onTap,
+          child: SizedBox(
+            height: 43,
+            child: Center(
+              child: Icon(icon, size: 22, color: palette.primary),
+            ),
+          ),
         ),
       ),
     );
