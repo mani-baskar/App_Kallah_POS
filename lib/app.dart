@@ -22,6 +22,7 @@ import 'core/system_sync/system_sync.dart';
 import 'core/database/app_database.dart';
 import 'core/database/database_tables.dart';
 import 'features/home/dashboard_page.dart';
+import 'features/modules/administration/data_import_page.dart';
 import 'menu/menu_drawer.dart';
 import 'menu/menu_style.dart';
 import 'menu/menu_style_preview.dart';
@@ -1621,6 +1622,8 @@ Future<void> _reloadSystemModules() async {
                   privacyAuthenticating: _dashboardPrivacyAuthenticating,
                   onPrivacyToggle: _toggleDashboardPrivacy,
                 )
+              : _selectedId == 'administration' && _database != null
+                  ? DataImportPage(database: _database!)
               : Center(
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
