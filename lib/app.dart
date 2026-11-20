@@ -369,6 +369,8 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
   final AppDataProvider _provider = AppDataProvider.shared;
   final ActivationService _activationService = ActivationService();
   final LocalAuthentication _localAuthentication = LocalAuthentication();
+  bool _desktopSidebarExpanded = false;
+  static const MethodChannel _windowThemeChannel = MethodChannel('kallah/window_theme');
   Timer? _dashboardPrivacyIdleTimer;
   bool _dashboardPrivacyUnlocked = false;
   bool _dashboardPrivacyAuthenticating = false;
@@ -398,12 +400,31 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    unawaited(_syncWindowsTitleBar());
     unawaited(_loadAppVersion());
     if (widget._skipActivation) {
       _checkingActivation = false;
       _initialize();
     } else {
       _restoreActivation();
+    }
+  }
+
+  // Windows 11 native caption follows the active Flutter theme.
+  // Unsupported systems keep the OS appearance without affecting the app.
+  Future<void> _syncWindowsTitleBar() async {
+    if (kIsWeb || !Platform.isWindows) return;
+    final p = _theme.palette;
+    try {
+      await _windowThemeChannel.invokeMethod<bool>(
+        'setTitleBarColors',
+        <String, int>{
+          'background': p.primary.toARGB32() & 0x00FFFFFF,
+          'foreground': p.onPrimary.toARGB32() & 0x00FFFFFF,
+        },
+      );
+    } catch (_) {
+      // Native title decoration is optional.
     }
   }
 
@@ -779,6 +800,7 @@ Future<void> _reloadSystemModules() async {
             : (_enabledModules.isEmpty ? '' : _enabledModules.first.id);
         _loading = false;
       });
+      unawaited(_syncWindowsTitleBar());
     } catch (error) {
       if (!mounted) return;
       setState(() {
@@ -831,6 +853,7 @@ Future<void> _reloadSystemModules() async {
 
   Future<bool> _chooseTheme(_ThemePreset next) async {
     setState(() => _theme = next);
+    unawaited(_syncWindowsTitleBar());
     try {
       await _provider.write('ui.theme', data: next.name);
       return true;
@@ -1095,7 +1118,11 @@ Future<void> _reloadSystemModules() async {
 
 
   // Menu visuals live under lib/menu; actions and enabled modules stay here.
-  Widget _menu({required double topInset}) => MenuDrawer(
+  Widget _menu({
+    required double topInset,
+    bool compact = false,
+    bool permanent = false,
+  }) => MenuDrawer(
     style: _menuStyle,
     palette: _asMenuPalette(_theme.palette),
     groups: _groups,
@@ -1113,6 +1140,7 @@ Future<void> _reloadSystemModules() async {
     appVersion: _appVersion,
     logoAsset: _logo,
     topInset: topInset,
+    compact: compact,
     onNavigate: (id) {
       _scaffoldKey.currentState?.closeDrawer();
       _navigate(id);
@@ -1125,9 +1153,84 @@ Future<void> _reloadSystemModules() async {
       _scaffoldKey.currentState?.closeDrawer();
       unawaited(_exitApp());
     },
-    onClose: () => _scaffoldKey.currentState?.closeDrawer(),
+    onClose: permanent
+        ? () => setState(
+              () => _desktopSidebarExpanded = !_desktopSidebarExpanded,
+            )
+        : () => _scaffoldKey.currentState?.closeDrawer(),
     onSecretTap: _recordSecretAccessTap,
   );
+
+  void _showAbout() => _showInfo(
+        'About KALLAH POS',
+        'Developed by dnatechy\n'
+        'Product: KALLAH\n'
+        'Version: $_appVersion\n'
+        'Website: https://kallah.in\n'
+        'Support: support@dnatechy.com\n'
+        'Platforms: Android / Windows\n'
+        '© 2026 DNA Techy',
+      );
+
+  Widget _desktopSidebar() {
+    final p = _theme.palette;
+    final expanded = _desktopSidebarExpanded;
+    return AnimatedContainer(
+      key: const ValueKey('desktop-sidebar'),
+      duration: const Duration(milliseconds: 210),
+      curve: Curves.easeInOutCubic,
+      width: expanded ? 300 : 76,
+      decoration: BoxDecoration(
+        color: p.sidebar,
+        border: Border(
+          right: BorderSide(color: p.primary.withValues(alpha: 0.16)),
+        ),
+      ),
+      child: Column(
+        children: [
+          Expanded(
+            child: _menu(
+              topInset: 0,
+              compact: !expanded,
+              permanent: true,
+            ),
+          ),
+          Material(
+            color: p.sidebar,
+            child: SafeArea(
+              top: false,
+              child: expanded
+                  ? ListTile(
+                      key: const ValueKey('menu-about'),
+                      leading: Icon(Icons.info_outline, color: p.primary),
+                      title: Text(
+                        'About KALLAH POS',
+                        style: TextStyle(
+                          color: p.ink,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      trailing: Icon(Icons.chevron_right, color: p.muted),
+                      onTap: _showAbout,
+                    )
+                  : Tooltip(
+                      message: 'About KALLAH POS',
+                      child: InkWell(
+                        key: const ValueKey('menu-about'),
+                        onTap: _showAbout,
+                        child: SizedBox(
+                          height: 52,
+                          width: double.infinity,
+                          child: Icon(Icons.info_outline, color: p.primary),
+                        ),
+                      ),
+                    ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 
   // Shared mobile navigation: keep the existing shortcuts and More behavior.
   // Only appearance changes; palette remains the single theme source.
@@ -1235,57 +1338,52 @@ Future<void> _reloadSystemModules() async {
           child: Scaffold(
           key: _scaffoldKey,
           drawerScrimColor: Colors.black.withValues(alpha: 0.58),
-          drawer: Drawer(
-            width: 300,
-            backgroundColor: p.sidebar,
-            elevation: 16,
-            shadowColor: p.primary.withValues(alpha: 0.22),
-            clipBehavior: Clip.antiAlias,
-            shape: const RoundedRectangleBorder(
-              borderRadius: BorderRadius.only(
-                topRight: Radius.circular(26),
-                bottomRight: Radius.circular(26),
-              ),
-            ),
-            child: Column(
-              children: [
-                Expanded(
-                  child: _menu(topInset: MediaQuery.paddingOf(context).top),
-                ),
-                Material(
-                  color: p.sidebar,
-                  child: SafeArea(
-                    top: false,
-                    child: ListTile(
-                      key: const ValueKey('menu-about'),
-                      leading: Icon(Icons.info_outline, color: p.primary),
-                      title: Text(
-                        'About KALLAH POS',
-                        style: TextStyle(
-                          color: p.ink,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                      trailing: Icon(Icons.chevron_right, color: p.muted),
-                      onTap: () {
-                        _scaffoldKey.currentState?.closeDrawer();
-                        _showInfo(
-                          'About KALLAH POS',
-                          'Developed by dnatechy\n'
-                          'Product: KALLAH\n'
-                          'Version: $_appVersion\n'
-                          'Website: https://kallah.in\n'
-                          'Support: support@dnatechy.com\n'
-                          'Platforms: Android / Windows\n'
-                          '© 2026 DNA Techy',
-                        );
-                      },
+          drawer: mobile
+              ? Drawer(
+                  width: 300,
+                  backgroundColor: p.sidebar,
+                  elevation: 16,
+                  shadowColor: p.primary.withValues(alpha: 0.22),
+                  clipBehavior: Clip.antiAlias,
+                  shape: const RoundedRectangleBorder(
+                    borderRadius: BorderRadius.only(
+                      topRight: Radius.circular(26),
+                      bottomRight: Radius.circular(26),
                     ),
                   ),
-                ),
-              ],
-            ),
-          ),
+                  child: Column(
+                    children: [
+                      Expanded(
+                        child: _menu(
+                          topInset: MediaQuery.paddingOf(context).top,
+                        ),
+                      ),
+                      Material(
+                        color: p.sidebar,
+                        child: SafeArea(
+                          top: false,
+                          child: ListTile(
+                            key: const ValueKey('menu-about'),
+                            leading: Icon(Icons.info_outline, color: p.primary),
+                            title: Text(
+                              'About KALLAH POS',
+                              style: TextStyle(
+                                color: p.ink,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            trailing: Icon(Icons.chevron_right, color: p.muted),
+                            onTap: () {
+                              _scaffoldKey.currentState?.closeDrawer();
+                              _showAbout();
+                            },
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                )
+              : null,
           appBar: AppBar(
             // The AppBar paints behind its top system/status-bar inset.
             // Use the same palette gradient as the Overall Sales hero.
@@ -1313,8 +1411,21 @@ Future<void> _reloadSystemModules() async {
             toolbarHeight: mobile ? 72 : 68,
             leading: IconButton(
               key: const ValueKey('open-drawer'),
-              icon: const Icon(Icons.menu),
-              onPressed: () => _scaffoldKey.currentState?.openDrawer(),
+              tooltip: mobile
+                  ? 'Open menu'
+                  : (_desktopSidebarExpanded ? 'Collapse menu' : 'Expand menu'),
+              icon: Icon(
+                mobile
+                    ? Icons.menu
+                    : (_desktopSidebarExpanded
+                        ? Icons.menu_open_rounded
+                        : Icons.menu_rounded),
+              ),
+              onPressed: mobile
+                  ? () => _scaffoldKey.currentState?.openDrawer()
+                  : () => setState(
+                        () => _desktopSidebarExpanded = !_desktopSidebarExpanded,
+                      ),
             ),
             titleSpacing: 0,
             title: Row(
@@ -1371,9 +1482,13 @@ Future<void> _reloadSystemModules() async {
           ),
           // Dashboard மட்டும் JSON-ல் உள்ள KPI/chart data-வை render செய்யும்.
           // மற்ற 14 modules தொடர்ந்து placeholder-ஆகவே இருக்கும்.
-          body: Column(
+          body: Row(
             children: [
-              SystemSyncLoadingLine(active: _systemSyncLoading),
+              if (!mobile) _desktopSidebar(),
+              Expanded(
+                child: Column(
+                  children: [
+                    SystemSyncLoadingLine(active: _systemSyncLoading),
               if (_systemNotices.isNotEmpty)
                 SystemNoticeBar(
                   notices: _systemNotices,
@@ -1404,6 +1519,9 @@ Future<void> _reloadSystemModules() async {
                       ),
                     ],
                   ),
+                ),
+              ),
+                  ],
                 ),
               ),
             ],
