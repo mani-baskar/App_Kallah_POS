@@ -1,10 +1,20 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import 'secret_db_service.dart';
 
 class SecretDbTablesTab extends StatefulWidget {
-  const SecretDbTablesTab({super.key, required this.service, required this.onEdit});
+  const SecretDbTablesTab({
+    super.key,
+    required this.service,
+    required this.onEdit,
+    required this.onTableChanged,
+    this.selectedTable,
+  });
   final SecretDbService service;
+  final String? selectedTable;
+  final ValueChanged<String> onTableChanged;
   final void Function(SecretTable, Map<String, Object?>?) onEdit;
   @override
   State<SecretDbTablesTab> createState() => _SecretDbTablesTabState();
@@ -13,6 +23,8 @@ class SecretDbTablesTab extends StatefulWidget {
 class _SecretDbTablesTabState extends State<SecretDbTablesTab> {
   late final Future<List<String>> tableList;
   final search = TextEditingController();
+  final _horizontal = ScrollController();
+  final _vertical = ScrollController();
   String? selected;
   SecretTable? current;
   SecretPageRows? result;
@@ -24,10 +36,18 @@ class _SecretDbTablesTabState extends State<SecretDbTablesTab> {
   void initState() {
     super.initState();
     tableList = widget.service.tableNames();
+    selected = widget.selectedTable;
+    if (selected != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _load();
+      });
+    }
   }
 
   @override
   void dispose() {
+    _horizontal.dispose();
+    _vertical.dispose();
     search.dispose();
     super.dispose();
   }
@@ -48,41 +68,6 @@ class _SecretDbTablesTabState extends State<SecretDbTablesTab> {
       if (mounted) setState(() => error = '$e');
     } finally {
       if (mounted) setState(() => loading = false);
-    }
-  }
-
-  Future<void> _delete(Map<String, Object?> row) async {
-    final table = current;
-    if (table == null || !table.canEdit) return;
-    final approved = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Soft-delete local record?'),
-        content: Text('Table: ${table.name}\n'
-            'This will mark deleted_at_ms and queue the record for sync. '
-            'Linked data may be affected. Continue?'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false),
-              child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(context, true),
-              child: const Text('Delete')),
-        ],
-      ),
-    );
-    if (approved != true) return;
-    try {
-      await widget.service.delete(table.name, row);
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Row soft-deleted and audited')),
-      );
-      await _load();
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Delete denied: $e')),
-        );
-      }
     }
   }
 
@@ -170,6 +155,134 @@ class _SecretDbTablesTabState extends State<SecretDbTablesTab> {
     );
   }
 
+  Widget _grid(BuildContext context, SecretTable table, SecretPageRows pageRows) {
+    final colors = Theme.of(context).colorScheme;
+    final columns = table.columns;
+    return LayoutBuilder(
+      builder: (context, bounds) {
+        final minWidth = math.max(
+          bounds.maxWidth,
+          84.0 + columns.length * 175.0,
+        );
+        return Scrollbar(
+          controller: _horizontal,
+          thumbVisibility: true,
+          notificationPredicate: (notification) =>
+              notification.metrics.axis == Axis.horizontal,
+          child: SingleChildScrollView(
+            key: const ValueKey('secret-grid-horizontal'),
+            controller: _horizontal,
+            scrollDirection: Axis.horizontal,
+            child: SizedBox(
+              height: bounds.maxHeight,
+              width: minWidth,
+              child: Scrollbar(
+                controller: _vertical,
+                thumbVisibility: true,
+                child: SingleChildScrollView(
+                  key: const ValueKey('secret-grid-vertical'),
+                  controller: _vertical,
+                  scrollDirection: Axis.vertical,
+                  child: DataTable(
+                    key: const ValueKey('secret-sqlite-data-grid'),
+                    horizontalMargin: 12,
+                    columnSpacing: 12,
+                    headingRowHeight: 46,
+                    dataRowMinHeight: 44,
+                    dataRowMaxHeight: 52,
+                    border: TableBorder.all(
+                      color: colors.outlineVariant,
+                      width: 0.7,
+                    ),
+                    headingRowColor: WidgetStatePropertyAll(
+                      Color.lerp(colors.surface, colors.primary, 0.11),
+                    ),
+                    columns: [
+                      const DataColumn(
+                        label: SizedBox(
+                          width: 56,
+                          child: Text('Edit',
+                              style: TextStyle(fontWeight: FontWeight.w800)),
+                        ),
+                      ),
+                      for (final column in columns)
+                        DataColumn(
+                          label: SizedBox(
+                            width: 150,
+                            child: Tooltip(
+                              message: column.name,
+                              child: Text(
+                                column.name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                    fontWeight: FontWeight.w800),
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                    rows: [
+                      for (var i = 0; i < pageRows.rows.length; i++)
+                        DataRow(
+                          color: WidgetStatePropertyAll(
+                            i.isEven
+                                ? colors.surface
+                                : Color.lerp(
+                                    colors.surface, colors.primary, 0.025),
+                          ),
+                          cells: [
+                            DataCell(
+                              SizedBox(
+                                width: 56,
+                                child: IconButton(
+                                  key: ValueKey('secret-edit-row-$i'),
+                                  visualDensity: VisualDensity.compact,
+                                  tooltip: table.canEdit
+                                      ? 'Edit record'
+                                      : 'View protected record',
+                                  icon: Icon(
+                                    table.canEdit
+                                        ? Icons.edit_outlined
+                                        : Icons.visibility_outlined,
+                                    color: colors.primary,
+                                    size: 21,
+                                  ),
+                                  onPressed: () =>
+                                      widget.onEdit(table, pageRows.rows[i]),
+                                ),
+                              ),
+                            ),
+                            for (final column in columns)
+                              DataCell(
+                                SizedBox(
+                                  width: 150,
+                                  child: Tooltip(
+                                    message: SecretDbService.display(
+                                        pageRows.rows[i][column.name]),
+                                    child: Text(
+                                      SecretDbService.display(
+                                          pageRows.rows[i][column.name]),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      softWrap: false,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) => FutureBuilder<List<String>>(
         future: tableList,
@@ -250,6 +363,7 @@ class _SecretDbTablesTabState extends State<SecretDbTablesTab> {
                           if (name == null) return;
                           setState(() {
                             selected = name;
+                            widget.onTableChanged(name);
                             current = null;
                             result = null;
                             page = 0;
@@ -341,70 +455,7 @@ class _SecretDbTablesTabState extends State<SecretDbTablesTab> {
                 const SizedBox(height: 8),
                 Expanded(
                   child: hasRows
-                      ? ListView.builder(
-                          key: const ValueKey('secret-table-record-list'),
-                          itemCount: result!.rows.length,
-                          itemBuilder: (context, index) {
-                            final row = result!.rows[index];
-                            final info = current!;
-                            final preview = info.columns
-                                .take(5)
-                                .map(
-                                  (column) =>
-                                      '${column.name}: ${SecretDbService.display(row[column.name])}',
-                                )
-                                .join(' • ');
-                            return Container(
-                              margin: const EdgeInsets.only(bottom: 9),
-                              decoration: BoxDecoration(
-                                color: colors.surface,
-                                border: Border.all(
-                                    color: colors.outlineVariant),
-                                borderRadius: BorderRadius.circular(15),
-                              ),
-                              child: ListTile(
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(15),
-                                ),
-                                title: Text(
-                                  'Record ${page * 40 + index + 1}',
-                                  style: const TextStyle(
-                                      fontWeight: FontWeight.w700),
-                                ),
-                                subtitle: Text(
-                                  preview,
-                                  maxLines: 3,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                                onTap: () => widget.onEdit(info, row),
-                                trailing: info.canEdit
-                                    ? SizedBox(
-                                        width: 92,
-                                        child: Row(
-                                          children: [
-                                            IconButton(
-                                              icon: const Icon(
-                                                  Icons.edit_outlined),
-                                              tooltip: 'Edit',
-                                              onPressed: () =>
-                                                  widget.onEdit(info, row),
-                                            ),
-                                            IconButton(
-                                              icon: const Icon(
-                                                  Icons.delete_outline),
-                                              tooltip: 'Soft-delete',
-                                              onPressed: () => _delete(row),
-                                            ),
-                                          ],
-                                        ),
-                                      )
-                                    : Icon(Icons.lock_outline,
-                                        color: colors.onSurfaceVariant,
-                                        size: 19),
-                              ),
-                            );
-                          },
-                        )
+                      ? _grid(context, current!, result!)
                       : _emptyState(context),
                 ),
                 if (hasRows)

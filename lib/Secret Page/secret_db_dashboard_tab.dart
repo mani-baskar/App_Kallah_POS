@@ -32,6 +32,7 @@ class _SecretDbConsoleState extends State<SecretDbConsole>
   bool closed = false;
   SecretTable? editingTable;
   Map<String, Object?>? editingRow;
+  String? selectedTable;
 
   @override
   void initState() {
@@ -104,9 +105,28 @@ class _SecretDbConsoleState extends State<SecretDbConsole>
     super.dispose();
   }
 
+  void _openTable(String name) {
+    _activity();
+    setState(() {
+      selectedTable = name;
+      tab = 1;
+    });
+  }
+
+  void _returnToTable() {
+    _activity();
+    setState(() {
+      selectedTable = editingTable?.name ?? selectedTable;
+      editingTable = null;
+      editingRow = null;
+      tab = 1;
+    });
+  }
+
   void _openEditor(SecretTable table, Map<String, Object?>? row) {
     _activity();
     setState(() {
+      selectedTable = table.name;
       editingTable = table;
       editingRow = row == null ? null : Map<String, Object?>.from(row);
       tab = 2;
@@ -117,19 +137,26 @@ class _SecretDbConsoleState extends State<SecretDbConsole>
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final lightAccent = Color.lerp(colors.surface, colors.primary, 0.08)!;
     final pages = <Widget>[
       SecretDbDashboardTab(
         service: widget.service,
         onTables: () => setState(() => tab = 1),
+        onTableSelected: _openTable,
         onExport: () => setState(() => tab = 3),
       ),
-      SecretDbTablesTab(service: widget.service, onEdit: _openEditor),
+      SecretDbTablesTab(
+        service: widget.service,
+        selectedTable: selectedTable,
+        onTableChanged: (name) => selectedTable = name,
+        onEdit: _openEditor,
+      ),
       SecretDbEditorTab(
         service: widget.service,
         table: editingTable,
         originalRow: editingRow,
-        onSaved: () => setState(() => tab = 1),
+        onSaved: _returnToTable,
+        onCancel: _returnToTable,
+        onActivity: _activity,
       ),
       SecretDbExportTab(service: widget.service),
     ];
@@ -238,42 +265,7 @@ class _SecretDbConsoleState extends State<SecretDbConsole>
                   ),
                 ],
               ),
-              body: Column(
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(14, 3, 14, 8),
-                    child: Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 11, vertical: 8),
-                      decoration: BoxDecoration(
-                        color: lightAccent,
-                        borderRadius: BorderRadius.circular(22),
-                      ),
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Icon(Icons.info_outline,
-                              size: 15, color: colors.primary),
-                          const SizedBox(width: 7),
-                          Flexible(
-                            child: Text(
-                              '3 consecutive Back presses to exit • 30 seconds idle auto-close',
-                              textAlign: TextAlign.center,
-                              maxLines: 2,
-                              style: theme.textTheme.labelSmall?.copyWith(
-                                color: colors.onSurfaceVariant,
-                                fontSize: 11,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                  Expanded(child: pages[tab]),
-                ],
-              ),
+              body: pages[tab],
               bottomNavigationBar: DecoratedBox(
                 decoration: BoxDecoration(
                   border: Border(
@@ -356,10 +348,12 @@ class _SecretDbConsoleState extends State<SecretDbConsole>
 class SecretDbDashboardTab extends StatefulWidget {
   const SecretDbDashboardTab({
     super.key, required this.service,
-    required this.onTables, required this.onExport,
+    required this.onTables, required this.onTableSelected,
+    required this.onExport,
   });
   final SecretDbService service;
   final VoidCallback onTables;
+  final ValueChanged<String> onTableSelected;
   final VoidCallback onExport;
   @override
   State<SecretDbDashboardTab> createState() => _SecretDbDashboardTabState();
@@ -583,10 +577,15 @@ class _SecretDbDashboardTabState extends State<SecretDbDashboardTab> {
                             endIndent: 14,
                             color: outline,
                           ),
-                        Padding(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 14, vertical: 10),
-                          child: Row(
+                        InkWell(
+                          key: ValueKey(
+                              'secret-dashboard-table-${data[index].name}'),
+                          onTap: () =>
+                              widget.onTableSelected(data[index].name),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 14, vertical: 10),
+                            child: Row(
                             children: [
                               Icon(
                                 Icons.table_chart_outlined,
@@ -639,7 +638,11 @@ class _SecretDbDashboardTabState extends State<SecretDbDashboardTab> {
                                   ),
                                 ),
                               ),
+                              const SizedBox(width: 4),
+                              Icon(Icons.chevron_right,
+                                  size: 19, color: colors.onSurfaceVariant),
                             ],
+                          ),
                           ),
                         ),
                       ],

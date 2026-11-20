@@ -8,17 +8,22 @@ class SecretDbEditorTab extends StatefulWidget {
   const SecretDbEditorTab({
     super.key, required this.service, required this.table,
     required this.originalRow, required this.onSaved,
+    required this.onCancel,
+    this.onActivity,
   });
   final SecretDbService service;
   final SecretTable? table;
   final Map<String, Object?>? originalRow;
   final VoidCallback onSaved;
+  final VoidCallback onCancel;
+  final VoidCallback? onActivity;
   @override
   State<SecretDbEditorTab> createState() => _SecretDbEditorTabState();
 }
 
 class _SecretDbEditorTabState extends State<SecretDbEditorTab> {
   final fields = <String, TextEditingController>{};
+  final _referenceLabels = <String, String>{};
   bool inserting = true;
   bool busy = false;
   String? error;
@@ -38,6 +43,7 @@ class _SecretDbEditorTabState extends State<SecretDbEditorTab> {
   void _initialize() {
     for (final controller in fields.values) { controller.dispose(); }
     fields.clear();
+    _referenceLabels.clear();
     inserting = widget.originalRow == null;
     final table = widget.table;
     if (table == null) return;
@@ -48,6 +54,168 @@ class _SecretDbEditorTabState extends State<SecretDbEditorTab> {
       );
     }
     error = null;
+    if (table.canEdit && widget.originalRow != null) {
+      final selectedTable = table;
+      for (final reference in table.foreignKeys) {
+        final id = widget.originalRow?[reference.column];
+        if (id == null) continue;
+        widget.service.referenceOptions(
+          table,
+          reference,
+          selectedId: id,
+          limit: 1,
+        ).then((options) {
+          if (!mounted || widget.table != selectedTable ||
+              fields[reference.column]?.text != id.toString()) {
+            return;
+          }
+          for (final option in options) {
+            if (option.id.toString() == id.toString()) {
+              setState(() {
+                _referenceLabels[reference.column] = option.display;
+              });
+              break;
+            }
+          }
+        }).catchError((Object _) {
+          // The referenced table may not be readable in an old schema.
+          // Do not make up an option or silently rewrite the FK.
+        });
+      }
+    }
+  }
+
+  Future<void> _chooseReference(SecretForeignKey reference) async {
+    final table = widget.table;
+    if (table == null || !table.canEdit || busy ||
+        (!inserting && widget.originalRow == null)) {
+      return;
+    }
+    final controller = fields[reference.column]!;
+    widget.onActivity?.call();
+    Future<List<SecretReferenceChoice>> results =
+        widget.service.referenceOptions(
+          table,
+          reference,
+          selectedId: controller.text.isEmpty ? null : controller.text,
+        );
+    final choice = await showModalBottomSheet<SecretReferenceChoice>(
+        context: context,
+        isScrollControlled: true,
+        showDragHandle: true,
+        builder: (sheetContext) => StatefulBuilder(
+          builder: (sheetContext, setSheetState) {
+            final height = MediaQuery.sizeOf(sheetContext).height;
+            return Listener(
+              behavior: HitTestBehavior.translucent,
+              onPointerDown: (_) => widget.onActivity?.call(),
+              child: SafeArea(
+              child: Padding(
+                padding: EdgeInsets.only(
+                    bottom: MediaQuery.viewInsetsOf(sheetContext).bottom),
+                child: SizedBox(
+                  height: height * 0.62,
+                  child: Column(
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Select ${reference.column}',
+                              style: Theme.of(sheetContext).textTheme.titleMedium,
+                            ),
+                            const SizedBox(height: 5),
+                            Text(
+                              '${reference.table} • ${reference.referencedColumn}',
+                              style: Theme.of(sheetContext).textTheme.bodySmall,
+                            ),
+                            const SizedBox(height: 12),
+                            TextField(
+                              autofocus: false,
+                              decoration: const InputDecoration(
+                                labelText: 'Search ID or name',
+                                prefixIcon: Icon(Icons.search),
+                                border: OutlineInputBorder(),
+                              ),
+                              onChanged: (value) {
+                                widget.onActivity?.call();
+                                setSheetState(() {
+                                  results = widget.service.referenceOptions(
+                                    table,
+                                    reference,
+                                    search: value,
+                                    selectedId: controller.text.isEmpty
+                                        ? null
+                                        : controller.text,
+                                  );
+                                });
+                              },
+                            ),
+                          ],
+                        ),
+                      ),
+                      Expanded(
+                        child: FutureBuilder<List<SecretReferenceChoice>>(
+                          future: results,
+                          builder: (sheetContext, snapshot) {
+                            if (snapshot.hasError) {
+                              return Center(
+                                child: Text('Cannot load referenced IDs: '
+                                    '${snapshot.error}'),
+                              );
+                            }
+                            if (!snapshot.hasData) {
+                              return const Center(
+                                  child: CircularProgressIndicator());
+                            }
+                            final choices = snapshot.requireData;
+                            return ListView(
+                              children: [
+                                if (!table.columns.firstWhere(
+                                  (column) => column.name == reference.column,
+                                ).notNull)
+                                  ListTile(
+                                    title: const Text('None / NULL'),
+                                    onTap: () => Navigator.pop(
+                                      sheetContext,
+                                      const SecretReferenceChoice(
+                                          id: null, label: ''),
+                                    ),
+                                  ),
+                                for (final entry in choices)
+                                  ListTile(
+                                    key: ValueKey(
+                                        'secret-reference-choice-${entry.id}'),
+                                    title: Text(entry.display),
+                                    onTap: () =>
+                                        Navigator.pop(sheetContext, entry),
+                                  ),
+                                if (choices.isEmpty)
+                                  const ListTile(
+                                    title: Text('No matching IDs'),
+                                  ),
+                              ],
+                            );
+                          },
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              ),
+            );
+          },
+        ),
+      );
+      if (choice == null || !mounted) return;
+      setState(() {
+        controller.text = choice.id?.toString() ?? '';
+        _referenceLabels[reference.column] =
+            choice.id == null ? 'None / NULL' : choice.display;
+      });
   }
 
   @override
@@ -158,7 +326,18 @@ class _SecretDbEditorTabState extends State<SecretDbEditorTab> {
   Widget build(BuildContext context) {
     final table = widget.table;
     if (table == null) {
-      return const Center(child: Text('Choose a record or tap Add under Tables'));
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text('Choose a record or tap Add under Tables'),
+            TextButton(
+              onPressed: widget.onCancel,
+              child: const Text('Cancel'),
+            ),
+          ],
+        ),
+      );
     }
     return ListView(padding: const EdgeInsets.all(16), children: [
       Text('Record Editor', style: Theme.of(context).textTheme.titleLarge),
@@ -176,6 +355,7 @@ class _SecretDbEditorTabState extends State<SecretDbEditorTab> {
             inserting = value.first;
             if (inserting) {
               for (final field in fields.values) { field.clear(); }
+              _referenceLabels.clear();
             } else {
               _initialize();
             }
@@ -183,24 +363,60 @@ class _SecretDbEditorTabState extends State<SecretDbEditorTab> {
         ),
       const SizedBox(height: 10),
       for (final column in table.columns) ...[
-        TextField(
-          key: ValueKey('secret-column-${column.name}'),
-          controller: fields[column.name],
-          readOnly: busy || !table.canEdit ||
-              SecretDbService.reservedColumns.contains(column.name) ||
-              (!inserting && (column.primary || column.name.endsWith('_uid'))),
-          maxLines: column.blob ? 3 : 1,
-          keyboardType: column.integer || column.numeric
-              ? const TextInputType.numberWithOptions(decimal: true, signed: true)
-              : TextInputType.text,
-          decoration: InputDecoration(
-            labelText: column.name,
-            helperText: '${column.type.isEmpty ? 'TEXT' : column.type}'
-                '${column.primary ? ' • PRIMARY KEY' : ''}'
-                '${column.blob ? ' • Base64' : ''}',
-            border: const OutlineInputBorder(),
+        if (column.primary)
+          InputDecorator(
+            key: ValueKey('secret-primary-${column.name}'),
+            decoration: InputDecoration(
+              labelText: column.name,
+              helperText: 'PRIMARY KEY • ${inserting ? 'Auto-generated' : 'Locked'}',
+              border: const OutlineInputBorder(),
+            ),
+            child: Text(
+              inserting ? 'Auto-generated on insert' :
+                  (fields[column.name]?.text ?? ''),
+              style: Theme.of(context).textTheme.bodyMedium,
+            ),
+          )
+        else if (table.foreignKeyFor(column.name) != null &&
+            table.canEdit)
+          InkWell(
+            key: ValueKey('secret-reference-${column.name}'),
+            onTap: busy ? null : () =>
+                _chooseReference(table.foreignKeyFor(column.name)!),
+            child: InputDecorator(
+              decoration: InputDecoration(
+                labelText: column.name,
+                helperText: 'FOREIGN KEY • '
+                    '${table.foreignKeyFor(column.name)!.table}',
+                border: const OutlineInputBorder(),
+                suffixIcon: const Icon(Icons.arrow_drop_down),
+              ),
+              child: Text(
+                _referenceLabels[column.name] ??
+                    (fields[column.name]!.text.isEmpty
+                        ? 'Select ID • Name'
+                        : '${fields[column.name]!.text} • Tap to choose'),
+              ),
+            ),
+          )
+        else
+          TextField(
+            key: ValueKey('secret-column-${column.name}'),
+            controller: fields[column.name],
+            readOnly: busy || !table.canEdit ||
+                SecretDbService.reservedColumns.contains(column.name) ||
+                (!inserting && column.name.endsWith('_uid')),
+            maxLines: column.blob ? 3 : 1,
+            keyboardType: column.integer || column.numeric
+                ? const TextInputType.numberWithOptions(decimal: true, signed: true)
+                : TextInputType.text,
+            decoration: InputDecoration(
+              labelText: column.name,
+              helperText: '${column.type.isEmpty ? 'TEXT' : column.type}'
+                  '${column.blob ? ' • Base64' : ''}',
+              border: const OutlineInputBorder(),
+            ),
           ),
-        ),
         const SizedBox(height: 12),
       ],
       if (error != null)
@@ -227,10 +443,24 @@ class _SecretDbEditorTabState extends State<SecretDbEditorTab> {
           TextButton.icon(
             onPressed: busy ? null : () {
               for (final field in fields.values) { field.clear(); }
+              setState(() => _referenceLabels.clear());
             },
             icon: const Icon(Icons.clear), label: const Text('Clear'),
           ),
-        ]),
+          OutlinedButton.icon(
+            key: const ValueKey('secret-editor-cancel'),
+            onPressed: busy ? null : widget.onCancel,
+            icon: const Icon(Icons.close),
+            label: const Text('Cancel'),
+          ),
+        ])
+      else
+        OutlinedButton.icon(
+          key: const ValueKey('secret-editor-cancel'),
+          onPressed: widget.onCancel,
+          icon: const Icon(Icons.arrow_back),
+          label: const Text('Cancel'),
+        ),
     ]);
   }
 }

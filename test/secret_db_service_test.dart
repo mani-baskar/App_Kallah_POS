@@ -3,6 +3,8 @@ import 'dart:io';
 
 import 'package:app_kallah_pos/core/database/app_database.dart';
 import 'package:app_kallah_pos/Secret Page/secret_db_dashboard_tab.dart';
+import 'package:app_kallah_pos/Secret Page/secret_db_tables_tab.dart';
+import 'package:app_kallah_pos/Secret Page/secret_db_editor_tab.dart';
 import 'package:app_kallah_pos/Secret Page/secret_db_export_service.dart';
 import 'package:app_kallah_pos/Secret Page/secret_db_service.dart';
 import 'package:path/path.dart' as path;
@@ -42,6 +44,21 @@ void main() {
         'unit_name': 'Box',
       });
       expect(id, greaterThan(0));
+
+      // PRAGMA-driven foreign-key picker finds the real referenced table,
+      // shows its integer ID alongside the human-readable unit name.
+      final itemInfo = await service.table('mst_items');
+      final unitRef = itemInfo.foreignKeyFor('unit_id');
+      expect(unitRef, isNotNull);
+      expect(unitRef!.table, 'mst_units');
+      expect(unitRef.referencedColumn, 'unit_id');
+      final choices = await service.referenceOptions(
+        itemInfo,
+        unitRef,
+        selectedId: id,
+      );
+      expect(choices.any((option) =>
+          option.id == id && option.label == 'Box'), isTrue);
 
       var rows = await service.browse('mst_units', search: 'Box');
       expect(rows.rows.length, 1);
@@ -132,6 +149,146 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     await db.close();
     await folder.delete(recursive: true);
+  });
+
+  testWidgets('SQLite records render as a two-axis scrollable table with Edit first',
+      (tester) async {
+    sqfliteFfiInit();
+    final folder = await Directory.systemTemp.createTemp('kallah_secret_grid_');
+    final db = AppDatabase(
+      databaseFactory: databaseFactoryFfiNoIsolate,
+      databasePath: path.join(folder.path, 'grid.db'),
+      databaseKey: base64UrlEncode(List<int>.generate(32, (i) => i + 1)),
+      deviceId: 151,
+    );
+    final service = SecretDbService(db, isActive: () => true);
+    try {
+      await db.open();
+      await service.insert('mst_units', {
+        'unit_uid': 'grid-unit-uid',
+        'unit_code': 'BX',
+        'unit_name': 'Box',
+      });
+      Map<String, Object?>? clickedRow;
+      await tester.pumpWidget(MaterialApp(
+        home: Scaffold(body: SecretDbTablesTab(
+          service: service,
+          selectedTable: 'mst_units',
+          onTableChanged: (_) {},
+          onEdit: (_, row) => clickedRow = row,
+        )),
+      ));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('secret-sqlite-data-grid')), findsOneWidget);
+      expect(find.byKey(const ValueKey('secret-grid-horizontal')), findsOneWidget);
+      expect(find.byKey(const ValueKey('secret-grid-vertical')), findsOneWidget);
+      expect(find.byKey(const ValueKey('secret-table-record-list')), findsNothing);
+      final grid = tester.widget<DataTable>(
+        find.byKey(const ValueKey('secret-sqlite-data-grid')),
+      );
+      expect(grid.columns.length, greaterThan(2));
+      expect(grid.rows.length, 1);
+      await tester.tap(find.byKey(const ValueKey('secret-edit-row-0')));
+      await tester.pump();
+      expect(clickedRow?['unit_name'], 'Box');
+      await tester.pumpWidget(const SizedBox.shrink());
+    } finally {
+      await db.close();
+      await folder.delete(recursive: true);
+    }
+  });
+
+  testWidgets('Dashboard count opens grid; Editor Cancel returns to same table',
+      (tester) async {
+    sqfliteFfiInit();
+    final folder = await Directory.systemTemp.createTemp('kallah_secret_nav_');
+    final db = AppDatabase(
+      databaseFactory: databaseFactoryFfiNoIsolate,
+      databasePath: path.join(folder.path, 'nav.db'),
+      databaseKey: base64UrlEncode(List<int>.generate(32, (i) => i + 1)),
+      deviceId: 151,
+    );
+    final service = SecretDbService(db, isActive: () => true);
+    try {
+      await db.open();
+      await service.insert('mst_units', {
+        'unit_uid': 'nav-unit-uid',
+        'unit_code': 'EA',
+        'unit_name': 'Each',
+      });
+      await tester.pumpWidget(MaterialApp(
+        home: Scaffold(body: SecretDbConsole(
+          service: service,
+          onExit: () {},
+        )),
+      ));
+      await tester.pumpAndSettle();
+
+      final dashboardRow =
+          find.byKey(const ValueKey('secret-dashboard-table-mst_units'));
+      await tester.scrollUntilVisible(dashboardRow, 240);
+      await tester.tap(dashboardRow);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('secret-sqlite-data-grid')), findsOneWidget);
+      expect(find.text('mst_units'), findsWidgets);
+      await tester.tap(find.byKey(const ValueKey('secret-edit-row-0')));
+      await tester.pumpAndSettle();
+      expect(find.text('Record Editor'), findsOneWidget);
+      await tester.ensureVisible(
+          find.byKey(const ValueKey('secret-editor-cancel')));
+      await tester.tap(find.byKey(const ValueKey('secret-editor-cancel')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('secret-sqlite-data-grid')), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    } finally {
+      await db.close();
+      await folder.delete(recursive: true);
+    }
+  });
+
+  testWidgets('Declared foreign key opens searchable ID plus name selector',
+      (tester) async {
+    sqfliteFfiInit();
+    final folder = await Directory.systemTemp.createTemp('kallah_secret_fk_');
+    final db = AppDatabase(
+      databaseFactory: databaseFactoryFfiNoIsolate,
+      databasePath: path.join(folder.path, 'fk.db'),
+      databaseKey: base64UrlEncode(List<int>.generate(32, (i) => i + 1)),
+      deviceId: 151,
+    );
+    final service = SecretDbService(db, isActive: () => true);
+    try {
+      await db.open();
+      final id = await service.insert('mst_units', {
+        'unit_uid': 'fk-unit-uid',
+        'unit_code': 'KG',
+        'unit_name': 'Kilogram',
+      });
+      final table = await service.table('mst_items');
+      await tester.pumpWidget(MaterialApp(
+        home: Scaffold(body: SecretDbEditorTab(
+          service: service,
+          table: table,
+          originalRow: null,
+          onSaved: () {},
+          onCancel: () {},
+        )),
+      ));
+      await tester.pumpAndSettle();
+      final referenceField =
+          find.byKey(const ValueKey('secret-reference-unit_id'));
+      await tester.scrollUntilVisible(referenceField, 180);
+      await tester.tap(referenceField);
+      await tester.pumpAndSettle();
+      expect(find.text('$id • Kilogram'), findsOneWidget);
+      await tester.tap(find.text('$id • Kilogram'));
+      await tester.pumpAndSettle();
+      expect(find.text('$id • Kilogram'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    } finally {
+      await db.close();
+      await folder.delete(recursive: true);
+    }
   });
 
 }

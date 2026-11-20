@@ -53,6 +53,25 @@ class SecretDbService {
     final count = await query('SELECT COUNT(*) AS n FROM ${quote(name)}');
     final def = await query('SELECT sql FROM sqlite_master WHERE type=? AND name=?', ['table', name]);
     final virtual = (def.first['sql'] ?? '').toString().toUpperCase().contains('VIRTUAL TABLE');
+    final rawForeignKeys = await query('PRAGMA foreign_key_list(${quote(name)})');
+    final groupedKeys = <int, List<Map<String, Object?>>>{};
+    for (final row in rawForeignKeys) {
+      final group = (row['id'] as num).toInt();
+      groupedKeys.putIfAbsent(group, () => []).add(row);
+    }
+    // Composite FKs cannot be represented by an independent single-column
+    // selector; leave those fields as their existing typed inputs.
+    final foreignKeys = groupedKeys.values
+        .where((group) => group.length == 1)
+        .map((group) {
+          final key = group.single;
+          return SecretForeignKey(
+            column: key['from'] as String,
+            table: key['table'] as String,
+            referencedColumn: key['to'] as String,
+          );
+        })
+        .toList();
     final columns = cols.map((c) => SecretColumn(
       name: c['name'] as String,
       type: (c['type'] ?? '').toString(),
@@ -61,7 +80,104 @@ class SecretDbService {
       defaultValue: c['dflt_value'],
     )).toList();
     return SecretTable(name, columns, (count.first['n'] as num).toInt(),
-        virtual, editableTables.contains(name));
+        virtual, editableTables.contains(name), foreignKeys: foreignKeys);
+  }
+
+  /// SQLite-declared FK values, with a human-readable reference name/code.
+  /// Readable across all local tables; the Editor uses only genuine,
+  /// single-column PRAGMA foreign_key_list relationships.
+  Future<List<SecretReferenceChoice>> referenceOptions(
+    SecretTable source,
+    SecretForeignKey reference, {
+    String search = '',
+    Object? selectedId,
+    int limit = 100,
+  }) async {
+    _check();
+    if (limit < 1 || limit > 200) {
+      throw ArgumentError('Invalid reference page size');
+    }
+    final live = await table(source.name);
+    if (!live.foreignKeys.any((key) =>
+        key.column == reference.column &&
+        key.table == reference.table &&
+        key.referencedColumn == reference.referencedColumn)) {
+      throw StateError('Field does not have a declared SQLite foreign key.');
+    }
+    final target = await table(reference.table);
+    final referenced = target.columns.where(
+        (column) => column.name == reference.referencedColumn);
+    if (referenced.isEmpty) {
+      throw StateError('Referenced column is unavailable.');
+    }
+    final labelCandidates = target.columns.where((column) {
+      if (column.name == reference.referencedColumn || column.blob) {
+        return false;
+      }
+      final name = column.name.toLowerCase();
+      return name == 'name' || name == 'title' ||
+          name == 'display_name' || name.endsWith('_name') ||
+          name.endsWith('_title') || name.endsWith('_label') ||
+          name.endsWith('_code') || name == 'setting_key';
+    }).toList();
+    labelCandidates.sort((a, b) {
+      int priority(SecretColumn column) {
+        final name = column.name.toLowerCase();
+        if (name == 'name' || name == 'display_name' || name.endsWith('_name')) {
+          return 0;
+        }
+        if (name == 'title' || name.endsWith('_title') ||
+            name.endsWith('_label')) {
+          return 1;
+        }
+        return 2;
+      }
+      return priority(a).compareTo(priority(b));
+    });
+    final labelColumn = labelCandidates.isEmpty ? null : labelCandidates.first;
+    final idSql = quote(reference.referencedColumn);
+    final labelSql = labelColumn == null
+        ? "''"
+        : "COALESCE(CAST(${quote(labelColumn.name)} AS TEXT), '')";
+    final activeFilter = target.columns.any(
+        (column) => column.name == 'deleted_at_ms')
+        ? 'deleted_at_ms IS NULL'
+        : '1=1';
+    final filter = search.trim();
+    final args = <Object?>[];
+    var where = activeFilter;
+    if (filter.isNotEmpty) {
+      where += ' AND (CAST($idSql AS TEXT) LIKE ? OR $labelSql LIKE ?)';
+      args.addAll(['%$filter%', '%$filter%']);
+    }
+    final rows = await query(
+      'SELECT $idSql AS ref_id, $labelSql AS ref_label '
+      'FROM ${quote(reference.table)} WHERE $where '
+      'ORDER BY $labelSql COLLATE NOCASE, $idSql LIMIT ?',
+      [...args, limit],
+    );
+    final choices = rows.map((row) => SecretReferenceChoice(
+      id: row['ref_id'],
+      label: row['ref_label']?.toString() ?? '',
+    )).toList();
+
+    // Keep the current selected value visible even if it falls outside the
+    // first 100 matching rows or is already soft-deleted.
+    if (selectedId != null &&
+        !choices.any((choice) => choice.id.toString() == selectedId.toString())) {
+      final current = await query(
+        'SELECT $idSql AS ref_id, $labelSql AS ref_label '
+        'FROM ${quote(reference.table)} WHERE $idSql = ? LIMIT 1',
+        [selectedId],
+      );
+      if (current.isNotEmpty) {
+        choices.add(SecretReferenceChoice(
+          id: current.first['ref_id'],
+          label: current.first['ref_label']?.toString() ?? '',
+        ));
+      }
+    }
+    return choices;
   }
 
   Future<List<SecretTable>> summary() async {
@@ -227,13 +343,39 @@ class SecretColumn {
   bool get blob => type.toUpperCase().contains('BLOB');
 }
 
+class SecretForeignKey {
+  const SecretForeignKey({
+    required this.column,
+    required this.table,
+    required this.referencedColumn,
+  });
+  final String column;
+  final String table;
+  final String referencedColumn;
+}
+
+class SecretReferenceChoice {
+  const SecretReferenceChoice({required this.id, required this.label});
+  final Object? id;
+  final String label;
+  String get display => label.isEmpty ? '$id' : '$id • $label';
+}
+
 class SecretTable {
-  const SecretTable(this.name, this.columns, this.count, this.virtual, this.writable);
+  const SecretTable(this.name, this.columns, this.count, this.virtual, this.writable,
+      {this.foreignKeys = const []});
   final String name;
   final List<SecretColumn> columns;
   final int count;
   final bool virtual;
   final bool writable;
+  final List<SecretForeignKey> foreignKeys;
+  SecretForeignKey? foreignKeyFor(String column) {
+    for (final relation in foreignKeys) {
+      if (relation.column == column) return relation;
+    }
+    return null;
+  }
   List<SecretColumn> get primaryKeys =>
       (columns.where((c) => c.primary).toList()
         ..sort((a, b) => a.pkOrder.compareTo(b.pkOrder)));

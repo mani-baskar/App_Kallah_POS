@@ -437,3 +437,24 @@ Do not silently create `services/`, `repositories/`, `controllers/`, `models/`, 
 **API dependency:** Companion `dnatechy/App_api.kallah.in:Publish` adds the system-sync route, effective permission projection and optional app-update notice table migration. The migration is operator-applied; no hosted SQL or live deployment occurs merely because the GitHub branch is pushed. Promotion/order notification engines are explicitly out of scope.
 
 **Verification:** Source inspection and focused test additions only. Flutter/Dart executable and native Android/Windows runtimes are unavailable here. Run `flutter pub get` to refresh the pre-existing `pubspec.lock`, then `dart format`, `flutter analyze`, `flutter test` and physical/Windows UAT. Do not represent these as passed or live until they actually run.
+
+ 
+## 24. Secret DB Console — real SQLite grid, cross-tab navigation and FK picker (2026-11-20)
+
+**Approved behavior:** Replace the Tables tab's record cards with a genuine `DataTable` grid, scrollable both horizontally and vertically (40 rows per existing page). The **first grid column is Edit** (pencil for editable master/config rows, eye for protected read-only rows), followed by every real SQLite column. Values truncate with a tooltip; tap the first action to open that exact row in Editor. Edit/Delete no longer occupy space beside every record.
+
+**Cross-tab navigation:** Each Dashboard 'Records per Table' row/count is clickable; it opens the Tables tab with that same table automatically selected and rows loaded. The table selection is retained when switching to Editor; Save and the new **Cancel** action return to Tables with the selected table reloaded. No change to the existing pager, schema rules or guarded CRUD service.
+
+**Editor references:** Use read-only `PRAGMA foreign_key_list` on the already-open local SQLCipher database to detect real single-column SQLite foreign keys. Selecting a FK opens a searchable picker (up to 100 matching references at a time) listing the referenced integer/text ID **and** a meaningful name/title/code from the referenced table. Picks are written to the existing typed editor controller; the existing SQLite FK constraint and transactional audit checks remain authoritative. Current IDs are included even if outside the initial result page. A nullable FK can be cleared to NULL. Composite FKs remain typed fields, not fabricated independent dropdowns. Primary keys are shown as locked identity fields for existing records, and auto-generated on insert; they cannot be reassigned.
+
+**Removed header text:** The lengthy '3 consecutive Back presses to exit • 30 seconds idle auto-close' banner is removed only from the visible Secret Console header. The 30-second timer and three-Back exit behavior remain enforced; the compact countdown remains visible.
+
+**Exact modified paths (no new files/folders/packages/schema):**
+- `lib/Secret Page/secret_db_tables_tab.dart` — horizontal+vertical SQLite `DataTable` / first-column row edit, preserves search, Add and pagination, receives selected-table route.
+- `lib/Secret Page/secret_db_dashboard_tab.dart` — clickable table/count rows, selected-table parent state, Editor Cancel/Save return navigation, remove notice banner.
+- `lib/Secret Page/secret_db_editor_tab.dart` — PK identity display, FK searchable ID+name picker, Cancel alongside Update/Delete/Clear.
+- `lib/Secret Page/secret_db_service.dart` — introspect declared FKs and safely query referenced IDs/names; no schema or mutation changes.
+- `test/secret_db_service_test.dart` — FK metadata/options, grid axes/Edit, dashboard-to-tables and Editor Cancel tests.
+- `.ai/PROJECT_CONTEXT.md` — this checkpoint.
+
+**Scope:** `mani-baskar/App_Kallah_POS:v1.0.1` only; no API/Admin, SQL migration, package, native code, database keys, OTP or sync logic touched. Protected tables remain view-only. Flutter/Dart executables are not installed in this editing runtime; real analyzer/widget/Android/Windows checks remain necessary before acceptance.
