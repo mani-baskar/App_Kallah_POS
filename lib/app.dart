@@ -1331,7 +1331,9 @@ Future<void> _reloadSystemModules() async {
       },
       child: LayoutBuilder(
         builder: (context, layout) {
-        final mobile = layout.maxWidth < 620;
+        // Tablet-width screens and all Windows window sizes keep icon sidebar.
+        final mobile =
+            layout.maxWidth < 600 && (kIsWeb || !Platform.isWindows);
         return Listener(
           onPointerDown: (_) => _recordDashboardActivity(),
           onPointerMove: (_) => _recordDashboardActivity(),
