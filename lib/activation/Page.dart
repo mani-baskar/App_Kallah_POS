@@ -69,7 +69,7 @@ class _ActivationPageState extends State<ActivationPage> {
     _secretTapResetTimer = Timer(const Duration(seconds: 4), () {
       _secretTapCount = 0;
     });
-    if (_secretTapCount < 15) return;
+    if (_secretTapCount < 10) return;
     _secretTapCount = 0;
     _secretTapResetTimer?.cancel();
     unawaited(_requestSecretRecovery());

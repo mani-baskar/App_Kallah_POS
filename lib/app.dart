@@ -817,7 +817,7 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
     );
   }
 
-  // More drawer-ல் KALLAH POS lockup-ஐ 4 seconds-க்குள் 15 முறை tap
+  // More drawer-ல் KALLAH POS lockup-ஐ 4 seconds-க்குள் 10 முறை tap
   // செய்தால் மட்டுமே hosting API-க்கு Secret Access request அனுப்பப்படும்.
   void _recordSecretAccessTap() {
     if (_requestingSecretAccess) return;
@@ -828,7 +828,7 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
       _secretAccessTapCount = 0;
     });
 
-    if (_secretAccessTapCount < 15) return;
+    if (_secretAccessTapCount < 10) return;
     _secretAccessTapCount = 0;
     _secretAccessTapResetTimer?.cancel();
 
