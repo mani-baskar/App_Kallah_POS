@@ -24,11 +24,11 @@ class AppDatabase {
     this.tenantUid,
   })  : _factory = databaseFactory,
         _path = databasePath,
-        _databaseKey = databaseKey;
+        _key = databaseKey;
 
   final DatabaseFactory _factory;
   final String _path;
-  final String _databaseKey;
+  final String _key;
   final int? deviceId;
   final String? branchUid;
   final String? tenantUid;
@@ -40,7 +40,7 @@ class AppDatabase {
 
   // Server-issued 32-byte per-device key; only its base64url form is held here.
   String _keyAsHex() {
-    final bytes = base64Url.decode(base64Url.normalize(_databaseKey));
+    final bytes = base64Url.decode(base64Url.normalize(_key));
     if (bytes.length != 32) {
       throw ArgumentError('SQLCipher key must contain exactly 32 bytes');
     }

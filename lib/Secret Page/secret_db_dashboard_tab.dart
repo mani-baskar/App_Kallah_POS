@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import 'secret_db_editor_tab.dart';
 import 'secret_db_export_tab.dart';
@@ -24,7 +23,6 @@ class SecretDbConsole extends StatefulWidget {
 
 class _SecretDbConsoleState extends State<SecretDbConsole>
     with WidgetsBindingObserver {
-  static const idleDuration = Duration(seconds: 30);
   late DateTime lastAction;
   DateTime? lastBack;
   Timer? timer;

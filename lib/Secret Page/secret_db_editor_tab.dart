@@ -88,8 +88,11 @@ class _SecretDbEditorTabState extends State<SecretDbEditorTab> {
       final next = _value(column);
       final previous = widget.originalRow?[column.name];
       if (!inserting) {
-        if (previous is List<int> && next is List<int> &&
-            base64Encode(previous) == base64Encode(next)) continue;
+        if (previous is List<int> &&
+            next is List<int> &&
+            base64Encode(previous) == base64Encode(next)) {
+          continue;
+        }
         if (next == previous) continue;
       }
       result[column.name] = next;

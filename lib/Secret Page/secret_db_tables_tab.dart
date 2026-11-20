@@ -78,9 +78,11 @@ class _SecretDbTablesTabState extends State<SecretDbTablesTab> {
       );
       await _load();
     } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Delete denied: $e')),
-      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Delete denied: $e')),
+        );
+      }
     }
   }
 

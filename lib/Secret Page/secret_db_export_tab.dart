@@ -55,9 +55,11 @@ class _SecretDbExportTabState extends State<SecretDbExportTab> {
           : await exporter.selectedCsv(selected!, directory);
       // Do not silently claim public Downloads saved if the OS denies access.
       final downloads = await getDownloadsDirectory();
-      if (downloads == null) throw StateError(
-        'Downloads location is unavailable. Saving needs Android file-picker support.',
-      );
+      if (downloads == null) {
+        throw StateError(
+          'Downloads location is unavailable. Saving needs Android file-picker support.',
+        );
+      }
       if (!await downloads.exists()) await downloads.create(recursive: true);
       final base = temporary.uri.pathSegments.last;
       final stamp = DateTime.now().millisecondsSinceEpoch;
