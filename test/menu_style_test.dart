@@ -38,8 +38,8 @@ void main() {
     );
     await reloaded.write('ui.menu_style', data: 'premium_curve');
     expect(await reloaded.read('ui.theme'), 'orchid');
-    expect(
-      () => reloaded.write('ui.menu_style', data: ''),
+    await expectLater(
+      reloaded.write('ui.menu_style', data: ''),
       throwsA(isA<ArgumentError>()),
     );
   });
