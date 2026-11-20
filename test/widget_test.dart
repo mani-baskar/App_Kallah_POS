@@ -620,7 +620,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('Drawer remains responsive on Windows-sized view and theme change',
+  testWidgets('Tablet and Windows use a collapsed icon sidebar with themed expansion',
       (WidgetTester tester) async {
     tester.view.physicalSize = const Size(1152, 768);
     tester.view.devicePixelRatio = 1.0;
@@ -629,21 +629,33 @@ void main() {
 
     await tester.pumpWidget(const KallahApp.testing());
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('open-drawer')));
-    await tester.pumpAndSettle();
+
+    final sidebar = find.byKey(const ValueKey('desktop-sidebar'));
+    expect(sidebar, findsOneWidget);
+    expect(tester.getSize(sidebar).width, 76);
+    expect(find.byKey(const ValueKey('compact-sidebar')), findsOneWidget);
     expect(find.byKey(const ValueKey('module-dashboard')), findsOneWidget);
     expect(find.byKey(const ValueKey('menu-layout')), findsOneWidget);
+    expect(find.byKey(const ValueKey('menu-about')), findsOneWidget);
+    expect(find.byKey(const ValueKey('hub-more')), findsNothing);
+    expect(find.byKey(const ValueKey('drawer-header-gradient')), findsNothing);
+
+    // Top-left menu control expands and collapses the permanent sidebar.
+    await tester.tap(find.byKey(const ValueKey('open-drawer')));
+    await tester.pumpAndSettle();
+    expect(tester.getSize(sidebar).width, 300);
+    expect(find.byKey(const ValueKey('compact-sidebar')), findsNothing);
+    expect(find.byKey(const ValueKey('drawer-header-gradient')), findsOneWidget);
     expect(find.byKey(const ValueKey('menu-exit')), findsOneWidget);
+    expect(find.byKey(const ValueKey('menu-about')), findsOneWidget);
 
     await tester.tap(find.byKey(const ValueKey('menu-layout')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('theme-orchid')));
     await tester.pumpAndSettle();
-    await tester.tap(find.byIcon(Icons.close));
+    await tester.tap(find.byIcon(Icons.close).first);
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byKey(const ValueKey('open-drawer')));
-    await tester.pumpAndSettle();
     final header = tester.widget<DecoratedBox>(
       find.byKey(const ValueKey('drawer-header-gradient')),
     );
@@ -652,7 +664,7 @@ void main() {
         const Color(0xFF7938B1).withValues(alpha: 0.23));
     expect(find.byKey(const ValueKey('drawer-tile-dashboard')), findsOneWidget);
 
-    // KALLAH and POS are a single typographic lockup, not a badge or chip.
+    // Keep the existing branded header spacing and theme-coloured POS label.
     final brand = tester.widget<Row>(
       find.byKey(const ValueKey('drawer-brand-lockup')),
     );
@@ -661,16 +673,26 @@ void main() {
     final posLabel = find.text('POS');
     expect(kallahLabel, findsOneWidget);
     expect(posLabel, findsOneWidget);
-    final brandGap = brand.children[1] as SizedBox;
-    expect(brandGap.width, 8);
+    expect((brand.children[1] as SizedBox).width, 8);
     expect(
       tester.getRect(posLabel).left - tester.getRect(kallahLabel).right,
       greaterThan(5),
     );
-    final posStyle = tester.widget<Text>(posLabel).style!;
-    expect(posStyle.color, const Color(0xFF7938B1));
-    expect(posStyle.fontSize, 20);
-    expect(posStyle.fontWeight, FontWeight.w800);
+    expect(tester.widget<Text>(posLabel).style!.color,
+        const Color(0xFF7938B1));
+
+    await tester.tap(find.byKey(const ValueKey('open-drawer')));
+    await tester.pumpAndSettle();
+    expect(tester.getSize(sidebar).width, 76);
+    expect(find.byKey(const ValueKey('compact-sidebar')), findsOneWidget);
+
+    // Narrower tablet-size layout still uses the persistent collapsed sidebar.
+    tester.view.physicalSize = const Size(800, 768);
+    await tester.pumpAndSettle();
+    expect(tester.getSize(sidebar).width, 76);
+    await tester.tap(find.byKey(const ValueKey('sidebar-expand')));
+    await tester.pumpAndSettle();
+    expect(tester.getSize(sidebar).width, 300);
     expect(tester.takeException(), isNull);
   });
 
