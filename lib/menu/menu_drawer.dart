@@ -25,7 +25,7 @@ class MenuDrawer extends StatelessWidget {
     required this.onSecretTap,
   });
 
-  final MenuStyle style;
+  final KallahMenuStyle style;
   final MenuPalette palette;
   final List<String> groups;
   final List<MenuModule> modules;
@@ -40,7 +40,7 @@ class MenuDrawer extends StatelessWidget {
   final VoidCallback onClose;
   final VoidCallback onSecretTap;
 
-  bool get _premium => style == MenuStyle.premiumCurve;
+  bool get _premium => style == KallahMenuStyle.premiumCurve;
 
   @override
   Widget build(BuildContext context) {
