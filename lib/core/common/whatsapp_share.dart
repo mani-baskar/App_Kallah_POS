@@ -33,10 +33,14 @@ class WhatsAppShare {
     // Copy the supplied phone number so it can be pasted in WhatsApp's picker.
     final provided = contact?.trim() ?? '';
     if (provided.isNotEmpty) {
-      final digits = provided.replaceAll(RegExp(r'[^0-9]'), '');
-      if (digits.length < 10 || digits.length > 15) {
+      final enteredDigits = provided.replaceAll(RegExp(r'[^0-9]'), '');
+      if (enteredDigits.length < 10 || enteredDigits.length > 15) {
         throw const FormatException('Contact must have 10 to 15 digits');
       }
+      // Local Indian 10-digit numbers need their country code in WhatsApp.
+      final digits = enteredDigits.length == 10
+          ? '91$enteredDigits'
+          : enteredDigits;
       await Clipboard.setData(ClipboardData(text: '+$digits'));
     }
 
