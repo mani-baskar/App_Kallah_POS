@@ -561,7 +561,14 @@ class DataImportService {
             [uid, tenant]);
         late final int userId;
         if (old == null) {
-          userId = await txn.insert('org_users', {
+          // Keep local profiles in a negative ID range. Hosting roster
+          // reserves positive user IDs; a later system sync must not collide.
+          final minima = await txn.rawQuery(
+              'SELECT COALESCE(MIN(user_id),0) AS minimum FROM org_users');
+          final smallest = minima.single['minimum'] as int;
+          userId = smallest <= 0 ? smallest - 1 : -1;
+          await txn.insert('org_users', {
+            'user_id': userId,
             'user_uid': uid, 'tenant_uid': tenant,
             'display_name': d['name'], 'status': 'ACTIVE',
           });

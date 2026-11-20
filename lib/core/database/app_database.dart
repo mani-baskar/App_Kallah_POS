@@ -374,10 +374,15 @@ class AppDatabase {
 
       // Removed assignments are soft-deleted, preserving historical FKs.
       // Users shared by another local branch remain untouched.
-      final links = await txn.query('org_user_branches',
-          columns: ['user_branch_id', 'user_id'],
-          where: 'branch_id=? AND deleted_at_ms IS NULL',
-          whereArgs: [localBranchId]);
+      // The hourly roster may retire server-owned assignments only.
+      // Imported offline employee/staff profiles are owned by local business
+      // data and must survive system catalog refresh.
+      final links = await txn.rawQuery(
+          'SELECT ub.user_branch_id, ub.user_id FROM org_user_branches ub '
+          'JOIN org_users u ON u.user_id=ub.user_id '
+          'WHERE ub.branch_id=? AND ub.deleted_at_ms IS NULL '
+          'AND u.user_uid LIKE ?',
+          [localBranchId, 'system:user:$activeTenant:%']);
       for (final link in links) {
         if (!userIds.contains(link['user_id'])) {
           await txn.update('org_user_branches',
