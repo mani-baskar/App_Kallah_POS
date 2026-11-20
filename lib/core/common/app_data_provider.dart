@@ -37,6 +37,7 @@ class AppDataProvider {
   // Existing keys அப்படியே; saved theme/icon layout reset ஆகக்கூடாது.
   static const _themeKey = 'kallah.ui.theme.v1';
   static const _shortcutsKey = 'kallah.ui.shortcuts.v1';
+  static const _menuStyleKey = 'kallah.ui.menu_style.v1';
 
   // Read contract: future SQLite data source-உம் இதே result shape தர வேண்டும்.
   Future<Object?> read(
@@ -105,6 +106,8 @@ class AppDataProvider {
         return _json.readObject(_dashboardAsset);
       case 'ui.theme':
         return _prefs.getString(_themeKey);
+      case 'ui.menu_style':
+        return _prefs.getString(_menuStyleKey);
       case 'ui.shortcuts':
         final saved = await _prefs.getString(_shortcutsKey);
         if (saved == null) return null;
@@ -131,6 +134,12 @@ class AppDataProvider {
           throw ArgumentError.value(data, 'data', 'Theme string expected');
         }
         await _prefs.setString(_themeKey, data);
+        return;
+      case 'ui.menu_style':
+        if (data is! String || data.trim().isEmpty) {
+          throw ArgumentError.value(data, 'data', 'Menu style ID expected');
+        }
+        await _prefs.setString(_menuStyleKey, data);
         return;
       case 'ui.shortcuts':
         if (data is! List<String>) {
