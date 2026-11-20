@@ -21,6 +21,9 @@ import 'core/system_sync/system_sync.dart';
 import 'core/database/app_database.dart';
 import 'core/database/database_tables.dart';
 import 'features/home/dashboard_page.dart';
+import 'menu/menu_drawer.dart';
+import 'menu/menu_style.dart';
+import 'menu/menu_style_preview.dart';
 
 // இந்தப் பக்கத்தில் UI / navigation மட்டுமே உள்ளது.
 // Module JSON-ஐ SQLite-ல் inject செய்யவோ, business tables உருவாக்கவோ மாட்டோம்.
@@ -193,6 +196,20 @@ class _Colors {
   final Color onPrimary;
   final Brightness brightness;
 }
+
+// Adapter: both drawer styles reuse the selected application colour theme.
+MenuPalette _asMenuPalette(_Colors p) => MenuPalette(
+  primary: p.primary,
+  secondary: p.secondary,
+  ink: p.ink,
+  muted: p.muted,
+  background: p.background,
+  sidebar: p.sidebar,
+  selected: p.selected,
+  card: p.card,
+  onPrimary: p.onPrimary,
+  brightness: p.brightness,
+);
 
 ThemeData _buildTheme(_ThemePreset preset) {
   final p = preset.palette;
@@ -370,6 +387,7 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
   List<_Module> _modules = <_Module>[];
   List<String> _shortcuts = List<String>.of(_defaultShortcuts);
   _ThemePreset _theme = _ThemePreset.coral;
+  MenuStyle _menuStyle = MenuStyle.premiumCurve;
   String _businessName = 'Your business';
   String _appVersion = 'Unavailable';
   String _selectedId = 'dashboard';
@@ -722,11 +740,14 @@ Future<void> _reloadSystemModules() async {
       }
 
       String? storedTheme;
+      String? storedMenuStyle;
       List<String>? storedShortcuts;
       try {
         final savedTheme = await _provider.read('ui.theme');
+        final savedMenuStyle = await _provider.read('ui.menu_style');
         final savedShortcuts = await _provider.read('ui.shortcuts');
         if (savedTheme is String) storedTheme = savedTheme;
+        if (savedMenuStyle is String) storedMenuStyle = savedMenuStyle;
         if (savedShortcuts is List<String>) storedShortcuts = savedShortcuts;
       } catch (_) {
         // Preferences-ஐ படிக்க முடியாவிட்டாலும் app navigation ஓடட்டும்.
@@ -750,6 +771,7 @@ Future<void> _reloadSystemModules() async {
       setState(() {
         _modules = modules;
         _theme = preset.isEmpty ? _ThemePreset.coral : preset.first;
+        _menuStyle = MenuStyle.fromStorage(storedMenuStyle);
         _shortcuts = shortcuts;
         _businessName = name.trim();
         _selectedId = _enabledModules.any((m) => m.id == 'dashboard')
@@ -817,6 +839,17 @@ Future<void> _reloadSystemModules() async {
     }
   }
 
+  Future<bool> _chooseMenuStyle(MenuStyle next) async {
+    try {
+      await _provider.write('ui.menu_style', data: next.id);
+      if (!mounted) return true;
+      setState(() => _menuStyle = next);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<bool> _saveShortcuts(List<String> next) async {
     final allowed = <String>{
       for (final module in _enabledModules) module.id,
@@ -865,6 +898,8 @@ Future<void> _reloadSystemModules() async {
           businessName: _businessName,
           initialTheme: _theme,
           onChooseTheme: _chooseTheme,
+          initialMenuStyle: _menuStyle,
+          onChooseMenuStyle: _chooseMenuStyle,
           onRearrange: _openIconArrangement,
         ),
       ),
@@ -1059,432 +1094,40 @@ Future<void> _reloadSystemModules() async {
   );
 
 
-  // One shared action tile keeps the fixed drawer footer easy to maintain.
-  Widget _drawerAction({
-    required String keyName,
-    required IconData icon,
-    required String title,
-    required VoidCallback onTap,
-  }) {
-    final p = _theme.palette;
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 9),
-      child: Material(
-        color: (p.card ?? Colors.white).withValues(alpha: 0.70),
-        borderRadius: BorderRadius.circular(15),
-        child: InkWell(
-          key: ValueKey(keyName),
-          borderRadius: BorderRadius.circular(15),
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-            child: Row(
-              children: [
-                Container(
-                  width: 38,
-                  height: 38,
-                  decoration: BoxDecoration(
-                    color: p.primary.withValues(alpha: 0.11),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Icon(icon, size: 22, color: p.primary),
-                ),
-                const SizedBox(width: 13),
-                Expanded(
-                  child: Text(
-                    title,
-                    style: TextStyle(
-                      color: p.ink,
-                      fontSize: 15,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ),
-                Icon(Icons.chevron_right_rounded, color: p.primary, size: 24),
-              ],
-            ),
-          ),
+  // Menu visuals live under lib/menu; actions and enabled modules stay here.
+  Widget _menu({required double topInset}) => MenuDrawer(
+    style: _menuStyle,
+    palette: _asMenuPalette(_theme.palette),
+    groups: _groups,
+    modules: [
+      for (final module in _enabledModules)
+        MenuModule(
+          id: module.id,
+          title: module.title,
+          group: module.group,
+          icon: module.icon,
         ),
-      ),
-    );
-  }
-
-  Widget _menu({required double topInset}) {
-    final p = _theme.palette;
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [
-            Color.lerp(p.sidebar, p.background, 0.65)!,
-            p.sidebar,
-            Color.lerp(p.sidebar, p.selected, 0.35)!,
-          ],
-        ),
-      ),
-      // The decorative header must paint behind the Android status-bar inset.
-      // Keep bottom SafeArea handling, but do not leave a blank top strip.
-      child: SafeArea(
-        top: false,
-        child: Column(
-          children: [
-            SizedBox(
-              height: 142 + topInset,
-              child: Stack(
-                clipBehavior: Clip.hardEdge,
-                children: [
-                  Positioned.fill(
-                    child: DecoratedBox(
-                      key: const ValueKey('drawer-header-gradient'),
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          begin: Alignment.topLeft,
-                          end: Alignment.bottomRight,
-                          colors: [
-                            p.primary.withValues(alpha: 0.23),
-                            p.selected.withValues(alpha: 0.65),
-                            p.background,
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                  // Layered curves echo the approved reference without new assets.
-                  Positioned(
-                    left: -60,
-                    right: -45,
-                    top: -115,
-                    child: Container(
-                      height: 181,
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          begin: Alignment.topLeft,
-                          end: Alignment.bottomRight,
-                          colors: [
-                            p.primary.withValues(alpha: 0.38),
-                            p.secondary.withValues(alpha: 0.13),
-                          ],
-                        ),
-                        borderRadius: const BorderRadius.only(
-                          bottomLeft: Radius.elliptical(220, 93),
-                          bottomRight: Radius.elliptical(190, 94),
-                        ),
-                      ),
-                    ),
-                  ),
-                  Positioned(
-                    left: -50,
-                    right: -55,
-                    top: -122,
-                    child: Container(
-                      height: 165,
-                      decoration: BoxDecoration(
-                        color: p.background.withValues(alpha: 0.23),
-                        borderRadius: const BorderRadius.only(
-                          bottomLeft: Radius.elliptical(210, 78),
-                          bottomRight: Radius.elliptical(190, 83),
-                        ),
-                      ),
-                    ),
-                  ),
-                  Positioned(
-                    left: 16,
-                    right: 10,
-                    bottom: 19,
-                    child: Row(
-                      children: [
-                        CircleAvatar(
-                          radius: 24,
-                          backgroundColor: Colors.white,
-                          child: _brand(size: 39),
-                        ),
-                        const SizedBox(width: 10),
-                        Container(
-                          width: 2,
-                          height: 42,
-                          color: p.primary.withValues(alpha: 0.23),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              FittedBox(
-                                fit: BoxFit.scaleDown,
-                                alignment: Alignment.centerLeft,
-                                child: GestureDetector(
-                                  key: const ValueKey(
-                                    'drawer-secret-access-trigger',
-                                  ),
-                                  behavior: HitTestBehavior.opaque,
-                                  onTap: _recordSecretAccessTap,
-                                  child: Row(
-                                    key: const ValueKey('drawer-brand-lockup'),
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Text(
-                                        'KALLAH',
-                                        maxLines: 1,
-                                        style: TextStyle(
-                                          color: p.ink,
-                                          fontSize: 20,
-                                          fontWeight: FontWeight.w800,
-                                          letterSpacing: 0.8,
-                                        ),
-                                      ),
-                                      const SizedBox(width: 8),
-                                      Text(
-                                        'POS',
-                                        maxLines: 1,
-                                        style: TextStyle(
-                                          color: p.primary,
-                                          fontSize: 20,
-                                          fontWeight: FontWeight.w800,
-                                          letterSpacing: 0.8,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(height: 3),
-                              Text(
-                                _businessName,
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  color: p.muted,
-                                  fontSize: 11,
-                                  height: 1.2,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(width: 3),
-                        Container(
-                          width: 42,
-                          height: 42,
-                          decoration: BoxDecoration(
-                            color: p.selected,
-                            shape: BoxShape.circle,
-                          ),
-                          child: IconButton(
-                            tooltip: 'Close menu',
-                            padding: EdgeInsets.zero,
-                            iconSize: 23,
-                            icon: Icon(Icons.close_rounded, color: p.primary),
-                            onPressed: () => _scaffoldKey.currentState?.closeDrawer(),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            Expanded(
-              child: ListView(
-                padding: const EdgeInsets.fromLTRB(14, 2, 14, 8),
-                children: [
-                  for (final group in _groups)
-                    if (_enabledModules.any((m) => m.group == group)) ...[
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(9, 13, 7, 15),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              group,
-                              style: TextStyle(
-                                color: p.primary,
-                                fontSize: 11,
-                                fontWeight: FontWeight.w800,
-                                letterSpacing: 1.0,
-                              ),
-                            ),
-                            const SizedBox(height: 8),
-                            Row(
-                              children: [
-                                Container(
-                                  width: 41,
-                                  height: 3,
-                                  decoration: BoxDecoration(
-                                    color: p.primary,
-                                    borderRadius: BorderRadius.circular(3),
-                                  ),
-                                ),
-                                Expanded(
-                                  child: Container(
-                                    height: 1,
-                                    color: p.primary.withValues(alpha: 0.15),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ],
-                        ),
-                      ),
-                      for (final module in _enabledModules.where((m) => m.group == group))
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 8),
-                          child: Material(
-                            color: Colors.transparent,
-                            borderRadius: BorderRadius.circular(16),
-                            child: Ink(
-                              key: ValueKey('drawer-tile-${module.id}'),
-                              decoration: BoxDecoration(
-                                color: _selectedId == module.id
-                                    ? null
-                                    : (p.card ?? Colors.white).withValues(alpha: 0.32),
-                                gradient: _selectedId == module.id
-                                    ? LinearGradient(
-                                        begin: Alignment.centerLeft,
-                                        end: Alignment.centerRight,
-                                        colors: [
-                                          p.selected,
-                                          Color.lerp(p.selected, p.primary, 0.13)!,
-                                        ],
-                                      )
-                                    : null,
-                                borderRadius: BorderRadius.circular(16),
-                                border: Border.all(
-                                  color: _selectedId == module.id
-                                      ? p.primary.withValues(alpha: 0.25)
-                                      : Colors.transparent,
-                                ),
-                                boxShadow: _selectedId == module.id
-                                    ? [
-                                        BoxShadow(
-                                          color: p.primary.withValues(alpha: 0.11),
-                                          blurRadius: 13,
-                                          offset: const Offset(0, 4),
-                                        ),
-                                      ]
-                                    : null,
-                              ),
-                              child: InkWell(
-                                key: ValueKey('module-${module.id}'),
-                                borderRadius: BorderRadius.circular(16),
-                                onTap: () {
-                                  _scaffoldKey.currentState?.closeDrawer();
-                                  _navigate(module.id);
-                                },
-                                child: Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 10,
-                                    vertical: 11,
-                                  ),
-                                  child: Row(
-                                    children: [
-                                      Container(
-                                        width: 4,
-                                        height: 40,
-                                        decoration: BoxDecoration(
-                                          color: _selectedId == module.id
-                                              ? p.primary
-                                              : Colors.transparent,
-                                          borderRadius: BorderRadius.circular(3),
-                                        ),
-                                      ),
-                                      const SizedBox(width: 9),
-                                      Container(
-                                        width: 40,
-                                        height: 40,
-                                        decoration: BoxDecoration(
-                                          color: _selectedId == module.id
-                                              ? null
-                                              : p.primary.withValues(alpha: 0.10),
-                                          gradient: _selectedId == module.id
-                                              ? LinearGradient(
-                                                  begin: Alignment.topLeft,
-                                                  end: Alignment.bottomRight,
-                                                  colors: [p.primary, p.secondary],
-                                                )
-                                              : null,
-                                          borderRadius: BorderRadius.circular(12),
-                                        ),
-                                        child: Icon(
-                                          module.icon,
-                                          size: 22,
-                                          color: _selectedId == module.id
-                                              ? p.onPrimary
-                                               : p.primary,
-                                        ),
-                                      ),
-                                      const SizedBox(width: 12),
-                                      Expanded(
-                                        child: Text(
-                                          module.title,
-                                          maxLines: 2,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            color: _selectedId == module.id &&
-                                                    p.brightness == Brightness.light
-                                                ? p.primary
-                                                : p.ink,
-                                            fontSize: 14,
-                                            fontWeight: _selectedId == module.id
-                                                ? FontWeight.w800
-                                                : FontWeight.w600,
-                                          ),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                    ],
-                ],
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(14, 0, 14, 5),
-              child: Column(
-                children: [
-                  Container(
-                    height: 1,
-                    color: p.primary.withValues(alpha: 0.21),
-                  ),
-                  const SizedBox(height: 12),
-                  _drawerAction(
-                    keyName: 'menu-layout',
-                    icon: Icons.palette_outlined,
-                    title: 'Layout',
-                    onTap: () {
-                      _scaffoldKey.currentState?.closeDrawer();
-                      _openLayout();
-                    },
-                  ),
-                  _drawerAction(
-                    keyName: 'menu-exit',
-                    icon: Icons.exit_to_app_outlined,
-                    title: 'Exit',
-                    onTap: () {
-                      _scaffoldKey.currentState?.closeDrawer();
-                      _exitApp();
-                    },
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(20, 8, 16, 16),
-                    child: Text(
-                      'KALLAH POS · Version $_appVersion',
-                      key: const ValueKey('kallah-app-version'),
-                      style: TextStyle(fontSize: 11, color: p.muted),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
+    ],
+    selectedId: _selectedId,
+    businessName: _businessName,
+    appVersion: _appVersion,
+    logoAsset: _logo,
+    topInset: topInset,
+    onNavigate: (id) {
+      _scaffoldKey.currentState?.closeDrawer();
+      _navigate(id);
+    },
+    onLayout: () {
+      _scaffoldKey.currentState?.closeDrawer();
+      unawaited(_openLayout());
+    },
+    onExit: () {
+      _scaffoldKey.currentState?.closeDrawer();
+      unawaited(_exitApp());
+    },
+    onClose: () => _scaffoldKey.currentState?.closeDrawer(),
+    onSecretTap: _recordSecretAccessTap,
+  );
 
   // Shared mobile navigation: keep the existing shortcuts and More behavior.
   // Only appearance changes; palette remains the single theme source.
@@ -1821,12 +1464,16 @@ class _LayoutPage extends StatefulWidget {
     required this.businessName,
     required this.initialTheme,
     required this.onChooseTheme,
+    required this.initialMenuStyle,
+    required this.onChooseMenuStyle,
     required this.onRearrange,
   });
 
   final String businessName;
   final _ThemePreset initialTheme;
   final Future<bool> Function(_ThemePreset) onChooseTheme;
+  final MenuStyle initialMenuStyle;
+  final Future<bool> Function(MenuStyle) onChooseMenuStyle;
   final Future<void> Function() onRearrange;
 
   @override
@@ -1835,12 +1482,15 @@ class _LayoutPage extends StatefulWidget {
 
 class _LayoutPageState extends State<_LayoutPage> {
   late _ThemePreset _selected;
+  late MenuStyle _selectedMenuStyle;
   bool _saving = false;
+  bool _savingMenuStyle = false;
 
   @override
   void initState() {
     super.initState();
     _selected = widget.initialTheme;
+    _selectedMenuStyle = widget.initialMenuStyle;
   }
 
   Future<void> _choose(_ThemePreset preset) async {
@@ -1855,6 +1505,22 @@ class _LayoutPageState extends State<_LayoutPage> {
     if (!saved) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Theme applied, but save failed.')),
+      );
+    }
+  }
+
+  Future<void> _chooseMenuStyle(MenuStyle style) async {
+    if (_savingMenuStyle || style == _selectedMenuStyle) return;
+    setState(() => _savingMenuStyle = true);
+    final saved = await widget.onChooseMenuStyle(style);
+    if (!mounted) return;
+    setState(() {
+      if (saved) _selectedMenuStyle = style;
+      _savingMenuStyle = false;
+    });
+    if (!saved) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Menu style could not be saved.')),
       );
     }
   }
@@ -1915,6 +1581,46 @@ class _LayoutPageState extends State<_LayoutPage> {
             'Selected: ${_selected.title}',
             style: TextStyle(color: p.primary, fontWeight: FontWeight.w700),
           ),
+          const SizedBox(height: 25),
+          const Divider(),
+          const SizedBox(height: 10),
+          Text('Menu style', style: Theme.of(context).textTheme.titleLarge),
+          const SizedBox(height: 7),
+          const Text('Choose the navigation menu design independently of app colours.'),
+          const SizedBox(height: 15),
+          LayoutBuilder(
+            builder: (context, size) {
+              final cols = size.maxWidth > 760 ? 4 : 2;
+              const spacing = 12.0;
+              final width = (size.maxWidth - spacing * (cols - 1)) / cols;
+              return Wrap(
+                spacing: spacing,
+                runSpacing: spacing,
+                children: [
+                  for (final style in MenuStyle.values)
+                    SizedBox(
+                      width: width,
+                      child: MenuStylePreview(
+                        style: style,
+                        palette: _asMenuPalette(p),
+                        selected: _selectedMenuStyle == style,
+                        onTap: _savingMenuStyle
+                            ? null
+                            : () => _chooseMenuStyle(style),
+                      ),
+                    ),
+                ],
+              );
+            },
+          ),
+          const SizedBox(height: 12),
+          Text(
+            'Selected menu: ${_selectedMenuStyle.title}',
+            key: const ValueKey('selected-menu-style'),
+            style: TextStyle(color: p.primary, fontWeight: FontWeight.w700),
+          ),
+          const SizedBox(height: 10),
+          const Text('Classic and Premium Curve are available on all plans.'),
           const SizedBox(height: 25),
           const Divider(),
           const SizedBox(height: 10),
