@@ -216,7 +216,12 @@ class SystemSync {
         throw StateError('System Sync identity mismatch');
       }
       final args = <String, String>{'app_version': _installedVersion};
-      if (_catalogRevision != null && await database.hasSystemCatalog()) {
+      // The server catalog digest also covers this branch's device/user
+      // roster. A missing local roster forces a complete re-fetch even when
+      // the older catalog revision was previously cached.
+      if (_catalogRevision != null &&
+          await database.hasSystemCatalog() &&
+          await database.hasSystemRoster()) {
         args['catalog_revision'] = _catalogRevision!;
       }
       if (_noticesRevision != null) {
@@ -250,9 +255,19 @@ class SystemSync {
       if (!_active || _disposed) return;
       if (data['catalog_changed'] == true) {
         final modules = data['modules'], features = data['features'];
-        if (modules is! List || features is! List) {
-          throw const FormatException('System catalog snapshot missing');
+        final devices = data['branch_devices'], users = data['branch_users'];
+        if (modules is! List || features is! List ||
+            devices is! List || users is! List) {
+          throw const FormatException('System catalog or branch roster missing');
         }
+        // Both branch lists are committed together in one SQLite transaction,
+        // scoped to the currently activated tenant/branch. No PUSH is emitted.
+        await database.applySystemRoster(
+          devices: devices.map((v) =>
+              Map<String, dynamic>.from(v as Map)).toList(),
+          users: users.map((v) =>
+              Map<String, dynamic>.from(v as Map)).toList(),
+        );
         final assets = await provider.read('modules');
         if (assets is! List<Map<String, dynamic>>) {
           throw const FormatException('Module metadata unavailable');

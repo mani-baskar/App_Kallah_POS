@@ -133,6 +133,171 @@ class AppDatabase {
   }
 
 
+
+  // Read-only branch identity roster, stored in one existing app_settings row.
+  // This is display metadata: it NEVER grants permissions or verifies a user.
+  static const _rosterSettingKey = 'system.branch_roster.v1';
+  static const _rosterDeviceKeys = <String>{
+    'device_id', 'label', 'platform', 'status',
+  };
+  static const _rosterUserKeys = <String>{
+    'user_id', 'display_name', 'role_code', 'status',
+  };
+
+  Future<Map<String, dynamic>?> readSystemRoster() async {
+    if (tenantUid == null || branchUid == null) return null;
+    final db = await open();
+    final rows = await db.query(
+      'app_settings',
+      columns: ['value_json'],
+      where: 'scope_type=? AND scope_uid=? AND setting_key=? '
+          'AND setting_uid=? AND deleted_at_ms IS NULL',
+      whereArgs: [
+        'BRANCH', branchUid, _rosterSettingKey,
+        'system:branch-roster:$branchUid',
+      ],
+      limit: 1,
+    );
+    if (rows.isEmpty) return null;
+    try {
+      final decoded = jsonDecode(rows.single['value_json'] as String);
+      if (decoded is! Map ||
+          decoded['version'] != 1 ||
+          decoded['tenant_uid'] != tenantUid ||
+          decoded['branch_uid'] != branchUid ||
+          decoded['devices'] is! List ||
+          decoded['users'] is! List) {
+        return null;
+      }
+      return Map<String, dynamic>.from(decoded);
+    } catch (error) {
+      if (error is FormatException || error is TypeError) return null;
+      rethrow;
+    }
+  }
+
+  Future<bool> hasSystemRoster() async =>
+      (await readSystemRoster()) != null;
+
+  // One transaction, including the PULL marker that suppresses all sync
+  // capture/dirty triggers. No extra table and no mirrored login secrets.
+  Future<void> applySystemRoster({
+    required List<Map<String, dynamic>> devices,
+    required List<Map<String, dynamic>> users,
+  }) async {
+    final activeTenant = tenantUid;
+    final activeBranch = branchUid;
+    if (activeTenant == null || activeBranch == null ||
+        deviceId == null || deviceId! <= 0 ||
+        devices.isEmpty || devices.length > 100 || users.length > 300) {
+      throw const FormatException('Invalid branch roster scope or size');
+    }
+    final deviceIds = <int>{};
+    for (final item in devices) {
+      final id = item['device_id'];
+      final name = item['label'];
+      final platform = item['platform'];
+      final status = item['status'];
+      if (id is! int || id <= 0 || !deviceIds.add(id) ||
+          name is! String || name.trim().isEmpty || name.length > 160 ||
+          platform is! String ||
+          !const {'android', 'windows', 'web'}.contains(platform) ||
+          status != 'active' ||
+          item.keys.any((k) => !_rosterDeviceKeys.contains(k))) {
+        throw const FormatException('Invalid branch device row');
+      }
+    }
+    if (!deviceIds.contains(deviceId)) {
+      throw const FormatException('Current activated device missing from roster');
+    }
+    final userIds = <int>{};
+    for (final item in users) {
+      final id = item['user_id'];
+      final name = item['display_name'];
+      final role = item['role_code'];
+      final status = item['status'];
+      if (id is! int || id <= 0 || !userIds.add(id) ||
+          name is! String || name.trim().isEmpty || name.length > 140 ||
+          role is! String || !const {
+            'owner', 'manager', 'senior_employee', 'employee'
+          }.contains(role) ||
+          status is! String ||
+          !const {'active', 'disabled'}.contains(status) ||
+          item.keys.any((k) => !_rosterUserKeys.contains(k))) {
+        throw const FormatException('Invalid branch user row');
+      }
+    }
+    final db = await open();
+    await db.transaction((txn) async {
+      final branches = await txn.query(
+        'org_branches',
+        columns: ['branch_id'],
+        where: 'tenant_uid=? AND branch_uid=? AND is_active=1',
+        whereArgs: [activeTenant, activeBranch],
+        limit: 1,
+      );
+      if (branches.length != 1) {
+        throw StateError('Activated branch is not provisioned locally');
+      }
+
+      final uid = 'system:branch-roster:$activeBranch';
+      final row = await txn.query('app_settings',
+          columns: ['setting_id', 'setting_uid'],
+          where: 'scope_type=? AND scope_uid=? AND setting_key=?',
+          whereArgs: ['BRANCH', activeBranch, _rosterSettingKey],
+          limit: 1);
+      if (row.isNotEmpty && row.single['setting_uid'] != uid) {
+        throw StateError('Reserved system roster key has an unexpected owner');
+      }
+      final markerUid = (await txn.rawQuery(
+          'SELECT lower(hex(randomblob(16))) AS uid'))
+          .single['uid'] as String;
+      await txn.insert('sync_queue', {
+        'event_uid': markerUid,
+        'direction': 'PULL',
+        'table_name': 'app_settings',
+        'record_uid': uid,
+        'changes_json': '{}',
+        'device_uid': deviceId.toString(),
+        'branch_uid': activeBranch,
+        'created_at': DateTime.now().toUtc().millisecondsSinceEpoch,
+        'status': 'APPLYING',
+      });
+      final value = jsonEncode({
+        'version': 1,
+        'tenant_uid': activeTenant,
+        'branch_uid': activeBranch,
+        'devices': devices,
+        'users': users,
+      });
+      final fields = <String, Object?>{
+        'value_json': value,
+        'sync_status': 'SYNCED',
+        'deleted_at_ms': null,
+      };
+      if (row.isEmpty) {
+        await txn.insert('app_settings', {
+          'setting_uid': uid,
+          'scope_type': 'BRANCH',
+          'scope_uid': activeBranch,
+          'setting_key': _rosterSettingKey,
+          ...fields,
+        });
+      } else {
+        await txn.update('app_settings', fields,
+            where: 'setting_id=?',
+            whereArgs: [row.single['setting_id']]);
+      }
+      // Keep this reserved system metadata out of business PUSH permanently.
+      await txn.delete('sync_queue',
+          where: "direction='PUSH' AND table_name='app_settings' "
+                 'AND record_uid=? AND branch_uid=?',
+          whereArgs: [uid, activeBranch]);
+      await txn.delete('sync_queue',
+          where: 'event_uid=?', whereArgs: [markerUid]);
+    });
+  }
+
   // System catalog is display-only, always supplied by the scoped hosting API.
   // Incoming modules/features never become outgoing business PUSH events.
   Future<bool> hasSystemCatalog() async {

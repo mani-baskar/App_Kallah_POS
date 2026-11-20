@@ -82,6 +82,23 @@ class AppDataProvider {
         return db == null
             ? <Map<String, Object?>>[]
             : db.readSystemFeatures();
+      case 'branch.roster':
+        final db = _database;
+        final roster = db == null ? null : await db.readSystemRoster();
+        return roster ?? <String, dynamic>{
+          'devices': <Map<String, Object?>>[],
+          'users': <Map<String, Object?>>[],
+        };
+      case 'branch.devices':
+        final db = _database;
+        final roster = db == null ? null : await db.readSystemRoster();
+        final records = roster?['devices'];
+        return records is List ? records : <Map<String, Object?>>[];
+      case 'branch.users':
+        final db = _database;
+        final roster = db == null ? null : await db.readSystemRoster();
+        final records = roster?['users'];
+        return records is List ? records : <Map<String, Object?>>[];
       case 'business':
         return _json.readObject(_businessAsset);
       case 'dashboard':

@@ -458,3 +458,14 @@ Do not silently create `services/`, `repositories/`, `controllers/`, `models/`, 
 - `.ai/PROJECT_CONTEXT.md` — this checkpoint.
 
 **Scope:** `mani-baskar/App_Kallah_POS:v1.0.1` only; no API/Admin, SQL migration, package, native code, database keys, OTP or sync logic touched. Protected tables remain view-only. Flutter/Dart executables are not installed in this editing runtime; real analyzer/widget/Android/Windows checks remain necessary before acceptance.
+
+
+## 23. Hourly System Sync — activated branch device/employee roster, 2026-11-20
+
+**Owner-approved restriction:** No Sales History, 2-second Business Sync, promotional/announcement notifications, order workflows or extra Dart worker. Same existing hourly System Sync call now includes (only when the catalog revision changes) the authenticated branch's active registered device roster and currently assigned user/employee roster.
+
+**Server:** Existing API `Publish` device System Sync implementation queries `org_devices`, `org_user_branches`, `org_users` and optional `org_staff_profiles`, always restricted by trusted tenant/branch session IDs. It never returns email, phone, passwords, installation IDs, secrets, or credential/grant state. Device fields: `device_id,label,platform,status`. User fields: `user_id,display_name,role_code,status`. Missing staff profile display name falls back to User ID label. Disabled or revoked device records and expired user assignments are not broadcast. Two identity snapshots are included in the existing effective `catalog_revision` SHA-256 digest; unchanged revision means no catalog or roster retransmission. No new API route, query field or hosting SQL table.
+
+**Flutter:** Existing `lib/core/system_sync/system_sync.dart` retrieves branch devices/users alongside the changed modules/features. The one existing activated SQLCipher connection `lib/core/database/app_database.dart` atomically replaces both lists in a reserved branch-scoped `app_settings` row `system.branch_roster.v1` under a PULL/APPLYING trigger guard, so no outbound PUSH occurs. Existing `lib/core/common/app_data_provider.dart` provides `branch.roster`, `branch.devices` and `branch.users` for future UI reuse; no new screen. The previous catalog revision is sent only when both the cached catalog and cached roster exist, ensuring older app versions and cache loss recover. No new local table, schema version or folder.
+
+**Tests/limits:** Edited existing `test/widget_test.dart` and API `.ai/tests/test_device_system_sync.py` for four-device scoped caching, revocation/removal, no PUSH echo, stable row reuse, revision and authentication. This data is **display metadata only**; it is not an offline authentication, permission or activity-audit source. API hosting deployment and Flutter/Android/Windows tests remain separately required; do not claim they passed without runtime results.

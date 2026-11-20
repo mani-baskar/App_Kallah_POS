@@ -958,4 +958,104 @@ void main() {
     }
   });
 
+  test('System Sync stores four branch devices and assigned users only',
+      () async {
+    sqfliteFfiInit();
+    final directory = await Directory.systemTemp.createTemp(
+        'kallah_branch_roster_');
+    final dbPath = path.join(directory.path, 'roster.db');
+    final key = base64UrlEncode(List<int>.generate(32, (i) => i + 2));
+    final database = AppDatabase(
+      databaseFactory: databaseFactoryFfiNoIsolate,
+      databasePath: dbPath,
+      databaseKey: key,
+      deviceId: 21,
+      tenantUid: 'tenant-A',
+      branchUid: 'branch-1',
+    );
+    final provider = AppDataProvider()..bindDatabase(database);
+    try {
+      await database.open();
+      await database.upsertHostedBranch(
+        hostedTenantUid: 'tenant-A',
+        hostedBranchUid: 'branch-1',
+        hostedBranchCode: 'B1',
+        hostedBranchName: 'Branch One',
+        hostedBusinessType: 'tea',
+      );
+      final devices = [
+        for (final id in [21, 22, 23, 24])
+          <String, dynamic>{
+            'device_id': id,
+            'label': 'Counter $id',
+            'platform': id == 24 ? 'windows' : 'android',
+            'status': 'active',
+          },
+      ];
+      final users = <Map<String, dynamic>>[
+        {
+          'user_id': 42, 'display_name': 'Branch Manager',
+          'role_code': 'manager', 'status': 'active',
+        },
+        {
+          'user_id': 43, 'display_name': 'Employee',
+          'role_code': 'employee', 'status': 'active',
+        },
+      ];
+      expect(await database.hasSystemRoster(), isFalse);
+      await database.applySystemRoster(devices: devices, users: users);
+      expect(await database.hasSystemRoster(), isTrue);
+      final stored = await database.readSystemRoster();
+      expect(stored?['tenant_uid'], 'tenant-A');
+      expect(stored?['branch_uid'], 'branch-1');
+      expect((stored?['devices'] as List).length, 4);
+      expect((stored?['users'] as List).length, 2);
+
+      final providerDevices = await provider.read('branch.devices') as List;
+      final providerUsers = await provider.read('branch.users') as List;
+      expect(providerDevices.length, 4);
+      expect(providerUsers.length, 2);
+      expect(providerUsers.last['user_id'], 43);
+      expect(await database.pendingPush(), isEmpty);
+      final rawDb = await database.open();
+      final settings = await rawDb.query(
+        'app_settings',
+        where: "setting_key='system.branch_roster.v1'",
+      );
+      expect(settings.length, 1);
+      expect(settings.single['sync_status'], 'SYNCED');
+      expect(settings.single['scope_uid'], 'branch-1');
+
+      // A revoked device and reassigned user disappear in the next server
+      // snapshot. The authoritative roster replaces, never merges, rows.
+      await database.applySystemRoster(
+        devices: devices.where((d) => d['device_id'] != 24).toList(),
+        users: users.where((u) => u['user_id'] != 43).toList(),
+      );
+      expect((await provider.read('branch.devices') as List).length, 3);
+      expect((await provider.read('branch.users') as List).length, 1);
+      expect(await database.pendingPush(), isEmpty);
+      expect((await rawDb.query(
+        'app_settings',
+        where: "setting_key='system.branch_roster.v1'",
+      )).length, 1);
+
+      // Missing current activated device is not a valid branch roster.
+      await expectLater(
+        database.applySystemRoster(
+          devices: devices.where((d) => d['device_id'] != 21).toList(),
+          users: users,
+        ),
+        throwsFormatException,
+      );
+      expect((await provider.read('branch.devices') as List).length, 3);
+      provider.bindDatabase(null);
+      expect(await provider.read('branch.devices'), isEmpty);
+    } finally {
+      provider.bindDatabase(null);
+      await database.close();
+      await directory.delete(recursive: true);
+    }
+  });
+
 }
