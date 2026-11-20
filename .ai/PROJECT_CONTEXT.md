@@ -494,7 +494,7 @@ identities/icons, and safe version tracking. Reuse existing files/structure.
 Only new path is the already-approved native drawable launch_logo.png.
 No changes to API, Admin, database, sync, or other branches.
 
-- `pubspec.yaml`: `1.0.1+2` is the release version/build number.
+- `pubspec.yaml`: `1.0.0+2` is the release version/build number (user requests display `1.0`).
   Android versionName/versionCode already come from Flutter Gradle; Windows
   Runner.rc already derives the file/product versions from Flutter CMake macros.
   Increase *both* app version and build number for future releases.
@@ -524,3 +524,15 @@ No changes to API, Admin, database, sync, or other branches.
   SDKs and Windows build tools are not installed in this execution container;
   flutter analyze, tests, APK/AAB, Windows builds and in-place device
   update cannot be honestly declared passed.
+
+
+## User version display correction — 2026-11-20
+
+User explicitly requested app version be shown as **1.0** (not 1.0.1).
+Changed only `pubspec.yaml`, `lib/app.dart` and this existing context.
+Actual Flutter semantic version is `1.0.0` with Android build code `2`
+(`version: 1.0.0+2`), retaining a higher build code for potential in-place
+updates from `1.0.0+1` installations with matching package id and signing key.
+The More drawer displays `1.0` by omitting trailing `.0` from the installed
+version (through existing PackageInfo); no hardcoded UI version and no new file.
+No release APK or device installation was tested here.
