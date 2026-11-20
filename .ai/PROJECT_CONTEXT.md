@@ -536,3 +536,43 @@ updates from `1.0.0+1` installations with matching package id and signing key.
 The More drawer displays `1.0` by omitting trailing `.0` from the installed
 version (through existing PackageInfo); no hardcoded UI version and no new file.
 No release APK or device installation was tested here.
+
+## Android / R2 build command — 2026-11-20
+
+User explicitly requested one PowerShell command/script under `.ai/Scripts`,
+with Android Studio ADB path discovery, to build an Android release APK
+that can be manually uploaded to Cloudflare R2.
+
+- NEW: `.ai/Scripts/Build_Android_R2.ps1` (the only new tracked file).
+  Its parent `.ai/Scripts/` is the user-requested folder. No other
+  source tree changes.
+- Run from repository root:
+  `powershell -NoProfile -ExecutionPolicy Bypass -File ".ai\Scripts\Build_Android_R2.ps1"`.
+  Optional test install (explicit only): add `-InstallOnPhone`. This uses
+  `adb install -r`, preserving app data only when installed package ID,
+  signing certificate and increased version code are compatible.
+- Script checks that current branch is `v1.0.1` when Git is present; checks
+  fixed existing applicationId; reads `pubspec.yaml` version and build code
+  without editing it; discovers Android SDK/adb from `android/local.properties`,
+  `ANDROID_SDK_ROOT`, `ANDROID_HOME`, or standard Android Studio SDK path.
+  Uses Flutter in PATH or a few conventional Flutter SDK locations.
+- Performs `flutter pub get` and `flutter build apk --release`.
+  Stages versioned APK at
+  `build/R2_Upload/app-updates/kallah-pos/android/releases/kallah-pos-v1.0.0-b2.apk`
+  for current `1.0.0+2`, verifies SHA-256 after copy, optionally verifies
+  Android signature using SDK apksigner.
+- Generates local `build/R2_Upload/app-updates/kallah-pos/android/latest.json`
+  (not source tracked) matching existing R2 update contract:
+  `version` (display `1.0`), `version_code` (`2`), `apk_key`,
+  `sha256`, `force_update` (false), `release_notes`.
+  Upload APK first, then `latest.json`, into R2 bucket `kallah`.
+  Does not access R2, deploy API, or modify other repositories.
+- The previously approved Gradle build currently FALLS BACK to debug signing
+  if four external release keystore environment variables are unset. Script
+  warns loudly: test-only APK, not a publicly distributed production release.
+  A new signing certificate cannot update a previously debug-signed app;
+  comparison on existing device remains necessary. Never commit credentials.
+- Build artifacts live under existing gitignored `build/`; runtime
+  output folders are not new tracked source structure.
+- Validation: code and GitHub tree review. Cannot run PowerShell 5/Windows,
+  Flutter/Gradle, Android Studio ADB, or actual APK install in this container.
