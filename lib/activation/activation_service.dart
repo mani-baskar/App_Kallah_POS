@@ -16,6 +16,24 @@ class ActivationException implements Exception {
   String toString() => message;
 }
 
+// Server-verified branch metadata is only held in memory until SQLite stores it.
+// Device credentials, access tokens and the encryption key remain in Secure Storage.
+class HostedBranchDetails {
+  const HostedBranchDetails({
+    required this.tenantUid,
+    required this.branchUid,
+    required this.branchCode,
+    required this.name,
+    required this.businessType,
+  });
+
+  final String tenantUid;
+  final String branchUid;
+  final String branchCode;
+  final String name;
+  final String businessType;
+}
+
 class ActivationService {
   ActivationService({
     SecureDeviceStore? secureStore,
@@ -41,6 +59,10 @@ class ActivationService {
   final http.Client _client;
   final Uri _baseUri;
   Future<ActivationSession>? _refreshInFlight;
+  HostedBranchDetails? _verifiedBranchDetails;
+
+  // Null means the session was restored offline; use the existing local row.
+  HostedBranchDetails? get verifiedBranchDetails => _verifiedBranchDetails;
 
   Future<ActivationSession?> restoreSession() async {
     final session = await _secureStore.readActivation();
@@ -202,6 +224,8 @@ class ActivationService {
   Future<ActivationSession> validateDeviceSession(
     ActivationSession session,
   ) async {
+    // Do not reuse a previous online response after an offline/failed check.
+    _verifiedBranchDetails = null;
     ActivationSession latest = session;
     try {
       final stored = await _secureStore.readActivation();
@@ -270,6 +294,29 @@ class ActivationService {
           'Hosting valid offline lease வழங்கவில்லை.',
         );
       }
+
+      // Existing org_tenants columns returned by the authenticated API.
+      // Reject incomplete data rather than inventing a local branch code/type.
+      final branchCode = _readString(data, const ['branch_code']);
+      final branchName = _readString(data, const ['branch_name']);
+      final businessType = _readString(data, const ['business_type']);
+      if (tenantId == null ||
+          branchId == null ||
+          branchCode == null ||
+          branchName == null ||
+          businessType == null) {
+        throw const ActivationException(
+          'Hosting branch details முழுமையாக வரவில்லை. '
+          'API Publish update/deployment சரிபார்க்கவும்.',
+        );
+      }
+      _verifiedBranchDetails = HostedBranchDetails(
+        tenantUid: tenantId,
+        branchUid: branchId,
+        branchCode: branchCode,
+        name: branchName,
+        businessType: businessType,
+      );
 
       final verified = current.copyWith(
         expiresAt: licenseExpiry,

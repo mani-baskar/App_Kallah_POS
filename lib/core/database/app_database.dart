@@ -34,6 +34,9 @@ class AppDatabase {
   final String? tenantUid;
 
   static const Set<String> _localOnlyTables = {'sys_audit_events'};
+  // Identity/config rows are delivered only from hosting to this device.
+  // Keep them readable for PULL and local foreign keys, never outbound PUSH.
+  static const Set<String> _hostOwnedTables = {'org_branches'};
 
   // Server-issued 32-byte per-device key; only its base64url form is held here.
   String _keyAsHex() {
@@ -129,6 +132,126 @@ class AppDatabase {
     }
   }
 
+  // Upsert the hosting-owned active branch by its stable remote UID.
+  // Preserve the local branch_id primary key used by local sales/stock FKs.
+  Future<void> upsertHostedBranch({
+    required String hostedTenantUid,
+    required String hostedBranchUid,
+    required String hostedBranchCode,
+    required String hostedBranchName,
+    required String hostedBusinessType,
+  }) async {
+    if (hostedTenantUid.trim().isEmpty ||
+        hostedBranchUid.trim().isEmpty ||
+        hostedBranchCode.trim().isEmpty ||
+        hostedBranchName.trim().isEmpty ||
+        hostedBusinessType.trim().isEmpty ||
+        hostedTenantUid != tenantUid ||
+        hostedBranchUid != branchUid ||
+        deviceId == null ||
+        deviceId! <= 0) {
+      throw StateError('Hosting branch identity is missing or mismatched');
+    }
+    final db = await open();
+    await db.transaction((txn) async {
+      final existing = await txn.query(
+        'org_branches',
+        columns: ['branch_id', 'tenant_uid'],
+        where: 'branch_uid=?',
+        whereArgs: [hostedBranchUid],
+        limit: 1,
+      );
+      if (existing.isNotEmpty &&
+          existing.single['tenant_uid'] != hostedTenantUid) {
+        throw StateError('Existing branch belongs to another tenant');
+      }
+
+      // Existing sync triggers use this PULL/APPLYING guard. It prevents
+      // hosting-originated metadata from becoming an outgoing PUSH event.
+      final markerRow =
+          await txn.rawQuery('SELECT lower(hex(randomblob(16))) AS uid');
+      final markerUid = markerRow.single['uid'] as String;
+      await txn.insert('sync_queue', {
+        'event_uid': markerUid,
+        'direction': 'PULL',
+        'table_name': 'org_branches',
+        'record_uid': hostedBranchUid,
+        'changes_json': '{}',
+        'device_uid': deviceId.toString(),
+        'branch_uid': hostedBranchUid,
+        'created_at': DateTime.now().toUtc().millisecondsSinceEpoch,
+        'status': 'APPLYING',
+      });
+      final values = <String, Object?>{
+        'tenant_uid': hostedTenantUid,
+        'branch_code': hostedBranchCode,
+        'name': hostedBranchName,
+        'business_type': hostedBusinessType,
+        'is_active': 1,
+        'sync_status': 'SYNCED',
+      };
+      if (existing.isEmpty) {
+        await txn.insert('org_branches', {
+          ...values,
+          'branch_uid': hostedBranchUid,
+        });
+      } else {
+        await txn.update(
+          'org_branches',
+          values,
+          where: 'branch_id=?',
+          whereArgs: [existing.single['branch_id']],
+        );
+      }
+      // A branch is server-authoritative: discard only that branch's
+      // old accidental outgoing events, never any sales/purchase events.
+      await txn.delete(
+        'sync_queue',
+        where: "direction='PUSH' AND table_name='org_branches' AND record_uid=?",
+        whereArgs: [hostedBranchUid],
+      );
+      await txn.delete(
+        'sync_queue',
+        where: 'event_uid=?',
+        whereArgs: [markerUid],
+      );
+    });
+    await requireHostedBranch(
+      hostedTenantUid: hostedTenantUid,
+      hostedBranchUid: hostedBranchUid,
+    );
+  }
+
+  // Offline reopen is allowed only if this exact hosted branch was
+  // previously provisioned; never create an invented branch while offline.
+  Future<void> requireHostedBranch({
+    required String hostedTenantUid,
+    required String hostedBranchUid,
+  }) async {
+    if (hostedTenantUid.isEmpty ||
+        hostedBranchUid.isEmpty ||
+        tenantUid != hostedTenantUid ||
+        branchUid != hostedBranchUid) {
+      throw StateError('Activated tenant/branch identity is invalid');
+    }
+    final db = await open();
+    final rows = await db.query(
+      'org_branches',
+      columns: ['is_active', 'sync_status'],
+      where: 'tenant_uid=? AND branch_uid=?',
+      whereArgs: [hostedTenantUid, hostedBranchUid],
+      limit: 1,
+    );
+    if (rows.length != 1 ||
+        rows.single['is_active'] != 1 ||
+        rows.single['sync_status'] != 'SYNCED') {
+      throw StateError(
+        'Hosting branch setup complete ஆகவில்லை. '
+        'ஒருமுறை Internet இணைத்து setup செய்யவும்.',
+      );
+    }
+  }
+
   // Sale + lines + payment + stock movement அனைத்தும் ஒரே atomic transaction
   // ஆக future feature implementation-ல் எழுத வேண்டும்.
   Future<T> transaction<T>(
@@ -147,7 +270,9 @@ class AppDatabase {
     int limit = 100,
   }) async {
     DatabaseTables.primaryKeyFor(table); // SQL identifier whitelist
-    if (_localOnlyTables.contains(table)) return const <Map<String, Object?>>[];
+    if (_localOnlyTables.contains(table) || _hostOwnedTables.contains(table)) {
+      return const <Map<String, Object?>>[];
+    }
     if (limit < 1 || limit > 1000) {
       throw RangeError.range(limit, 1, 1000, 'limit');
     }
@@ -179,8 +304,8 @@ class AppDatabase {
     required int expectedRowVersion,
   }) async {
     final pk = DatabaseTables.primaryKeyFor(table); // safe known identifier
-    if (_localOnlyTables.contains(table)) {
-      throw ArgumentError.value(table, 'table', 'Local-only table cannot be synced');
+    if (_localOnlyTables.contains(table) || _hostOwnedTables.contains(table)) {
+      throw ArgumentError.value(table, 'table', 'Table cannot be pushed to hosting');
     }
     if (localId <= 0 || expectedRowVersion < 1) {
       throw ArgumentError('Invalid local ID / expected row version');
@@ -207,6 +332,9 @@ class AppDatabase {
   ) async {
     final tableName = queueEntry['table_name'] as String;
     DatabaseTables.primaryKeyFor(tableName);
+    if (_hostOwnedTables.contains(tableName)) {
+      throw StateError('Hosting-owned branch cannot be pushed');
+    }
     final decoded = jsonDecode(queueEntry['changes_json'] as String);
     if (decoded is! Map) {
       throw const FormatException('Invalid queued changes_json');
@@ -253,7 +381,7 @@ class AppDatabase {
     final db = await open();
     return db.query(
       'sync_queue',
-      where: "direction='PUSH' AND status='PENDING'",
+      where: "direction='PUSH' AND status='PENDING' AND table_name!='org_branches'",
       orderBy: 'id ASC',
       limit: limit,
     );
@@ -274,8 +402,8 @@ class AppDatabase {
       final table = event['table_name'] as String;
       final recordUid = event['record_uid'] as String;
       final uidField = DatabaseTables.recordUidColumnFor(table);
-      if (_localOnlyTables.contains(table)) {
-        throw StateError('Local-only event cannot be acknowledged');
+      if (_localOnlyTables.contains(table) || _hostOwnedTables.contains(table)) {
+        throw StateError('Local/hosting-owned event cannot be acknowledged');
       }
 
       await txn.update(

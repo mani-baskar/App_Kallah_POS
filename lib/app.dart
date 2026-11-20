@@ -471,6 +471,35 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
     return database;
   }
 
+  // Called after the authenticated hosting status response, before Home/sync.
+  // Fresh online status inserts/updates the real branch row. Offline reopen
+  // checks the previous encrypted row without modifying it.
+  Future<void> _ensureHostedBranch(
+    AppDatabase database,
+    ActivationSession session,
+  ) async {
+    final hosted = _activationService.verifiedBranchDetails;
+    if (hosted != null) {
+      await database.upsertHostedBranch(
+        hostedTenantUid: hosted.tenantUid,
+        hostedBranchUid: hosted.branchUid,
+        hostedBranchCode: hosted.branchCode,
+        hostedBranchName: hosted.name,
+        hostedBusinessType: hosted.businessType,
+      );
+      return;
+    }
+    final tenantUid = session.tenantUid;
+    final branchUid = session.branchUid;
+    if (tenantUid == null || branchUid == null) {
+      throw StateError('Offline branch identity இல்லை.');
+    }
+    await database.requireHostedBranch(
+      hostedTenantUid: tenantUid,
+      hostedBranchUid: branchUid,
+    );
+  }
+
   void _startSyncWorker(AppDatabase database) {
     _syncEngine?.dispose();
     final engine = SyncEngine(
@@ -487,13 +516,14 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
   }
 
   Future<void> _restoreActivation() async {
+    AppDatabase? database;
     try {
       final storedSession = await _activationService.restoreSession();
       ActivationSession? session;
-      AppDatabase? database;
       if (storedSession != null) {
         session = await _activationService.validateDeviceSession(storedSession);
         database = await _openEncryptedDatabase(session);
+        await _ensureHostedBranch(database, session);
         await _activationService.persistSession(session);
       }
       if (!mounted) {
@@ -512,6 +542,7 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
         _initialize();
       }
     } catch (error) {
+      await database?.close();
       if (!mounted) return;
       setState(() {
         _checkingActivation = false;
@@ -526,6 +557,7 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
         await _activationService.validateDeviceSession(session);
     final database = await _openEncryptedDatabase(verifiedSession);
     try {
+      await _ensureHostedBranch(database, verifiedSession);
       // Existing SQLCipher key-ஐ மாற்றாமல் verified session-ஐ மட்டும் சேமி.
       await _activationService.persistSession(verifiedSession);
     } catch (_) {
@@ -568,6 +600,11 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
     try {
       final verified =
           await _activationService.validateDeviceSession(session);
+      final database = _database;
+      if (database == null) {
+        throw StateError('Encrypted database is not open');
+      }
+      await _ensureHostedBranch(database, verified);
       await _activationService.persistSession(verified);
       if (!mounted) return;
       setState(() => _activationSession = verified);
