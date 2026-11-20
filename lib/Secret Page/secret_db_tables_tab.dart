@@ -1,4 +1,7 @@
+import 'dart:convert';
 import 'dart:math' as math;
+
+import 'package:flutter/services.dart';
 
 import 'package:flutter/material.dart';
 
@@ -25,6 +28,11 @@ class _SecretDbTablesTabState extends State<SecretDbTablesTab> {
   final search = TextEditingController();
   final _horizontal = ScrollController();
   final _vertical = ScrollController();
+  // Per-table widths survive paging, searches and switching between tables.
+  final _columnWidths = <String, double>{};
+  static const double _defaultColumnWidth = 150;
+  static const double _minimumColumnWidth = 96;
+  static const double _maximumColumnWidth = 1200;
   String? selected;
   SecretTable? current;
   SecretPageRows? result;
@@ -155,15 +163,109 @@ class _SecretDbTablesTabState extends State<SecretDbTablesTab> {
     );
   }
 
+  String _widthKey(String table, String column) => '$table::$column';
+
+  double _columnWidth(String table, String column) =>
+      _columnWidths[_widthKey(table, column)] ?? _defaultColumnWidth;
+
+  void _resizeColumn(String table, String column, double delta) {
+    if (delta == 0) return;
+    setState(() {
+      final key = _widthKey(table, column);
+      _columnWidths[key] =
+          (_columnWidth(table, column) + delta)
+              .clamp(_minimumColumnWidth, _maximumColumnWidth)
+              .toDouble();
+    });
+  }
+
+  double _textWidth(BuildContext context, String text, TextStyle? style) {
+    // The visual cap makes measuring very long TEXT/BLOB rows inexpensive.
+    final displayed = text.length > 240 ? text.substring(0, 240) : text;
+    final painter = TextPainter(
+      text: TextSpan(text: displayed, style: style),
+      textDirection: Directionality.of(context),
+      maxLines: 1,
+    )..layout();
+    final width = painter.width;
+    painter.dispose();
+    return width;
+  }
+
+  void _autoFitColumn(
+    BuildContext context,
+    SecretTable table,
+    SecretPageRows pageRows,
+    String column,
+  ) {
+    final textStyle = Theme.of(context).textTheme.bodyMedium;
+    var widest = _textWidth(context, column, textStyle);
+    for (final row in pageRows.rows) {
+      widest = math.max(
+        widest,
+        _textWidth(context, SecretDbService.display(row[column]), textStyle),
+      );
+    }
+    setState(() {
+      _columnWidths[_widthKey(table.name, column)] =
+          (widest + 34).clamp(_minimumColumnWidth, 900).toDouble();
+    });
+  }
+
+  Future<void> _showCellValue(String column, Object? rawValue) async {
+    // Keep BLOBs lossless in the read-only detail view, without editing SQLite.
+    final completeValue = rawValue is List<int>
+        ? base64Encode(rawValue)
+        : SecretDbService.display(rawValue);
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(column, maxLines: 2),
+        content: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxWidth: 560,
+            maxHeight: MediaQuery.sizeOf(dialogContext).height * 0.52,
+          ),
+          child: SingleChildScrollView(
+            child: SelectableText(
+              completeValue,
+              key: const ValueKey('secret-full-cell-value'),
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('Close'),
+          ),
+          FilledButton.icon(
+            onPressed: () async {
+              await Clipboard.setData(ClipboardData(text: completeValue));
+              if (dialogContext.mounted) Navigator.of(dialogContext).pop();
+            },
+            icon: const Icon(Icons.copy_outlined),
+            label: const Text('Copy'),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _grid(BuildContext context, SecretTable table, SecretPageRows pageRows) {
     final colors = Theme.of(context).colorScheme;
     final columns = table.columns;
+    const spacing = 12.0;
+    const editColumnWidth = 56.0;
+    final contentWidth = editColumnWidth +
+        columns.fold<double>(
+          0,
+          (sum, column) => sum + _columnWidth(table.name, column.name),
+        ) +
+        (columns.length + 1) * spacing +
+        24;
     return LayoutBuilder(
       builder: (context, bounds) {
-        final minWidth = math.max(
-          bounds.maxWidth,
-          84.0 + columns.length * 175.0,
-        );
+        final tableWidth = math.max(bounds.maxWidth, contentWidth);
         return Scrollbar(
           controller: _horizontal,
           thumbVisibility: true,
@@ -175,7 +277,7 @@ class _SecretDbTablesTabState extends State<SecretDbTablesTab> {
             scrollDirection: Axis.horizontal,
             child: SizedBox(
               height: bounds.maxHeight,
-              width: minWidth,
+              width: tableWidth,
               child: Scrollbar(
                 controller: _vertical,
                 thumbVisibility: true,
@@ -186,7 +288,7 @@ class _SecretDbTablesTabState extends State<SecretDbTablesTab> {
                   child: DataTable(
                     key: const ValueKey('secret-sqlite-data-grid'),
                     horizontalMargin: 12,
-                    columnSpacing: 12,
+                    columnSpacing: spacing,
                     headingRowHeight: 46,
                     dataRowMinHeight: 44,
                     dataRowMaxHeight: 52,
@@ -200,24 +302,78 @@ class _SecretDbTablesTabState extends State<SecretDbTablesTab> {
                     columns: [
                       const DataColumn(
                         label: SizedBox(
-                          width: 56,
-                          child: Text('Edit',
-                              style: TextStyle(fontWeight: FontWeight.w800)),
+                          width: editColumnWidth,
+                          child: Text(
+                            'Edit',
+                            style: TextStyle(fontWeight: FontWeight.w800),
+                          ),
                         ),
                       ),
                       for (final column in columns)
                         DataColumn(
                           label: SizedBox(
-                            width: 150,
-                            child: Tooltip(
-                              message: column.name,
-                              child: Text(
-                                column.name,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                    fontWeight: FontWeight.w800),
-                              ),
+                            key: ValueKey('secret-column-header-${column.name}'),
+                            width: _columnWidth(table.name, column.name),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: GestureDetector(
+                                    key: ValueKey(
+                                        'secret-autofit-column-${column.name}'),
+                                    behavior: HitTestBehavior.opaque,
+                                    onDoubleTap: () => _autoFitColumn(
+                                      context,
+                                      table,
+                                      pageRows,
+                                      column.name,
+                                    ),
+                                    child: Tooltip(
+                                      message: 'Double-tap to auto-fit ${column.name}',
+                                      child: Align(
+                                        alignment: Alignment.centerLeft,
+                                        child: Text(
+                                          column.name,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                            fontWeight: FontWeight.w800,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                                MouseRegion(
+                                  cursor: SystemMouseCursors.resizeLeftRight,
+                                  child: GestureDetector(
+                                    key: ValueKey(
+                                        'secret-resize-column-${column.name}'),
+                                    behavior: HitTestBehavior.opaque,
+                                    onHorizontalDragUpdate: (details) =>
+                                        _resizeColumn(
+                                      table.name,
+                                      column.name,
+                                      details.delta.dx,
+                                    ),
+                                    child: SizedBox(
+                                      width: 22,
+                                      height: 46,
+                                      child: Center(
+                                        child: Container(
+                                          width: 3,
+                                          height: 23,
+                                          decoration: BoxDecoration(
+                                            color: colors.primary.withValues(
+                                              alpha: 0.55,
+                                            ),
+                                            borderRadius: BorderRadius.circular(4),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
                         ),
@@ -234,7 +390,7 @@ class _SecretDbTablesTabState extends State<SecretDbTablesTab> {
                           cells: [
                             DataCell(
                               SizedBox(
-                                width: 56,
+                                width: editColumnWidth,
                                 child: IconButton(
                                   key: ValueKey('secret-edit-row-$i'),
                                   visualDensity: VisualDensity.compact,
@@ -256,16 +412,24 @@ class _SecretDbTablesTabState extends State<SecretDbTablesTab> {
                             for (final column in columns)
                               DataCell(
                                 SizedBox(
-                                  width: 150,
-                                  child: Tooltip(
-                                    message: SecretDbService.display(
-                                        pageRows.rows[i][column.name]),
-                                    child: Text(
-                                      SecretDbService.display(
-                                          pageRows.rows[i][column.name]),
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      softWrap: false,
+                                  width: _columnWidth(
+                                      table.name, column.name),
+                                  child: InkWell(
+                                    key: ValueKey(
+                                        'secret-cell-$i-${column.name}'),
+                                    onTap: () => _showCellValue(
+                                      column.name,
+                                      pageRows.rows[i][column.name],
+                                    ),
+                                    child: Align(
+                                      alignment: Alignment.centerLeft,
+                                      child: Text(
+                                        SecretDbService.display(
+                                            pageRows.rows[i][column.name]),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        softWrap: false,
+                                      ),
                                     ),
                                   ),
                                 ),
@@ -452,7 +616,17 @@ class _SecretDbTablesTabState extends State<SecretDbTablesTab> {
                     ],
                   ),
                 ],
-                const SizedBox(height: 8),
+                if (hasRows)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 6),
+                    child: Text(
+                      'Drag header edge to resize • Double-tap to auto-fit • Tap cell for full value',
+                      textAlign: TextAlign.center,
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: colors.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
                 Expanded(
                   child: hasRows
                       ? _grid(context, current!, result!)

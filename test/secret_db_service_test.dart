@@ -198,6 +198,82 @@ void main() {
     }
   });
 
+  testWidgets('SQLite grid resizes, auto-fits and reveals the complete cell value',
+      (tester) async {
+    sqfliteFfiInit();
+    await tester.binding.setSurfaceSize(const Size(900, 700));
+    addTearDown(() async => tester.binding.setSurfaceSize(null));
+    final folder =
+        await Directory.systemTemp.createTemp('kallah_secret_column_width_');
+    final db = AppDatabase(
+      databaseFactory: databaseFactoryFfiNoIsolate,
+      databasePath: path.join(folder.path, 'width.db'),
+      databaseKey: base64UrlEncode(List<int>.generate(32, (i) => i + 1)),
+      deviceId: 151,
+    );
+    final service = SecretDbService(db, isActive: () => true);
+    const fullName = 'A descriptive unit name that must remain completely '
+        'readable after resizing, auto fit, and opening its detail popup.';
+    try {
+      await db.open();
+      await service.insert('mst_units', {
+        'unit_uid': 'width-test-unit-uid',
+        'unit_code': 'BOX',
+        'unit_name': fullName,
+      });
+      await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+          body: SecretDbTablesTab(
+            service: service,
+            selectedTable: 'mst_units',
+            onTableChanged: (_) {},
+            onEdit: (_, __) {},
+          ),
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      final header =
+          find.byKey(const ValueKey('secret-column-header-unit_name'));
+      final handle =
+          find.byKey(const ValueKey('secret-resize-column-unit_name'));
+      final autoFit =
+          find.byKey(const ValueKey('secret-autofit-column-unit_name'));
+      expect(header, findsOneWidget);
+      final initialWidth = tester.getSize(header).width;
+      await tester.ensureVisible(handle);
+      await tester.drag(handle, const Offset(100, 0));
+      await tester.pump();
+      final resizedWidth = tester.getSize(header).width;
+      expect(resizedWidth, greaterThan(initialWidth + 50));
+
+      await tester.ensureVisible(autoFit);
+      await tester.tap(autoFit);
+      await tester.pump(const Duration(milliseconds: 80));
+      await tester.tap(autoFit);
+      await tester.pumpAndSettle();
+      final fittedWidth = tester.getSize(header).width;
+      expect(fittedWidth, greaterThan(resizedWidth));
+
+      final cell = find.byKey(const ValueKey('secret-cell-0-unit_name'));
+      await tester.ensureVisible(cell);
+      await tester.tap(cell);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('secret-full-cell-value')),
+          findsOneWidget);
+      final displayed = tester.widget<SelectableText>(
+          find.byKey(const ValueKey('secret-full-cell-value')));
+      expect(displayed.data, fullName);
+      expect(find.text('Copy'), findsOneWidget);
+      await tester.tap(find.text('Close'));
+      await tester.pumpAndSettle();
+      await tester.pumpWidget(const SizedBox.shrink());
+    } finally {
+      await db.close();
+      await folder.delete(recursive: true);
+    }
+  });
+
   testWidgets('Dashboard count opens grid; Editor Cancel returns to same table',
       (tester) async {
     sqfliteFfiInit();

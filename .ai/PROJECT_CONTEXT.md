@@ -469,3 +469,19 @@ Do not silently create `services/`, `repositories/`, `controllers/`, `models/`, 
 **Flutter:** Existing `lib/core/system_sync/system_sync.dart` retrieves branch devices/users alongside the changed modules/features. The one existing activated SQLCipher connection `lib/core/database/app_database.dart` atomically replaces both lists in a reserved branch-scoped `app_settings` row `system.branch_roster.v1` under a PULL/APPLYING trigger guard, so no outbound PUSH occurs. Existing `lib/core/common/app_data_provider.dart` provides `branch.roster`, `branch.devices` and `branch.users` for future UI reuse; no new screen. The previous catalog revision is sent only when both the cached catalog and cached roster exist, ensuring older app versions and cache loss recover. No new local table, schema version or folder.
 
 **Tests/limits:** Edited existing `test/widget_test.dart` and API `.ai/tests/test_device_system_sync.py` for four-device scoped caching, revocation/removal, no PUSH echo, stable row reuse, revision and authentication. This data is **display metadata only**; it is not an offline authentication, permission or activity-audit source. API hosting deployment and Flutter/Android/Windows tests remain separately required; do not claim they passed without runtime results.
+
+
+## 25. Secret DB Console — resizable grid columns and full-value inspection (2026-11-20)
+
+**Owner-approved fix:** The SQL table grid's columns were fixed to 150 logical pixels and row values were truncated with an ellipsis, making it impossible to see longer SQLite values. `lib/Secret Page/secret_db_tables_tab.dart` now stores independent column widths for each table during the active screen session (default 150, min 96, drag max 1200 logical pixels). Every column header has a visible right-edge resize handle: drag it horizontally on touch or Windows mouse to change width. Double-tap the header text to auto-fit the column based on the header and the *currently loaded page's* row values, capped at 900 logical pixels to keep the table usable. The grid's content width recomputes to keep both horizontal and vertical scrolling functional as columns resize.
+
+**Full-value access:** Tapping a grid cell opens a read-only, scrollable dialog named after that SQLite column with `SelectableText` showing the complete value and a **Copy** option. For BLOB values the detail view shows lossless Base64 instead of the grid's length summary. No raw SQL is run and cells are not edited directly. Existing first-column Edit/View button still opens the original Editor tab.
+
+**Files (existing only):**
+- `lib/Secret Page/secret_db_tables_tab.dart` — per-table resize state, responsive DataTable width, resize handles and header auto-fit, read-only value dialog and copy.
+- `test/secret_db_service_test.dart` — focused grid drag-width, double-tap auto-fit and long value dialog widget test.
+- `.ai/PROJECT_CONTEXT.md` — this design/verification checkpoint.
+
+**Unchanged:** Hosting OTP gate, SQLCipher connection, SQLite tables and migrations, permission/CRUD restrictions, cross-tab navigation, search, 40-record pagination, 30-second session timeout, three-Back exit, CSV/ZIP and all API/Admin repositories. No new file/folder, packages or native platform changes.
+
+**Verification status:** Source-level checks and source-contract review only at code authoring time. This execution environment has no Flutter/Dart toolchain; `dart format`, `flutter analyze`, `flutter test`, real Android touch drag and Windows mouse UAT must be run separately before acceptance. Do not claim a device-tested feature solely from the code commit.
