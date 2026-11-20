@@ -204,7 +204,7 @@ try {
         release_notes = "KALLAH POS $displayVersion (build $buildNumber)"
     }
     $manifestPath = Join-Path $r2Dir 'latest.json'
-    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+    $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
     [System.IO.File]::WriteAllText(
         $manifestPath,
         ($manifest | ConvertTo-Json -Depth 3),
