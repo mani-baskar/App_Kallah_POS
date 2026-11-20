@@ -13,7 +13,7 @@ class MenuStylePreview extends StatelessWidget {
     required this.onTap,
   });
 
-  final MenuStyle style;
+  final KallahMenuStyle style;
   final MenuPalette palette;
   final bool selected;
   final VoidCallback? onTap;
@@ -21,7 +21,7 @@ class MenuStylePreview extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = palette;
-    final premium = style == MenuStyle.premiumCurve;
+    final premium = style == KallahMenuStyle.premiumCurve;
     return Material(
       color: p.background,
       borderRadius: BorderRadius.circular(15),
