@@ -77,7 +77,10 @@ class _DataImportPageState extends State<DataImportPage> {
       allowedExtensions: _bulk ? const ['xlsx'] : const ['csv'],
     );
     if (selected == null) return;
-    if (selected.size <= 0 || selected.size > DataImportService.maxBytes) {
+    // file_picker 13 uses an asynchronous length() API, not .size.
+    final length = await selected.length();
+    if (length == null || length <= 0 ||
+        length > DataImportService.maxBytes) {
       throw StateError('File must be nonempty and smaller than 12 MB.');
     }
     final bytes = await selected.readAsBytes();
