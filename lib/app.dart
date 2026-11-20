@@ -387,7 +387,7 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
   List<_Module> _modules = <_Module>[];
   List<String> _shortcuts = List<String>.of(_defaultShortcuts);
   _ThemePreset _theme = _ThemePreset.coral;
-  MenuStyle _menuStyle = MenuStyle.premiumCurve;
+  KallahMenuStyle _menuStyle = KallahMenuStyle.premiumCurve;
   String _businessName = 'Your business';
   String _appVersion = 'Unavailable';
   String _selectedId = 'dashboard';
@@ -771,7 +771,7 @@ Future<void> _reloadSystemModules() async {
       setState(() {
         _modules = modules;
         _theme = preset.isEmpty ? _ThemePreset.coral : preset.first;
-        _menuStyle = MenuStyle.fromStorage(storedMenuStyle);
+        _menuStyle = KallahMenuStyle.fromStorage(storedMenuStyle);
         _shortcuts = shortcuts;
         _businessName = name.trim();
         _selectedId = _enabledModules.any((m) => m.id == 'dashboard')
@@ -839,7 +839,7 @@ Future<void> _reloadSystemModules() async {
     }
   }
 
-  Future<bool> _chooseMenuStyle(MenuStyle next) async {
+  Future<bool> _chooseMenuStyle(KallahMenuStyle next) async {
     try {
       await _provider.write('ui.menu_style', data: next.id);
       if (!mounted) return true;
@@ -1472,8 +1472,8 @@ class _LayoutPage extends StatefulWidget {
   final String businessName;
   final _ThemePreset initialTheme;
   final Future<bool> Function(_ThemePreset) onChooseTheme;
-  final MenuStyle initialMenuStyle;
-  final Future<bool> Function(MenuStyle) onChooseMenuStyle;
+  final KallahMenuStyle initialMenuStyle;
+  final Future<bool> Function(KallahMenuStyle) onChooseMenuStyle;
   final Future<void> Function() onRearrange;
 
   @override
@@ -1482,7 +1482,7 @@ class _LayoutPage extends StatefulWidget {
 
 class _LayoutPageState extends State<_LayoutPage> {
   late _ThemePreset _selected;
-  late MenuStyle _selectedMenuStyle;
+  late KallahMenuStyle _selectedMenuStyle;
   bool _saving = false;
   bool _savingMenuStyle = false;
 
@@ -1509,7 +1509,7 @@ class _LayoutPageState extends State<_LayoutPage> {
     }
   }
 
-  Future<void> _chooseMenuStyle(MenuStyle style) async {
+  Future<void> _chooseMenuStyle(KallahMenuStyle style) async {
     if (_savingMenuStyle || style == _selectedMenuStyle) return;
     setState(() => _savingMenuStyle = true);
     final saved = await widget.onChooseMenuStyle(style);
@@ -1597,7 +1597,7 @@ class _LayoutPageState extends State<_LayoutPage> {
                 spacing: spacing,
                 runSpacing: spacing,
                 children: [
-                  for (final style in MenuStyle.values)
+                  for (final style in KallahMenuStyle.values)
                     SizedBox(
                       width: width,
                       child: MenuStylePreview(
