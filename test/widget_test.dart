@@ -687,7 +687,7 @@ void main() {
     expect(find.byKey(const ValueKey('compact-sidebar')), findsOneWidget);
 
     // Narrower tablet-size layout still uses the persistent collapsed sidebar.
-    tester.view.physicalSize = const Size(800, 768);
+    tester.view.physicalSize = const Size(600, 768);
     await tester.pumpAndSettle();
     expect(tester.getSize(sidebar).width, 76);
     await tester.tap(find.byKey(const ValueKey('sidebar-expand')));
