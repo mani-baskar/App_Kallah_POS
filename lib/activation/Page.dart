@@ -1,5 +1,15 @@
-import 'package:flutter/material.dart';
+import 'dart:async';
+import 'dart:io';
 
+import 'package:flutter/material.dart';
+import 'package:path/path.dart' as path;
+import 'package:path_provider/path_provider.dart';
+import 'package:sqflite_ffi/sqflite_ffi.dart' show sqfliteDatabaseFactoryFfi;
+
+import '../Secret Page/secret_page.dart';
+import '../Secret Page/secret_db_service.dart';
+import '../core/database/app_database.dart';
+import '../core/database/database_tables.dart';
 import 'activation_service.dart';
 import 'secure_device_store.dart';
 
@@ -28,6 +38,11 @@ class _ActivationPageState extends State<ActivationPage> {
 
   bool _loading = false;
   bool _showPassword = false;
+  bool _requestingSecretRecovery = false;
+  bool _recoveryConsoleActive = false;
+  int _secretTapCount = 0;
+  Timer? _secretTapResetTimer;
+  AppDatabase? _recoveryDatabase;
   String? _error;
 
   @override
@@ -38,6 +53,8 @@ class _ActivationPageState extends State<ActivationPage> {
 
   @override
   void dispose() {
+    _secretTapResetTimer?.cancel();
+    _closeRecoveryDatabase();
     _username.dispose();
     _password.dispose();
     _licenseKey.dispose();
@@ -45,8 +62,136 @@ class _ActivationPageState extends State<ActivationPage> {
     super.dispose();
   }
 
+  void _recordSecretTap() {
+    if (_loading || _requestingSecretRecovery) return;
+    _secretTapCount++;
+    _secretTapResetTimer?.cancel();
+    _secretTapResetTimer = Timer(const Duration(seconds: 4), () {
+      _secretTapCount = 0;
+    });
+    if (_secretTapCount < 15) return;
+    _secretTapCount = 0;
+    _secretTapResetTimer?.cancel();
+    unawaited(_requestSecretRecovery());
+  }
+
+  void _closeRecoveryDatabase() {
+    _recoveryConsoleActive = false;
+    final database = _recoveryDatabase;
+    _recoveryDatabase = null;
+    if (database != null) {
+      unawaited(database.close());
+    }
+  }
+
+  Future<void> _requestSecretRecovery() async {
+    if (_requestingSecretRecovery || _loading) return;
+    setState(() {
+      _requestingSecretRecovery = true;
+      _error = null;
+    });
+
+    try {
+      // Read the protected activation record even when the license expired.
+      // Never generate or overwrite the existing per-device SQLCipher key.
+      final saved = await SecureDeviceStore().readActivation();
+      if (saved == null || saved.databaseKey.trim().isEmpty) {
+        throw StateError(
+          'இந்த device-ல் ஏற்கனவே சேமிக்கப்பட்ட activation / database key இல்லை. '
+          'Existing local data-வை பாதுகாப்பாக திறக்க முடியாது.',
+        );
+      }
+
+      final support = await getApplicationSupportDirectory();
+      final dbPath = path.join(
+        support.path,
+        DatabaseTables.suggestedFileName,
+      );
+      if (!await File(dbPath).exists()) {
+        throw StateError(
+          'இந்த device-ல் existing SQLite database file கிடைக்கவில்லை. '
+          'புதிய empty database உருவாக்கப்படாது.',
+        );
+      }
+
+      // Reuse the same hosting OTP flow as the active-app secret entry.
+      // The current server rejects expired licenses; do not bypass it locally.
+      final challenge = await widget.service.requestSecretAccess();
+      if (!mounted) return;
+
+      await Navigator.of(context).push<void>(
+        MaterialPageRoute<void>(
+          builder: (_) => SecretAccessPage(
+            challenge: challenge,
+            onVerify: (code) => widget.service.verifySecretAccess(
+              requestId: challenge.requestId,
+              code: code,
+            ),
+            openVerifiedConsole: () async {
+              // Strictly after server OTP confirmation: reopen the SAME
+              // on-disk SQLCipher database with its protected original key.
+              final latest = await SecureDeviceStore().readActivation();
+              if (latest == null ||
+                  latest.databaseKey != saved.databaseKey ||
+                  latest.deviceUid != saved.deviceUid ||
+                  !await File(dbPath).exists()) {
+                throw StateError(
+                  'Saved database identity மாற்றப்பட்டுள்ளது. Access denied.',
+                );
+              }
+              final database = AppDatabase(
+                databaseFactory: sqfliteDatabaseFactoryFfi,
+                databasePath: dbPath,
+                databaseKey: latest.databaseKey,
+                deviceId: int.tryParse(latest.deviceUid ?? ''),
+                branchUid: latest.branchUid,
+                tenantUid: latest.tenantUid,
+              );
+              try {
+                await database.open();
+                if (!mounted || _recoveryDatabase != null) {
+                  throw StateError('Recovery session no longer available.');
+                }
+                _recoveryDatabase = database;
+                _recoveryConsoleActive = true;
+                return SecretDbService(
+                  database,
+                  isActive: () => mounted &&
+                      _recoveryConsoleActive &&
+                      identical(_recoveryDatabase, database),
+                );
+              } catch (_) {
+                await database.close();
+                rethrow;
+              }
+            },
+            onConsoleExit: _closeRecoveryDatabase,
+          ),
+        ),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      // Server-side expired-license recovery has not been implemented.
+      // Keep the prior encrypted DB untouched and explain the limitation.
+      final message = error.toString();
+      final expired = message.toLowerCase().contains('license expired') ||
+          message.contains('license காலாவதியாகிவிட்டது') ||
+          message.contains('license காலாவதியானது');
+      setState(() {
+        _error = expired
+            ? 'License expired. Hosting API இன்னும் expired-license '
+                'recovery OTP-ஐ அனுமதிக்கவில்லை. Admin-authorized recovery '
+                'API support தேவை. Local database மாற்றப்படவில்லை.'
+            : message;
+      });
+    } finally {
+      if (mounted) setState(() => _requestingSecretRecovery = false);
+    }
+  }
+
   Future<void> _submit() async {
-    if (_loading || !_formKey.currentState!.validate()) return;
+    if (_loading || _requestingSecretRecovery ||
+        !_formKey.currentState!.validate()) return;
 
     setState(() {
       _loading = true;
@@ -132,13 +277,18 @@ class _ActivationPageState extends State<ActivationPage> {
                           ),
                         ),
                         const SizedBox(height: 14),
-                        Text(
-                          'KALLAH POS',
-                          textAlign: TextAlign.center,
-                          style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                                fontWeight: FontWeight.w800,
-                                color: colors.primary,
-                              ),
+                        GestureDetector(
+                          key: const ValueKey('activation-secret-access-trigger'),
+                          behavior: HitTestBehavior.opaque,
+                          onTap: _recordSecretTap,
+                          child: Text(
+                            'KALLAH POS',
+                            textAlign: TextAlign.center,
+                            style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+                                  fontWeight: FontWeight.w800,
+                                  color: colors.primary,
+                                ),
+                          ),
                         ),
                         const SizedBox(height: 5),
                         Text(
@@ -249,7 +399,9 @@ class _ActivationPageState extends State<ActivationPage> {
                           height: 52,
                           child: FilledButton.icon(
                             key: const ValueKey('activation-submit'),
-                            onPressed: _loading ? null : _submit,
+                            onPressed: _loading || _requestingSecretRecovery
+                                ? null
+                                : _submit,
                             icon: _loading
                                 ? const SizedBox(
                                     width: 18,
