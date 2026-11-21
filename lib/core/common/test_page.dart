@@ -8,7 +8,10 @@ import 'sub_module_template_view.dart';
 /// Preview switching happens inside this page and never changes main menus,
 /// module permissions, data, routes or application layout preferences.
 class TestPage extends StatefulWidget {
-  const TestPage({super.key});
+  const TestPage({super.key, this.shareTestBuilder});
+
+  /// Provided by the app shell; this temporary gallery contains no share logic.
+  final WidgetBuilder? shareTestBuilder;
 
   @override
   State<TestPage> createState() => _TestPageState();
@@ -74,6 +77,14 @@ class _TestPageState extends State<TestPage> {
                       title: 'Sub-Module Template',
                       icon: Icons.tab_outlined,
                     ),
+                    if (widget.shareTestBuilder != null) ...[
+                      const SizedBox(width: 8),
+                      _button(
+                        index: 3,
+                        title: 'WhatsApp Share Test',
+                        icon: Icons.share_outlined,
+                      ),
+                    ],
                   ],
                 ),
               ),
@@ -83,7 +94,9 @@ class _TestPageState extends State<TestPage> {
             child: switch (_selected) {
               0 => const HorizontalScrollTemplateView(),
               1 => const VerticalScrollTemplateView(),
-              _ => const SubModuleTemplateView(),
+              2 => const SubModuleTemplateView(),
+              _ => widget.shareTestBuilder?.call(context) ??
+                  const Center(child: Text('Share test unavailable')),
             },
           ),
         ],
