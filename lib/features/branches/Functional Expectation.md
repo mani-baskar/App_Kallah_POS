@@ -5,7 +5,7 @@
 **Branch:** `v1.0.1`  
 **File:** `lib/features/branches/Functional Expectation.md`  
 **Research date:** November 21, 2026  
-**Coverage:** 7 submodules, 50 active read-only function rows, 21 cross-module dependency rows, and 12 tracked verification items (obsolete Branches mutation proposals excluded).
+**Coverage:** 7 submodules, 50 active read-only function rows, 27 cross-module dependency rows, and 12 tracked verification items (obsolete Branches mutation proposals excluded).
 
 ## A. Module Overview
 
@@ -140,15 +140,15 @@
 
 | UI / Function Name | Function Description | Canonical Feature Key | Function Owner | Used / Displayed In | Dependency / Data Flow | Status |
 |---|---|---|---|---|---|---|
-| Operating Hours Configuration | Display approved opening hours and holidays only; never edit the schedule here. | `branches.branch_configuration.opening_hours` | Branches / Branch Configuration | Orders, Dashboard | Local branch settings → schedule consumers | Proposed (read-only) |
-| Receipt Branding Defaults | Display effective receipt branding only; logo/footer editing is outside Branches. | `branches.branch_configuration.receipt_branding` | Branches / Branch Configuration | Sales & Billing | Current-branch branding preference → Sales receipt renderer | Proposed (read-only) |
-| Invoice Prefix Policy | Display effective prefix only; Sales remains invoice sequence owner. | `branches.branch_configuration.invoice_prefix` | Branches / Branch Configuration | Sales & Billing | Local branch preference → Sales-owned invoice numbering checks | Proposed (read-only) |
+| Operating Hours Configuration | Display approved opening hours and holidays only; never edit the schedule here. | `branches.branch_configuration.opening_hours` | Branches / Branch Configuration | Orders, Dashboard | Verified current-branch schedule → read-only display | Proposed (read-only) |
+| Receipt Branding Defaults | Display effective receipt branding only; logo/footer editing is outside Branches. | `branches.branch_configuration.receipt_branding` | Branches / Branch Configuration | Sales & Billing | Approved branding snapshot → read-only display | Proposed (read-only) |
+| Invoice Prefix Policy | Display effective prefix only; Sales remains invoice sequence owner. | `branches.branch_configuration.invoice_prefix` | Branches / Branch Configuration | Sales & Billing | Existing owner prefix policy → read-only display; Sales generates numbering | Proposed (read-only) |
 | Tax Default Summary | Display approved current-branch tax settings only; no duplicate tax engine or Branches editor. | `admin.business_settings.tax_defaults` | Administration / Business Settings | Branches / Branch Configuration, Sales | Admin owner policy → verified local current-branch tax default → permission-gated read-only view | Proposed (read-only) |
-| Receipt Printer Binding | Display existing printer assignment only; no select, test or edit action. | `branches.branch_configuration.printer_binding` | Branches / Branch Configuration | Sales, Orders | Local peripheral preference → authorized print consumer | Proposed (read-only) |
-| Permitted Payment Methods | Display configured allowed tenders; no tender policy editing or payment execution. | `branches.branch_configuration.allowed_payment_methods` | Branches / Branch Configuration | Sales, Cash Handling | Local payment preference → eligible checkout choices | Proposed (read-only) |
-| Receipt Footer Text | Display current receipt footer only; no text editing. | `branches.branch_configuration.receipt_footer` | Branches / Branch Configuration | Sales & Billing | Local text preference → Sales receipt output | Proposed (read-only) |
-| Locale and Time Defaults | Display current date, locale and time defaults only. | `branches.branch_configuration.locale_time_defaults` | Branches / Branch Configuration | Orders, Employees, Sales | Local locale/time defaults → shared display behavior | Proposed (read-only) |
-| Order Service Modes | Display enabled service modes without changing Orders behavior. | `branches.branch_configuration.service_mode` | Branches / Branch Configuration | Orders & Tables | Current-branch service options → Orders selection | Proposed (read-only) |
+| Receipt Printer Binding | Display existing printer assignment only; no select, test or edit action. | `branches.branch_configuration.printer_binding` | Branches / Branch Configuration | Sales, Orders | Existing printer profile → read-only display | Proposed (read-only) |
+| Permitted Payment Methods | Display configured allowed tenders; no tender policy editing or payment execution. | `branches.branch_configuration.allowed_payment_methods` | Branches / Branch Configuration | Sales, Cash Handling | Approved tender policy → read-only display | Proposed (read-only) |
+| Receipt Footer Text | Display current receipt footer only; no text editing. | `branches.branch_configuration.receipt_footer` | Branches / Branch Configuration | Sales & Billing | Approved footer text → read-only display | Proposed (read-only) |
+| Locale and Time Defaults | Display current date, locale and time defaults only. | `branches.branch_configuration.locale_time_defaults` | Branches / Branch Configuration | Orders, Employees, Sales | Existing locale/time defaults → read-only display | Proposed (read-only) |
+| Order Service Modes | Display enabled service modes without changing Orders behavior. | `branches.branch_configuration.service_mode` | Branches / Branch Configuration | Orders & Tables | Existing authorized service modes → read-only display | Proposed (read-only) |
 
 ### 6. Stock Transfer
 
@@ -160,11 +160,11 @@
 
 | UI / Function Name | Function Description | Canonical Feature Key | Function Owner | Used / Displayed In | Dependency / Data Flow | Status |
 |---|---|---|---|---|---|---|
-| Approved Destination Label (View Only) | Display only the minimal destination label in a permitted addressed transfer; no branch selector and no foreign roster. | `branches.stock_transfer.destination_directory` | Branches / Stock Transfer | Future Integration: Central Branch Directory | Approved destination identity metadata → destination picker | Future (read-only) |
-| Existing Transfer Items/Quantities (View Only) | Display already-created permitted transfer items/quantities; no draft or line changes. | `branches.stock_transfer.transfer_lines` | Branches / Stock Transfer | Inventory | Current-branch catalog references → transfer draft lines | Future (read-only) |
+| Approved Destination Label (View Only) | Display only the minimal destination label in a permitted addressed transfer; no branch selector and no foreign roster. | `branches.stock_transfer.destination_directory` | Branches / Stock Transfer | Future Integration: Central Branch Directory | Current-branch authorized addressed transfer → minimal destination label | Future (read-only) |
+| Existing Transfer Items/Quantities (View Only) | Display already-created permitted transfer items/quantities; no draft or line changes. | `branches.stock_transfer.transfer_lines` | Branches / Stock Transfer | Inventory | Already-authorized transfer envelope → read-only line items | Future (read-only) |
 | Available Stock Preview (View Only) | Read local current-branch Inventory availability without reserving or moving stock. | `inventory.stock_balance.available_to_transfer` | Inventory / Stock Balance | Branches / Stock Transfer | Source-branch local SQLite stock → availability validation | Future (read-only) |
 | Transfer Status Timeline | Display authorized transfer progress only; cannot change transfer state. | `branches.stock_transfer.status_timeline` | Branches / Stock Transfer | Inventory | Current-branch transfer events → timeline | Future (read-only) |
-| Addressed Transfer Notices (View Only) | Display permitted notices addressed to this current branch; no accept or receive action. | `branches.stock_transfer.inbound_inbox` | Branches / Stock Transfer | Future Integration: Receiving Branch POS | Authorized addressed transfer message → current-branch local inbox | Future (read-only) |
+| Addressed Transfer Notices (View Only) | Display permitted notices addressed to this current branch; no accept or receive action. | `branches.stock_transfer.inbound_inbox` | Branches / Stock Transfer | Future Integration: Receiving Branch POS | Existing addressed transfer notice → read-only local inbox | Future (read-only) |
 
 ### 7. Branch Performance
 
@@ -194,18 +194,24 @@
 |---|---|---|---|
 | `branches.overview.current_branch_identity` | Branches / Overview | Dashboard, Administration | Use the active device-bound branch only; no branch switcher. |
 | `branches.branch_management.profile_view` | Branches / Branch Management | Administration, Sales, Customers, Suppliers | Consume only this branch's verified identity metadata. |
-| `admin.license_devices.device_list` | Administration / License & Devices | Branches / Device Management | Display the current branch's authorized device roster from local SQLite. |
-| `admin.license_devices.device_quota` | Administration / License & Devices | Branches, Employees | Keep device and staff caps independent; do not reveal foreign devices. |
-| `admin.access_security.role_permission_matrix` | Administration / Access & Security | Branches, Employees | Enforce role, branch, plan, and feature checks even for direct invocation. |
+| `admin.license_devices.device_list` | Administration / License & Devices | Branches / Overview, Device Management | View only current-branch device roster and status; hidden if Administration or device-list feature is disabled. |
+| `admin.license_devices.device_quota` | Administration / License & Devices | Branches / Overview, Device Management | Display permitted local device quota; combine with device list for Branch Device Summary; do not equate with staff cap. |
+| `admin.license_devices.device_user_mapping` | Administration / License & Devices | Branches / Device Management | View permission-filtered current-branch device/user bindings; never edit assignments. |
+| `admin.license_devices.activation_health` | Administration / License & Devices | Branches / Device Management | View activation health only; no device activation command. |
+| `admin.license_devices.device_reassignment_request` | Administration / License & Devices | Branches / Device Management | Show request status if available; Owner-only, fully authorized edit handoff navigates to Admin. |
+| `admin.access_security.audit_log_view` | Administration / Access & Security | Branches / Device Management | Display only authorized, verified current-branch device events; hide if absent or disallowed. |
+| `admin.license_devices.plan_summary` | Administration / License & Devices | Branches / Staff Allocation | Show a staff cap only if a separate trusted policy explicitly provides one; no inferred limit. |
+| `admin.business_settings.tax_defaults` | Administration / Business Settings | Branches / Branch Configuration | Read effective current-branch tax defaults; no editing in Branches. |
+| `admin.access_security.role_permission_matrix` | Administration / Access & Security | Branches / Staff Allocation | View only authorized role summaries; actual role/plan/branch/function enforcement remains with the owner security service. |
 | `employees.staff_management.employee_profile_view` | Employees / Staff Management | Branches / Staff Allocation | Employee profile, payroll, and attendance remain with Employees. |
-| `branches.staff_allocation.current_roster` | Branches / Staff Allocation | Employees, Administration | Request effective-dated assignments without obtaining the other branch's roster. |
-| `branches.branch_configuration.invoice_prefix` | Branches / Branch Configuration | Sales & Billing | Configure prefix only; Sales owns numbering and collision prevention. |
-| `branches.branch_configuration.allowed_payment_methods` | Branches / Branch Configuration | Cash Handling, Sales | Provide allowed checkout methods; posting/settlement stays with consumers. |
-| `branches.branch_configuration.service_mode` | Branches / Branch Configuration | Orders & Tables | Provide branch service-mode options; Orders owns order/table actions. |
-| `inventory.stock_balance.available_to_transfer` | Inventory / Stock Balance | Branches / Stock Transfer | Check source-branch availability only; never query destination stock. |
-| `branches.stock_transfer.status_timeline` | Branches / Stock Transfer | Inventory, Purchase, Suppliers | Record receiving-branch acceptance through Inventory; do not treat transfer as purchasing. |
-| `branches.stock_transfer.inbound_inbox` | Branches / Stock Transfer | Returns & Refunds, Inventory | Route discrepancies safely without duplicating customer/supplier return logic. |
-| `dashboard.overview.branch_sales_kpi` | Dashboard / Overview | Branches / Branch Performance | Reuse the local current-branch dashboard KPI, not multi-branch comparisons. |
+| `branches.staff_allocation.current_roster` | Branches / Staff Allocation | Employees, Administration | View authorized current-branch roster; no employee assignment or transfer request. |
+| `branches.branch_configuration.invoice_prefix` | Branches / Branch Configuration | Sales & Billing | View effective prefix only; authorized settings owner manages changes and Sales owns unique numbering. |
+| `branches.branch_configuration.allowed_payment_methods` | Branches / Branch Configuration | Cash Handling, Sales | View approved tender options; no setting changes, posting or settlement in Branches. |
+| `branches.branch_configuration.service_mode` | Branches / Branch Configuration | Orders & Tables | View approved service modes; Orders owns order/table actions. |
+| `inventory.stock_balance.available_to_transfer` | Inventory / Stock Balance | Branches / Stock Transfer | View current-branch stock availability through Inventory, without reserving/moving stock or reading destination stock. |
+| `branches.stock_transfer.status_timeline` | Branches / Stock Transfer | Inventory, Purchase, Suppliers | Display permitted transfer status only; acceptance, dispatch and stock posting are outside Branches. |
+| `branches.stock_transfer.inbound_inbox` | Branches / Stock Transfer | Returns & Refunds, Inventory | View authorized addressed notices only; no receipt or discrepancy reconciliation action. |
+| `dashboard.overview.branch_sales_kpi` | Dashboard / Overview | Branches / Branch Performance | View only current-branch Dashboard KPI with owning-module/function permission and financial privacy guards. |
 | `reports.overview.branch_reports_navigation` | Reports & Analytics / Overview | Branches, Assets & Maintenance | Reports owns historical analysis and exports for the current branch. |
 | `expenses.overview.branch_expense_summary` | Expenses / Overview | Branches / Branch Performance | Reuse Expenses' local branch aggregate; do not recalculate. |
 | `customers.overview.branch_customer_summary` | Customers / Overview | Branches (Future Integration) | Keep customer identity and relationship logic in Customers, within this branch. |
@@ -225,7 +231,7 @@
 
 ## D. Open Decisions / Conflicts
 
-1. Full verbatim text and final approved canonical feature names from all other 15 module conversations are not present in this repository. Their precise identifiers remain **Needs Verification**.
+1. The Administration owner document has been inspected directly and `admin.*` is the approved canonical documentation namespace. Other module cross-references and runtime feature registrations may still require verification.
 2. The earlier snapshot note about absent module documentation is outdated. This revision directly cross-checked the Administration owner document. Actual runtime feature registrations still need separate verification.
 3. Approved: the registered Administration module ID remains `administration`, but all canonical function references must use the existing owner-document prefix `admin.*`. Do not register aliases. Runtime feature-catalog compatibility remains **Needs Verification**.
 4. Canonical key names proposed for Dashboard, Employees, Inventory, Cash, Orders, Reports, and other consumer modules are not all confirmed against finalized owner documentation or the deployed feature catalog: **Needs Verification**.
@@ -264,7 +270,7 @@
 - **November 21, 2026 — Shared Submodule Template:** Overview first, active tab scrolling, five-second inactivity behavior and proper title visibility.
 - **November 19–21, 2026 — System Sync, Administration, Employees, Inventory & Stock, Reports & Analytics, Credit & Dues, Sales & Billing, Orders & Tables, Cash Handling, Returns & Refunds, Suppliers, Customers, Purchase, Expenses, and Assets & Maintenance:** Relevant module ownership discussions; unavailable complete transcripts and final deployed key names are marked **Needs Verification**, not treated as proven.
 - [Previously shared Dashboard discussion link](https://chatgpt.com/s/t_6b012f4c23dc819195acb280e40001d0) — topic context only; full contents were not independently verified.
-- **Target-branch tree inspection:** At the initial review there were no other module-level `Functional Expectation.md` documents in the checked branch; no other project files are modified by this document update.
+- **Current target-branch audit:** The Administration and Branches Functional Expectation documents were directly compared. Older notes about absent module documents are historical and superseded. This update changes only the existing Branches document.
 
 ## F. Document-Only Change Boundary
 
