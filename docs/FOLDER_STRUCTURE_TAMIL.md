@@ -51,7 +51,17 @@ App_Kallah_POS/
 │   │   │   └── dashboard_page.dart
 │   │   ├── employees/.gitkeep
 │   │   ├── expenses/.gitkeep
-│   │   ├── inventory/.gitkeep
+│   │   ├── inventory/
+│   │   │   ├── .gitkeep
+│   │   │   ├── inventory_page.dart
+│   │   │   ├── inventory_overview_page.dart
+│   │   │   ├── inventory_products_page.dart
+│   │   │   ├── inventory_categories_units_page.dart
+│   │   │   ├── inventory_stock_balance_page.dart
+│   │   │   ├── inventory_count_adjustment_page.dart
+│   │   │   ├── inventory_stock_ledger_page.dart
+│   │   │   ├── inventory_reorder_alerts_page.dart
+│   │   │   └── inventory_service.dart
 │   │   ├── orders/.gitkeep
 │   │   ├── purchase/.gitkeep
 │   │   ├── reports/.gitkeep
@@ -467,3 +477,28 @@ Local SQLite tables / views
 ---
 
 **சுருக்கம்:** `lib/app.dart` = common UI shell; `lib/core/common/` = common data path; `lib/features/` = ஒவ்வொரு module UI; `Data Inject/Modules/` = தற்போதைய JSON data; `database/` = எதிர்கால SQLite boundary; `.ai/` = strict approval rules; `docs/` = மனிதர்களுக்குப் புரியும் project விளக்கங்கள்.
+
+
+## 2026-11-21 Inventory & Stock — நடைமுறை
+
+### 7 approved submodules
+
+| Tab | Dart file | பொறுப்பு |
+| --- | --- | --- |
+| Overview | `inventory_overview_page.dart` | stock value, low/out status, activity |
+| Products | `inventory_products_page.dart` | product/barcode/category/unit, branch price, opening stock |
+| Categories & Units | `inventory_categories_units_page.dart` | category & unit add/edit |
+| Stock Balance | `inventory_stock_balance_page.dart` | branch stock search/filter |
+| Count & Adjust | `inventory_count_adjustment_page.dart` | physical count → delta-only adjustment |
+| Stock Ledger | `inventory_stock_ledger_page.dart` | movement history (recent 200) |
+| Reorder & Alerts | `inventory_reorder_alerts_page.dart` | low/out alerts; purchase suggestions only |
+
+**UI:** `inventory_page.dart` existing `lib/ui_kit/sub_module_navigation.dart` Template 03 / `UiSubModuleStyle.iconLabelTabs`-ஐ use செய்கிறது. Long-press reorder `lib/core/common/app_data_provider.dart` வழி device-local `ui.inventory.tabs` preference-ல் save ஆகிறது. Administration-ன் Template 04 மாறாது.
+
+**Data:** `inventory_service.dart` ஒன்றே local encrypted SQLite branch-scoped reads/adjustment writes-ஐ manage செய்கிறது. Existing `mst_items`, `mst_categories`, `mst_units`, `mst_branch_items`, `inv_stock_movements` tables மட்டும் reuse; புதிய DB table இல்லை. qty_milli / paise fixed-point math; Stock என்பது movement sum. `lib/features/administration/data_import_service.dart`-ன் local import permission, plan limit, transaction + opening-stock rules-ஐ product/category/unit/price edits reuse செய்கின்றன.
+
+**Navigation:** `lib/app.dart` Stock shortcut → `InventoryPage` for activated DB. பழைய WhatsApp attachment demo `lib/core/common/test_page.dart`-ல் optional gallery tab மூலம் accessible. Common Test page-ல் business code duplicate பண்ணவில்லை.
+
+**Boundary:** Supplier purchase order, sales deduction posting, returns, branch transfer, barcode global registry, batch expiry, manufacturing recipes போன்றவை future தனி module/approval. Inventory Ledger existing events மட்டும் display செய்கிறது. Unit precision மற்றும் parent category hierarchy வாசிக்க மட்டும்; edit இல்லை.
+
+**QA:** `test/inventory_module_test.dart`-ல் quantity math + basic Overview/Alerts tests சேர்க்கப்பட்டன. Flutter/Dart SDK இல்லாத execution environment-ல் actual `flutter analyze` / test / Android/Windows build run செய்யப்படவில்லை. Repo push ≠ device validation.
