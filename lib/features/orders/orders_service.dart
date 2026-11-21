@@ -104,7 +104,8 @@ class OrdersService {
   Future<Map<String, Object?>> _order(
       Transaction txn, int branchId, int orderId) async {
     final rows = await txn.query('pos_sales',
-      where: 'sale_id=? AND branch_id=? AND deleted_at_ms IS NULL',
+      where: "sale_id=? AND branch_id=? AND sale_no LIKE 'ORD-%' "
+          'AND deleted_at_ms IS NULL',
       whereArgs: [orderId, branchId], limit: 1);
     if (rows.length != 1) {
       throw StateError('Order does not belong to your active branch.');
@@ -173,7 +174,8 @@ class OrdersService {
       'FROM pos_sales s LEFT JOIN biz_resources r '
       'ON r.resource_id=s.resource_id AND r.branch_id=s.branch_id '
       "AND r.resource_type='TABLE' "
-      'WHERE s.branch_id=? AND s.deleted_at_ms IS NULL '
+      "WHERE s.branch_id=? AND s.sale_no LIKE 'ORD-%' "
+      'AND s.deleted_at_ms IS NULL '
       "ORDER BY CASE WHEN s.status='OPEN' THEN 0 ELSE 1 END, "
       's.created_at_ms DESC LIMIT 500', [branchId],
     );
