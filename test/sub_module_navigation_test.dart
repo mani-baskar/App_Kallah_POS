@@ -12,6 +12,16 @@ const _tabs = <UiItem<int>>[
       icon: Icons.receipt_long_outlined, value: 3),
 ];
 
+const _adminTitles = <UiItem<int>>[
+  UiItem(id: 'overview', title: 'Overview'),
+  UiItem(id: 'data_management', title: 'Data Management'),
+  UiItem(id: 'access_security', title: 'Access & Security'),
+  UiItem(id: 'license_devices', title: 'License & Devices'),
+  UiItem(id: 'business_settings', title: 'Business Settings'),
+  UiItem(id: 'backup_sync', title: 'Backup & Sync'),
+  UiItem(id: 'system_maintenance', title: 'System & Maintenance'),
+];
+
 Widget _host(
   UiSubModuleStyle style, {
   List<UiItem<int>> items = _tabs,
@@ -131,6 +141,71 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
+
+  testWidgets('Template 04 shows full Administration titles without fixed-width cutoff',
+      (tester) async {
+    await tester.pumpWidget(
+      _host(
+        UiSubModuleStyle.underlinedTabs,
+        items: _adminTitles,
+        selectedId: 'data_management',
+      ),
+    );
+    await tester.pumpAndSettle();
+    for (final item in _adminTitles.skip(1).take(2)) {
+      final tab = find.byKey(
+        ValueKey('sub-module-tab-sub_underlined_tabs-' + item.id),
+      );
+      expect(tab, findsOneWidget);
+      expect(find.descendant(of: tab, matching: find.text(item.title)),
+          findsOneWidget);
+      final context = tester.element(tab);
+      final painter = TextPainter(
+        text: TextSpan(
+          text: item.title,
+          style: DefaultTextStyle.of(context).style.merge(
+            const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800),
+          ),
+        ),
+        textDirection: Directionality.of(context),
+        textScaler: MediaQuery.textScalerOf(context),
+        maxLines: 1,
+      )..layout();
+      expect(tester.getSize(tab).width, greaterThanOrEqualTo(painter.width + 24));
+      expect(tester.getSize(tab).width, greaterThan(104));
+      painter.dispose();
+    }
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Template 04 scrolls complete last title into narrow viewport',
+      (tester) async {
+    tester.view.physicalSize = const Size(430, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      _host(
+        UiSubModuleStyle.underlinedTabs,
+        items: _adminTitles,
+        selectedId: 'system_maintenance',
+      ),
+    );
+    await tester.pumpAndSettle();
+    const key = ValueKey('sub-module-tab-sub_underlined_tabs-system_maintenance');
+    final tab = find.byKey(key);
+    expect(tab, findsOneWidget);
+    expect(find.descendant(
+      of: tab,
+      matching: find.text('System & Maintenance'),
+    ), findsOneWidget);
+    final rect = tester.getRect(tab);
+    expect(rect.left, greaterThanOrEqualTo(-1));
+    expect(rect.right, lessThanOrEqualTo(431));
+    expect(rect.width, greaterThan(104));
+    expect(find.text('PAGE system_maintenance'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('tab selection changes the matching existing content page',
       (tester) async {

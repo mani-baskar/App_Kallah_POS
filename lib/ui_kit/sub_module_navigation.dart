@@ -179,9 +179,9 @@ class _UiSubModuleNavigationState<T> extends State<UiSubModuleNavigation<T>> {
       } else {
         center = 12;
         for (var i = 0; i < _selectedIndex; i++) {
-          center += _horizontalWidth(items[i]) + 8;
+          center += _horizontalWidth(context, items[i]) + 8;
         }
-        center += _horizontalWidth(items[_selectedIndex]) / 2;
+        center += _horizontalWidth(context, items[_selectedIndex]) / 2;
       }
 
       final target = (center - viewport / 2)
@@ -300,19 +300,40 @@ class _UiSubModuleNavigationState<T> extends State<UiSubModuleNavigation<T>> {
     _ => 56,
   };
 
-  double _horizontalWidth(UiItem<T> item) => switch (widget.style) {
-    UiSubModuleStyle.pillTabs => 110,
-    UiSubModuleStyle.segmentedCards => 128,
-    UiSubModuleStyle.iconLabelTabs => 136,
-    UiSubModuleStyle.underlinedTabs => 104,
-    UiSubModuleStyle.glassCards => 128,
-    UiSubModuleStyle.compactChips => 118,
-    UiSubModuleStyle.featureCards => 178,
-    UiSubModuleStyle.cinematicPoster => 150,
-    UiSubModuleStyle.centerHeadlinePoster => 168,
-    UiSubModuleStyle.editorialStripPoster => 160,
-    _ => 116,
-  };
+  // Template 04 uses the real label width rather than a 104px fixed slot.
+  // Measure with the theme and system text scaler so every title fits at
+  // larger accessibility fonts too. Keep other 16 templates unchanged.
+  double _underlinedTabWidth(BuildContext context, UiItem<T> item) {
+    final painter = TextPainter(
+      text: TextSpan(
+        text: item.title,
+        style: DefaultTextStyle.of(context).style.merge(
+          const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800),
+        ),
+      ),
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+      maxLines: 1,
+    )..layout();
+    final measured = (painter.width + 32).ceilToDouble();
+    painter.dispose();
+    return measured < 104 ? 104 : measured;
+  }
+
+  double _horizontalWidth(BuildContext context, UiItem<T> item) =>
+      switch (widget.style) {
+        UiSubModuleStyle.pillTabs => 110,
+        UiSubModuleStyle.segmentedCards => 128,
+        UiSubModuleStyle.iconLabelTabs => 136,
+        UiSubModuleStyle.underlinedTabs => _underlinedTabWidth(context, item),
+        UiSubModuleStyle.glassCards => 128,
+        UiSubModuleStyle.compactChips => 118,
+        UiSubModuleStyle.featureCards => 178,
+        UiSubModuleStyle.cinematicPoster => 150,
+        UiSubModuleStyle.centerHeadlinePoster => 168,
+        UiSubModuleStyle.editorialStripPoster => 160,
+        _ => 116,
+      };
 
 
   /// Image-backed poster tabs use the existing UiItem.image model. When an
@@ -714,7 +735,7 @@ class _UiSubModuleNavigationState<T> extends State<UiSubModuleNavigation<T>> {
           itemCount: items.length,
           separatorBuilder: (_, _) => const SizedBox(width: 8),
           itemBuilder: (context, index) => SizedBox(
-            width: _horizontalWidth(items[index]),
+            width: _horizontalWidth(context, items[index]),
             child: _tile(context, items[index], index),
           ),
         ),
@@ -737,7 +758,7 @@ class _UiSubModuleNavigationState<T> extends State<UiSubModuleNavigation<T>> {
           key: ValueKey(items[index].id),
           padding: const EdgeInsetsDirectional.only(end: 8),
           child: SizedBox(
-            width: _horizontalWidth(items[index]),
+            width: _horizontalWidth(context, items[index]),
             child: ReorderableDelayedDragStartListener(
               index: index,
               enabled: items[index].id != 'overview',
