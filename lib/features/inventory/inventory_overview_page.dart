@@ -21,7 +21,7 @@ class InventoryOverviewPage extends StatelessWidget {
     final cards = <(String, String, IconData)>[
       ('Products', '${snapshot.products.length}', Icons.inventory_2_outlined),
       ('Stock Value', InventoryService.rupees(snapshot.totalValuePaise),
-          Icons.currency_rupee_outlined),
+          Icons.payments_outlined),
       ('Low Stock', '$low', Icons.warning_amber_outlined),
       ('Out of Stock', '$out', Icons.remove_shopping_cart_outlined),
     ];
@@ -34,7 +34,8 @@ class InventoryOverviewPage extends StatelessWidget {
           style: Theme.of(context).textTheme.bodySmall),
         const SizedBox(height: 15),
         LayoutBuilder(builder: (context, size) {
-          final columns = (size.maxWidth / 200).floor().clamp(1, 4);
+          final estimated = (size.maxWidth / 200).floor();
+          final columns = estimated < 1 ? 1 : (estimated > 4 ? 4 : estimated);
           return GridView.builder(
             shrinkWrap: true, physics: const NeverScrollableScrollPhysics(),
             itemCount: cards.length,
