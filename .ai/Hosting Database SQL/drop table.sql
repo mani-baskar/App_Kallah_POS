@@ -1,0 +1,4 @@
+-- Reserved for separately reviewed decommissioning. This file contains no executable SQL.
+-- The architecture retains every exported base table, key and existing business row.
+-- Before a future removal, identify dependent clients, retention holds, archived versions,
+-- verified restores and device catch-up coverage. Obtain separate owner approval for each object.

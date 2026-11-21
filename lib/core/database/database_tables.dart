@@ -1,9 +1,9 @@
 import 'package:sqflite_common/sqlite_api.dart';
 
-// KALLAH POS — Approved hybrid SQLite schema, Version 2.
+// KALLAH POS — Approved hybrid SQLite schema, Version 6.
 //
-// இந்த file மட்டும்: 25 tables, foreign keys, indexes, 2 read-only views,
-// மற்றும் ஒவ்வொரு table-க்கும் LAST UPDATED / SYNC STATUS triggers.
+// The 25 legacy business tables keep the v1 capture contract. Version 6
+// adds isolated workflow, authorization and replication foundations.
 // DB path, connection, migration lifecycle -> app_database.dart.
 // Image files DB-க்குள் இல்லை; media_assets.relative_path மட்டுமே DB-ல்.
 //
@@ -27,7 +27,7 @@ import 'package:sqflite_common/sqlite_api.dart';
 class DatabaseTables {
   DatabaseTables._();
 
-  static const int version = 5;
+  static const int version = 6;
   static const String suggestedFileName = 'kallah.db';
 
   static const _tables = <_TableSpec>[
@@ -725,6 +725,828 @@ class DatabaseTables {
     );
   }
 
+  // Kept outside _tables: the current row transport cannot encode aggregate
+  // commands or authorize these domains. Future writers opt in explicitly.
+  static Future<void> createVersion6Foundations(Database db) async {
+    for (final statement in _version6Statements) {
+      await db.execute(statement);
+    }
+  }
+
+  static const _version6Statements = <String>[
+    'ALTER TABLE fin_cash_sessions ADD COLUMN drawer_code TEXT',
+    'ALTER TABLE fin_expenses ADD COLUMN tax_paise INTEGER CHECK (tax_paise >= 0)',
+    'ALTER TABLE pos_sale_lines ADD COLUMN tax_rate_milli_pct INTEGER CHECK (tax_rate_milli_pct >= 0)',
+    'CREATE UNIQUE INDEX ux_biz_resources_branch_uid ON biz_resources (branch_id, resource_uid)',
+    'CREATE UNIQUE INDEX ux_fin_cash_sessions_branch_uid ON fin_cash_sessions (branch_id, cash_session_uid)',
+    'CREATE UNIQUE INDEX ux_inv_stock_movements_branch_uid ON inv_stock_movements (branch_id, movement_uid)',
+    'CREATE UNIQUE INDEX ux_pos_sales_branch_uid ON pos_sales (branch_id, sale_uid)',
+    '''
+CREATE TABLE ops_work_items (
+  branch_id INTEGER NOT NULL,
+  record_uid TEXT NOT NULL CHECK (length(record_uid) BETWEEN 1 AND 128),
+  source_kind TEXT NOT NULL,
+  source_uid TEXT NOT NULL,
+  action_code TEXT NOT NULL,
+  state TEXT NOT NULL,
+  requested_by TEXT NOT NULL,
+  assignee_uid TEXT,
+  peer_branch_ref TEXT,
+  previous_uid TEXT,
+  reason TEXT,
+  due_at_ms INTEGER,
+  decided_by TEXT,
+  decided_at_ms INTEGER,
+  amount_paise INTEGER CHECK (amount_paise >= 0),
+  request_key TEXT NOT NULL,
+  record_version INTEGER NOT NULL DEFAULT 1 CHECK (record_version > 0),
+  modified_at_ms INTEGER NOT NULL,
+  deleted_at_ms INTEGER,
+  PRIMARY KEY (branch_id, record_uid),
+  FOREIGN KEY (branch_id) REFERENCES org_branches(branch_id),
+  UNIQUE (branch_id, request_key),
+  FOREIGN KEY (branch_id, previous_uid) REFERENCES ops_work_items(branch_id, record_uid),
+  CHECK (decided_by IS NULL OR decided_by <> requested_by)
+)
+''',
+    'CREATE INDEX ix_ops_work_items_1 ON ops_work_items (branch_id, source_kind, source_uid)',
+    'CREATE INDEX ix_ops_work_items_2 ON ops_work_items (branch_id, state, due_at_ms)',
+    '''
+CREATE TABLE ops_schedules (
+  branch_id INTEGER NOT NULL,
+  record_uid TEXT NOT NULL CHECK (length(record_uid) BETWEEN 1 AND 128),
+  source_kind TEXT NOT NULL,
+  source_uid TEXT NOT NULL,
+  cadence TEXT NOT NULL,
+  timezone_name TEXT NOT NULL,
+  start_ms INTEGER NOT NULL,
+  next_due_ms INTEGER NOT NULL,
+  end_ms INTEGER,
+  last_cycle_key TEXT,
+  state TEXT NOT NULL,
+  record_version INTEGER NOT NULL DEFAULT 1 CHECK (record_version > 0),
+  modified_at_ms INTEGER NOT NULL,
+  deleted_at_ms INTEGER,
+  PRIMARY KEY (branch_id, record_uid),
+  FOREIGN KEY (branch_id) REFERENCES org_branches(branch_id),
+  CHECK (end_ms IS NULL OR end_ms >= start_ms)
+)
+''',
+    'CREATE INDEX ix_ops_schedules_1 ON ops_schedules (branch_id, state, next_due_ms)',
+    'CREATE INDEX ix_ops_schedules_2 ON ops_schedules (branch_id, source_kind, source_uid)',
+    '''
+CREATE TABLE ops_document_steps (
+  branch_id INTEGER NOT NULL,
+  record_uid TEXT NOT NULL CHECK (length(record_uid) BETWEEN 1 AND 128),
+  step_kind TEXT NOT NULL,
+  source_uid TEXT,
+  previous_uid TEXT,
+  party_uid TEXT,
+  resource_uid TEXT,
+  staff_uid TEXT,
+  counterparty_ref TEXT,
+  state TEXT NOT NULL,
+  document_no TEXT,
+  request_key TEXT NOT NULL,
+  occurred_at_ms INTEGER NOT NULL,
+  due_at_ms INTEGER,
+  completed_at_ms INTEGER,
+  charge_paise INTEGER CHECK (charge_paise >= 0),
+  note TEXT,
+  record_version INTEGER NOT NULL DEFAULT 1 CHECK (record_version > 0),
+  modified_at_ms INTEGER NOT NULL,
+  deleted_at_ms INTEGER,
+  PRIMARY KEY (branch_id, record_uid),
+  FOREIGN KEY (branch_id) REFERENCES org_branches(branch_id),
+  UNIQUE (branch_id, request_key),
+  FOREIGN KEY (branch_id, previous_uid) REFERENCES ops_document_steps(branch_id, record_uid),
+  FOREIGN KEY (party_uid) REFERENCES mst_parties(party_uid),
+  FOREIGN KEY (branch_id, resource_uid) REFERENCES biz_resources(branch_id, resource_uid)
+)
+''',
+    'CREATE INDEX ix_ops_document_steps_1 ON ops_document_steps (branch_id, step_kind, state, occurred_at_ms)',
+    'CREATE INDEX ix_ops_document_steps_2 ON ops_document_steps (branch_id, source_uid)',
+    '''
+CREATE TABLE ops_step_lines (
+  branch_id INTEGER NOT NULL,
+  record_uid TEXT NOT NULL CHECK (length(record_uid) BETWEEN 1 AND 128),
+  step_uid TEXT NOT NULL,
+  line_no INTEGER NOT NULL CHECK (line_no > 0),
+  item_uid TEXT NOT NULL,
+  source_line_uid TEXT,
+  qty_milli INTEGER NOT NULL CHECK (qty_milli > 0),
+  accepted_milli INTEGER CHECK (accepted_milli >= 0),
+  rejected_milli INTEGER CHECK (rejected_milli >= 0),
+  unit_price_paise INTEGER CHECK (unit_price_paise >= 0),
+  charge_paise INTEGER CHECK (charge_paise >= 0),
+  tax_paise INTEGER CHECK (tax_paise >= 0),
+  line_state TEXT,
+  instruction TEXT,
+  record_version INTEGER NOT NULL DEFAULT 1 CHECK (record_version > 0),
+  modified_at_ms INTEGER NOT NULL,
+  deleted_at_ms INTEGER,
+  PRIMARY KEY (branch_id, record_uid),
+  FOREIGN KEY (branch_id) REFERENCES org_branches(branch_id),
+  UNIQUE (branch_id, step_uid, line_no),
+  FOREIGN KEY (branch_id, step_uid) REFERENCES ops_document_steps(branch_id, record_uid),
+  FOREIGN KEY (item_uid) REFERENCES mst_items(item_uid),
+  CHECK (COALESCE(accepted_milli,0) + COALESCE(rejected_milli,0) <= qty_milli)
+)
+''',
+    'CREATE INDEX ix_ops_step_lines_1 ON ops_step_lines (branch_id, item_uid)',
+    'CREATE INDEX ix_ops_step_lines_2 ON ops_step_lines (branch_id, source_line_uid)',
+    '''
+CREATE TABLE ops_bookings (
+  branch_id INTEGER NOT NULL,
+  record_uid TEXT NOT NULL CHECK (length(record_uid) BETWEEN 1 AND 128),
+  resource_uid TEXT NOT NULL,
+  party_uid TEXT,
+  order_uid TEXT,
+  start_ms INTEGER NOT NULL,
+  end_ms INTEGER NOT NULL,
+  covers INTEGER NOT NULL CHECK (covers > 0),
+  state TEXT NOT NULL,
+  contact_ref TEXT,
+  record_version INTEGER NOT NULL DEFAULT 1 CHECK (record_version > 0),
+  modified_at_ms INTEGER NOT NULL,
+  deleted_at_ms INTEGER,
+  PRIMARY KEY (branch_id, record_uid),
+  FOREIGN KEY (branch_id) REFERENCES org_branches(branch_id),
+  FOREIGN KEY (branch_id, resource_uid) REFERENCES biz_resources(branch_id, resource_uid),
+  FOREIGN KEY (party_uid) REFERENCES mst_parties(party_uid),
+  FOREIGN KEY (branch_id, order_uid) REFERENCES pos_sales(branch_id, sale_uid),
+  CHECK (end_ms > start_ms)
+)
+''',
+    'CREATE INDEX ix_ops_bookings_1 ON ops_bookings (branch_id, resource_uid, start_ms)',
+    'CREATE INDEX ix_ops_bookings_2 ON ops_bookings (branch_id, state, start_ms)',
+    '''
+CREATE TABLE supplier_catalog_lines (
+  branch_id INTEGER NOT NULL,
+  record_uid TEXT NOT NULL CHECK (length(record_uid) BETWEEN 1 AND 128),
+  party_uid TEXT NOT NULL,
+  item_uid TEXT NOT NULL,
+  offer_ref TEXT NOT NULL,
+  pack_milli INTEGER NOT NULL CHECK (pack_milli > 0),
+  min_milli INTEGER NOT NULL CHECK (min_milli > 0),
+  unit_price_paise INTEGER NOT NULL CHECK (unit_price_paise >= 0),
+  freight_paise INTEGER CHECK (freight_paise >= 0),
+  tax_paise INTEGER CHECK (tax_paise >= 0),
+  lead_days INTEGER CHECK (lead_days >= 0),
+  valid_from_ms INTEGER NOT NULL,
+  valid_to_ms INTEGER,
+  state TEXT NOT NULL,
+  record_version INTEGER NOT NULL DEFAULT 1 CHECK (record_version > 0),
+  modified_at_ms INTEGER NOT NULL,
+  deleted_at_ms INTEGER,
+  PRIMARY KEY (branch_id, record_uid),
+  FOREIGN KEY (branch_id) REFERENCES org_branches(branch_id),
+  UNIQUE (branch_id, party_uid, item_uid, offer_ref),
+  FOREIGN KEY (party_uid) REFERENCES mst_parties(party_uid),
+  FOREIGN KEY (item_uid) REFERENCES mst_items(item_uid),
+  CHECK (valid_to_ms IS NULL OR valid_to_ms >= valid_from_ms)
+)
+''',
+    'CREATE INDEX ix_supplier_catalog_lines_1 ON supplier_catalog_lines (branch_id, item_uid, state)',
+    'CREATE INDEX ix_supplier_catalog_lines_2 ON supplier_catalog_lines (branch_id, party_uid, valid_from_ms)',
+    '''
+CREATE TABLE party_terms (
+  branch_id INTEGER NOT NULL,
+  record_uid TEXT NOT NULL CHECK (length(record_uid) BETWEEN 1 AND 128),
+  party_uid TEXT NOT NULL,
+  side TEXT NOT NULL,
+  valid_from_ms INTEGER NOT NULL,
+  terms_days INTEGER CHECK (terms_days >= 0),
+  limit_paise INTEGER CHECK (limit_paise >= 0),
+  state TEXT NOT NULL,
+  tier TEXT,
+  preferred_contact_uid TEXT,
+  approval_uid TEXT,
+  record_version INTEGER NOT NULL DEFAULT 1 CHECK (record_version > 0),
+  modified_at_ms INTEGER NOT NULL,
+  deleted_at_ms INTEGER,
+  PRIMARY KEY (branch_id, record_uid),
+  FOREIGN KEY (branch_id) REFERENCES org_branches(branch_id),
+  UNIQUE (branch_id, party_uid, side, valid_from_ms),
+  FOREIGN KEY (branch_id, approval_uid) REFERENCES ops_work_items(branch_id, record_uid),
+  FOREIGN KEY (party_uid) REFERENCES mst_parties(party_uid),
+  CHECK (side IN ('CUSTOMER','SUPPLIER'))
+)
+''',
+    'CREATE INDEX ix_party_terms_1 ON party_terms (branch_id, side, state)',
+    '''
+CREATE TABLE party_contacts (
+  branch_id INTEGER NOT NULL,
+  record_uid TEXT NOT NULL CHECK (length(record_uid) BETWEEN 1 AND 128),
+  party_uid TEXT NOT NULL,
+  contact_kind TEXT NOT NULL,
+  label TEXT,
+  phone TEXT,
+  email TEXT,
+  address_text TEXT,
+  tax_ref TEXT,
+  valid_from_ms INTEGER NOT NULL,
+  valid_to_ms INTEGER,
+  record_version INTEGER NOT NULL DEFAULT 1 CHECK (record_version > 0),
+  modified_at_ms INTEGER NOT NULL,
+  deleted_at_ms INTEGER,
+  PRIMARY KEY (branch_id, record_uid),
+  FOREIGN KEY (branch_id) REFERENCES org_branches(branch_id),
+  FOREIGN KEY (party_uid) REFERENCES mst_parties(party_uid),
+  CHECK (valid_to_ms IS NULL OR valid_to_ms >= valid_from_ms)
+)
+''',
+    'CREATE INDEX ix_party_contacts_1 ON party_contacts (branch_id, party_uid, contact_kind)',
+    '''
+CREATE TABLE crm_groups (
+  branch_id INTEGER NOT NULL,
+  record_uid TEXT NOT NULL CHECK (length(record_uid) BETWEEN 1 AND 128),
+  group_code TEXT NOT NULL,
+  name TEXT NOT NULL,
+  group_kind TEXT NOT NULL,
+  state TEXT NOT NULL,
+  rule_ref TEXT,
+  record_version INTEGER NOT NULL DEFAULT 1 CHECK (record_version > 0),
+  modified_at_ms INTEGER NOT NULL,
+  deleted_at_ms INTEGER,
+  PRIMARY KEY (branch_id, record_uid),
+  FOREIGN KEY (branch_id) REFERENCES org_branches(branch_id),
+  UNIQUE (branch_id, group_code)
+)
+''',
+    'CREATE INDEX ix_crm_groups_1 ON crm_groups (branch_id, group_kind, state)',
+    '''
+CREATE TABLE crm_group_members (
+  branch_id INTEGER NOT NULL,
+  record_uid TEXT NOT NULL CHECK (length(record_uid) BETWEEN 1 AND 128),
+  group_uid TEXT NOT NULL,
+  party_uid TEXT NOT NULL,
+  start_ms INTEGER NOT NULL,
+  end_ms INTEGER,
+  record_version INTEGER NOT NULL DEFAULT 1 CHECK (record_version > 0),
+  modified_at_ms INTEGER NOT NULL,
+  deleted_at_ms INTEGER,
+  PRIMARY KEY (branch_id, record_uid),
+  FOREIGN KEY (branch_id) REFERENCES org_branches(branch_id),
+  UNIQUE (branch_id, group_uid, party_uid, start_ms),
+  FOREIGN KEY (branch_id, group_uid) REFERENCES crm_groups(branch_id, record_uid),
+  FOREIGN KEY (party_uid) REFERENCES mst_parties(party_uid),
+  CHECK (end_ms IS NULL OR end_ms >= start_ms)
+)
+''',
+    'CREATE INDEX ix_crm_group_members_1 ON crm_group_members (branch_id, party_uid, end_ms)',
+    '''
+CREATE TABLE crm_interactions (
+  branch_id INTEGER NOT NULL,
+  record_uid TEXT NOT NULL CHECK (length(record_uid) BETWEEN 1 AND 128),
+  party_uid TEXT NOT NULL,
+  interaction_kind TEXT NOT NULL,
+  source_uid TEXT,
+  channel TEXT,
+  state TEXT NOT NULL,
+  actor_uid TEXT NOT NULL,
+  event_ms INTEGER NOT NULL,
+  due_ms INTEGER,
+  score INTEGER CHECK (score >= 0),
+  amount_paise INTEGER CHECK (amount_paise >= 0),
+  evidence_ref TEXT,
+  note TEXT,
+  record_version INTEGER NOT NULL DEFAULT 1 CHECK (record_version > 0),
+  modified_at_ms INTEGER NOT NULL,
+  deleted_at_ms INTEGER,
+  PRIMARY KEY (branch_id, record_uid),
+  FOREIGN KEY (branch_id) REFERENCES org_branches(branch_id),
+  FOREIGN KEY (party_uid) REFERENCES mst_parties(party_uid)
+)
+''',
+    'CREATE INDEX ix_crm_interactions_1 ON crm_interactions (branch_id, party_uid, event_ms)',
+    'CREATE INDEX ix_crm_interactions_2 ON crm_interactions (branch_id, interaction_kind, state, due_ms)',
+    '''
+CREATE TABLE crm_reward_entries (
+  branch_id INTEGER NOT NULL,
+  record_uid TEXT NOT NULL CHECK (length(record_uid) BETWEEN 1 AND 128),
+  party_uid TEXT NOT NULL,
+  program_uid TEXT NOT NULL,
+  source_uid TEXT NOT NULL,
+  entry_kind TEXT NOT NULL,
+  points_delta INTEGER NOT NULL,
+  event_ms INTEGER NOT NULL,
+  expires_ms INTEGER,
+  reversal_of TEXT,
+  record_version INTEGER NOT NULL DEFAULT 1 CHECK (record_version > 0),
+  modified_at_ms INTEGER NOT NULL,
+  deleted_at_ms INTEGER,
+  PRIMARY KEY (branch_id, record_uid),
+  FOREIGN KEY (branch_id) REFERENCES org_branches(branch_id),
+  UNIQUE (branch_id, program_uid, party_uid, source_uid, entry_kind),
+  FOREIGN KEY (branch_id, reversal_of) REFERENCES crm_reward_entries(branch_id, record_uid),
+  FOREIGN KEY (party_uid) REFERENCES mst_parties(party_uid),
+  CHECK (points_delta <> 0)
+)
+''',
+    'CREATE INDEX ix_crm_reward_entries_1 ON crm_reward_entries (branch_id, party_uid, program_uid, event_ms)',
+    '''
+CREATE TABLE credit_obligations (
+  branch_id INTEGER NOT NULL,
+  record_uid TEXT NOT NULL CHECK (length(record_uid) BETWEEN 1 AND 128),
+  party_uid TEXT NOT NULL,
+  side TEXT NOT NULL,
+  source_kind TEXT NOT NULL,
+  source_uid TEXT NOT NULL,
+  principal_paise INTEGER NOT NULL CHECK (principal_paise > 0),
+  issue_ms INTEGER NOT NULL,
+  due_ms INTEGER,
+  original_due_ms INTEGER,
+  currency TEXT NOT NULL,
+  state TEXT NOT NULL,
+  record_version INTEGER NOT NULL DEFAULT 1 CHECK (record_version > 0),
+  modified_at_ms INTEGER NOT NULL,
+  deleted_at_ms INTEGER,
+  PRIMARY KEY (branch_id, record_uid),
+  FOREIGN KEY (branch_id) REFERENCES org_branches(branch_id),
+  UNIQUE (branch_id, side, source_kind, source_uid),
+  FOREIGN KEY (party_uid) REFERENCES mst_parties(party_uid),
+  CHECK (side IN ('RECEIVABLE','PAYABLE'))
+)
+''',
+    'CREATE INDEX ix_credit_obligations_1 ON credit_obligations (branch_id, party_uid, due_ms)',
+    'CREATE INDEX ix_credit_obligations_2 ON credit_obligations (branch_id, state, due_ms)',
+    '''
+CREATE TABLE credit_allocations (
+  branch_id INTEGER NOT NULL,
+  record_uid TEXT NOT NULL CHECK (length(record_uid) BETWEEN 1 AND 128),
+  obligation_uid TEXT NOT NULL,
+  evidence_kind TEXT NOT NULL,
+  evidence_uid TEXT NOT NULL,
+  leg_no INTEGER NOT NULL CHECK (leg_no > 0),
+  amount_paise INTEGER NOT NULL CHECK (amount_paise > 0),
+  direction TEXT NOT NULL,
+  effective_ms INTEGER NOT NULL,
+  reversal_of TEXT,
+  approval_uid TEXT,
+  record_version INTEGER NOT NULL DEFAULT 1 CHECK (record_version > 0),
+  modified_at_ms INTEGER NOT NULL,
+  deleted_at_ms INTEGER,
+  PRIMARY KEY (branch_id, record_uid),
+  FOREIGN KEY (branch_id) REFERENCES org_branches(branch_id),
+  UNIQUE (branch_id, evidence_kind, evidence_uid, leg_no),
+  FOREIGN KEY (branch_id, obligation_uid) REFERENCES credit_obligations(branch_id, record_uid),
+  FOREIGN KEY (branch_id, reversal_of) REFERENCES credit_allocations(branch_id, record_uid),
+  FOREIGN KEY (branch_id, approval_uid) REFERENCES ops_work_items(branch_id, record_uid),
+  CHECK (direction IN ('APPLY','REVERSE'))
+)
+''',
+    'CREATE INDEX ix_credit_allocations_1 ON credit_allocations (branch_id, obligation_uid, effective_ms)',
+    '''
+CREATE TABLE cash_entries (
+  branch_id INTEGER NOT NULL,
+  record_uid TEXT NOT NULL CHECK (length(record_uid) BETWEEN 1 AND 128),
+  session_uid TEXT NOT NULL,
+  source_kind TEXT NOT NULL,
+  source_uid TEXT NOT NULL,
+  leg_no INTEGER NOT NULL CHECK (leg_no > 0),
+  direction TEXT NOT NULL,
+  amount_paise INTEGER NOT NULL CHECK (amount_paise > 0),
+  actor_uid TEXT NOT NULL,
+  event_ms INTEGER NOT NULL,
+  note TEXT,
+  record_version INTEGER NOT NULL DEFAULT 1 CHECK (record_version > 0),
+  modified_at_ms INTEGER NOT NULL,
+  deleted_at_ms INTEGER,
+  PRIMARY KEY (branch_id, record_uid),
+  FOREIGN KEY (branch_id) REFERENCES org_branches(branch_id),
+  UNIQUE (branch_id, source_kind, source_uid, leg_no),
+  FOREIGN KEY (branch_id, session_uid) REFERENCES fin_cash_sessions(branch_id, cash_session_uid),
+  CHECK (direction IN ('IN','OUT'))
+)
+''',
+    'CREATE INDEX ix_cash_entries_1 ON cash_entries (branch_id, session_uid, event_ms)',
+    '''
+CREATE TABLE staff_shifts (
+  branch_id INTEGER NOT NULL,
+  record_uid TEXT NOT NULL CHECK (length(record_uid) BETWEEN 1 AND 128),
+  user_uid TEXT NOT NULL,
+  shift_kind TEXT NOT NULL,
+  start_ms INTEGER NOT NULL,
+  end_ms INTEGER NOT NULL,
+  state TEXT NOT NULL,
+  parent_uid TEXT,
+  request_uid TEXT,
+  paid INTEGER CHECK (paid IN (0,1)),
+  timezone_name TEXT NOT NULL,
+  record_version INTEGER NOT NULL DEFAULT 1 CHECK (record_version > 0),
+  modified_at_ms INTEGER NOT NULL,
+  deleted_at_ms INTEGER,
+  PRIMARY KEY (branch_id, record_uid),
+  FOREIGN KEY (branch_id) REFERENCES org_branches(branch_id),
+  FOREIGN KEY (branch_id, parent_uid) REFERENCES staff_shifts(branch_id, record_uid),
+  FOREIGN KEY (branch_id, request_uid) REFERENCES ops_work_items(branch_id, record_uid),
+  FOREIGN KEY (user_uid) REFERENCES org_users(user_uid),
+  CHECK (end_ms > start_ms)
+)
+''',
+    'CREATE INDEX ix_staff_shifts_1 ON staff_shifts (branch_id, user_uid, start_ms)',
+    'CREATE INDEX ix_staff_shifts_2 ON staff_shifts (branch_id, state, start_ms)',
+    '''
+CREATE TABLE staff_punches (
+  branch_id INTEGER NOT NULL,
+  record_uid TEXT NOT NULL CHECK (length(record_uid) BETWEEN 1 AND 128),
+  user_uid TEXT NOT NULL,
+  shift_uid TEXT,
+  clock_in_ms INTEGER NOT NULL,
+  clock_out_ms INTEGER,
+  method TEXT NOT NULL,
+  state TEXT NOT NULL,
+  proof_ref TEXT,
+  record_version INTEGER NOT NULL DEFAULT 1 CHECK (record_version > 0),
+  modified_at_ms INTEGER NOT NULL,
+  deleted_at_ms INTEGER,
+  PRIMARY KEY (branch_id, record_uid),
+  FOREIGN KEY (branch_id) REFERENCES org_branches(branch_id),
+  UNIQUE (branch_id, user_uid, clock_in_ms),
+  FOREIGN KEY (branch_id, shift_uid) REFERENCES staff_shifts(branch_id, record_uid),
+  FOREIGN KEY (user_uid) REFERENCES org_users(user_uid),
+  CHECK (clock_out_ms IS NULL OR clock_out_ms >= clock_in_ms)
+)
+''',
+    'CREATE INDEX ix_staff_punches_1 ON staff_punches (branch_id, user_uid, state)',
+    '''
+CREATE TABLE staff_leave_entries (
+  branch_id INTEGER NOT NULL,
+  record_uid TEXT NOT NULL CHECK (length(record_uid) BETWEEN 1 AND 128),
+  user_uid TEXT NOT NULL,
+  leave_kind TEXT NOT NULL,
+  source_uid TEXT NOT NULL,
+  entry_kind TEXT NOT NULL,
+  minutes_delta INTEGER NOT NULL,
+  start_ms INTEGER NOT NULL,
+  end_ms INTEGER,
+  state TEXT NOT NULL,
+  approval_uid TEXT,
+  record_version INTEGER NOT NULL DEFAULT 1 CHECK (record_version > 0),
+  modified_at_ms INTEGER NOT NULL,
+  deleted_at_ms INTEGER,
+  PRIMARY KEY (branch_id, record_uid),
+  FOREIGN KEY (branch_id) REFERENCES org_branches(branch_id),
+  UNIQUE (branch_id, user_uid, leave_kind, source_uid, entry_kind),
+  FOREIGN KEY (branch_id, approval_uid) REFERENCES ops_work_items(branch_id, record_uid),
+  FOREIGN KEY (user_uid) REFERENCES org_users(user_uid)
+)
+''',
+    'CREATE INDEX ix_staff_leave_entries_1 ON staff_leave_entries (branch_id, user_uid, start_ms)',
+    '''
+CREATE TABLE staff_pay_lines (
+  branch_id INTEGER NOT NULL,
+  record_uid TEXT NOT NULL CHECK (length(record_uid) BETWEEN 1 AND 128),
+  user_uid TEXT NOT NULL,
+  period_key TEXT NOT NULL,
+  component TEXT NOT NULL,
+  source_uid TEXT NOT NULL,
+  effective_ms INTEGER NOT NULL,
+  quantity_milli INTEGER,
+  rate_paise INTEGER,
+  amount_paise INTEGER NOT NULL,
+  state TEXT NOT NULL,
+  paid_ref TEXT,
+  approval_uid TEXT,
+  record_version INTEGER NOT NULL DEFAULT 1 CHECK (record_version > 0),
+  modified_at_ms INTEGER NOT NULL,
+  deleted_at_ms INTEGER,
+  PRIMARY KEY (branch_id, record_uid),
+  FOREIGN KEY (branch_id) REFERENCES org_branches(branch_id),
+  UNIQUE (branch_id, user_uid, period_key, component, source_uid),
+  FOREIGN KEY (branch_id, approval_uid) REFERENCES ops_work_items(branch_id, record_uid),
+  FOREIGN KEY (user_uid) REFERENCES org_users(user_uid)
+)
+''',
+    'CREATE INDEX ix_staff_pay_lines_1 ON staff_pay_lines (branch_id, period_key, state)',
+    'CREATE INDEX ix_staff_pay_lines_2 ON staff_pay_lines (branch_id, user_uid, effective_ms)',
+    '''
+CREATE TABLE asset_jobs (
+  branch_id INTEGER NOT NULL,
+  record_uid TEXT NOT NULL CHECK (length(record_uid) BETWEEN 1 AND 128),
+  resource_uid TEXT NOT NULL,
+  job_kind TEXT NOT NULL,
+  state TEXT NOT NULL,
+  technician_uid TEXT,
+  planned_ms INTEGER,
+  opened_ms INTEGER NOT NULL,
+  completed_ms INTEGER,
+  expense_uid TEXT,
+  work_uid TEXT,
+  downtime_ms INTEGER CHECK (downtime_ms >= 0),
+  note TEXT,
+  record_version INTEGER NOT NULL DEFAULT 1 CHECK (record_version > 0),
+  modified_at_ms INTEGER NOT NULL,
+  deleted_at_ms INTEGER,
+  PRIMARY KEY (branch_id, record_uid),
+  FOREIGN KEY (branch_id) REFERENCES org_branches(branch_id),
+  FOREIGN KEY (branch_id, work_uid) REFERENCES ops_work_items(branch_id, record_uid),
+  FOREIGN KEY (branch_id, resource_uid) REFERENCES biz_resources(branch_id, resource_uid),
+  FOREIGN KEY (technician_uid) REFERENCES org_users(user_uid),
+  CHECK (completed_ms IS NULL OR completed_ms >= opened_ms)
+)
+''',
+    'CREATE INDEX ix_asset_jobs_1 ON asset_jobs (branch_id, resource_uid, opened_ms)',
+    'CREATE INDEX ix_asset_jobs_2 ON asset_jobs (branch_id, state, planned_ms)',
+    '''
+CREATE TABLE asset_agreements (
+  branch_id INTEGER NOT NULL,
+  record_uid TEXT NOT NULL CHECK (length(record_uid) BETWEEN 1 AND 128),
+  resource_uid TEXT NOT NULL,
+  agreement_kind TEXT NOT NULL,
+  party_uid TEXT,
+  start_ms INTEGER NOT NULL,
+  end_ms INTEGER NOT NULL,
+  cost_paise INTEGER CHECK (cost_paise >= 0),
+  residual_paise INTEGER CHECK (residual_paise >= 0),
+  useful_months INTEGER CHECK (useful_months > 0),
+  contract_ref TEXT,
+  state TEXT NOT NULL,
+  record_version INTEGER NOT NULL DEFAULT 1 CHECK (record_version > 0),
+  modified_at_ms INTEGER NOT NULL,
+  deleted_at_ms INTEGER,
+  PRIMARY KEY (branch_id, record_uid),
+  FOREIGN KEY (branch_id) REFERENCES org_branches(branch_id),
+  FOREIGN KEY (branch_id, resource_uid) REFERENCES biz_resources(branch_id, resource_uid),
+  FOREIGN KEY (party_uid) REFERENCES mst_parties(party_uid),
+  CHECK (end_ms >= start_ms)
+)
+''',
+    'CREATE INDEX ix_asset_agreements_1 ON asset_agreements (branch_id, resource_uid, end_ms)',
+    'CREATE INDEX ix_asset_agreements_2 ON asset_agreements (branch_id, state, end_ms)',
+    '''
+CREATE TABLE asset_events (
+  branch_id INTEGER NOT NULL,
+  record_uid TEXT NOT NULL CHECK (length(record_uid) BETWEEN 1 AND 128),
+  resource_uid TEXT NOT NULL,
+  event_kind TEXT NOT NULL,
+  actor_uid TEXT NOT NULL,
+  custodian_uid TEXT,
+  source_uid TEXT NOT NULL,
+  event_ms INTEGER NOT NULL,
+  amount_paise INTEGER CHECK (amount_paise >= 0),
+  approval_uid TEXT,
+  note TEXT,
+  record_version INTEGER NOT NULL DEFAULT 1 CHECK (record_version > 0),
+  modified_at_ms INTEGER NOT NULL,
+  deleted_at_ms INTEGER,
+  PRIMARY KEY (branch_id, record_uid),
+  FOREIGN KEY (branch_id) REFERENCES org_branches(branch_id),
+  UNIQUE (branch_id, resource_uid, event_kind, source_uid),
+  FOREIGN KEY (branch_id, approval_uid) REFERENCES ops_work_items(branch_id, record_uid),
+  FOREIGN KEY (branch_id, resource_uid) REFERENCES biz_resources(branch_id, resource_uid),
+  FOREIGN KEY (custodian_uid) REFERENCES org_users(user_uid)
+)
+''',
+    'CREATE INDEX ix_asset_events_1 ON asset_events (branch_id, custodian_uid, event_ms)',
+    'CREATE INDEX ix_asset_events_2 ON asset_events (branch_id, resource_uid, event_ms)',
+    '''
+CREATE TABLE fin_budgets (
+  branch_id INTEGER NOT NULL,
+  record_uid TEXT NOT NULL CHECK (length(record_uid) BETWEEN 1 AND 128),
+  category_code TEXT NOT NULL,
+  start_ms INTEGER NOT NULL,
+  end_ms INTEGER NOT NULL,
+  amount_paise INTEGER NOT NULL CHECK (amount_paise >= 0),
+  state TEXT NOT NULL,
+  approval_uid TEXT,
+  record_version INTEGER NOT NULL DEFAULT 1 CHECK (record_version > 0),
+  modified_at_ms INTEGER NOT NULL,
+  deleted_at_ms INTEGER,
+  PRIMARY KEY (branch_id, record_uid),
+  FOREIGN KEY (branch_id) REFERENCES org_branches(branch_id),
+  UNIQUE (branch_id, category_code, start_ms, end_ms),
+  FOREIGN KEY (branch_id, approval_uid) REFERENCES ops_work_items(branch_id, record_uid),
+  CHECK (end_ms > start_ms)
+)
+''',
+    'CREATE INDEX ix_fin_budgets_1 ON fin_budgets (branch_id, start_ms, end_ms)',
+    '''
+CREATE TABLE stock_reservations (
+  branch_id INTEGER NOT NULL,
+  record_uid TEXT NOT NULL CHECK (length(record_uid) BETWEEN 1 AND 128),
+  item_uid TEXT NOT NULL,
+  source_line_uid TEXT NOT NULL,
+  bucket TEXT NOT NULL,
+  qty_milli INTEGER NOT NULL CHECK (qty_milli > 0),
+  state TEXT NOT NULL,
+  expires_ms INTEGER,
+  record_version INTEGER NOT NULL DEFAULT 1 CHECK (record_version > 0),
+  modified_at_ms INTEGER NOT NULL,
+  deleted_at_ms INTEGER,
+  PRIMARY KEY (branch_id, record_uid),
+  FOREIGN KEY (branch_id) REFERENCES org_branches(branch_id),
+  UNIQUE (branch_id, source_line_uid, bucket),
+  FOREIGN KEY (item_uid) REFERENCES mst_items(item_uid)
+)
+''',
+    'CREATE INDEX ix_stock_reservations_1 ON stock_reservations (branch_id, item_uid, state)',
+    '''
+CREATE TABLE unit_conversions (
+  branch_id INTEGER NOT NULL,
+  record_uid TEXT NOT NULL CHECK (length(record_uid) BETWEEN 1 AND 128),
+  item_uid TEXT NOT NULL,
+  from_unit_uid TEXT NOT NULL,
+  to_unit_uid TEXT NOT NULL,
+  numerator INTEGER NOT NULL CHECK (numerator > 0),
+  denominator INTEGER NOT NULL CHECK (denominator > 0),
+  effective_ms INTEGER NOT NULL,
+  record_version INTEGER NOT NULL DEFAULT 1 CHECK (record_version > 0),
+  modified_at_ms INTEGER NOT NULL,
+  deleted_at_ms INTEGER,
+  PRIMARY KEY (branch_id, record_uid),
+  FOREIGN KEY (branch_id) REFERENCES org_branches(branch_id),
+  UNIQUE (branch_id, item_uid, from_unit_uid, to_unit_uid, effective_ms),
+  FOREIGN KEY (item_uid) REFERENCES mst_items(item_uid),
+  FOREIGN KEY (from_unit_uid) REFERENCES mst_units(unit_uid),
+  FOREIGN KEY (to_unit_uid) REFERENCES mst_units(unit_uid),
+  CHECK (from_unit_uid <> to_unit_uid)
+)
+''',
+    'CREATE INDEX ix_unit_conversions_1 ON unit_conversions (branch_id, from_unit_uid, to_unit_uid)',
+    '''
+CREATE TABLE stock_cost_entries (
+  branch_id INTEGER NOT NULL,
+  record_uid TEXT NOT NULL CHECK (length(record_uid) BETWEEN 1 AND 128),
+  movement_uid TEXT NOT NULL,
+  layer_ref TEXT NOT NULL,
+  item_uid TEXT NOT NULL,
+  qty_delta_milli INTEGER NOT NULL,
+  value_delta_paise INTEGER NOT NULL,
+  event_ms INTEGER NOT NULL,
+  record_version INTEGER NOT NULL DEFAULT 1 CHECK (record_version > 0),
+  modified_at_ms INTEGER NOT NULL,
+  deleted_at_ms INTEGER,
+  PRIMARY KEY (branch_id, record_uid),
+  FOREIGN KEY (branch_id) REFERENCES org_branches(branch_id),
+  UNIQUE (branch_id, movement_uid, layer_ref),
+  FOREIGN KEY (branch_id, movement_uid) REFERENCES inv_stock_movements(branch_id, movement_uid),
+  FOREIGN KEY (item_uid) REFERENCES mst_items(item_uid),
+  CHECK (qty_delta_milli <> 0)
+)
+''',
+    'CREATE INDEX ix_stock_cost_entries_1 ON stock_cost_entries (branch_id, item_uid, event_ms)',
+    'CREATE INDEX ix_stock_cost_entries_2 ON stock_cost_entries (branch_id, layer_ref, event_ms)',
+    '''
+CREATE TABLE report_definitions (
+  branch_id INTEGER NOT NULL,
+  record_uid TEXT NOT NULL CHECK (length(record_uid) BETWEEN 1 AND 128),
+  owner_uid TEXT NOT NULL,
+  name TEXT NOT NULL,
+  spec_version INTEGER NOT NULL CHECK (spec_version > 0),
+  definition_json TEXT NOT NULL,
+  state TEXT NOT NULL,
+  output_format TEXT NOT NULL,
+  schedule_uid TEXT,
+  record_version INTEGER NOT NULL DEFAULT 1 CHECK (record_version > 0),
+  modified_at_ms INTEGER NOT NULL,
+  deleted_at_ms INTEGER,
+  PRIMARY KEY (branch_id, record_uid),
+  FOREIGN KEY (branch_id) REFERENCES org_branches(branch_id),
+  UNIQUE (branch_id, owner_uid, name),
+  FOREIGN KEY (branch_id, schedule_uid) REFERENCES ops_schedules(branch_id, record_uid)
+)
+''',
+    'CREATE INDEX ix_report_definitions_1 ON report_definitions (branch_id, owner_uid, state)',
+    '''
+CREATE TABLE staff_profiles (
+  branch_id INTEGER NOT NULL,
+  record_uid TEXT NOT NULL CHECK (length(record_uid) BETWEEN 1 AND 128),
+  user_uid TEXT NOT NULL,
+  display_name TEXT NOT NULL,
+  phone TEXT,
+  joined_ms INTEGER,
+  employment_type TEXT NOT NULL,
+  employment_state TEXT NOT NULL,
+  record_version INTEGER NOT NULL DEFAULT 1 CHECK (record_version > 0),
+  modified_at_ms INTEGER NOT NULL,
+  deleted_at_ms INTEGER,
+  PRIMARY KEY (branch_id, record_uid),
+  FOREIGN KEY (branch_id) REFERENCES org_branches(branch_id),
+  UNIQUE (branch_id, user_uid),
+  FOREIGN KEY (user_uid) REFERENCES org_users(user_uid)
+)
+''',
+    'CREATE INDEX ix_staff_profiles_1 ON staff_profiles (branch_id, employment_state)',
+    '''
+CREATE TABLE replica_identity (
+  branch_id INTEGER NOT NULL,
+  record_uid TEXT NOT NULL CHECK (length(record_uid) BETWEEN 1 AND 128),
+  entity_kind TEXT NOT NULL,
+  entity_uid TEXT NOT NULL,
+  host_key TEXT,
+  server_revision INTEGER NOT NULL CHECK (server_revision >= 0),
+  record_version INTEGER NOT NULL DEFAULT 1 CHECK (record_version > 0),
+  modified_at_ms INTEGER NOT NULL,
+  deleted_at_ms INTEGER,
+  PRIMARY KEY (branch_id, record_uid),
+  FOREIGN KEY (branch_id) REFERENCES org_branches(branch_id),
+  UNIQUE (branch_id, entity_kind, entity_uid),
+  UNIQUE (branch_id, entity_kind, host_key)
+)
+''',
+    'CREATE INDEX ix_replica_identity_1 ON replica_identity (branch_id, entity_kind, server_revision)',
+    '''
+CREATE TABLE replica_checkpoints (
+  branch_id INTEGER NOT NULL,
+  record_uid TEXT NOT NULL CHECK (length(record_uid) BETWEEN 1 AND 128),
+  installation_uid TEXT NOT NULL,
+  stream_key TEXT NOT NULL,
+  filter_version INTEGER NOT NULL CHECK (filter_version > 0),
+  epoch TEXT NOT NULL,
+  applied_seq INTEGER NOT NULL CHECK (applied_seq >= 0),
+  snapshot_uid TEXT,
+  confirmed_ms INTEGER,
+  record_version INTEGER NOT NULL DEFAULT 1 CHECK (record_version > 0),
+  modified_at_ms INTEGER NOT NULL,
+  deleted_at_ms INTEGER,
+  PRIMARY KEY (branch_id, record_uid),
+  FOREIGN KEY (branch_id) REFERENCES org_branches(branch_id),
+  UNIQUE (branch_id, installation_uid, stream_key, filter_version)
+)
+''',
+    'CREATE INDEX ix_replica_checkpoints_1 ON replica_checkpoints (branch_id, stream_key, applied_seq)',
+    '''
+CREATE TABLE replica_commands (
+  branch_id INTEGER NOT NULL,
+  record_uid TEXT NOT NULL CHECK (length(record_uid) BETWEEN 1 AND 128),
+  installation_uid TEXT NOT NULL,
+  local_seq INTEGER NOT NULL CHECK (local_seq > 0),
+  aggregate_kind TEXT NOT NULL,
+  aggregate_uid TEXT NOT NULL,
+  base_revision INTEGER NOT NULL CHECK (base_revision >= 0),
+  actor_uid TEXT NOT NULL,
+  policy_revision TEXT NOT NULL,
+  function_key TEXT NOT NULL,
+  command_body TEXT NOT NULL,
+  request_hash TEXT NOT NULL,
+  state TEXT NOT NULL,
+  next_attempt_ms INTEGER,
+  record_version INTEGER NOT NULL DEFAULT 1 CHECK (record_version > 0),
+  modified_at_ms INTEGER NOT NULL,
+  deleted_at_ms INTEGER,
+  PRIMARY KEY (branch_id, record_uid),
+  FOREIGN KEY (branch_id) REFERENCES org_branches(branch_id),
+  UNIQUE (branch_id, installation_uid, local_seq)
+)
+''',
+    'CREATE INDEX ix_replica_commands_1 ON replica_commands (branch_id, state, next_attempt_ms)',
+    'CREATE INDEX ix_replica_commands_2 ON replica_commands (branch_id, aggregate_kind, aggregate_uid)',
+    '''
+CREATE TABLE policy_leases (
+  branch_id INTEGER NOT NULL,
+  record_uid TEXT NOT NULL CHECK (length(record_uid) BETWEEN 1 AND 128),
+  installation_uid TEXT NOT NULL,
+  actor_uid TEXT NOT NULL,
+  purpose TEXT NOT NULL,
+  policy_revision TEXT NOT NULL,
+  issued_ms INTEGER NOT NULL,
+  expires_ms INTEGER NOT NULL,
+  verified_server_ms INTEGER NOT NULL,
+  key_id TEXT NOT NULL,
+  signed_envelope TEXT NOT NULL,
+  record_version INTEGER NOT NULL DEFAULT 1 CHECK (record_version > 0),
+  modified_at_ms INTEGER NOT NULL,
+  deleted_at_ms INTEGER,
+  PRIMARY KEY (branch_id, record_uid),
+  FOREIGN KEY (branch_id) REFERENCES org_branches(branch_id),
+  UNIQUE (branch_id, installation_uid, actor_uid, purpose),
+  CHECK (expires_ms > issued_ms)
+)
+''',
+    'CREATE INDEX ix_policy_leases_1 ON policy_leases (branch_id, expires_ms)',
+    '''
+CREATE TABLE fin_standalone_settlements (
+  branch_id INTEGER NOT NULL,
+  record_uid TEXT NOT NULL CHECK (length(record_uid) BETWEEN 1 AND 128),
+  source_kind TEXT NOT NULL,
+  source_uid TEXT NOT NULL,
+  leg_no INTEGER NOT NULL CHECK (leg_no > 0),
+  party_uid TEXT,
+  user_uid TEXT,
+  method TEXT NOT NULL,
+  direction TEXT NOT NULL,
+  amount_paise INTEGER NOT NULL CHECK (amount_paise > 0),
+  state TEXT NOT NULL,
+  reference_code TEXT,
+  confirmed_ms INTEGER,
+  record_version INTEGER NOT NULL DEFAULT 1 CHECK (record_version > 0),
+  modified_at_ms INTEGER NOT NULL,
+  deleted_at_ms INTEGER,
+  PRIMARY KEY (branch_id, record_uid),
+  FOREIGN KEY (branch_id) REFERENCES org_branches(branch_id),
+  UNIQUE (branch_id, source_kind, source_uid, leg_no),
+  FOREIGN KEY (party_uid) REFERENCES mst_parties(party_uid),
+  FOREIGN KEY (user_uid) REFERENCES org_users(user_uid),
+  CHECK (direction IN ('IN','OUT')),
+  CHECK (state IN ('PENDING','CONFIRMED','FAILED','VOID'))
+)
+''',
+    'CREATE INDEX ix_fin_standalone_settlements_1 ON fin_standalone_settlements (branch_id, state, confirmed_ms)',
+    'CREATE INDEX ix_fin_standalone_settlements_2 ON fin_standalone_settlements (branch_id, party_uid, confirmed_ms)',
+  ];
+
   static Future<void> refreshDirtyTriggers(Database db) async {
     for (final table in _tables) {
       await db.execute('DROP TRIGGER IF EXISTS trg_${table.name}_dirty');
@@ -774,6 +1596,7 @@ class DatabaseTables {
     }
     await createSyncQueue(db);
     await createSystemDevices(db);
+    await createVersion6Foundations(db);
     for (final table in _tables) {
       for (final index in table.indexes) {
         await db.execute(index);

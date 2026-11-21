@@ -4,7 +4,7 @@ import 'package:sqflite_common/sqlite_api.dart';
 
 import 'database_tables.dart';
 
-// KALLAH POS — local SQLite connection மற்றும் Version-5 schema lifecycle.
+// KALLAH POS — local SQLite connection மற்றும் Version-6 schema lifecycle.
 //
 // முக்கியமான பிரிவுகள்:
 //   database_tables.dart -> CREATE TABLE/INDEX/VIEW/TRIGGER definitions
@@ -112,7 +112,10 @@ class AppDatabase {
                 );
               }
             }
-            if (newVersion > 5) {
+            if (oldVersion < 6 && newVersion >= 6) {
+              await DatabaseTables.createVersion6Foundations(db);
+            }
+            if (newVersion > 6) {
               throw UnsupportedError(
                 'No approved KALLAH migration from version '
                 '$oldVersion to $newVersion',
