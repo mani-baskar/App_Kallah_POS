@@ -62,6 +62,31 @@ void main() {
     expect(UiVerticalStyle.values, hasLength(14));
   });
 
+  // Only Templates 02 and 05 receive portrait artwork tiles.
+  for (final style in [
+    UiSubModuleStyle.segmentedCards,
+    UiSubModuleStyle.glassCards,
+  ]) {
+    testWidgets('portrait card has a large top icon: ' + style.id,
+        (tester) async {
+      await tester.pumpWidget(_host(style));
+      final tab = find.byKey(
+        ValueKey('sub-module-tab-' + style.id + '-overview'),
+      );
+      final bounds = tester.getSize(tab);
+      expect(bounds.height, greaterThan(bounds.width));
+      expect(bounds.width, 128);
+      final icon = find.descendant(
+        of: tab,
+        matching: find.byIcon(Icons.dashboard_outlined),
+      );
+      expect(icon, findsOneWidget);
+      expect(tester.widget<Icon>(icon).size, 54);
+      expect(find.text('Overview'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   for (final style in UiSubModuleStyle.values) {
     testWidgets('renders module navigator ' + style.id, (tester) async {
       await tester.pumpWidget(_host(style));

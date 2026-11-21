@@ -148,18 +148,19 @@ class _UiSubModuleNavigationState<T> extends State<UiSubModuleNavigation<T>> {
   );
 
   double get _horizontalHeight => switch (widget.style) {
+    // Templates 02 and 05: taller portrait cards with prominent artwork.
     UiSubModuleStyle.segmentedCards ||
-    UiSubModuleStyle.glassCards => 78,
+    UiSubModuleStyle.glassCards => 166,
     UiSubModuleStyle.featureCards => 90,
     _ => 56,
   };
 
   double _horizontalWidth(UiItem<T> item) => switch (widget.style) {
     UiSubModuleStyle.pillTabs => 110,
-    UiSubModuleStyle.segmentedCards => 110,
+    UiSubModuleStyle.segmentedCards => 128,
     UiSubModuleStyle.iconLabelTabs => 136,
     UiSubModuleStyle.underlinedTabs => 104,
-    UiSubModuleStyle.glassCards => 108,
+    UiSubModuleStyle.glassCards => 128,
     UiSubModuleStyle.compactChips => 118,
     UiSubModuleStyle.featureCards => 178,
     _ => 116,
@@ -205,7 +206,7 @@ class _UiSubModuleNavigationState<T> extends State<UiSubModuleNavigation<T>> {
     final icon = Icon(
       item.icon ?? Icons.view_module_outlined,
       color: isUnderline ? colors.primary : accent,
-      size: isFeature ? 30 : 19,
+      size: isCard ? 54 : (isFeature ? 30 : 19),
     );
 
     Widget content;
@@ -251,9 +252,32 @@ class _UiSubModuleNavigationState<T> extends State<UiSubModuleNavigation<T>> {
         ],
       );
     } else if (isCard) {
+      // Templates 02/05: large icon or supplied image at the top, label
+      // anchored below. Reuses UiItem.image; no additional image assets.
       content = Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [icon, const SizedBox(height: 7), title],
+        children: [
+          Expanded(
+            child: Center(
+              child: item.image == null
+                  ? icon
+                  : ClipRRect(
+                      borderRadius: BorderRadius.circular(13),
+                      child: Image(
+                        image: item.image!,
+                        width: 78,
+                        height: 78,
+                        fit: BoxFit.cover,
+                        errorBuilder: (context, error, stackTrace) => icon,
+                      ),
+                    ),
+            ),
+          ),
+          const SizedBox(height: 8),
+          Padding(
+            padding: const EdgeInsets.only(bottom: 4),
+            child: title,
+          ),
+        ],
       );
     } else if (isStacked || (isHybrid && active)) {
       content = Row(
