@@ -624,14 +624,18 @@ class AppDatabase {
     final activeTenant = tenantUid;
     if (activeBranch == null || activeTenant == null ||
         deviceId == null || deviceId! <= 0 ||
-        modules.isEmpty || modules.length > 50 || features.length > 500) {
+        modules.isEmpty || modules.length > 1000 || features.length > 10000) {
       throw StateError('Incomplete activated system catalog scope');
     }
     final moduleKeys = <String>{};
     for (final module in modules) {
       final key = module['module_key'];
+      final title = module['title'];
       if (key is! String || key.isEmpty || key.length > 64 ||
           !RegExp(r'^[a-z][a-z0-9_]*$').hasMatch(key) ||
+          (title != null &&
+              (title is! String || title.trim().isEmpty ||
+               title.length > 160)) ||
           module['enabled'] is! bool || !moduleKeys.add(key)) {
         throw const FormatException('Invalid system module snapshot');
       }
@@ -640,8 +644,7 @@ class AppDatabase {
     for (final feature in features) {
       final key = feature['feature_key'];
       final parent = feature['module_key'];
-      if (key is! String || key.isEmpty || key.length > 100 ||
-          !RegExp(r'^[a-z][a-z0-9_.]*$').hasMatch(key) ||
+      if (key is! String || key.trim().isEmpty || key.length > 255 ||
           parent is! String || !moduleKeys.contains(parent) ||
           feature['enabled'] is! bool || !featureKeys.add(key)) {
         throw const FormatException('Invalid system feature snapshot');
@@ -679,6 +682,11 @@ class AppDatabase {
       for (final item in modules) {
         final key = item['module_key'] as String;
         final asset = metadata[key] ?? const <String, dynamic>{};
+        // Hosting feature_group supplies the title only for NEW module rows.
+        // Existing local module title/icon/order customizations survive.
+        final title = item['title'] is String
+            ? (item['title'] as String).trim()
+            : (asset['title'] is String ? asset['title'] as String : key);
         final enabled = item['enabled'] == true ? 1 : 0;
         final previous = await txn.query('app_modules',
             columns: ['module_id'],
@@ -688,11 +696,12 @@ class AppDatabase {
           moduleIds[key] = await txn.insert('app_modules', {
             'module_uid': 'system:module:$key',
             'module_key': key,
-            'title': asset['title'] is String ? asset['title'] : key,
+            'title': title,
             'group_key': asset['group'] is String
                 ? asset['group'] : 'BUSINESS MANAGEMENT',
             'icon_key': asset['icon'] is String
-                ? asset['icon'] : 'widgets',
+                ? asset['icon']
+                : (key == 'credit' ? 'account_balance_wallet' : 'widgets'),
             'display_order': asset['order'] is int ? asset['order'] : 999,
             'enabled': enabled, 'sync_status': 'SYNCED',
           });
@@ -718,29 +727,45 @@ class AppDatabase {
       for (final item in features) {
         final moduleId = moduleIds[item['module_key']]!;
         final code = item['feature_key'] as String;
+        final featureUid = 'system:feature:$activeBranch:$code';
         final values = <String, Object?>{
           'enabled': item['enabled'] == true ? 1 : 0,
           'config_json': jsonEncode({
             'reason_code': item['reason_code'] is String
                 ? item['reason_code'] : '',
+            if (item['feature_name'] is String)
+              'feature_name': item['feature_name'],
+            if (item['feature_group'] is String)
+              'feature_group': item['feature_group'],
           }),
           'sync_status': 'SYNCED',
         };
-        final previous = await txn.query('app_features',
+        // A feature may move when Hosting changes its feature_group.
+        // Match by stable server-owned feature_uid before module_id, and
+        // re-parent that row instead of inserting a duplicate UNIQUE UID.
+        final byUid = await txn.query('app_features',
             columns: ['feature_id'],
-            where: 'module_id=? AND branch_id=? AND feature_key=?',
-            whereArgs: [moduleId, branchId, code], limit: 1);
+            where: 'feature_uid=? AND branch_id=?',
+            whereArgs: [featureUid, branchId], limit: 1);
+        final previous = byUid.isNotEmpty
+            ? byUid
+            : await txn.query('app_features',
+                columns: ['feature_id'],
+                where: 'module_id=? AND branch_id=? AND feature_key=?',
+                whereArgs: [moduleId, branchId, code], limit: 1);
         if (previous.isEmpty) {
           await txn.insert('app_features', {
             ...values,
-            'feature_uid': 'system:feature:$activeBranch:$code',
+            'feature_uid': featureUid,
             'module_id': moduleId,
             'branch_id': branchId,
             'feature_key': code,
           });
         } else {
-          await txn.update('app_features', values,
-              where: 'feature_id=?',
+          await txn.update('app_features', {
+            ...values,
+            'module_id': moduleId,
+          }, where: 'feature_id=?',
               whereArgs: [previous.single['feature_id']]);
         }
       }

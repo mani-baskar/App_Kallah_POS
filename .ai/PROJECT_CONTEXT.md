@@ -957,3 +957,14 @@ Verification: inspect added/changed paths; static imports/links/validators;
 run flutter analyze, flutter test and Android/Windows device acceptance on a
 machine with Flutter SDK. Connector environment lacks the Flutter/Dart SDK,
 so source review does NOT count as running Flutter tests.
+
+
+## 2026-11-21 — Unfiltered Hosting org_features.feature_group → local module registry
+
+**Approved design rule:** Every distinct `feature_group` from Hosting `org_features` becomes one `app_modules` row in this *activated branch's* encrypted SQLite, even when no permission to use it exists. Every `feature_code` in the Hosting table gets a corresponding branch-scoped `app_features` row. Server decisions from plan/module override/user+role permissions only determine `enabled=0/1`; they NEVER hide a feature group or prevent initial SQLite row creation. Example: newly registered group Credit, feature_code credit ⇒ `app_modules.module_key=credit`, `title=Credit`, `app_features.feature_key=credit`, `enabled=0` until authorized; enabled=1 once existing permission rules allow.
+
+**API:** Publish `app/modules/devices/system_sync.py` obtains full unfiltered org_features feature_code/name/group and derives distinct module entries. Legacy 15 IDs retained for menu compatibility; new group keys are generated deterministically (collision-safe), so adding/renaming groups changes existing `catalog_revision`. No new endpoint or polling frequency change. Authenticated branch/user/plan scope still applies to permission decisions and data writes; do not expose another branch's business information.
+
+**Local code:** `lib/core/database/app_database.dart` `applySystemCatalog()` accepts server `module.title` for newly created rows, leaves existing SQLite custom title/icon/order alone, writes features including name/group into existing config_json, and reparents existing feature_uid on Hosting group changes. Existing `app_modules`, `app_features` and the existing activated menu are reused. No new local table, folder, Dart screen or Business Sync modification. Regression added to existing `test/sqlite_system_sync_test.dart` for Credit visibility-in-DB when denied, 0→1 allowed, one row per group/feature, group reassignment, no outbound PUSH, branch FK integrity.
+
+**Important UI distinction:** An unauthorized module is present in SQLite with `enabled=0` but stays hidden in normal POS menu by the existing visibility rule. A newly authorized group such as Credit can appear in menu with existing generic placeholder screen; building a dedicated Credit page is separate and requires approval. A Secret DB Explorer "Refresh" button rereads local rows only; System Sync remains startup, hourly or long-resume, and Hosting deploy / Android build are separate. Do not claim actual handset sync or tests until independently verified.

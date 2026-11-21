@@ -191,6 +191,110 @@ void main() {
     }
   });
 
+  test('New Hosting Credit group and denied feature appear in real SQLite',
+      () async {
+    final folder = await Directory.systemTemp.createTemp(
+        'kallah_dynamic_credit_');
+    final database = await _createDatabase(folder);
+    try {
+      final snapshot = <Map<String, dynamic>>[
+        ..._modules,
+        {'module_key': 'credit', 'title': 'Credit', 'enabled': false},
+      ];
+      final features = <Map<String, dynamic>>[
+        {
+          'module_key': 'credit',
+          'feature_key': 'credit',
+          'feature_name': 'Credit & Dues',
+          'feature_group': 'Credit',
+          'enabled': false,
+          'reason_code': 'PLAN_ENTITLEMENT_REQUIRED',
+        },
+      ];
+      await database.applySystemCatalog(
+        modules: snapshot, features: features, assetModules: _seed);
+      final sql = await database.open();
+      var credits = await sql.query('app_modules',
+          where: 'module_key=?', whereArgs: ['credit']);
+      expect(credits.length, 1);
+      expect(credits.single['title'], 'Credit');
+      expect(credits.single['group_key'], 'BUSINESS MANAGEMENT');
+      expect(credits.single['enabled'], 0);
+      expect(credits.single['icon_key'], 'account_balance_wallet');
+
+      var creditFeatures = await sql.rawQuery(
+        'SELECT f.feature_key,f.enabled,f.config_json,m.module_key '
+        'FROM app_features f JOIN app_modules m ON m.module_id=f.module_id '
+        'WHERE f.feature_key=?',
+        ['credit'],
+      );
+      expect(creditFeatures.length, 1);
+      expect(creditFeatures.single['module_key'], 'credit');
+      expect(creditFeatures.single['enabled'], 0);
+      final config = jsonDecode(
+          creditFeatures.single['config_json'] as String) as Map;
+      expect(config['feature_name'], 'Credit & Dues');
+      expect(config['feature_group'], 'Credit');
+      final provider = AppDataProvider()..bindDatabase(database);
+      var menu = await provider.read('modules') as List<Map<String, dynamic>>;
+      expect(menu.singleWhere((m) => m['id'] == 'credit')['title'], 'Credit');
+      expect(menu.singleWhere((m) => m['id'] == 'credit')['status'], 'disable');
+
+      // Access changes update 0/1 only, without duplicating modules/features.
+      await database.applySystemCatalog(
+        modules: [
+          ..._modules,
+          {'module_key': 'credit', 'title': 'Credit', 'enabled': true},
+        ],
+        features: [
+          {...features.single, 'enabled': true, 'reason_code': 'ROLE_GRANTED'},
+        ],
+        assetModules: _seed,
+      );
+      menu = await provider.read('modules') as List<Map<String, dynamic>>;
+      expect(menu.singleWhere((m) => m['id'] == 'credit')['status'], 'enable');
+      expect((await sql.query('app_modules',
+          where: 'module_key=?', whereArgs: ['credit'])).length, 1);
+      expect((await sql.query('app_features',
+          where: 'feature_key=?', whereArgs: ['credit'])).length, 1);
+
+      // If Hosting changes feature_group, reparent stable feature_uid.
+      await database.applySystemCatalog(
+        modules: [
+          ..._modules,
+          {'module_key': 'loans', 'title': 'Loans', 'enabled': true},
+        ],
+        features: [
+          {
+            ...features.single,
+            'module_key': 'loans',
+            'feature_group': 'Loans',
+            'enabled': true,
+            'reason_code': 'ROLE_GRANTED',
+          },
+        ],
+        assetModules: _seed,
+      );
+      creditFeatures = await sql.rawQuery(
+        'SELECT f.feature_key,m.module_key '
+        'FROM app_features f JOIN app_modules m ON m.module_id=f.module_id '
+        'WHERE f.feature_key=?',
+        ['credit'],
+      );
+      expect(creditFeatures.length, 1);
+      expect(creditFeatures.single['module_key'], 'loans');
+      expect((await sql.query('app_modules',
+          where: 'module_key=?', whereArgs: ['credit'])).single['enabled'], 0);
+      expect((await sql.query('app_modules',
+          where: 'module_key=?', whereArgs: ['loans'])).single['title'], 'Loans');
+      expect(await sql.rawQuery('PRAGMA foreign_key_check'), isEmpty);
+      expect(await database.pendingPush(), isEmpty);
+    } finally {
+      await database.close();
+      await folder.delete(recursive: true);
+    }
+  });
+
   test('Old version 4 device rows upgrade without being deleted', () async {
     final folder = await Directory.systemTemp.createTemp('kallah_v4_migration_');
     var db = await _createDatabase(folder);
