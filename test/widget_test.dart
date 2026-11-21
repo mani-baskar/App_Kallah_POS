@@ -11,6 +11,8 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:app_kallah_pos/core/common/app_data_provider.dart';
 import 'package:app_kallah_pos/core/system_sync/system_sync.dart';
 import 'package:app_kallah_pos/features/home/dashboard_page.dart';
+import 'package:app_kallah_pos/menu/menu_drawer.dart';
+import 'package:app_kallah_pos/menu/menu_style.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
