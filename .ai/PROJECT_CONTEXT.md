@@ -1016,3 +1016,50 @@ so source review does NOT count as running Flutter tests.
 **Checks performed:** Retrieved and inspected the current branch/source PNG; verified it was a valid 192×192 image. Generated the updated 192×192 icon from that existing artwork, checked the output with Pillow and visually reviewed a before/after preview; computed the new PNG Git blob SHA `89241e5a9be53407a14a367a2d3b3a145cc480d0` and verified the GitHub-uploaded blob SHA matches. After commit, confirm all five paths point to that SHA. Flutter analyze, Flutter tests, actual Android build and physical handset launcher acceptance were not run in the editing environment.
 
 **Acceptance / rollout:** The user must install an APK built with the updated launcher resources (same package/signature and a higher build number when updating the already-installed app), then check the icon on the actual Android launcher. GitHub source push alone does not update the installed device or R2.
+
+
+## 2026-11-21 — 16-Module Functional Expectation Canonical Function Key Optimization & Cross-Module Referential Integrity
+
+**Problem:**
+- Across all 16 module `lib/features/<module>/Functional Expectation.md` specifications, there were **1,299** overly granular micro-function keys (e.g., separate keys for tab opening, tab pinning, tab auto-scroll, input validation, delta calculation, zero-delta handling, result snackbars, and transaction rollback) that were too fragmented for subscription plan tiering (`Mini`, `Silver`, `Gold`, `Diamond`) and four-role permission gating (`Employee`, `Senior Employee`, `Manager`, `Owner`).
+- Cross-module function keys referenced in consumer Section B / Section C tables were mismatched or missing against their owner module's Section B specification (including `credit.accounts.supplier_*` vs `credit.supplier_dues.supplier_*`, `employees.staff_management.employee_profile_view` vs `employees.staff_directory.employee_profile_view`, `sales.billing.post_invoice` vs `sales.billing.post_bill`, `sales.billing.share_invoice_text` vs `sales.history.share_text_invoice`, `customers.customer_directory.create_customer` vs `customers.customer_directory.add_customer`, `returns.refunds.customer_credit_adjustment` vs `returns.refunds.credit_balance_adjustment_handoff`, `cash.drawer.record_cash_movement` vs `cash.payments.record_sale_collection`, `reports.suppliers.supplier_performance_report` vs `reports.inventory_purchase.supplier_performance_report`, `suppliers.overview.branch_supplier_status` vs `suppliers.overview.supplier_status_summary`, and omitted owner keys in `branches`).
+- Same-module duplicate keys existed across tabs in `orders` and `branches`.
+
+**Resulting behavior:**
+- Consolidated the micro-function keys across all 16 modules into **460** cohesive, medium-grained canonical owner function keys (keeping all **105** submodule visibility keys `module.submodule` and the exact Markdown document structure, headings, and table schemas intact).
+- Every Section B functional row now includes an explicit `Intention: ... Covers: ...` description detailing the function's purpose and full operational coverage (all merged UI actions, validations, duplicate/concurrency/idempotency guards, and active-branch/role boundaries).
+- Added the remaining missing owner function contracts (`branches.staff_allocation.temporary_transfer_request`, `branches.stock_transfer.confirm_dispatch`, `branches.stock_transfer.confirm_receipt`) to `branches` Section B and Section C alongside `branches.stock_transfer.receipt_discrepancy`, `returns.damaged_items.supplier_credit_adjustment`, `purchase.orders.pending_supplier_orders`, and `reports.inventory_purchase.supplier_performance_report`.
+- Reconciled all cross-module references across Section B, Section C (and Section D in `assets`), and prose in all 16 files so that **100% of referenced 3-part function keys exist in their owner module's Section B** (`0` missing/unmatched keys, `0` same-module duplicate owner keys), and updated all self-reported row/key/dependency counts in each document.
+
+**Affected files:**
+- `lib/features/administration/Functional Expectation.md` (84 -> 49 owner keys)
+- `lib/features/assets/Functional Expectation.md` (100 -> 40 owner keys)
+- `lib/features/branches/Functional Expectation.md` (28 -> 18 owner keys; 39 total read-only rows)
+- `lib/features/cash/Functional Expectation.md` (95 -> 38 owner keys)
+- `lib/features/credit_dues/Functional Expectation.md` (87 -> 37 owner keys)
+- `lib/features/customers/Functional Expectation.md` (91 -> 27 owner keys)
+- `lib/features/dashboard/Functional Expectation.md` (27 -> 9 owner keys; 50 cross-owned KPI rows)
+- `lib/features/employees/Functional Expectation.md` (91 -> 34 owner keys)
+- `lib/features/expenses/Functional Expectation.md` (88 -> 25 owner keys)
+- `lib/features/inventory/Functional Expectation.md` (97 -> 37 owner keys)
+- `lib/features/orders/Functional Expectation.md` (85 -> 28 owner keys)
+- `lib/features/purchase/Functional Expectation.md` (58 -> 20 owner keys)
+- `lib/features/reports/Functional Expectation.md` (96 -> 23 owner keys)
+- `lib/features/returns/Functional Expectation.md` (98 -> 23 owner keys)
+- `lib/features/sales/Functional Expectation.md` (103 -> 27 owner keys)
+- `lib/features/suppliers/Functional Expectation.md` (71 -> 25 owner keys)
+- `.ai/PROJECT_CONTEXT.md` (this entry)
+
+**API / cross-project dependencies:**
+- Documentation-only optimization in `App_Kallah_POS` (`v1.0.1`). No Dart runtime code, SQLite schema, API (`api.kallah.in/Publish`), or Admin (`App_Kallah_Admin`) repository changes were made. Future Hosting `org_features` seeding and POS `app_features` enforcement should use this reconciled 460-key canonical catalog and 105 submodule visibility keys.
+
+**Checks actually run and results:**
+- Automated Python referential-integrity and structure audit across all 16 `Functional Expectation.md` files:
+  - Total unique owner-defined function keys: **460** across 105 submodules.
+  - Same-module duplicate owner keys: **0** across all 16 modules.
+  - Unmatched/missing 3-part keys in Section B, Section C/D tables, or prose: **0**.
+  - Unmatched/missing 2-part submodule visibility keys: **0**.
+  - Document section headings and table column structures verified unchanged across all 16 files.
+
+**Remaining work / limitations:**
+- The 460 canonical function keys and 105 submodule visibility keys remain a documentation contract until seeded into Hosting `org_features` and wired into per-submodule/per-function runtime checks in Flutter Dart code.
