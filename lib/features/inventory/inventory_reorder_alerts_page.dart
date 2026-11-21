@@ -50,7 +50,7 @@ class InventoryReorderAlertsPage extends StatelessWidget {
               Text(InventoryService.number(item['reorder_level_milli']) > 0
                   ? InventoryService.quantity(
                       (InventoryService.number(item['reorder_level_milli']) -
-                      InventoryService.number(item['qty_milli']')).toInt())
+                      InventoryService.number(item['qty_milli'])).toInt())
                   : 'Set minimum',
                 style: theme.textTheme.labelLarge),
             ],
