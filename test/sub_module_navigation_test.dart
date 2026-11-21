@@ -16,6 +16,8 @@ Widget _host(
   UiSubModuleStyle style, {
   List<UiItem<int>> items = _tabs,
   ValueChanged<UiItem<int>>? onChanged,
+  ValueChanged<List<UiItem<int>>>? onReorder,
+  bool reorderable = true,
   String? selectedId,
 }) => MaterialApp(
   home: Scaffold(
@@ -25,12 +27,27 @@ Widget _host(
         style: style,
         selectedId: selectedId,
         onChanged: onChanged,
+        onReorder: onReorder,
+        reorderable: reorderable,
         contentHeight: 260,
         pageBuilder: (_, item) => Center(child: Text('PAGE ' + item.id)),
       ),
     ),
   ),
 );
+
+Future<void> _longPressAndMove(
+  WidgetTester tester,
+  Finder target,
+  Offset movement,
+) async {
+  final gesture = await tester.startGesture(tester.getCenter(target));
+  await tester.pump(const Duration(milliseconds: 750));
+  await gesture.moveBy(movement);
+  await tester.pump(const Duration(milliseconds: 350));
+  await gesture.up();
+  await tester.pumpAndSettle();
+}
 
 void main() {
   test('sub-module styles have 14 stable unique IDs and preserve old styles', () {
@@ -49,6 +66,7 @@ void main() {
     testWidgets('renders module navigator ' + style.id, (tester) async {
       await tester.pumpWidget(_host(style));
       expect(find.byType(UiSubModuleNavigation<int>), findsOneWidget);
+      expect(find.byType(ReorderableListView), findsOneWidget);
       expect(
         find.byKey(ValueKey('sub-module-tab-' + style.id + '-overview')),
         findsOneWidget,
@@ -109,6 +127,87 @@ void main() {
     );
     expect(find.text('Disabled'), findsNothing);
     expect(find.text('PAGE overview'), findsOneWidget);
+  });
+
+  testWidgets('long-press horizontal reorder keeps selected page by ID',
+      (tester) async {
+    List<UiItem<int>>? reordered;
+    final changed = <String>[];
+    await tester.pumpWidget(
+      _host(
+        UiSubModuleStyle.pillTabs,
+        selectedId: 'sales',
+        onReorder: (items) => reordered = items,
+        onChanged: (item) => changed.add(item.id),
+      ),
+    );
+    await _longPressAndMove(
+      tester,
+      find.byKey(const ValueKey('sub-module-tab-sub_pill_tabs-sales')),
+      const Offset(-155, 0),
+    );
+    expect(reordered, isNotNull);
+    expect(reordered!.map((item) => item.id).toList(), [
+      'sales', 'overview', 'orders',
+    ]);
+    expect(find.text('PAGE sales'), findsOneWidget);
+    expect(changed, isEmpty, reason: 'Reorder must not navigate to a new page.');
+
+    await tester.drag(find.byType(PageView), const Offset(-650, 0));
+    await tester.pumpAndSettle();
+    expect(changed.last, 'overview');
+    expect(find.text('PAGE overview'), findsOneWidget);
+  });
+
+  testWidgets('long-press vertical reorder emits original stable IDs',
+      (tester) async {
+    List<UiItem<int>>? reordered;
+    await tester.pumpWidget(
+      _host(
+        UiSubModuleStyle.verticalPillMenu,
+        onReorder: (items) => reordered = items,
+      ),
+    );
+    await _longPressAndMove(
+      tester,
+      find.byKey(const ValueKey('sub-module-tab-sub_vertical_pills-sales')),
+      const Offset(0, -90),
+    );
+    expect(reordered, isNotNull);
+    expect(reordered!.first.id, 'sales');
+    expect(reordered!.first.value, 2);
+    expect(find.text('PAGE overview'), findsOneWidget);
+  });
+
+  testWidgets('accordion navigation remains reorderable',
+      (tester) async {
+    List<UiItem<int>>? reordered;
+    await tester.pumpWidget(
+      _host(
+        UiSubModuleStyle.accordionSections,
+        onReorder: (items) => reordered = items,
+      ),
+    );
+    await _longPressAndMove(
+      tester,
+      find.byKey(const ValueKey('sub-module-tab-sub_accordion-sales')),
+      const Offset(0, -115),
+    );
+    expect(reordered, isNotNull);
+    expect(reordered!.first.id, 'sales');
+  });
+
+  testWidgets('reorder can be disabled without losing normal navigation',
+      (tester) async {
+    await tester.pumpWidget(
+      _host(UiSubModuleStyle.pillTabs, reorderable: false),
+    );
+    expect(find.byType(ReorderableListView), findsNothing);
+    await tester.tap(
+      find.byKey(const ValueKey('sub-module-tab-sub_pill_tabs-sales')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('PAGE sales'), findsOneWidget);
   });
 
   testWidgets('common Test page swaps its three previews in place',

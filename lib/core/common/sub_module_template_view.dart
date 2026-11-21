@@ -4,8 +4,16 @@ import '../../ui_kit/ui_kit.dart';
 
 /// Developer-only approval gallery for module-level sub-module navigation.
 /// The sample pages are deliberately local dummy UI, not functional POS pages.
-class SubModuleTemplateView extends StatelessWidget {
+class SubModuleTemplateView extends StatefulWidget {
   const SubModuleTemplateView({super.key});
+
+  @override
+  State<SubModuleTemplateView> createState() => _SubModuleTemplateViewState();
+}
+
+class _SubModuleTemplateViewState extends State<SubModuleTemplateView> {
+  // The gallery keeps each design's sample order while its Test page is open.
+  final Map<UiSubModuleStyle, List<UiItem<void>>> _orders = {};
 
   static const _sections = <UiItem<void>>[
     UiItem(id: 'overview', title: 'Overview', subtitle: 'Module summary',
@@ -130,15 +138,18 @@ class SubModuleTemplateView extends StatelessWidget {
               ),
               UiSubModuleNavigation<void>(
                 key: ValueKey('sub-module-preview-' + style.id),
-                items: _sections,
+                items: _orders[style] ?? _sections,
                 style: style,
                 contentHeight: 214,
                 pageBuilder: _demoContent,
+                onReorder: (newOrder) => setState(
+                  () => _orders[style] = newOrder,
+                ),
               ),
               Padding(
                 padding: const EdgeInsets.fromLTRB(14, 8, 14, 12),
                 child: Text(
-                  'Tap a sub-module or swipe the content to change pages.',
+                  'Long-press a tab to drag and reorder; tap or swipe to navigate.',
                   style: TextStyle(
                     color: colors.onSurfaceVariant,
                     fontSize: 11,

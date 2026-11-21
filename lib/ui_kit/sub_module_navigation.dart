@@ -15,6 +15,8 @@ class UiSubModuleNavigation<T> extends StatefulWidget {
     required this.style,
     required this.pageBuilder,
     this.onChanged,
+    this.onReorder,
+    this.reorderable = true,
     this.selectedId,
     this.contentHeight = 260,
     this.navigationWidth = 226,
@@ -25,6 +27,11 @@ class UiSubModuleNavigation<T> extends StatefulWidget {
   final UiSubModuleStyle style;
   final Widget Function(BuildContext, UiItem<T>) pageBuilder;
   final ValueChanged<UiItem<T>>? onChanged;
+
+  /// Emits the new sub-module order using original stable item IDs.
+  /// The parent can persist it locally when real module pages are connected.
+  final ValueChanged<List<UiItem<T>>>? onReorder;
+  final bool reorderable;
   final String? selectedId;
   final double contentHeight;
   final double navigationWidth;
@@ -35,10 +42,11 @@ class UiSubModuleNavigation<T> extends StatefulWidget {
 
 class _UiSubModuleNavigationState<T> extends State<UiSubModuleNavigation<T>> {
   late final PageController _pageController;
+  late List<UiItem<T>> _displayItems;
   late int _selectedIndex;
 
   List<UiItem<T>> get _available =>
-      widget.items.where((item) => item.enabled).toList(growable: false);
+      _displayItems.where((item) => item.enabled).toList(growable: false);
 
   int _indexFor(List<UiItem<T>> items, String? id) {
     final found = items.indexWhere((item) => item.id == id);
@@ -48,6 +56,7 @@ class _UiSubModuleNavigationState<T> extends State<UiSubModuleNavigation<T>> {
   @override
   void initState() {
     super.initState();
+    _displayItems = List<UiItem<T>>.of(widget.items);
     _selectedIndex = _indexFor(_available, widget.selectedId);
     _pageController = PageController(initialPage: _selectedIndex);
   }
@@ -55,13 +64,21 @@ class _UiSubModuleNavigationState<T> extends State<UiSubModuleNavigation<T>> {
   @override
   void didUpdateWidget(covariant UiSubModuleNavigation<T> oldWidget) {
     super.didUpdateWidget(oldWidget);
-    final items = _available;
-    final oldItems =
-        oldWidget.items.where((item) => item.enabled).toList(growable: false);
-    final previousId = oldItems.isEmpty
+    final previousItems = _available;
+    final previousId = previousItems.isEmpty
         ? null
-        : oldItems[_selectedIndex < oldItems.length ? _selectedIndex : oldItems.length - 1].id;
-    final nextIndex = _indexFor(items, widget.selectedId ?? previousId);
+        : previousItems[_selectedIndex < previousItems.length
+            ? _selectedIndex
+            : previousItems.length - 1].id;
+    if (!identical(oldWidget.items, widget.items)) {
+      _displayItems = List<UiItem<T>>.of(widget.items);
+    }
+    final items = _available;
+    final externalSelectionChanged = oldWidget.selectedId != widget.selectedId;
+    final targetId = externalSelectionChanged && widget.selectedId != null
+        ? widget.selectedId
+        : previousId;
+    final nextIndex = _indexFor(items, targetId);
     if (_selectedIndex == nextIndex) return;
     _selectedIndex = nextIndex;
     if (_pageController.hasClients && items.isNotEmpty) {
@@ -89,6 +106,32 @@ class _UiSubModuleNavigationState<T> extends State<UiSubModuleNavigation<T>> {
         curve: Curves.easeOutCubic,
       );
     }
+  }
+
+  // Match the existing horizontal/vertical UI Kit's delayed-drag ordering
+  // contract. Page selection follows the stable ID, never the old index.
+  void _reorder(int oldIndex, int newIndex) {
+    final items = _available.toList();
+    if (oldIndex < 0 || oldIndex >= items.length ||
+        newIndex < 0 || newIndex >= items.length ||
+        oldIndex == newIndex) return;
+    final activeId = items[_selectedIndex].id;
+    final moved = items.removeAt(oldIndex);
+    items.insert(newIndex, moved);
+    setState(() {
+      // Disabled items are not shown in navigation or moved accidentally.
+      _displayItems = [
+        ...items,
+        ..._displayItems.where((item) => !item.enabled),
+      ];
+      _selectedIndex = _indexFor(_available, activeId);
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _pageController.hasClients) {
+        _pageController.jumpToPage(_selectedIndex);
+      }
+    });
+    widget.onReorder?.call(List<UiItem<T>>.unmodifiable(_displayItems));
   }
 
   Widget _pages(List<UiItem<T>> items) => SizedBox(
@@ -328,16 +371,42 @@ class _UiSubModuleNavigationState<T> extends State<UiSubModuleNavigation<T>> {
   }
 
   Widget _horizontalNavigation(List<UiItem<T>> items) {
+    const padding = EdgeInsets.symmetric(horizontal: 12, vertical: 5);
+    if (!widget.reorderable) {
+      return SizedBox(
+        height: _horizontalHeight,
+        child: ListView.separated(
+          scrollDirection: Axis.horizontal,
+          padding: padding,
+          itemCount: items.length,
+          separatorBuilder: (_, _) => const SizedBox(width: 8),
+          itemBuilder: (context, index) => SizedBox(
+            width: _horizontalWidth(items[index]),
+            child: _tile(context, items[index], index),
+          ),
+        ),
+      );
+    }
     return SizedBox(
       height: _horizontalHeight,
-      child: ListView.separated(
+      child: ReorderableListView.builder(
         scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+        padding: padding,
+        buildDefaultDragHandles: false,
         itemCount: items.length,
-        separatorBuilder: (_, _) => const SizedBox(width: 8),
-        itemBuilder: (context, index) => SizedBox(
-          width: _horizontalWidth(items[index]),
-          child: _tile(context, items[index], index),
+        onReorderItem: _reorder,
+        proxyDecorator: (child, index, animation) =>
+            Material(type: MaterialType.transparency, child: child),
+        itemBuilder: (context, index) => Padding(
+          key: ValueKey(items[index].id),
+          padding: const EdgeInsetsDirectional.only(end: 8),
+          child: SizedBox(
+            width: _horizontalWidth(items[index]),
+            child: ReorderableDelayedDragStartListener(
+              index: index,
+              child: _tile(context, items[index], index),
+            ),
+          ),
         ),
       ),
     );
@@ -345,6 +414,56 @@ class _UiSubModuleNavigationState<T> extends State<UiSubModuleNavigation<T>> {
 
   Widget _verticalNavigation(List<UiItem<T>> items) {
     final style = widget.style;
+    if (widget.reorderable) {
+      // One sortable list allows moves across every position, including
+      // Accordion Sections. Expanding an accordion item reveals its tab.
+      return ReorderableListView.builder(
+        padding: const EdgeInsets.all(8),
+        buildDefaultDragHandles: false,
+        itemCount: items.length,
+        onReorderItem: _reorder,
+        proxyDecorator: (child, index, animation) =>
+            Material(type: MaterialType.transparency, child: child),
+        itemBuilder: (context, index) {
+          final item = items[index];
+          final accordion = style == UiSubModuleStyle.accordionSections;
+          final height = switch (style) {
+            UiSubModuleStyle.stackedCards ||
+            UiSubModuleStyle.categoryTiles => 64.0,
+            UiSubModuleStyle.hybridCardList when _selectedIndex == index => 65.0,
+            _ => 44.0,
+          };
+          return Padding(
+            key: ValueKey(item.id),
+            padding: const EdgeInsets.only(bottom: 6),
+            child: ReorderableDelayedDragStartListener(
+              index: index,
+              child: accordion
+                  ? ExpansionTile(
+                      key: ValueKey('sub-module-accordion-' + item.id),
+                      initiallyExpanded: true,
+                      leading: Icon(item.icon,
+                          color: Theme.of(context).colorScheme.primary),
+                      title: Text(item.title),
+                      onExpansionChanged: (expanded) {
+                        if (expanded) _select(index);
+                      },
+                      children: [
+                        SizedBox(
+                          height: height,
+                          child: _tile(context, item, index),
+                        ),
+                      ],
+                    )
+                  : SizedBox(
+                      height: height,
+                      child: _tile(context, item, index),
+                    ),
+            ),
+          );
+        },
+      );
+    }
     if (style == UiSubModuleStyle.accordionSections) {
       final middle = (items.length / 2).ceil();
       return ListView(
