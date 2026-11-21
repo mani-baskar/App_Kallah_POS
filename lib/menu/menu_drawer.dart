@@ -20,7 +20,7 @@ class MenuDrawer extends StatelessWidget {
     required this.topInset,
     this.compact = false,
     required this.onNavigate,
-    required this.onTest,
+    this.onTest,
     required this.onLayout,
     required this.onExit,
     required this.onClose,
@@ -39,7 +39,7 @@ class MenuDrawer extends StatelessWidget {
   /// Persistent sidebar icon-only mode for tablet and Windows.
   final bool compact;
   final ValueChanged<String> onNavigate;
-  final VoidCallback onTest;
+  final VoidCallback? onTest;
   final VoidCallback onLayout;
   final VoidCallback onExit;
   final VoidCallback onClose;
@@ -120,12 +120,13 @@ class MenuDrawer extends StatelessWidget {
                     color: p.primary.withValues(alpha: 0.21),
                   ),
                   const SizedBox(height: 5),
-                  _action(
-                    keyName: 'menu-test',
-                    icon: Icons.science_outlined,
-                    title: 'Test',
-                    onTap: onTest,
-                  ),
+                  if (onTest != null)
+                    _action(
+                      keyName: 'menu-test',
+                      icon: Icons.science_outlined,
+                      title: 'Test',
+                      onTap: onTest!,
+                    ),
                   _action(
                     keyName: 'menu-layout',
                     icon: Icons.palette_outlined,
@@ -245,12 +246,13 @@ class MenuDrawer extends StatelessWidget {
               ),
             ),
             Divider(height: 1, color: p.primary.withValues(alpha: 0.15)),
-            _compactAction(
-              keyName: 'menu-test',
-              tooltip: 'Test',
-              icon: Icons.science_outlined,
-              onTap: onTest,
-            ),
+            if (onTest != null)
+              _compactAction(
+                keyName: 'menu-test',
+                tooltip: 'Test',
+                icon: Icons.science_outlined,
+                onTap: onTest!,
+              ),
             _compactAction(
               keyName: 'menu-layout',
               tooltip: 'Layout',
