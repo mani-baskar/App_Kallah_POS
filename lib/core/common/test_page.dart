@@ -1,16 +1,93 @@
 import 'package:flutter/material.dart';
 
-import '../../ui_kit/ui_kit.dart';
+import 'horizontal_scroll_template_view.dart';
+import 'vertical_scroll_template_view.dart';
+import 'sub_module_template_view.dart';
 
-/// Temporary visual-only test page.
-/// All sample data, UI rendering, scrolling and drag/reorder demo behavior
-/// are owned by the reusable UI Kit developer gallery, not by this page.
-///
-/// Delete this wrapper and unlink the Test menu action when it is no longer
-/// needed. No API, database, business state or navigation logic lives here.
-class TestPage extends StatelessWidget {
+/// Developer-only template playground, separate from customer POS screens.
+/// Preview switching happens inside this page and never changes main menus,
+/// module permissions, data, routes or application layout preferences.
+class TestPage extends StatefulWidget {
   const TestPage({super.key});
 
   @override
-  Widget build(BuildContext context) => const UiKitDeveloperGallery();
+  State<TestPage> createState() => _TestPageState();
+}
+
+class _TestPageState extends State<TestPage> {
+  int _selected = 0;
+
+  Widget _button({
+    required int index,
+    required String title,
+    required IconData icon,
+  }) {
+    final selected = _selected == index;
+    final action = () => setState(() => _selected = index);
+    if (selected) {
+      return FilledButton.icon(
+        key: ValueKey('test-template-button-' + index.toString()),
+        onPressed: action,
+        icon: Icon(icon, size: 18),
+        label: Text(title),
+      );
+    }
+    return OutlinedButton.icon(
+      key: ValueKey('test-template-button-' + index.toString()),
+      onPressed: action,
+      icon: Icon(icon, size: 18),
+      label: Text(title),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return Scaffold(
+      appBar: AppBar(title: const Text('KALLAH UI Templates · Test')),
+      body: Column(
+        children: [
+          Material(
+            color: colors.surfaceContainerLow,
+            child: SizedBox(
+              width: double.infinity,
+              height: 72,
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                child: Row(
+                  children: [
+                    _button(
+                      index: 0,
+                      title: 'Horizontal Scroll Template',
+                      icon: Icons.swipe,
+                    ),
+                    const SizedBox(width: 8),
+                    _button(
+                      index: 1,
+                      title: 'Vertical Scroll Template',
+                      icon: Icons.swap_vert,
+                    ),
+                    const SizedBox(width: 8),
+                    _button(
+                      index: 2,
+                      title: 'Sub-Module Template',
+                      icon: Icons.tab_outlined,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          Expanded(
+            child: switch (_selected) {
+              0 => const HorizontalScrollTemplateView(),
+              1 => const VerticalScrollTemplateView(),
+              _ => const SubModuleTemplateView(),
+            },
+          ),
+        ],
+      ),
+    );
+  }
 }

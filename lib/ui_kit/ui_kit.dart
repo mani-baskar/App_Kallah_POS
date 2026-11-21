@@ -8,6 +8,7 @@ export 'core/ui_item.dart';
 export 'core/ui_styles.dart';
 export 'scrolling/horizontal_scroll.dart';
 export 'scrolling/vertical_scroll.dart';
+export 'sub_module_navigation.dart';
 export 'vertical_gallery.dart';
 
 /// Optional developer preview of all 14 styles.

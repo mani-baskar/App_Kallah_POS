@@ -162,3 +162,61 @@ extension UiVerticalStyleInfo on UiVerticalStyle {
     UiVerticalStyle.mixedMediaCards => 110,
   };
 }
+
+
+/// Navigation between pages inside ONE business module. Independent of the
+/// pre-existing 14 horizontal and 14 vertical item-picker styles.
+enum UiSubModuleStyle {
+  pillTabs,
+  segmentedCards,
+  iconLabelTabs,
+  underlinedTabs,
+  glassCards,
+  compactChips,
+  featureCards,
+  verticalPillMenu,
+  iconRail,
+  stackedCards,
+  accordionSections,
+  steppedNavigation,
+  categoryTiles,
+  hybridCardList,
+}
+
+extension UiSubModuleStyleInfo on UiSubModuleStyle {
+  bool get isVertical => index >= 7;
+
+  String get id => switch (this) {
+    UiSubModuleStyle.pillTabs => 'sub_pill_tabs',
+    UiSubModuleStyle.segmentedCards => 'sub_segmented_cards',
+    UiSubModuleStyle.iconLabelTabs => 'sub_icon_label_tabs',
+    UiSubModuleStyle.underlinedTabs => 'sub_underlined_tabs',
+    UiSubModuleStyle.glassCards => 'sub_glass_cards',
+    UiSubModuleStyle.compactChips => 'sub_compact_chips',
+    UiSubModuleStyle.featureCards => 'sub_feature_cards',
+    UiSubModuleStyle.verticalPillMenu => 'sub_vertical_pills',
+    UiSubModuleStyle.iconRail => 'sub_icon_rail',
+    UiSubModuleStyle.stackedCards => 'sub_stacked_cards',
+    UiSubModuleStyle.accordionSections => 'sub_accordion',
+    UiSubModuleStyle.steppedNavigation => 'sub_stepped',
+    UiSubModuleStyle.categoryTiles => 'sub_category_tiles',
+    UiSubModuleStyle.hybridCardList => 'sub_hybrid_cards',
+  };
+
+  String get title => switch (this) {
+    UiSubModuleStyle.pillTabs => 'Pill Tabs (Classic)',
+    UiSubModuleStyle.segmentedCards => 'Segmented Cards',
+    UiSubModuleStyle.iconLabelTabs => 'Icon + Label Tabs',
+    UiSubModuleStyle.underlinedTabs => 'Underlined Tabs',
+    UiSubModuleStyle.glassCards => 'Glassmorphism Cards',
+    UiSubModuleStyle.compactChips => 'Compact Chip Carousel',
+    UiSubModuleStyle.featureCards => 'Large Feature Cards',
+    UiSubModuleStyle.verticalPillMenu => 'Vertical Pill Menu',
+    UiSubModuleStyle.iconRail => 'Left Icon Rail',
+    UiSubModuleStyle.stackedCards => 'Stacked Card Navigation',
+    UiSubModuleStyle.accordionSections => 'Accordion Sections',
+    UiSubModuleStyle.steppedNavigation => 'Stepped Navigation',
+    UiSubModuleStyle.categoryTiles => 'Large Category Tiles',
+    UiSubModuleStyle.hybridCardList => 'Hybrid Card-List Navigation',
+  };
+}
