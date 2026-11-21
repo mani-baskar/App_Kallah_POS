@@ -29,6 +29,7 @@ class WhatsAppShare {
     if (!RegExp(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$').hasMatch(filename)) {
       throw ArgumentError.value(filename, 'filename', 'Invalid attachment name');
     }
+
     const formats = {
       'image/png': '.png',
       'image/jpeg': '.jpg',
@@ -45,7 +46,7 @@ class WhatsAppShare {
     String? phone;
     final input = contact?.trim() ?? '';
     if (input.isNotEmpty) {
-      if (!RegExp(r'^[+0-9()\s-]+).hasMatch(input)) {
+      if (!RegExp(r'^[+0-9()\s-]+$').hasMatch(input)) {
         throw const FormatException('Only digits and phone separators are allowed');
       }
       final digits = input.replaceAll(RegExp(r'[^0-9]'), '');
@@ -62,32 +63,7 @@ class WhatsAppShare {
         'No system share sheet is used.',
       );
     }
-    await _androidChannel.invokeMethod<void>('openAttachmentDraft', {
-      'bytes': bytes,
-      'filename': filename,
-      'mimeType': mimeType,
-      'caption': caption,
-      'phone': phone,
-    });
-  }
-}
-).hasMatch(input)) {
-        throw const FormatException('Only digits and phone separators are allowed');
-      }
-      final digits = input.replaceAll(RegExp(r'[^0-9]'), '');
-      if (digits.length < 10 || digits.length > 15) {
-        throw const FormatException('Contact must contain 10 to 15 digits');
-      }
-      // Accept common India-local 10-digit numbers in the stock test.
-      phone = digits.length == 10 ? '91$digits' : digits;
-    }
 
-    if (!Platform.isAndroid) {
-      throw UnsupportedError(
-        'Direct WhatsApp attachment opening is Android-only. '
-        'No system share sheet is used.',
-      );
-    }
     await _androidChannel.invokeMethod<void>('openAttachmentDraft', {
       'bytes': bytes,
       'filename': filename,

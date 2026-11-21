@@ -66,7 +66,7 @@ class MainActivity : FlutterFragmentActivity() {
                         val phone = call.argument<String>("phone")
                         if (bytes == null || bytes.isEmpty() || bytes.size > 20 * 1024 * 1024 ||
                             filename == null || !Regex(
-                                """^[A-Za-z0-9][A-Za-z0-9._-]{0,79}\\.(png|jpe?g|pdf)$""",
+                                """^[A-Za-z0-9][A-Za-z0-9._-]{0,79}\.(png|jpe?g|pdf)$""",
                                 RegexOption.IGNORE_CASE
                             ).matches(filename) ||
                             mimeType !in setOf("image/png", "image/jpeg", "application/pdf") ||
