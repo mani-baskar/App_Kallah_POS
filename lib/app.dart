@@ -27,6 +27,7 @@ import 'core/system_sync/system_sync.dart';
 import 'core/database/app_database.dart';
 import 'core/database/database_tables.dart';
 import 'features/dashboard/dashboard_page.dart';
+import 'features/inventory/inventory_page.dart';
 import 'features/administration/administration_page.dart';
 import 'menu/menu_drawer.dart';
 import 'menu/menu_style.dart';
@@ -928,7 +929,11 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
   // Temporary visual sandbox; the page itself contains no business logic.
   Future<void> _openTest() async {
     await _navigatorKey.currentState!.push<void>(
-      MaterialPageRoute(builder: (_) => const TestPage()),
+      MaterialPageRoute(
+        builder: (_) => TestPage(
+          shareTestBuilder: (_) => _stockShareTestPage(),
+        ),
+      ),
     );
   }
 
@@ -1772,8 +1777,8 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
                 )
               : _selectedId == 'administration' && _database != null
                   ? AdministrationPage(database: _database!)
-              : _selectedId == 'inventory'
-                  ? _stockShareTestPage()
+              : _selectedId == 'inventory' && _database != null
+                  ? InventoryPage(database: _database!)
               : Center(
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
