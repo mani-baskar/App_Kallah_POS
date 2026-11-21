@@ -1,11 +1,18 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:app_kallah_pos/activation/secure_device_store.dart';
 import 'package:app_kallah_pos/core/common/app_data_provider.dart';
 import 'package:app_kallah_pos/core/database/app_database.dart';
 import 'package:app_kallah_pos/core/database/database_tables.dart';
+import 'package:app_kallah_pos/core/system_sync/system_sync.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:path/path.dart' as path;
+import 'package:shared_preferences_platform_interface/in_memory_shared_preferences_async.dart';
+import 'package:shared_preferences_platform_interface/shared_preferences_async_platform_interface.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 const _devices = <Map<String, dynamic>>[
@@ -332,5 +339,160 @@ void main() {
       await db.close();
       await folder.delete(recursive: true);
     }
+  });
+
+  test(
+      'R2 app update check populates notice, downloads APK and invokes Android installer',
+      () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    SharedPreferencesAsyncPlatform.instance =
+        InMemorySharedPreferencesAsync.empty();
+    final folder = await Directory.systemTemp.createTemp('kallah_r2_update_');
+    final db = await _createDatabase(folder);
+    const fakeApkBytes = <int>[0x50, 0x4B, 0x03, 0x04, 0xAA, 0xBB, 0xCC, 0xDD];
+    final fakeSha256 = 'a' * 64;
+    String? installedApkPath;
+    String? installedSha256;
+
+    final mockClient = MockClient((request) async {
+      if (request.url.path == '/api/v1/app-updates/latest') {
+        return http.Response(
+          jsonEncode({
+            'success': true,
+            'data': {
+              'app': 'kallah-pos',
+              'platform': 'android',
+              'release_available': true,
+              'version': '1.0',
+              'version_code': 3,
+              'force_update': false,
+              'release_notes': 'KALLAH POS 1.0 (build 3) bug fixes',
+              'sha256': fakeSha256,
+              'file_size_bytes': fakeApkBytes.length,
+              'download_url':
+                  'https://r2.example.invalid/kallah-pos-v1.0.0-b3.apk',
+              'url_expires_in_seconds': 600,
+            },
+          }),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      if (request.url.host == 'r2.example.invalid') {
+        return http.Response.bytes(
+          fakeApkBytes,
+          200,
+          headers: {'content-length': '${fakeApkBytes.length}'},
+        );
+      }
+      return http.Response(
+        jsonEncode({
+          'success': true,
+          'data': {
+            'contract': 1,
+            'activated': true,
+            'tenant_id': 'test-tenant',
+            'branch_id': 'test-branch',
+            'device_id': '42',
+            'license_expires_at': '2027-11-20T00:00:00Z',
+            'catalog_revision': 'c' * 64,
+            'catalog_changed': false,
+            'notices_revision': 'n' * 64,
+            'notices_changed': false,
+          },
+        }),
+        200,
+        headers: {'content-type': 'application/json'},
+      );
+    });
+
+    final session = ActivationSession(
+      username: 'owner',
+      licenseKey: 'LIC-TEST',
+      deviceKey: 'DEV-TEST',
+      databaseKey: base64UrlEncode(List<int>.generate(32, (i) => i + 1)),
+      expiresAt: DateTime.utc(2027, 11, 20),
+      tenantUid: 'test-tenant',
+      branchUid: 'test-branch',
+      deviceUid: '42',
+      accessToken: 'test-token',
+    );
+    List<SystemNotice> currentNotices = const [];
+    final worker = SystemSync(
+      database: db,
+      initialSession: session,
+      sessionProvider: () async => session,
+      provider: AppDataProvider()..bindDatabase(db),
+      onState: (_, notices) => currentNotices = notices,
+      onCatalogChanged: () async {},
+      onSessionRejected: () {},
+      client: mockClient,
+      tempDirectoryProvider: () async => folder,
+      installedVersionOverride: '1.0.0',
+      installedBuildNumberOverride: 2,
+      platformOverride: TargetPlatform.android,
+      apkInstaller: (apkPath, expectedSha256) async {
+        installedApkPath = apkPath;
+        installedSha256 = expectedSha256;
+      },
+    );
+
+    try {
+      worker.start();
+      for (var i = 0; i < 100 && currentNotices.isEmpty; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      expect(currentNotices, hasLength(1));
+      final notice = currentNotices.single;
+      expect(notice.isR2Update, isTrue);
+      expect(notice.title, contains('v1.0'));
+
+      final updateTriggered = await worker.installUpdate(notice);
+      expect(updateTriggered, isTrue);
+      expect(installedSha256, fakeSha256);
+      expect(installedApkPath, isNotNull);
+      expect(File(installedApkPath!).readAsBytesSync(), fakeApkBytes);
+    } finally {
+      worker.dispose();
+      await db.close();
+      await folder.delete(recursive: true);
+    }
+  });
+
+  testWidgets('SystemNoticeBar renders Update button for R2 app update notices',
+      (WidgetTester tester) async {
+    final notice = SystemNotice(
+      id: 'r2-app-update:1.0:3',
+      kind: 'app_update',
+      title: 'App Update Available · v1.0',
+      message: 'KALLAH POS 1.0 (build 3) bug fixes',
+      dismissPolicy: 'repeat',
+      condition: {
+        'until_app_version': '1.0',
+        'until_version_code': 3,
+        'sha256': 'a' * 64,
+        'force_update': false,
+        'r2_update': true,
+      },
+    );
+    SystemNotice? tappedNotice;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SystemNoticeBar(
+            notices: [notice],
+            onDismiss: (_) {},
+            onUpdate: (target) => tappedNotice = target,
+          ),
+        ),
+      ),
+    );
+    final updateBtn = find.byKey(
+      ValueKey('system-notice-update-${notice.id}'),
+    );
+    expect(updateBtn, findsOneWidget);
+    await tester.tap(updateBtn);
+    await tester.pump();
+    expect(tappedNotice?.id, notice.id);
   });
 }

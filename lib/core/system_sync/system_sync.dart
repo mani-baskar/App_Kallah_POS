@@ -1,10 +1,14 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:developer' as developer;
+import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:package_info_plus/package_info_plus.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../activation/secure_device_store.dart';
@@ -21,6 +25,10 @@ class SystemNotice {
   });
   final String id, kind, title, message, dismissPolicy;
   final Map<String, dynamic> condition;
+
+  bool get isR2Update => kind == 'app_update' && condition['r2_update'] == true;
+  bool get isForceUpdate =>
+      kind == 'app_update' && condition['force_update'] == true;
 
   factory SystemNotice.fromJson(Map<String, dynamic> json) {
     final id = json['id'], kind = json['kind'];
@@ -58,9 +66,16 @@ class SystemSync {
     required this.onSessionRejected,
     http.Client? client,
     SharedPreferencesAsync? preferences,
+    Future<Directory> Function()? tempDirectoryProvider,
+    Future<void> Function(String apkPath, String expectedSha256)? apkInstaller,
+    this.installedVersionOverride,
+    this.installedBuildNumberOverride,
+    this.platformOverride,
   }) : _client = client ?? http.Client(),
        _ownsClient = client == null,
-       _prefs = preferences ?? SharedPreferencesAsync();
+       _prefs = preferences ?? SharedPreferencesAsync(),
+       _tempDirProvider = tempDirectoryProvider ?? getTemporaryDirectory,
+       _apkInstaller = apkInstaller ?? _defaultInstallApk;
 
   final AppDatabase database;
   final ActivationSession initialSession;
@@ -72,19 +87,48 @@ class SystemSync {
 
   static const interval = Duration(hours: 1);
   static const _timeout = Duration(seconds: 8);
+  static const _downloadTimeout = Duration(minutes: 4);
   static const _path = '/api/v1/devices/system-sync';
+  static const _updatePath = '/api/v1/app-updates/latest';
+  static const _updaterChannel = MethodChannel('kallah/app_updater');
 
   final http.Client _client;
   final bool _ownsClient;
   final SharedPreferencesAsync _prefs;
+  final Future<Directory> Function() _tempDirProvider;
+  final Future<void> Function(String apkPath, String expectedSha256)
+      _apkInstaller;
+  final String? installedVersionOverride;
+  final int? installedBuildNumberOverride;
+  final TargetPlatform? platformOverride;
   final Set<String> _dismissed = {};
   final Set<String> _repeatHidden = {};
   List<SystemNotice> _cached = [];
   Timer? _timer;
   bool _active = false, _disposed = false, _inFlight = false, _loaded = false;
+  bool _updating = false;
+  double? _updateProgress;
+  String? _updateStatus;
+  String? _updateError;
   DateTime? _lastCheckedAt;
   String? _catalogRevision, _noticesRevision, _lastExpiry;
   String _installedVersion = '1.0.0';
+  int _installedBuildNumber = 0;
+
+  bool get updating => _updating;
+  double? get updateProgress => _updateProgress;
+  String? get updateStatus => _updateStatus;
+  String? get updateError => _updateError;
+
+  static Future<void> _defaultInstallApk(
+    String apkPath,
+    String expectedSha256,
+  ) async {
+    await _updaterChannel.invokeMethod<void>('installApk', {
+      'apkPath': apkPath,
+      'expectedSha256': expectedSha256,
+    });
+  }
 
   String get _key =>
       'kallah.system.v1.${initialSession.tenantUid}.${initialSession.branchUid}.${initialSession.deviceUid}';
@@ -141,12 +185,15 @@ class SystemSync {
   }
 
   static List<int> _version(String input) {
-    final parts = input.split('.');
-    if (parts.length != 3 ||
+    final clean = input.split('+').first.split('-').first.trim();
+    final parts = clean.split('.');
+    if ((parts.length != 2 && parts.length != 3) ||
         parts.any((part) => int.tryParse(part) == null)) {
       return const [0, 0, 0];
     }
-    return parts.map(int.parse).toList();
+    final parsed = parts.map(int.parse).toList();
+    if (parsed.length == 2) parsed.add(0);
+    return parsed;
   }
 
   static bool _older(String installed, String target) {
@@ -158,9 +205,19 @@ class SystemSync {
   }
 
   bool _eligible(SystemNotice notice) {
-    if (_dismissed.contains(notice.id) ||
-        _repeatHidden.contains(notice.id)) return false;
+    if (!notice.isForceUpdate &&
+        (_dismissed.contains(notice.id) ||
+            _repeatHidden.contains(notice.id))) {
+      return false;
+    }
     if (notice.kind == 'app_update') {
+      final targetCode = notice.condition['until_version_code'];
+      if (targetCode is int && targetCode > 0 && _installedBuildNumber > 0) {
+        if (_installedBuildNumber != targetCode) {
+          return _installedBuildNumber < targetCode;
+        }
+        return false;
+      }
       final target = notice.condition['until_app_version'];
       return target is String && _older(_installedVersion, target);
     }
@@ -168,8 +225,11 @@ class SystemSync {
       final expiry = DateTime.tryParse(
           notice.condition['license_expires_at']?.toString() ?? '');
       final latest = DateTime.tryParse(_lastExpiry ?? '');
-      if (expiry == null || latest == null ||
-          expiry.toUtc() != latest.toUtc()) return false;
+      if (expiry == null ||
+          latest == null ||
+          expiry.toUtc() != latest.toUtc()) {
+        return false;
+      }
       final left = expiry.toUtc().difference(DateTime.now().toUtc());
       return left > Duration.zero && left <= const Duration(days: 30);
     }
@@ -181,6 +241,7 @@ class SystemSync {
   }
 
   Future<void> dismiss(SystemNotice notice) async {
+    if (notice.isForceUpdate) return;
     if (notice.dismissPolicy == 'once') {
       _dismissed.add(notice.id);
       try {
@@ -194,6 +255,188 @@ class SystemSync {
     _emit(_inFlight);
   }
 
+  Uri _apiUri(String path, Map<String, String> queryParameters) {
+    return Uri.parse(const String.fromEnvironment(
+      'KALLAH_API_BASE_URL',
+      defaultValue: 'https://api.kallah.in',
+    )).resolve(path).replace(queryParameters: queryParameters);
+  }
+
+  Future<void> _syncR2AppUpdate() async {
+    final targetPlatform = platformOverride ?? defaultTargetPlatform;
+    if (targetPlatform != TargetPlatform.android) return;
+    try {
+      final endpoint = _apiUri(_updatePath, const {
+        'app': 'kallah-pos',
+        'platform': 'android',
+      });
+      final reply = await _client.get(endpoint, headers: const {
+        'Accept': 'application/json',
+      }).timeout(_timeout);
+      if (reply.statusCode == 404) {
+        _cached.removeWhere((n) => n.id.startsWith('r2-app-update:'));
+        return;
+      }
+      if (reply.statusCode < 200 || reply.statusCode >= 300) return;
+      final body = jsonDecode(reply.body);
+      if (body is! Map || body['success'] != true || body['data'] is! Map) {
+        return;
+      }
+      final data = Map<String, dynamic>.from(body['data'] as Map);
+      _cached.removeWhere((n) => n.id.startsWith('r2-app-update:'));
+      if (data['release_available'] != true) return;
+      final version = data['version']?.toString().trim() ?? '';
+      final versionCode = data['version_code'];
+      final sha256 = data['sha256']?.toString().trim().toLowerCase() ?? '';
+      final forceUpdate = data['force_update'] == true;
+      final rawNotes = data['release_notes']?.toString().trim() ?? '';
+      final fileSizeBytes = data['file_size_bytes'];
+      if (version.isEmpty ||
+          versionCode is! int ||
+          versionCode <= 0 ||
+          sha256.length != 64) {
+        return;
+      }
+      final summary = rawNotes.isNotEmpty
+          ? (rawNotes.length > 360 ? rawNotes.substring(0, 360) : rawNotes)
+          : 'KALLAH POS v$version (build $versionCode) is ready to install.';
+      _cached.insert(
+        0,
+        SystemNotice(
+          id: 'r2-app-update:$version:$versionCode',
+          kind: 'app_update',
+          title: 'App Update Available · v$version',
+          message: summary,
+          dismissPolicy: 'repeat',
+          condition: {
+            'until_app_version': version,
+            'until_version_code': versionCode,
+            'sha256': sha256,
+            'force_update': forceUpdate,
+            'r2_update': true,
+            if (fileSizeBytes is int && fileSizeBytes > 0)
+              'file_size_bytes': fileSizeBytes,
+          },
+        ),
+      );
+    } catch (error) {
+      developer.log('R2 app update check skipped: $error',
+          name: 'Kallah.SystemSync');
+    }
+  }
+
+  Future<bool> installUpdate(SystemNotice notice) async {
+    if (_updating || _disposed || !notice.isR2Update) return false;
+    _updating = true;
+    _updateError = null;
+    _updateProgress = null;
+    _updateStatus = 'Checking release...';
+    _emit(_inFlight);
+    try {
+      final endpoint = _apiUri(_updatePath, const {
+        'app': 'kallah-pos',
+        'platform': 'android',
+      });
+      final metaReply = await _client.get(endpoint, headers: const {
+        'Accept': 'application/json',
+      }).timeout(_timeout);
+      if (metaReply.statusCode < 200 || metaReply.statusCode >= 300) {
+        throw StateError('Update metadata HTTP ${metaReply.statusCode}');
+      }
+      final metaBody = jsonDecode(metaReply.body);
+      if (metaBody is! Map ||
+          metaBody['success'] != true ||
+          metaBody['data'] is! Map) {
+        throw const FormatException('Invalid update metadata response');
+      }
+      final data = Map<String, dynamic>.from(metaBody['data'] as Map);
+      final downloadUrl = data['download_url']?.toString() ?? '';
+      final sha256 = data['sha256']?.toString().trim().toLowerCase() ?? '';
+      final versionCode = data['version_code'];
+      final expectedSize = data['file_size_bytes'];
+      if (data['release_available'] != true ||
+          !downloadUrl.startsWith('https://') ||
+          sha256.length != 64 ||
+          versionCode is! int ||
+          versionCode <= 0) {
+        throw const FormatException('Release installer is unavailable');
+      }
+
+      _updateStatus = 'Downloading 0%';
+      _updateProgress = 0;
+      _emit(_inFlight);
+
+      final tempRoot = await _tempDirProvider();
+      final shareDir = Directory('${tempRoot.path}/share_plus');
+      if (!await shareDir.exists()) {
+        await shareDir.create(recursive: true);
+      }
+      final apkFile =
+          File('${shareDir.path}/kallah-pos-update-b$versionCode.apk');
+      if (await apkFile.exists()) {
+        await apkFile.delete();
+      }
+
+      final request = http.Request('GET', Uri.parse(downloadUrl));
+      final streamed =
+          await _client.send(request).timeout(_downloadTimeout);
+      if (streamed.statusCode < 200 || streamed.statusCode >= 300) {
+        throw StateError('APK download HTTP ${streamed.statusCode}');
+      }
+      final totalBytes = (expectedSize is int && expectedSize > 0)
+          ? expectedSize
+          : (streamed.contentLength ?? 0);
+      var receivedBytes = 0;
+      var lastPercent = -1;
+      final sink = apkFile.openWrite();
+      try {
+        await for (final chunk in streamed.stream.timeout(_downloadTimeout)) {
+          sink.add(chunk);
+          receivedBytes += chunk.length;
+          if (totalBytes > 0) {
+            final ratio = (receivedBytes / totalBytes).clamp(0.0, 1.0);
+            final percent = (ratio * 100).floor();
+            if (percent != lastPercent) {
+              lastPercent = percent;
+              _updateProgress = ratio;
+              _updateStatus = 'Downloading $percent%';
+              _emit(_inFlight);
+            }
+          }
+        }
+        await sink.flush();
+      } finally {
+        await sink.close();
+      }
+
+      if (receivedBytes <= 0 ||
+          (expectedSize is int &&
+              expectedSize > 0 &&
+              receivedBytes != expectedSize)) {
+        if (await apkFile.exists()) await apkFile.delete();
+        throw const FormatException('Incomplete APK download');
+      }
+
+      _updateProgress = 1.0;
+      _updateStatus = 'Verifying & opening installer...';
+      _emit(_inFlight);
+
+      await _apkInstaller(apkFile.path, sha256);
+      return true;
+    } catch (error) {
+      developer.log('App update failed: $error', name: 'Kallah.SystemSync');
+      _updateError = error is PlatformException
+          ? (error.message ?? 'Could not open Android package installer')
+          : 'Update download failed. Please check internet and try again.';
+      return false;
+    } finally {
+      _updating = false;
+      _updateProgress = null;
+      _updateStatus = null;
+      _emit(_inFlight);
+    }
+  }
+
   Future<void> syncNow() async {
     if (!_active || _disposed || _inFlight) return;
     _inFlight = true;
@@ -202,11 +445,25 @@ class SystemSync {
     try {
       await _loadCache();
       try {
-        _installedVersion = (await PackageInfo.fromPlatform()).version;
+        if (installedVersionOverride != null) {
+          _installedVersion = installedVersionOverride!;
+        }
+        if (installedBuildNumberOverride != null) {
+          _installedBuildNumber = installedBuildNumberOverride!;
+        }
+        if (installedVersionOverride == null ||
+            installedBuildNumberOverride == null) {
+          final info = await PackageInfo.fromPlatform();
+          _installedVersion = installedVersionOverride ?? info.version;
+          _installedBuildNumber =
+              installedBuildNumberOverride ??
+              (int.tryParse(info.buildNumber) ?? 0);
+        }
       } catch (_) {
         // Version plugin failure must not block license/module checks.
       }
       _emit(true);
+      await _syncR2AppUpdate();
       final session = await sessionProvider();
       final token = session.accessToken;
       if (token == null || token.isEmpty ||
@@ -227,9 +484,7 @@ class SystemSync {
       if (_noticesRevision != null) {
         args['notices_revision'] = _noticesRevision!;
       }
-      final endpoint = Uri.parse(const String.fromEnvironment(
-          'KALLAH_API_BASE_URL', defaultValue: 'https://api.kallah.in'))
-          .resolve(_path).replace(queryParameters: args);
+      final endpoint = _apiUri(_path, args);
       final reply = await _client.get(endpoint, headers: {
         'Accept': 'application/json',
         'Authorization': 'Bearer $token',
@@ -301,10 +556,13 @@ class SystemSync {
         if (rawNotices is! List || rawNotices.length > 60) {
           throw const FormatException('Invalid system notices snapshot');
         }
-        final extensions = _cached
-            .where((n) => n.kind == 'license_extended').toList();
+        final preserved = _cached
+            .where((n) =>
+                n.kind == 'license_extended' ||
+                n.id.startsWith('r2-app-update:'))
+            .toList();
         _cached = [
-          ...extensions,
+          ...preserved,
           ...rawNotices.map((v) =>
               SystemNotice.fromJson(Map<String, dynamic>.from(v as Map))),
         ];
@@ -343,6 +601,10 @@ class SystemSync {
       developer.log('System Sync skipped: $error',
           name: 'Kallah.SystemSync');
       // Offline, missing endpoint and optional notices never block billing.
+      try {
+        await _prefs.setString('$_key.notices',
+            jsonEncode(_cached.map((n) => n.toJson()).toList()));
+      } catch (_) {}
     } finally {
       _inFlight = false;
       _emit(false);
@@ -420,20 +682,31 @@ class _SystemSyncLoadingLineState extends State<SystemSyncLoadingLine>
 // Visible between the common native header and each page's own content.
 class SystemNoticeBar extends StatelessWidget {
   const SystemNoticeBar({
-    super.key, required this.notices, required this.onDismiss,
+    super.key,
+    required this.notices,
+    required this.onDismiss,
+    this.onUpdate,
+    this.updating = false,
+    this.updateProgress,
+    this.updateStatus,
   });
   final List<SystemNotice> notices;
   final void Function(SystemNotice) onDismiss;
+  final void Function(SystemNotice)? onUpdate;
+  final bool updating;
+  final double? updateProgress;
+  final String? updateStatus;
   @override
   Widget build(BuildContext context) {
     if (notices.isEmpty) return const SizedBox.shrink();
     final scheme = Theme.of(context).colorScheme;
     return SizedBox(
-      height: 70,
+      height: 74,
       child: PageView.builder(
         itemCount: notices.length,
         itemBuilder: (context, index) {
           final notice = notices[index];
+          final canInstall = notice.isR2Update && onUpdate != null;
           return Padding(
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
             child: DecoratedBox(
@@ -445,8 +718,13 @@ class SystemNoticeBar extends StatelessWidget {
               ),
               child: Row(children: [
                 const SizedBox(width: 10),
-                Icon(Icons.notifications_active_outlined,
-                    size: 20, color: scheme.primary),
+                Icon(
+                  notice.kind == 'app_update'
+                      ? Icons.system_update_alt_rounded
+                      : Icons.notifications_active_outlined,
+                  size: 20,
+                  color: scheme.primary,
+                ),
                 const SizedBox(width: 9),
                 Expanded(child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
@@ -457,7 +735,11 @@ class SystemNoticeBar extends StatelessWidget {
                         style: TextStyle(fontSize: 12,
                             fontWeight: FontWeight.w700,
                             color: scheme.onSurface)),
-                    Text(notice.message, maxLines: 2,
+                    Text(
+                        canInstall && updating && updateStatus != null
+                            ? updateStatus!
+                            : notice.message,
+                        maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(fontSize: 11,
                             color: scheme.onSurface)),
@@ -467,12 +749,46 @@ class SystemNoticeBar extends StatelessWidget {
                               fontSize: 9, color: scheme.primary)),
                   ],
                 )),
-                IconButton(
-                  key: ValueKey('system-notice-dismiss-${notice.id}'),
-                  tooltip: 'Close notice',
-                  icon: Icon(Icons.close, size: 17, color: scheme.onSurface),
-                  onPressed: () => onDismiss(notice),
-                ),
+                if (canInstall)
+                  Padding(
+                    padding: const EdgeInsets.only(left: 6, right: 2),
+                    child: updating
+                        ? SizedBox(
+                            width: 24,
+                            height: 24,
+                            child: CircularProgressIndicator(
+                              value: updateProgress,
+                              strokeWidth: 2.4,
+                            ),
+                          )
+                        : FilledButton.tonal(
+                            key: ValueKey('system-notice-update-${notice.id}'),
+                            style: FilledButton.styleFrom(
+                              visualDensity: VisualDensity.compact,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 6,
+                              ),
+                            ),
+                            onPressed: () => onUpdate!(notice),
+                            child: const Text(
+                              'Update',
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                  ),
+                if (!notice.isForceUpdate && !(canInstall && updating))
+                  IconButton(
+                    key: ValueKey('system-notice-dismiss-${notice.id}'),
+                    tooltip: 'Close notice',
+                    icon: Icon(Icons.close, size: 17, color: scheme.onSurface),
+                    onPressed: () => onDismiss(notice),
+                  )
+                else
+                  const SizedBox(width: 8),
               ]),
             ),
           );

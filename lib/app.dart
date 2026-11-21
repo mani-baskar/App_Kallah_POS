@@ -1861,6 +1861,20 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
               if (_systemNotices.isNotEmpty)
                 SystemNoticeBar(
                   notices: _systemNotices,
+                  updating: _systemSync?.updating ?? false,
+                  updateProgress: _systemSync?.updateProgress,
+                  updateStatus: _systemSync?.updateStatus,
+                  onUpdate: (notice) async {
+                    final worker = _systemSync;
+                    if (worker == null) return;
+                    final messenger = ScaffoldMessenger.of(context);
+                    final ok = await worker.installUpdate(notice);
+                    if (!ok && mounted && worker.updateError != null) {
+                      messenger.showSnackBar(
+                        SnackBar(content: Text(worker.updateError!)),
+                      );
+                    }
+                  },
                   onDismiss: (notice) {
                     final worker = _systemSync;
                     if (worker != null) unawaited(worker.dismiss(notice));

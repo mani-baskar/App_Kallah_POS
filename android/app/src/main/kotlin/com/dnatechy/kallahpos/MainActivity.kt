@@ -13,11 +13,13 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import java.io.IOException
+import java.security.MessageDigest
 
 class MainActivity : FlutterFragmentActivity() {
     private val downloadsChannel = "kallah/secret_db_exports"
     private val whatsappChannel = "kallah/whatsapp_direct"
     private val instagramChannel = "kallah/instagram_direct"
+    private val appUpdaterChannel = "kallah/app_updater"
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -276,6 +278,105 @@ class MainActivity : FlutterFragmentActivity() {
                     }
                 }, "kallah-instagram-share").start()
             }
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, appUpdaterChannel)
+            .setMethodCallHandler { call, result ->
+                if (call.method != "installApk") {
+                    result.notImplemented()
+                    return@setMethodCallHandler
+                }
+                val apkPath = call.argument<String>("apkPath")
+                val expectedSha256 = call.argument<String>("expectedSha256")?.trim()?.lowercase()
+                if (apkPath.isNullOrBlank() ||
+                    expectedSha256.isNullOrBlank() ||
+                    !Regex("^[0-9a-f]{64}$").matches(expectedSha256)) {
+                    result.error("INVALID_APK_UPDATE", "APK path or SHA-256 hash is invalid", null)
+                    return@setMethodCallHandler
+                }
+
+                Thread({
+                    try {
+                        val targetFile = verifyAndPrepareUpdateApk(File(apkPath), expectedSha256)
+                        val apkUri = FileProvider.getUriForFile(
+                            this, "$packageName.flutter.share_provider", targetFile
+                        )
+                        runOnUiThread {
+                            try {
+                                val installIntent = Intent(Intent.ACTION_VIEW).apply {
+                                    setDataAndType(apkUri, "application/vnd.android.package-archive")
+                                    clipData = ClipData.newUri(contentResolver, targetFile.name, apkUri)
+                                    addFlags(
+                                        Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                                            Intent.FLAG_ACTIVITY_NEW_TASK
+                                    )
+                                }
+                                startActivity(installIntent)
+                                result.success(null)
+                            } catch (error: Exception) {
+                                result.error(
+                                    "INSTALLER_OPEN_FAILED",
+                                    error.message ?: "Android package installer could not open",
+                                    null
+                                )
+                            }
+                        }
+                    } catch (error: SecurityException) {
+                        runOnUiThread {
+                            result.error("SHA256_MISMATCH", error.message ?: "APK verification failed", null)
+                        }
+                    } catch (error: Exception) {
+                        runOnUiThread {
+                            result.error(
+                                "APK_PREPARE_FAILED",
+                                error.message ?: "Cannot prepare downloaded APK for installation",
+                                null
+                            )
+                        }
+                    }
+                }, "kallah-apk-installer").start()
+            }
+    }
+
+    private fun verifyAndPrepareUpdateApk(source: File, expectedSha256: String): File {
+        val temporaryRoot = cacheDir.canonicalPath + File.separator
+        val apkFile = source.canonicalFile
+        if (!apkFile.path.startsWith(temporaryRoot) ||
+            !apkFile.isFile ||
+            apkFile.length() <= 0L ||
+            !apkFile.name.endsWith(".apk", ignoreCase = true)) {
+            throw SecurityException("Update APK must be a non-empty file inside app cache")
+        }
+
+        val digest = MessageDigest.getInstance("SHA-256")
+        apkFile.inputStream().use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val read = input.read(buffer)
+                if (read <= 0) break
+                digest.update(buffer, 0, read)
+            }
+        }
+        val actualSha256 = digest.digest().joinToString("") { "%02x".format(it) }
+        if (actualSha256 != expectedSha256) {
+            apkFile.delete()
+            throw SecurityException("Downloaded APK failed SHA-256 integrity verification")
+        }
+
+        val shareRoot = File(cacheDir, "share_plus").canonicalFile
+        if (!shareRoot.isDirectory && !shareRoot.mkdirs()) {
+            throw IOException("Cannot create temporary installer directory")
+        }
+        val shareRootPrefix = shareRoot.path + File.separator
+        if (apkFile.path.startsWith(shareRootPrefix)) {
+            return apkFile
+        }
+        val targetFile = File(shareRoot, "kallah-pos-update.apk")
+        apkFile.inputStream().use { input ->
+            targetFile.outputStream().use { output ->
+                input.copyTo(output, bufferSize = 64 * 1024)
+            }
+        }
+        return targetFile
     }
 
     private fun writePublicDownload(source: File, displayName: String): String {

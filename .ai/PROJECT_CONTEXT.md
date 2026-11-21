@@ -968,3 +968,39 @@ so source review does NOT count as running Flutter tests.
 **Local code:** `lib/core/database/app_database.dart` `applySystemCatalog()` accepts server `module.title` for newly created rows, leaves existing SQLite custom title/icon/order alone, writes features including name/group into existing config_json, and reparents existing feature_uid on Hosting group changes. Existing `app_modules`, `app_features` and the existing activated menu are reused. No new local table, folder, Dart screen or Business Sync modification. Regression added to existing `test/sqlite_system_sync_test.dart` for Credit visibility-in-DB when denied, 0→1 allowed, one row per group/feature, group reassignment, no outbound PUSH, branch FK integrity.
 
 **Important UI distinction:** An unauthorized module is present in SQLite with `enabled=0` but stays hidden in normal POS menu by the existing visibility rule. A newly authorized group such as Credit can appear in menu with existing generic placeholder screen; building a dedicated Credit page is separate and requires approval. A Secret DB Explorer "Refresh" button rereads local rows only; System Sync remains startup, hourly or long-resume, and Hosting deploy / Android build are separate. Do not claim actual handset sync or tests until independently verified.
+
+
+## 2026-11-21 — Cloudflare R2 in-app Android update check, download, SHA-256 verification and installer trigger
+
+**Problem:**
+- The API repository already provided `GET /api/v1/app-updates/latest?app=kallah-pos&platform=android` reading `app-updates/kallah-pos/android/latest.json` from the private `kallah` Cloudflare R2 bucket and signing a 10-minute presigned APK download URL, but the Flutter POS app only queried `/api/v1/devices/system-sync` and displayed text-only `SystemNoticeBar` banners without checking R2 releases or supporting in-app APK download and installation.
+- `.ai/Scripts/Build_Android_R2.ps1` built a multi-ABI universal APK (~73 MB) instead of a slim `android-arm64` release APK (~25 MB).
+
+**Resulting behavior:**
+- During `SystemSync.syncNow()` (app startup, hourly timer, and resume after >= 1 hour), Android devices also query `GET /api/v1/app-updates/latest?app=kallah-pos&platform=android`.
+- When `release_available == true` and `version_code` is greater than the installed `PackageInfo.buildNumber` (or semantic `version` is newer), `SystemNoticeBar` displays an actionable `App Update Available` banner with an **Update** button (and hides the dismiss `X` button when `force_update == true` or while downloading).
+- Tapping **Update** fetches a fresh 10-minute presigned R2 URL from `/api/v1/app-updates/latest`, stream-downloads the APK into app cache (`share_plus/kallah-pos-update-b<version_code>.apk`) with progress updates, and invokes the native Android `kallah/app_updater` `MethodChannel` (`installApk`).
+- `MainActivity.kt` verifies that the file resides inside `cacheDir`, computes its SHA-256 digest in 64 KB chunks against `expectedSha256` (deleting the file on mismatch), exposes a `content://` URI via the existing `${applicationId}.flutter.share_provider` `FileProvider`, and opens the Android system package installer (`Intent.ACTION_VIEW` with `application/vnd.android.package-archive`).
+- `.ai/Scripts/Build_Android_R2.ps1` now passes `--target-platform android-arm64` to `flutter build apk --release --no-pub`, producing the ~25 MB `arm64-v8a` release APK and matching `latest.json`.
+
+**Affected files:**
+- `android/app/src/main/AndroidManifest.xml` — added `android.permission.REQUEST_INSTALL_PACKAGES`.
+- `android/app/src/main/kotlin/com/dnatechy/kallahpos/MainActivity.kt` — added `kallah/app_updater` `MethodChannel` (`installApk`) with SHA-256 verification and `FileProvider` package-installer launch.
+- `lib/core/system_sync/system_sync.dart` — added R2 `/api/v1/app-updates/latest` polling, `version_code` + 2/3-part version comparison, `installUpdate()` streaming downloader, and `SystemNoticeBar` **Update** button / progress UI.
+- `lib/app.dart` — wired `SystemNoticeBar` update action, progress, and failure `SnackBar` to `_systemSync`.
+- `.ai/Scripts/Build_Android_R2.ps1` — added `--target-platform android-arm64` to the release APK build command.
+- `test/sqlite_system_sync_test.dart` — added widget/unit test covering R2 update notice detection, `Update` button tap, APK stream download, and installer callback invocation.
+
+**API / cross-project dependencies:**
+- Consumes existing API endpoint `GET /api/v1/app-updates/latest?app=kallah-pos&platform=android` from `api.kallah.in/Publish` (`app/modules/app_updates/service.py`). No API or Admin code changes were required.
+- No new Dart packages or `pubspec.yaml` dependencies were added.
+
+**Checks actually run and results:**
+- `flutter analyze lib/core/system_sync/system_sync.dart test/sqlite_system_sync_test.dart` — passed (`No issues found!`).
+- `flutter test test/sqlite_system_sync_test.dart --no-pub` — all 5 tests passed (including R2 update detection, `Update` button tap, APK stream download, and installer callback invocation).
+- `powershell -NoProfile -ExecutionPolicy Bypass -File ".ai\Scripts\Build_Android_R2.ps1" -InstallOnPhone` — built slim `android-arm64` release APK `build\R2_Upload\app-updates\kallah-pos\android\releases\kallah-pos-v1.0.0-b2.apk` (26.4 MB, SHA-256 `ad54c39bd5bedb6eb76014c360b520583e08726533b218e5067b0eeef7b95d24`) + `build\R2_Upload\app-updates\kallah-pos\android\latest.json`, verified APK signature via `apksigner`, and installed over USB (`adb install -r`) onto connected device `9ed1c707` (`RMX3360`) with `Success`.
+
+**Remaining work / limitations:**
+- Upload the newly built 26.4 MB `kallah-pos-v1.0.0-b2.apk` and `latest.json` from `build/R2_Upload/app-updates/kallah-pos/android/` to the private `kallah` Cloudflare R2 bucket manually so R2 matches the slim `arm64-v8a` build installed on the phone.
+- For future releases, increment the `+build` number in `pubspec.yaml` (e.g. `1.0.0+3`), run `.ai/Scripts/Build_Android_R2.ps1`, and upload the new APK and `latest.json` to R2; devices running this build will detect `version_code > installedBuildNumber` during System Sync and show the in-app **Update** button.
+- Physical handset UI acceptance (tapping **Update** against a higher `version_code` on live R2 and completing the Android system package installer prompt) must be verified by the user on the device.

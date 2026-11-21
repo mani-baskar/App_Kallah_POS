@@ -152,9 +152,9 @@ try {
     Write-Host "Dependency resolution duration: $($pubTimer.Elapsed)" -ForegroundColor Cyan
     if ($LASTEXITCODE -ne 0) { throw "flutter pub get failed ($LASTEXITCODE)." }
 
-    # One universal APK; skip the redundant second pub get after running it above.
+    # Build slim arm64-v8a release APK (~25 MB instead of ~73 MB multi-ABI fat APK).
     $buildTimer = [System.Diagnostics.Stopwatch]::StartNew()
-    & $flutterExe build apk --release --no-pub
+    & $flutterExe build apk --release --target-platform android-arm64 --no-pub
     $buildTimer.Stop()
     Write-Host "Release compilation duration: $($buildTimer.Elapsed)" -ForegroundColor Cyan
     if ($LASTEXITCODE -ne 0) { throw "flutter build apk --release failed ($LASTEXITCODE)." }
