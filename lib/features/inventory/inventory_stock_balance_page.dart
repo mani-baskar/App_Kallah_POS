@@ -23,12 +23,12 @@ class _InventoryStockBalancePageState extends State<InventoryStockBalancePage> {
       final level = InventoryService.number(item['reorder_level_milli']);
       final matches = '${item['item_code']} ${item['item_name']} ${item['barcode'] ?? ''}'
         .toLowerCase().contains(_search.toLowerCase());
-      return matches && switch (_filter) {
+      return matches && (switch (_filter) {
         'out' => qty <= 0,
         'low' => qty > 0 && level > 0 && qty <= level,
         'available' => qty > 0,
         _ => true,
-      };
+      });
     }).toList();
     return Column(children: [
       Padding(
