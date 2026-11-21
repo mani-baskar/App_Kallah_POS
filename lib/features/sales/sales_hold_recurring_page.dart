@@ -63,7 +63,7 @@ class _SalesHoldRecurringPageState extends State<SalesHoldRecurringPage> {
           subtitle: Text(SalesService.money(
             SalesService.integer(bill['total_paise']))+
             ' · Draft, not included in sales'),
-          trailing: Wrap(mainAxisSize: MainAxisSize.min, children: [
+          trailing: Row(mainAxisSize: MainAxisSize.min, children: [
             IconButton(
               tooltip: 'Resume',
               onPressed: _busy ? null :
