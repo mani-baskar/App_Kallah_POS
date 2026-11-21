@@ -88,3 +88,77 @@ extension UiHorizontalStyleInfo on UiHorizontalStyle {
     UiHorizontalStyle.mixedMediaCards => 218,
   };
 }
+
+/// Developer-selected vertical counterparts to the 14 horizontal tile designs.
+///
+/// Visual style is chosen by the developer in code, never by a POS customer.
+/// IDs remain stable for reuse in future Flutter projects.
+enum UiVerticalStyle {
+  circleOutline,
+  roundedTiles,
+  premiumCards,
+  pillChips,
+  imageBadgeTiles,
+  minimalTiles,
+  gradientCards,
+  softGlassChips,
+  circularFilledAvatars,
+  editorialMiniCards,
+  ticketPromoCards,
+  doubleLayerCards,
+  iconTopSquares,
+  mixedMediaCards,
+}
+
+extension UiVerticalStyleInfo on UiVerticalStyle {
+  String get id => switch (this) {
+    UiVerticalStyle.circleOutline => 'vertical_circle_outline',
+    UiVerticalStyle.roundedTiles => 'vertical_rounded_tiles',
+    UiVerticalStyle.premiumCards => 'vertical_premium_cards',
+    UiVerticalStyle.pillChips => 'vertical_pill_chips',
+    UiVerticalStyle.imageBadgeTiles => 'vertical_image_badge_tiles',
+    UiVerticalStyle.minimalTiles => 'vertical_minimal_tiles',
+    UiVerticalStyle.gradientCards => 'vertical_gradient_cards',
+    UiVerticalStyle.softGlassChips => 'vertical_soft_glass_chips',
+    UiVerticalStyle.circularFilledAvatars => 'vertical_circular_filled_avatars',
+    UiVerticalStyle.editorialMiniCards => 'vertical_editorial_mini_cards',
+    UiVerticalStyle.ticketPromoCards => 'vertical_ticket_promo_cards',
+    UiVerticalStyle.doubleLayerCards => 'vertical_double_layer_cards',
+    UiVerticalStyle.iconTopSquares => 'vertical_icon_top_squares',
+    UiVerticalStyle.mixedMediaCards => 'vertical_mixed_media_cards',
+  };
+
+  String get title => switch (this) {
+    UiVerticalStyle.circleOutline => 'Circular Outline Stack',
+    UiVerticalStyle.roundedTiles => 'Rounded Tiles Stack',
+    UiVerticalStyle.premiumCards => 'Premium Cards Stack',
+    UiVerticalStyle.pillChips => 'Pill Chips Stack',
+    UiVerticalStyle.imageBadgeTiles => 'Image Badge Stack',
+    UiVerticalStyle.minimalTiles => 'Minimal Tiles Stack',
+    UiVerticalStyle.gradientCards => 'Gradient Cards Stack',
+    UiVerticalStyle.softGlassChips => 'Soft Glass Chips Stack',
+    UiVerticalStyle.circularFilledAvatars => 'Circular Filled Avatars Stack',
+    UiVerticalStyle.editorialMiniCards => 'Editorial Mini Cards Stack',
+    UiVerticalStyle.ticketPromoCards => 'Ticket Promo Cards Stack',
+    UiVerticalStyle.doubleLayerCards => 'Double-Layer Cards Stack',
+    UiVerticalStyle.iconTopSquares => 'Icon-Top Squares Stack',
+    UiVerticalStyle.mixedMediaCards => 'Mixed-Media Cards Stack',
+  };
+
+  double get defaultItemHeight => switch (this) {
+    UiVerticalStyle.circleOutline => 84,
+    UiVerticalStyle.roundedTiles => 88,
+    UiVerticalStyle.premiumCards => 116,
+    UiVerticalStyle.pillChips => 78,
+    UiVerticalStyle.imageBadgeTiles => 88,
+    UiVerticalStyle.minimalTiles => 82,
+    UiVerticalStyle.gradientCards => 92,
+    UiVerticalStyle.softGlassChips => 92,
+    UiVerticalStyle.circularFilledAvatars => 88,
+    UiVerticalStyle.editorialMiniCards => 116,
+    UiVerticalStyle.ticketPromoCards => 95,
+    UiVerticalStyle.doubleLayerCards => 105,
+    UiVerticalStyle.iconTopSquares => 152,
+    UiVerticalStyle.mixedMediaCards => 110,
+  };
+}

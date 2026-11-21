@@ -752,3 +752,50 @@ remains deliberately deferred to Phase 2.
 - In the existing `lib/core/common/whatsapp_share.dart`, PDF-only caption is now additionally copied to Android clipboard before handing off the original PDF + text intent. The existing PNG/JPEG share behavior is untouched. Users can paste the caption in WhatsApp's document caption field when it is absent, then tap Send.
 - In the existing `lib/app.dart` Stock smoke test, the explanation reflects the copy/paste fallback. No new file/folder/table/package, no Android native code, no API/Admin change.
 - Clipboard is OS-visible temporary data: this test currently contains dummy caption only. Before real customer invoices use this fallback, review privacy behavior and consent. Manual Android verification pending; no Flutter/Dart binary available in this execution environment.
+
+## 2026-11-21 — Developer-only icon-first Vertical Scroll UI Kit (approved)
+
+**Owner correction:** Vertical scrolling means the same 14 selectable icon/image
+category tile designs as the horizontal UI Kit, stacked vertically with one
+clickable category per item. It does NOT mean record lists, timelines, grouped
+business data, swipe-to-delete, or customer-selectable layout types. The owner
+approved the revised 01–14 icon-stack image references and implementation.
+
+**Scope (exact six approved files):**
+- MODIFY `lib/ui_kit/core/ui_styles.dart`: append `UiVerticalStyle`, stable
+  IDs, names and row heights. Preserve the existing 14 horizontal style values.
+- NEW `lib/ui_kit/scrolling/vertical_scroll.dart`: generic
+  `UiVerticalScroll<T>` using existing `UiItem<T>`, Flutter's lazy builders,
+  default long-press reorder, typed tap callbacks, selected IDs, badges,
+  optional images/icons/details, 14 visual renderers and theme-aware colors.
+  Windows/macOS/Linux also display a dedicated mouse drag handle.
+- NEW `lib/ui_kit/vertical_gallery.dart`: standalone developer-only visual
+  style picker with one active vertically scrollable preview at a time;
+  not connected to customer navigation or Layout settings.
+- MODIFY `lib/ui_kit/ui_kit.dart`: export only the two new reusable entrypoints;
+  leave existing horizontal developer gallery and public exports intact.
+- NEW `test/ui_kit_vertical_scroll_test.dart`: style registry/rendering for all
+  14, typed taps, disabled tiles, reorder callback, external order updates,
+  non-reorderable mode, developer-only preview.
+- MODIFY `.ai/PROJECT_CONTEXT.md`: this decision and verification boundary.
+
+**Reuse:** Existing `UiItem<T>` unchanged. No backend, SQLite, permissions,
+activation, API/Admin coupling, external image assets or dependency changes.
+Existing `lib/ui_kit/scrolling/horizontal_scroll.dart` remains unmodified.
+The native `ReorderableListView.builder` handles drag/reorder, while
+`ListView.builder` handles regular lazy scrolling; no custom scroll engine.
+The parent supplies a bounded height (e.g. `Expanded`) and owns any order
+persistence through `onReorder`. For external changes, parent supplies a new
+list instance with stable unique IDs.
+
+**Performance:** Only the selected preview style is built in the gallery.
+Item height is fixed per style unless overridden, no heavy per-item GPU blur
+or new packages; images are supplied and constrained by parents. Desktop
+drag handles do not affect mobile's long-press gesture.
+
+**Verification boundary:** GitHub read-only baseline inspection and static
+source checks for 14 stable style IDs, 14 exhaustive rendering cases, bracket
+balance, imports and absence of backend coupling were completed. No Flutter or
+Dart SDK is installed in the execution environment, so `flutter analyze`,
+`flutter test` and physical Android/Windows device tests were NOT executed.
+They remain required before a release.
