@@ -17,6 +17,7 @@ import java.io.IOException
 class MainActivity : FlutterFragmentActivity() {
     private val downloadsChannel = "kallah/secret_db_exports"
     private val whatsappChannel = "kallah/whatsapp_direct"
+    private val instagramChannel = "kallah/instagram_direct"
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -140,6 +141,141 @@ class MainActivity : FlutterFragmentActivity() {
                             }
                         }, "kallah-whatsapp-share").start()
                     }
+
+        // Instagram media composer's channel is independent of WhatsApp sharing.
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, instagramChannel)
+            .setMethodCallHandler { call, result ->
+                if (call.method != "openImageDraft") {
+                    result.notImplemented()
+                    return@setMethodCallHandler
+                }
+
+                val bytes = call.argument<ByteArray>("bytes")
+                val filename = call.argument<String>("filename")
+                val mimeType = call.argument<String>("mimeType")
+                val caption = call.argument<String>("caption") ?: ""
+                val destination = call.argument<String>("destination")
+                val metaAppId = call.argument<String>("metaAppId") ?: ""
+                val lowercaseName = filename?.lowercase() ?: ""
+                val validName = filename != null && Regex(
+                    """^[A-Za-z0-9][A-Za-z0-9._-]{0,79}\.(png|jpe?g)$""",
+                    RegexOption.IGNORE_CASE
+                ).matches(filename)
+                val validType = (mimeType == "image/png" && lowercaseName.endsWith(".png")) ||
+                    (mimeType == "image/jpeg" &&
+                        (lowercaseName.endsWith(".jpg") || lowercaseName.endsWith(".jpeg")))
+
+                if (bytes == null || bytes.isEmpty || bytes.size > 20 * 1024 * 1024 ||
+                    !validName || !validType || destination !in setOf("post", "story") ||
+                    (destination == "story" && !Regex("""^[0-9]{5,30}$""").matches(metaAppId))) {
+                    result.error("INVALID_INSTAGRAM_SHARE", "Invalid image, destination or Meta App ID", null)
+                    return@setMethodCallHandler
+                }
+
+                // Keep file I/O off the UI thread; reuse share_plus' existing
+                // FileProvider and cache directory (no new provider or permissions).
+                Thread({
+                    try {
+                        val shareRoot = File(cacheDir, "share_plus")
+                        if (!shareRoot.isDirectory && !shareRoot.mkdirs()) {
+                            throw IOException("Cannot create temporary share directory")
+                        }
+                        val file = File(
+                            shareRoot,
+                            "kallah_instagram_" + System.nanoTime() + "_" + filename
+                        )
+                        file.outputStream().use { it.write(bytes) }
+                        val fileUri = FileProvider.getUriForFile(
+                            this, "$packageName.flutter.share_provider", file
+                        )
+
+                        runOnUiThread {
+                            try {
+                                val instagramPackage = "com.instagram.android"
+                                try {
+                                    packageManager.getPackageInfo(instagramPackage, 0)
+                                } catch (_: android.content.pm.PackageManager.NameNotFoundException) {
+                                    result.error(
+                                        "INSTAGRAM_NOT_FOUND",
+                                        "Install Instagram on this Android device to share an image",
+                                        null
+                                    )
+                                    return@runOnUiThread
+                                }
+
+                                grantUriPermission(
+                                    instagramPackage, fileUri, Intent.FLAG_GRANT_READ_URI_PERMISSION
+                                )
+                                fun baseIntent(action: String) = Intent(action).apply {
+                                    setPackage(instagramPackage)
+                                    type = mimeType
+                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                    clipData = ClipData.newUri(contentResolver, filename, fileUri)
+                                }
+
+                                if (destination == "story") {
+                                    val storyIntent = Intent("com.instagram.share.ADD_TO_STORY").apply {
+                                        setPackage(instagramPackage)
+                                        setDataAndType(fileUri, mimeType)
+                                        putExtra("source_application", metaAppId)
+                                        clipData = ClipData.newUri(contentResolver, filename, fileUri)
+                                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                    }
+                                    try {
+                                        startActivity(storyIntent)
+                                        result.success(null)
+                                    } catch (_: ActivityNotFoundException) {
+                                        result.error(
+                                            "INSTAGRAM_STORY_UNAVAILABLE",
+                                            "This Instagram version cannot open the Story editor",
+                                            null
+                                        )
+                                    }
+                                } else {
+                                    // Prefer Instagram's feed-specific intent; fall back
+                                    // to package-scoped ACTION_SEND for other versions.
+                                    val postIntent = baseIntent("com.instagram.share.ADD_TO_FEED")
+                                    postIntent.putExtra(Intent.EXTRA_STREAM, fileUri)
+                                    postIntent.putExtra(Intent.EXTRA_TEXT, caption)
+                                    val fallbackIntent = baseIntent(Intent.ACTION_SEND)
+                                    fallbackIntent.putExtra(Intent.EXTRA_STREAM, fileUri)
+                                    fallbackIntent.putExtra(Intent.EXTRA_TEXT, caption)
+
+                                    try {
+                                        startActivity(postIntent)
+                                        result.success(null)
+                                    } catch (_: ActivityNotFoundException) {
+                                        try {
+                                            startActivity(fallbackIntent)
+                                            result.success(null)
+                                        } catch (_: ActivityNotFoundException) {
+                                            result.error(
+                                                "INSTAGRAM_POST_UNAVAILABLE",
+                                                "This Instagram version cannot accept the image Post",
+                                                null
+                                            )
+                                        }
+                                    }
+                                }
+                            } catch (error: Exception) {
+                                result.error(
+                                    "INSTAGRAM_OPEN_FAILED",
+                                    error.message ?: "Instagram could not open the editor",
+                                    null
+                                )
+                            }
+                        }
+                    } catch (error: Exception) {
+                        runOnUiThread {
+                            result.error(
+                                "INSTAGRAM_IMAGE_FAILED",
+                                error.message ?: "Cannot prepare Instagram image",
+                                null
+                            )
+                        }
+                    }
+                }, "kallah-instagram-share").start()
+            }
     }
 
     private fun writePublicDownload(source: File, displayName: String): String {

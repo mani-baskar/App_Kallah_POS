@@ -22,6 +22,7 @@ import 'activation/secure_device_store.dart';
 import 'core/common/app_data_provider.dart';
 import 'core/common/test_page.dart';
 import 'core/common/whatsapp_share.dart';
+import 'core/common/instagram_share.dart';
 import 'core/common/sync_engine.dart';
 import 'core/system_sync/system_sync.dart';
 import 'core/database/app_database.dart';
@@ -391,6 +392,7 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
   bool _systemSyncLoading = false;
   bool _stockShareBusy = false;
   final TextEditingController _stockWhatsappNumber = TextEditingController();
+  final TextEditingController _instagramMetaAppId = TextEditingController();
   List<SystemNotice> _systemNotices = [];
   Timer? _activationExpiryTimer;
   Timer? _secretAccessTapResetTimer;
@@ -761,6 +763,7 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
     _database?.close();
     _activationService.dispose();
     _stockWhatsappNumber.dispose();
+    _instagramMetaAppId.dispose();
     super.dispose();
   }
 
@@ -1524,6 +1527,45 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
     }
   }
 
+  Future<void> _shareInstagramTest({required bool story}) async {
+    if (_stockShareBusy) return;
+    setState(() => _stockShareBusy = true);
+    try {
+      final image = await rootBundle.load(_logo);
+      final bytes = image.buffer.asUint8List(
+        image.offsetInBytes,
+        image.lengthInBytes,
+      );
+      if (!mounted) return;
+
+      const caption = 'KALLAH POS Instagram sharing test. '
+          'This is a dummy image; no real sale or customer information.';
+      if (story) {
+        await InstagramShare.shareStory(
+          bytes: bytes,
+          filename: 'kallah_demo_story.png',
+          mimeType: 'image/png',
+          caption: caption,
+          metaAppId: _instagramMetaAppId.text,
+        );
+      } else {
+        await InstagramShare.sharePost(
+          bytes: bytes,
+          filename: 'kallah_demo_post.png',
+          mimeType: 'image/png',
+          caption: caption,
+        );
+      }
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Instagram sharing could not start: $error')),
+      );
+    } finally {
+      if (mounted) setState(() => _stockShareBusy = false);
+    }
+  }
+
   Widget _stockShareTestPage() => Center(
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(20),
@@ -1576,6 +1618,60 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
                 'Opens WhatsApp directly (Android). Image captions work as before. '
                 'For PDFs, WhatsApp may omit the caption: it is copied so you '
                 'can Paste it into WhatsApp before pressing Send.',
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 26),
+              Text(
+                'Instagram Share Test',
+                style: Theme.of(context).textTheme.titleLarge,
+              ),
+              const SizedBox(height: 12),
+              SizedBox(
+                width: 280,
+                child: TextField(
+                  key: const ValueKey('instagram-meta-app-id'),
+                  controller: _instagramMetaAppId,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(
+                    labelText: 'Meta App ID (Stories)',
+                    helperText: 'Registered Meta App ID required for Story. '
+                        'Leave blank if configured at build time.',
+                    helperMaxLines: 3,
+                    prefixIcon: Icon(Icons.key_outlined),
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 14),
+              SizedBox(
+                width: 260,
+                child: FilledButton.icon(
+                  key: const ValueKey('instagram-share-post'),
+                  onPressed: _stockShareBusy
+                      ? null
+                      : () => _shareInstagramTest(story: false),
+                  icon: const Icon(Icons.grid_on_outlined),
+                  label: const Text('3. Instagram Image Post'),
+                ),
+              ),
+              const SizedBox(height: 10),
+              SizedBox(
+                width: 260,
+                child: OutlinedButton.icon(
+                  key: const ValueKey('instagram-share-story'),
+                  onPressed: _stockShareBusy
+                      ? null
+                      : () => _shareInstagramTest(story: true),
+                  icon: const Icon(Icons.auto_stories_outlined),
+                  label: const Text('4. Instagram Image Story'),
+                ),
+              ),
+              const SizedBox(height: 12),
+              const Text(
+                'Opens Instagram directly on Android. The image is prepared '
+                'for the Post or Story editor; you choose whether to publish '
+                'or save a draft in Instagram. Caption is copied for pasting. '
+                'Instagram and a valid Meta App ID (for Stories) are required.',
                 textAlign: TextAlign.center,
               ),
             ],
