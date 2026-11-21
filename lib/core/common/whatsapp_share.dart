@@ -1,13 +1,17 @@
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/services.dart';
-import 'package:share_plus/share_plus.dart';
 
-/// One reusable attachment + caption share entry point.
-/// WhatsApp does not expose an official free deep link that preselects both
-/// a phone number and an attachment; the user must select the recipient.
+/// Opens a WhatsApp media draft directly on Android, without the system share sheet.
+///
+/// Uses ACTION_SEND with a WhatsApp-specific recipient hint. WhatsApp can ignore
+/// that hint, especially when no prior chat exists. The user always presses Send.
 class WhatsAppShare {
   WhatsAppShare._();
+
+  static const MethodChannel _androidChannel =
+      MethodChannel('kallah/whatsapp_direct');
 
   static Future<void> shareAttachment({
     required Uint8List bytes,
@@ -19,40 +23,77 @@ class WhatsAppShare {
     if (bytes.isEmpty) {
       throw ArgumentError('Attachment cannot be empty');
     }
-    if (filename.trim().isEmpty ||
-        filename.contains('/') || filename.contains('\\')) {
-      throw ArgumentError.value(filename, 'filename', 'Invalid filename');
+    if (bytes.lengthInBytes > 20 * 1024 * 1024) {
+      throw ArgumentError('Test attachment exceeds 20 MB');
     }
-    if (mimeType != 'image/png' &&
-        mimeType != 'image/jpeg' &&
-        mimeType != 'application/pdf') {
-      throw ArgumentError.value(mimeType, 'mimeType', 'Use PNG, JPEG or PDF');
+    if (!RegExp(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$').hasMatch(filename)) {
+      throw ArgumentError.value(filename, 'filename', 'Invalid attachment name');
+    }
+    const formats = {
+      'image/png': '.png',
+      'image/jpeg': '.jpg',
+      'application/pdf': '.pdf',
+    };
+    final suffix = formats[mimeType];
+    if (suffix == null ||
+        !(filename.toLowerCase().endsWith(suffix) ||
+            (mimeType == 'image/jpeg' &&
+                filename.toLowerCase().endsWith('.jpeg')))) {
+      throw ArgumentError('Attachment name and MIME type do not match');
     }
 
-    // A recipient cannot be injected into a WhatsApp attachment share intent.
-    // Copy the supplied phone number so it can be pasted in WhatsApp's picker.
-    final provided = contact?.trim() ?? '';
-    if (provided.isNotEmpty) {
-      final enteredDigits = provided.replaceAll(RegExp(r'[^0-9]'), '');
-      if (enteredDigits.length < 10 || enteredDigits.length > 15) {
-        throw const FormatException('Contact must have 10 to 15 digits');
+    String? phone;
+    final input = contact?.trim() ?? '';
+    if (input.isNotEmpty) {
+      if (!RegExp(r'^[+0-9()\s-]+).hasMatch(input)) {
+        throw const FormatException('Only digits and phone separators are allowed');
       }
-      // Local Indian 10-digit numbers need their country code in WhatsApp.
-      final digits = enteredDigits.length == 10
-          ? '91$enteredDigits'
-          : enteredDigits;
-      await Clipboard.setData(ClipboardData(text: '+$digits'));
+      final digits = input.replaceAll(RegExp(r'[^0-9]'), '');
+      if (digits.length < 10 || digits.length > 15) {
+        throw const FormatException('Contact must contain 10 to 15 digits');
+      }
+      // Accept common India-local 10-digit numbers in the stock test.
+      phone = digits.length == 10 ? '91$digits' : digits;
     }
 
-    // share_plus owns the Android content URI/file permissions. No paid API,
-    // hidden send, WhatsApp automation, or native project changes.
-    await SharePlus.instance.share(
-      ShareParams(
-        files: [XFile.fromData(bytes, mimeType: mimeType)],
-        fileNameOverrides: [filename],
-        text: caption,
-        title: 'Share with WhatsApp',
-      ),
-    );
+    if (!Platform.isAndroid) {
+      throw UnsupportedError(
+        'Direct WhatsApp attachment opening is Android-only. '
+        'No system share sheet is used.',
+      );
+    }
+    await _androidChannel.invokeMethod<void>('openAttachmentDraft', {
+      'bytes': bytes,
+      'filename': filename,
+      'mimeType': mimeType,
+      'caption': caption,
+      'phone': phone,
+    });
+  }
+}
+).hasMatch(input)) {
+        throw const FormatException('Only digits and phone separators are allowed');
+      }
+      final digits = input.replaceAll(RegExp(r'[^0-9]'), '');
+      if (digits.length < 10 || digits.length > 15) {
+        throw const FormatException('Contact must contain 10 to 15 digits');
+      }
+      // Accept common India-local 10-digit numbers in the stock test.
+      phone = digits.length == 10 ? '91$digits' : digits;
+    }
+
+    if (!Platform.isAndroid) {
+      throw UnsupportedError(
+        'Direct WhatsApp attachment opening is Android-only. '
+        'No system share sheet is used.',
+      );
+    }
+    await _androidChannel.invokeMethod<void>('openAttachmentDraft', {
+      'bytes': bytes,
+      'filename': filename,
+      'mimeType': mimeType,
+      'caption': caption,
+      'phone': phone,
+    });
   }
 }

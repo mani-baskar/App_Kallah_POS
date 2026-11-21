@@ -386,6 +386,7 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
   SystemSync? _systemSync;
   bool _systemSyncLoading = false;
   bool _stockShareBusy = false;
+  final TextEditingController _stockWhatsappNumber = TextEditingController();
   List<SystemNotice> _systemNotices = [];
   Timer? _activationExpiryTimer;
   Timer? _secretAccessTapResetTimer;
@@ -755,6 +756,7 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
     _stopSystemSync();
     _database?.close();
     _activationService.dispose();
+    _stockWhatsappNumber.dispose();
     super.dispose();
   }
 
@@ -1439,47 +1441,6 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
 
 
   // Stock module-only smoke test. No sales rows or customer details are used.
-  Future<String?> _stockImageRecipient() async {
-    var typedNumber = '';
-    return showDialog<String>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Image WhatsApp test'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text('Enter a test phone number, or leave it blank to choose the recipient in WhatsApp.'),
-            const SizedBox(height: 12),
-            TextField(
-              autofocus: true,
-              keyboardType: TextInputType.phone,
-              decoration: const InputDecoration(
-                labelText: 'Contact (optional)',
-                hintText: '+91 98765 43210',
-                border: OutlineInputBorder(),
-                helperText: 'Number is copied for pasting; WhatsApp cannot auto-select it with a file.',
-                helperMaxLines: 2,
-              ),
-              onChanged: (value) => typedNumber = value,
-              onSubmitted: (_) => Navigator.of(dialogContext).pop(typedNumber.trim()),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(dialogContext).pop(typedNumber.trim()),
-            child: const Text('Continue'),
-          ),
-        ],
-      ),
-    );
-  }
-
   Future<Uint8List> _stockDemoPdf() async {
     final document = pw.Document();
     document.addPage(
@@ -1513,12 +1474,8 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
 
   Future<void> _shareStockTest({required bool pdf}) async {
     if (_stockShareBusy) return;
-    String? recipient;
-    if (!pdf) {
-      final entered = await _stockImageRecipient();
-      if (!mounted || entered == null) return;
-      recipient = entered.isEmpty ? null : entered;
-    }
+    final entered = _stockWhatsappNumber.text.trim();
+    final recipient = entered.isEmpty ? null : entered;
     setState(() => _stockShareBusy = true);
     try {
       final Uint8List bytes;
@@ -1559,6 +1516,24 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
               Text('WhatsApp Share Test', style: Theme.of(context).textTheme.titleLarge),
               const SizedBox(height: 18),
               SizedBox(
+                width: 280,
+                child: TextField(
+                  key: const ValueKey('stock-whatsapp-number'),
+                  controller: _stockWhatsappNumber,
+                  keyboardType: TextInputType.phone,
+                  textInputAction: TextInputAction.done,
+                  decoration: const InputDecoration(
+                    labelText: 'WhatsApp number (optional)',
+                    hintText: '98765 43210',
+                    helperText: 'For Indian numbers, +91 is added automatically',
+                    helperMaxLines: 2,
+                    prefixIcon: Icon(Icons.phone_outlined),
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 14),
+              SizedBox(
                 width: 260,
                 child: FilledButton.icon(
                   key: const ValueKey('stock-whatsapp-image'),
@@ -1579,8 +1554,9 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
               ),
               const SizedBox(height: 12),
               const Text(
-                'Choose WhatsApp from the system Share sheet and select the contact. '
-                'Sharing never sends a message automatically.',
+                'Opens WhatsApp directly (Android). An existing chat may open '
+                'with the attachment and caption ready; if not, WhatsApp may '
+                'ask you to select a contact. Press Send in WhatsApp.',
                 textAlign: TextAlign.center,
               ),
             ],

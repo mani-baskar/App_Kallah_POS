@@ -1,6 +1,10 @@
 package com.dnatechy.kallahpos
 
+import android.content.ActivityNotFoundException
+import android.content.ClipData
 import android.content.ContentValues
+import android.content.Intent
+import androidx.core.content.FileProvider
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
@@ -12,6 +16,7 @@ import java.io.IOException
 
 class MainActivity : FlutterFragmentActivity() {
     private val downloadsChannel = "kallah/secret_db_exports"
+    private val whatsappChannel = "kallah/whatsapp_direct"
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -47,6 +52,94 @@ class MainActivity : FlutterFragmentActivity() {
                     }
                 }, "kallah-public-download").start()
             }
+        // Direct Android WhatsApp attachment draft, never a generic share chooser.
+                MethodChannel(flutterEngine.dartExecutor.binaryMessenger, whatsappChannel)
+                    .setMethodCallHandler { call, result ->
+                        if (call.method != "openAttachmentDraft") {
+                            result.notImplemented()
+                            return@setMethodCallHandler
+                        }
+                        val bytes = call.argument<ByteArray>("bytes")
+                        val filename = call.argument<String>("filename")
+                        val mimeType = call.argument<String>("mimeType")
+                        val caption = call.argument<String>("caption") ?: ""
+                        val phone = call.argument<String>("phone")
+                        if (bytes == null || bytes.isEmpty() || bytes.size > 20 * 1024 * 1024 ||
+                            filename == null || !Regex(
+                                """^[A-Za-z0-9][A-Za-z0-9._-]{0,79}\\.(png|jpe?g|pdf)$""",
+                                RegexOption.IGNORE_CASE
+                            ).matches(filename) ||
+                            mimeType !in setOf("image/png", "image/jpeg", "application/pdf") ||
+                            (phone != null && !Regex("^[0-9]{10,15}$").matches(phone))) {
+                            result.error("INVALID_SHARE", "Invalid attachment, type or phone", null)
+                            return@setMethodCallHandler
+                        }
+        
+                        Thread({
+                            try {
+                                // Reuse the existing share_plus FileProvider instead of adding
+                                // another manifest provider, permissions, or resource XML.
+                                val shareRoot = File(cacheDir, "share_plus")
+                                if (!shareRoot.isDirectory && !shareRoot.mkdirs()) {
+                                    throw IOException("Cannot create temporary share directory")
+                                }
+                                val file = File(shareRoot, "kallah_${System.nanoTime()}_${filename}")
+                                file.outputStream().use { it.write(bytes) }
+                                val fileUri = FileProvider.getUriForFile(
+                                    this, "$packageName.flutter.share_provider", file
+                                )
+                                runOnUiThread {
+                                    try {
+                                        val intent = Intent(Intent.ACTION_SEND).apply {
+                                            type = mimeType
+                                            putExtra(Intent.EXTRA_STREAM, fileUri)
+                                            putExtra(Intent.EXTRA_TEXT, caption)
+                                            clipData = ClipData.newRawUri(contentResolver, filename, fileUri)
+                                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                            if (!phone.isNullOrBlank()) {
+                                                // Unofficial routing hint, not a WhatsApp API guarantee.
+                                                putExtra("jid", "$phone@s.whatsapp.net")
+                                            }
+                                        }
+                                        var opened = false
+                                        for (targetPackage in listOf("com.whatsapp", "com.whatsapp.w4b")) {
+                                            intent.setPackage(targetPackage)
+                                            try {
+                                                startActivity(intent)
+                                                opened = true
+                                                break
+                                            } catch (_: ActivityNotFoundException) {
+                                                // Try WhatsApp Business when regular WhatsApp is absent.
+                                            }
+                                        }
+                                        if (opened) {
+                                            result.success(null)
+                                        } else {
+                                            result.error(
+                                                "WHATSAPP_NOT_FOUND",
+                                                "Install WhatsApp or WhatsApp Business to share this file",
+                                                null
+                                            )
+                                        }
+                                    } catch (error: Exception) {
+                                        result.error(
+                                            "WHATSAPP_OPEN_FAILED",
+                                            error.message ?: "WhatsApp could not open",
+                                            null
+                                        )
+                                    }
+                                }
+                            } catch (error: Exception) {
+                                runOnUiThread {
+                                    result.error(
+                                        "WHATSAPP_FILE_FAILED",
+                                        error.message ?: "Cannot prepare attachment",
+                                        null
+                                    )
+                                }
+                            }
+                        }, "kallah-whatsapp-share").start()
+                    }
     }
 
     private fun writePublicDownload(source: File, displayName: String): String {
