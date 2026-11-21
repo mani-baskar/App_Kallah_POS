@@ -35,7 +35,7 @@ class _InventoryPageState extends State<InventoryPage> {
     UiItem(id: 'categories', title: 'Categories & Units',
         icon: Icons.category_outlined),
     UiItem(id: 'balance', title: 'Stock Balance',
-        icon: Icons.shelves_outlined),
+        icon: Icons.inventory_outlined),
     UiItem(id: 'count', title: 'Count & Adjust',
         icon: Icons.fact_check_outlined),
     UiItem(id: 'ledger', title: 'Stock Ledger',
