@@ -97,7 +97,7 @@ SELECT i.item_id, i.item_code, i.item_name, i.barcode, i.item_type,
 FROM mst_items i
 JOIN mst_units u ON u.unit_id=i.unit_id AND u.deleted_at_ms IS NULL
 LEFT JOIN mst_categories c ON c.category_id=i.category_id
-  AND c.tenant_uid=i.tenant_uid AND c.deleted_at_ms IS NULL
+  AND c.tenant_uid=i.tenant_uid AND c.is_active=1 AND c.deleted_at_ms IS NULL
 LEFT JOIN mst_branch_items bi ON bi.item_id=i.item_id
   AND bi.branch_id=? AND bi.deleted_at_ms IS NULL
 LEFT JOIN inv_stock_movements m ON m.item_id=i.item_id
