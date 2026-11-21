@@ -174,7 +174,8 @@ class OrdersService {
       'ON r.resource_id=s.resource_id AND r.branch_id=s.branch_id '
       "AND r.resource_type='TABLE' "
       'WHERE s.branch_id=? AND s.deleted_at_ms IS NULL '
-      'ORDER BY s.created_at_ms DESC LIMIT 500', [branchId],
+      "ORDER BY CASE WHEN s.status='OPEN' THEN 0 ELSE 1 END, "
+      's.created_at_ms DESC LIMIT 500', [branchId],
     );
     return OrdersSnapshot(
       products: products, tables: tables, orders: orders);
@@ -337,6 +338,23 @@ class OrdersService {
     if (count != 1) throw StateError('Order handoff conflict.');
   });
 
+  Future<void> _requireTableManager(Transaction txn, int branchId) async {
+    final device = database.deviceId;
+    final allowed = await txn.rawQuery(
+      'SELECT d.device_id FROM org_devices d '
+      'JOIN org_user_branches ub ON ub.user_id=d.assigned_user_id '
+      'AND ub.branch_id=d.branch_id AND ub.deleted_at_ms IS NULL '
+      'JOIN org_users u ON u.user_id=ub.user_id '
+      'AND u.tenant_uid=? AND u.status=? AND u.deleted_at_ms IS NULL '
+      "WHERE d.device_id=? AND d.branch_id=? AND d.status='active' "
+      "AND ub.role_code IN ('OWNER','MANAGER') LIMIT 1",
+      [database.tenantUid, 'ACTIVE', device, branchId],
+    );
+    if (allowed.length != 1) {
+      throw StateError('Only a verified Owner/Manager device can edit table master.');
+    }
+  }
+
   Future<void> saveTable({
     int? tableId,
     required String code,
@@ -346,6 +364,7 @@ class OrdersService {
     required bool active,
   }) => database.transaction((txn) async {
     final branchId = await _branchId(txn);
+    await _requireTableManager(txn, branchId);
     final trimmedCode = code.trim().toUpperCase();
     final trimmedName = name.trim();
     final trimmedArea = area.trim();
@@ -370,11 +389,24 @@ class OrdersService {
         throw StateError('Close/transfer its running order first.');
       }
     }
+    final currentDetails = <String, dynamic>{};
+    if (tableId != null) {
+      final current = await txn.query('biz_resources',
+        columns: ['details_json'],
+        where: "resource_id=? AND branch_id=? AND resource_type='TABLE' "
+            'AND deleted_at_ms IS NULL',
+        whereArgs: [tableId, branchId], limit: 1);
+      if (current.length != 1) {
+        throw StateError('Table not found in this branch.');
+      }
+      currentDetails.addAll(tableDetails(current.single));
+    }
     final data = <String, Object?>{
       'resource_code': trimmedCode,
       'resource_name': trimmedName,
       'status': active ? 'ACTIVE' : 'INACTIVE',
       'details_json': jsonEncode({
+        ...currentDetails,
         'capacity': capacity,
         'area': trimmedArea.isEmpty ? 'Main' : trimmedArea,
       }),
