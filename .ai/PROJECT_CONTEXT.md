@@ -799,3 +799,16 @@ balance, imports and absence of backend coupling were completed. No Flutter or
 Dart SDK is installed in the execution environment, so `flutter analyze`,
 `flutter test` and physical Android/Windows device tests were NOT executed.
 They remain required before a release.
+
+## 2026-11-21 — Direct 15-module feature structure, owner-approved
+
+**Approval:** Owner approved the previously reviewed 15-module direct-folder migration and explicitly requested removal of the unused `lib/features/more/` placeholder. No new Admin functionality, API/Admin-repository changes, database schema or menu behavior was approved.
+
+- `lib/features/modules/` is removed after moving its 15 business feature folders directly to `lib/features/`: `administration`, `assets`, `branches`, `cash`, `customers`, `dashboard`, `employees`, `expenses`, `inventory`, `orders`, `purchase`, `reports`, `returns`, `sales`, `suppliers`.
+- Existing direct `inventory/` and `sales/` .gitkeep placeholders are retained; the redundant counterparts in the wrapper are removed rather than creating duplicates. Existing `home/` and `people/` navigation-hub placeholders remain; only `more/.gitkeep` and its unused directory are removed.
+- `lib/features/home/dashboard_page.dart` is moved unchanged to `lib/features/dashboard/dashboard_page.dart`; the existing Administration `data_import_page.dart` and `data_import_service.dart` move unchanged in behavior to `lib/features/administration/`, adjusting only their relative core database imports.
+- `lib/app.dart` and `test/widget_test.dart` update only moved Dart import paths; the More button/menu is still powered by `lib/app.dart` and `lib/menu/`, not the deleted placeholder folder.
+- `.ai/AGENT_RULES.md` and `docs/FOLDER_STRUCTURE_TAMIL.md` describe the new strict direct module folder contract. Older dated path mentions elsewhere in this chronological context describe their historical implementation.
+- Unchanged: `lib/core/database/Data Inject/Modules/` JSON catalog, activated `app_modules` SQLite data, all module IDs, provider, sync, SQLCipher, UI Kit, themes, Android/Windows platform files, dependencies and API/Admin repos.
+- Verification requirements: inspect Git tree for exactly 15 direct business folders and no old wrapper/More placeholder; check all source import paths and unchanged code/placeholder blob hashes. On a Flutter-enabled workstation run `flutter analyze`, `flutter test test/widget_test.dart` and relevant Administration/Android/Windows navigation smoke checks. Do not report runtime tests as passed unless actually executed.
+

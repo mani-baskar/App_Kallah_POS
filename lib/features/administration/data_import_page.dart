@@ -3,7 +3,7 @@ import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
-import '../../../core/database/app_database.dart';
+import '../../core/database/app_database.dart';
 import 'data_import_service.dart';
 
 // Administration is the only entry point. There is no More-menu import link.

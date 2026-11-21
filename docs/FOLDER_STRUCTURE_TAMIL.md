@@ -2,7 +2,8 @@
 
 > **Repository:** https://github.com/mani-baskar/App_Kallah_POS  
 > **Branch:** `v1.0.1`  
-> **ஆய்வு செய்யப்பட்ட code commit:** `dfe2c3d`  
+> **ஆரம்ப ஆவணத்தின் code snapshot:** `dfe2c3d` (19 நவம்பர் 2026)
+> **Folder structure புதுப்பிப்பு:** 21 நவம்பர் 2026; GitHub `v1.0.1` direct 15-module layout.  
 > **ஆவண நாள்:** 19 நவம்பர் 2026  
 > **ஆவணத்தின் நோக்கம்:** எந்த folder எதற்காக உள்ளது, அதற்குள் எந்த files உள்ளன, அவை ஒன்றுடன் ஒன்று எப்படித் தொடர்புபடுகின்றன, தற்போது எது செயல்படுகிறது / எது இன்னும் காலியாக உள்ளது என்பதை எளிதாக அறிய.
 
@@ -13,102 +14,65 @@
 - **Local-first:** எதிர்கால Sales, Purchase போன்ற வேலைகளை internet இல்லாமலும் செய்யும் வகையில் வடிவமைக்க வேண்டும். **ஆனால் அந்த SQLite business workflows தற்போது implement செய்யப்படவில்லை.**
 - **Reuse first:** ஒரே header, navigation, theme, JSON loader, data provider போன்ற common code-ஐ மீண்டும் மீண்டும் எழுதக்கூடாது.
 - **Approval first:** owner approval இல்லாமல் existing file/folder-ஐ rename, delete, move, புதிய structure உருவாக்கக் கூடாது. `.ai/AGENT_RULES.md` முக்கிய கட்டுப்பாட்டு ஆவணம்.
-- **தற்போதைய நிலை:** Flutter app shell, 15 module menu, 4 themes, icon rearrange, Dashboard sample JSON UI ஆகிய code உள்ளது. **உண்மையான billing, purchases, database creation, backend sync இன்னும் இல்லை.**
+- **2026-11-21 நிலை:** Flutter app shell, 15 business module folders, 8 themes, Dashboard JSON UI, encrypted SQLCipher SQLite மற்றும் SystemSync code உள்ளது. முழுமையான billing/purchase workflows இன்னும் தனியாக develop செய்ய வேண்டியவை. இந்த ஆவணத்தின் பிற சில விவரங்கள் 19 நவம்பர் ஆரம்ப snapshot-ஐ விளக்குபவை.
 
-## 2. இப்போது repository-ல் உள்ள folder structure
+## 2. Current `lib/features/` structure — 21 நவம்பர் 2026
 
-கீழே `v1.0.1` branch-ன் **உண்மையான structure**. Flutter-ன் standard native subfolders சில மட்டும் எளிதாகக் காட்டப்பட்டுள்ளன; மற்ற எல்லா முக்கிய project files சேர்க்கப்பட்டுள்ளன.
+இந்த 15 folders மட்டுமே business modules. `home/` மற்றும் `people/` ஏற்கெனவே இருந்த navigation-hub placeholders; அவை 15 business modules-ல் சேராது. பழைய `features/modules/` wrapper-உம், பயன்பாடில்லாத `features/more/` placeholder-உம் நீக்கப்பட்டன.
 
 ```text
 App_Kallah_POS/
 ├── .ai/
 │   ├── AGENT_RULES.md
 │   └── PROJECT_CONTEXT.md
-├── android/
-│   ├── .gitignore
-│   ├── .gitkeep
-│   ├── app/
-│   │   ├── build.gradle.kts
-│   │   └── src/
-│   │       ├── debug/AndroidManifest.xml
-│   │       ├── main/
-│   │       │   ├── AndroidManifest.xml
-│   │       │   ├── kotlin/com/example/app_kallah_pos/MainActivity.kt
-│   │       │   └── res/
-│   │       │       ├── drawable/ மற்றும் drawable-v21/
-│   │       │       ├── mipmap-*/ic_launcher.png
-│   │       │       └── values/ மற்றும் values-night/
-│   │       └── profile/AndroidManifest.xml
-│   ├── build.gradle.kts
-│   ├── gradle.properties
-│   ├── gradle/wrapper/gradle-wrapper.properties
-│   └── settings.gradle.kts
-├── assets/
-│   ├── .gitkeep
-│   └── Kallah Logo.png
-├── docs/                          ← இந்த ஆவணத்துக்காக உருவாக்கப்பட்டது
-│   └── FOLDER_STRUCTURE_TAMIL.md
 ├── lib/
 │   ├── main.dart
-│   ├── app.dart
-│   ├── Debug/
-│   │   └── sqlite_table_viewer.dart
+│   ├── app.dart                   # Common shell, More action, navigation, theme
+│   ├── activation/               # Existing activation files
 │   ├── core/
-│   │   ├── common/
-│   │   │   ├── app_data_provider.dart
-│   │   │   └── json_loader.dart
+│   │   ├── common/               # AppDataProvider, JSON loader, shared helpers
 │   │   ├── database/
-│   │   │   ├── Data Inject/
-│   │   │   │   ├── Modules/
-│   │   │   │   │   ├── Dashboard.json
-│   │   │   │   │   ├── Inventory & Stock.json
-│   │   │   │   │   ├── sales & Billing.json
-│   │   │   │   │   ├── Orders & Tables.json
-│   │   │   │   │   ├── Purchase.json
-│   │   │   │   │   ├── Returns & Refunds.json
-│   │   │   │   │   ├── Cash Handling.json
-│   │   │   │   │   ├── Expenses.json
-│   │   │   │   │   ├── Customers.json
-│   │   │   │   │   ├── Suppliers.json
-│   │   │   │   │   ├── Employees.json
-│   │   │   │   │   ├── Branches.json
-│   │   │   │   │   ├── Assets & Maintenance.json
-│   │   │   │   │   ├── Administration.json
-│   │   │   │   │   └── Reports & Analytics.json
-│   │   │   ├── SQLiteTableData/
-│   │   │   │   ├── Products.json
-│   │   │   │   └── category.json
-│   │   │   ├── business.json
-│   │   │   └── data_inject.dart
-│   │   ├── Default Data Injecting.dart      [காலி]
-│   │   ├── app_database.dart               [காலி]
-│   │   └── database_tables.dart            [காலி]
-│   │   ├── theme/
-│   │   │   └── .gitkeep                    [placeholder]
-│   │   └── widgets/
-│   │       └── .gitkeep                    [placeholder]
-│   └── features/
-│       ├── home/
-│       │   ├── .gitkeep
-│       │   └── dashboard_page.dart
-│       ├── sales/.gitkeep
-│       ├── inventory/.gitkeep
-│       ├── people/.gitkeep
-│       └── more/.gitkeep
+│   │   │   ├── app_database.dart  # Single SQLCipher DB entrypoint
+│   │   │   ├── database_tables.dart
+│   │   │   └── Data Inject/
+│   │   │       └── Modules/      # 15 JSON metadata assets; NOT Dart features
+│   │   └── system_sync/
+│   ├── features/
+│   │   ├── administration/
+│   │   │   ├── .gitkeep
+│   │   │   ├── data_import_page.dart
+│   │   │   └── data_import_service.dart
+│   │   ├── assets/.gitkeep
+│   │   ├── branches/.gitkeep
+│   │   ├── cash/.gitkeep
+│   │   ├── customers/.gitkeep
+│   │   ├── dashboard/
+│   │   │   ├── .gitkeep
+│   │   │   └── dashboard_page.dart
+│   │   ├── employees/.gitkeep
+│   │   ├── expenses/.gitkeep
+│   │   ├── inventory/.gitkeep
+│   │   ├── orders/.gitkeep
+│   │   ├── purchase/.gitkeep
+│   │   ├── reports/.gitkeep
+│   │   ├── returns/.gitkeep
+│   │   ├── sales/.gitkeep
+│   │   ├── suppliers/.gitkeep
+│   │   ├── home/.gitkeep         # Retained hub placeholder
+│   │   └── people/.gitkeep       # Retained hub placeholder
+│   ├── menu/                    # Existing menu styles; More remains in UI
+│   ├── ui_kit/                  # Shared horizontal/vertical UI components
+│   ├── Debug/
+│   └── Secret Page/
 ├── test/
-│   ├── .gitkeep
-│   └── widget_test.dart
+├── android/
 ├── windows/
-│   └── .gitkeep
-├── .gitignore
-├── .metadata
-├── README.md
-├── analysis_options.yaml
-├── pubspec.yaml
-└── pubspec.lock
+├── assets/
+├── docs/
+└── pubspec.yaml
 ```
 
-**கவனிக்க:** `.gitkeep` என்பது Git-ல் காலியான folder-ஐ வைத்திருக்க மட்டும் உள்ள வெற்று file; feature implement ஆகிவிட்டது என்று அர்த்தமில்லை. `android/`-ல் generated native project files உள்ளன. `windows/`-ல் தற்போது `.gitkeep` மட்டும் உள்ளது.
+`more/` folder இல்லையென்றாலும் app-ன் **More button, Layout, About, Exit** அனைத்தும் அதேபோல் இயங்க வேண்டும். `lib/app.dart` மற்றும் `lib/menu/` இதை manage செய்கின்றன. `inventory/`, `sales/`-க்கு duplicate folder உருவாக்கப்படவில்லை.
 
 ## 3. Root folder — முதன்மையான config files
 
@@ -154,13 +118,13 @@ Flutter தொடங்கும்போது முதலில் `main()` �
 இந்த file தற்போது **shared UI/navigation-க்கு பொறுப்பு**:
 
 1. Header: menu, logo, current page title, business name, alerts/help buttons.
-2. Bottom navigation: ஆரம்பத்தில் **Home, Stock, Sales, People**, கடைசியில் fixed **More**.
-3. Drawer: enable செய்யப்பட்ட modules, நான்கு groups, Layout, Exit.
+2. Bottom navigation: ஆரம்பத்தில் **Home, Stock, Sales, People**, கடைசியில் fixed **More**. `features/more/` folder தேவையில்லை.
+3. Drawer: enable செய்யப்பட்ட modules, நான்கு groups, Layout, About, Exit.
 4. 4 themes: **Coral Red, Sunrise Orange, Ocean Blue, Royal Purple**. அவற்றின் palette code தற்போது `app.dart`-க்குள்ளேயே உள்ளது.
 5. Layout → Icon rearrange: 2–5 shortcuts select/reorder; More கடைசியில் fixed.
 6. Theme மற்றும் shortcut order-ஐ `AppDataProvider` மூலம் device preferences-ல் save/read செய்கிறது.
 7. Main screen-ல் 2 seconds-க்குள் double Back வந்தால் Android app exit; submenu-களில் சாதாரண Back.
-8. Dashboard தேர்வு செய்தால் `features/home/dashboard_page.dart` open; **மற்ற modules தற்போது placeholder screen மட்டுமே**.
+8. Dashboard தேர்வு செய்தால் `features/dashboard/dashboard_page.dart` open; **மற்ற modules தற்போது placeholder screen மட்டுமே**.
 
 **பொறுப்பு:** எல்லா modules-க்கும் ஒரே Header, Drawer, Theme, Navigation. தனித்தனி module-ல் இதையே copy செய்ய வேண்டாம்.
 
@@ -314,17 +278,29 @@ Module fields-உடன் `dashboard` object-உம் சேர்க்கப
 - ஒவ்வொரு chart point-லும் date label, numeric value, display text.
 - **Values அனைத்தும் sample/mock data; real Sales database-லிருந்து வரவில்லை.**
 
-## 8. `lib/features/` — Module-specific screens
+## 8. `lib/features/` — 15 direct business module folders
 
-| Folder | ஏன்? | இன்று உள்ள நிலை |
+| Folder | Responsibility | Current implementation |
 | --- | --- | --- |
-| `home/` | Dashboard UI மற்றும் Home-specific display logic | `dashboard_page.dart` செயல்படுத்தப்பட்டுள்ளது; `.gitkeep` உள்ளது |
-| `sales/` | எதிர்கால Billing/Sales UI மற்றும் workflow | `.gitkeep` மட்டும்; logic இல்லை |
-| `inventory/` | எதிர்கால Stock/Inventory UI | `.gitkeep` மட்டும் |
-| `people/` | எதிர்கால Customers, Suppliers, Employees போன்ற People UI | `.gitkeep` மட்டும் |
-| `more/` | எதிர்கால More/Settings-specific screens | `.gitkeep` மட்டும்; தற்போதைய Drawer/Layout code `app.dart`-லேயே உள்ளது |
+| `administration/` | Shop administration, Excel/CSV import | Existing `data_import_page.dart`, `data_import_service.dart` |
+| `assets/` | Assets / maintenance | Placeholder |
+| `branches/` | Shop branches | Placeholder |
+| `cash/` | Cash handling | Placeholder |
+| `customers/` | Customers | Placeholder |
+| `dashboard/` | Home/Dashboard KPI view | Existing `dashboard_page.dart` |
+| `employees/` | Employees | Placeholder |
+| `expenses/` | Expenses | Placeholder |
+| `inventory/` | Inventory / stock | Folder placeholder; Stock WhatsApp smoke-test UI is currently in `app.dart` |
+| `orders/` | Orders / tables | Placeholder |
+| `purchase/` | Purchase | Placeholder |
+| `reports/` | Reports & analytics | Placeholder |
+| `returns/` | Returns & refunds | Placeholder |
+| `sales/` | Sales / billing | Placeholder |
+| `suppliers/` | Suppliers | Placeholder |
 
-### `features/home/dashboard_page.dart`
+`home/` மற்றும் `people/` — navigation-hub placeholders மட்டும். `more/` directory இல்லை; More action shared shell-ல் தொடர்ந்து இருக்கும்.
+
+### `features/dashboard/dashboard_page.dart`
 
 இதன் வேலை **Provider கொடுத்த data-வை UI-ல் காட்டுவது**:
 
@@ -335,8 +311,6 @@ Module fields-உடன் `dashboard` object-உம் சேர்க்கப
 - Previous / Next மூலம் trend point பார்க்கலாம்.
 - Chart-க்கு pixel positions மட்டும் கணக்கிடுகிறது; **Sales totals கணக்கிடுவதில்லை**.
 - Theme colors `Theme.of(context)` மூலம் வருவதால் shared theme-க்கு பொருந்தும்.
-
-**Rule:** ஒவ்வொரு feature screen-மும் Provider-ஐ பயன்படுத்த வேண்டும்; தானாக JSON path அல்லது SQLite query hardcode செய்யக்கூடாது.
 
 ## 9. `lib/core/theme/`, `lib/core/widgets/` — ஏன் காலியாக?
 
@@ -393,10 +367,11 @@ app.dart / KallahApp
 AppDataProvider.read('modules')
     |
     v
-JsonLoader.readFolder('Data Inject/Modules/')
+Activated device: local SQLite app_modules
+Pre-activation preview: Data Inject/Modules JSON
     |
     v
-15 JSON -> status=enable filter -> Drawer + Bottom navigation
+Enabled module IDs -> Drawer + Bottom navigation
 ```
 
 ### B. Dashboard
@@ -405,7 +380,7 @@ JsonLoader.readFolder('Data Inject/Modules/')
 Home / Dashboard click
     |
     v
-features/home/dashboard_page.dart
+features/dashboard/dashboard_page.dart
     |
     v
 AppDataProvider.read('dashboard')
@@ -460,15 +435,15 @@ Local SQLite tables / views
 | செய்ய வேண்டிய மாற்றம் | முதலில் பார்க்க வேண்டிய file |
 | --- | --- |
 | App Header / Drawer / Bottom navigation / Exit | `lib/app.dart` |
-| Four themes / Icon rearrange | `lib/app.dart` |
+| Eight themes / Icon rearrange | `lib/app.dart` |
 | Business பெயர் மாற்றம் (bundled sample) | `lib/core/database/Data Inject/business.json` |
-| Module enable / disable | சம்பந்தப்பட்ட `lib/core/database/Data Inject/Modules/*.json` |
+| Module enable / disable | Activated local `app_modules` SQLite; bundled JSON only initial seed/preview |
 | Dashboard KPI text / value / chart point | `lib/core/database/Data Inject/Modules/Dashboard.json` |
-| Dashboard card design / line chart drawing | `lib/features/home/dashboard_page.dart` |
+| Dashboard card design / line chart drawing | `lib/features/dashboard/dashboard_page.dart` |
 | UI data source / resource mapping | `lib/core/common/app_data_provider.dart` |
 | JSON parsing / asset folder loading | `lib/core/common/json_loader.dart` |
-| எதிர்கால SQLite open/close | `lib/core/database/app_database.dart` (தற்போது காலி) |
-| எதிர்கால SQLite table definitions | `lib/core/database/database_tables.dart` (தற்போது காலி) |
+| எதிர்கால SQLite open/close | `lib/core/database/app_database.dart` (SQLCipher implemented) |
+| எதிர்கால SQLite table definitions | `lib/core/database/database_tables.dart` (existing schema) |
 | Manual JSON → SQLite import helper | `lib/core/database/Data Inject/data_inject.dart` |
 | SQLite table viewer | `lib/Debug/sqlite_table_viewer.dart` |
 | Android launcher/build settings | `android/app/` |

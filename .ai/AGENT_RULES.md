@@ -55,34 +55,30 @@ After completing and verifying any approved modification:
 
 Do **not** automatically generate controller/service/repository/provider/model folders for every feature. Such layers require a concrete need and advance approval.
 
-## 4. Approved foundation — preserve structure
+## 4. Approved current structure — strict maintenance (2026-11-21)
 
-- `lib/main.dart` — Flutter entry point (currently empty).
-- `lib/app.dart` — top-level app setup/navigation (currently empty).
-- `lib/core/theme/` — shared app theme.
-- `lib/core/widgets/` — reusable UI components.
-- `lib/core/database/app_database.dart` — one shared local database manager (create/open/version/migrations/close), **planned; currently empty**.
-- `lib/core/database/database_tables.dart` — central SQL table/index declarations, **planned; currently empty**.
-- `lib/features/home/`, `sales/`, `inventory/`, `people/`, `more/` — feature-specific screens and behavior (placeholders only).
-- `assets/` — app images/icons/logo (placeholder).
-- `android/`, `windows/` — Flutter platform locations (placeholders; not yet generated Flutter builds).
-- `test/` — tests (placeholder).
-- `pubspec.yaml` — dependency manifest (currently empty).
-- `.ai/` — agent rules and approved project context.
-- `README.md` — existing repository file; preserve unless approved otherwise.
+The owner explicitly approved moving the 15 business modules directly under `lib/features/`. Do NOT recreate the old `lib/features/modules/` wrapper or a `lib/features/more/` directory without a new, explicit approval.
 
-The current repository is **not a runnable Flutter application**. Do not call it functional or ready to build.
+- `lib/main.dart` — Flutter entry point; `lib/app.dart` — shared app shell, module navigation, theme, layout, bottom shortcuts and the existing **More** button/menu.
+- `lib/features/` — exactly these 15 DIRECT business module folders: `administration/`, `assets/`, `branches/`, `cash/`, `customers/`, `dashboard/`, `employees/`, `expenses/`, `inventory/`, `orders/`, `purchase/`, `reports/`, `returns/`, `sales/`, `suppliers/`.
+- `lib/features/administration/data_import_page.dart` and `data_import_service.dart` — preserve existing local Excel/CSV import behavior; reuse before creating any Administration code.
+- `lib/features/dashboard/dashboard_page.dart` — existing dashboard UI, moved without changing the implementation. `lib/features/home/` remains an intentional legacy navigation-hub placeholder.
+- `lib/features/people/` remains a navigation-hub placeholder; `inventory/` and `sales/` each have ONE direct folder, not duplicated folders under a wrapper.
+- `lib/features/more/` is removed **only as an unused placeholder directory**. The visible More action, Layout, About and Exit UI remain in existing `lib/app.dart` and `lib/menu/`.
+- `lib/core/common/` — shared data provider, loaders, sync helpers; `lib/core/database/` — central SQLCipher SQLite manager and schema; `lib/core/system_sync/` — approved metadata synchronization.
+- `lib/core/database/Data Inject/Modules/` — 15 module **JSON metadata assets** (distinct from removed Dart folder `features/modules/`); keep existing IDs and SQLite module ownership.
+- `lib/ui_kit/` — shared reusable UI; `lib/activation/` — activation; `lib/menu/` — reusable menu; `test/` — tests; `.ai/` — agent instructions; `docs/` — human-readable documentation.
+
+For future work, keep module-specific screens and functionality in the corresponding DIRECT feature folder, reuse existing provider/database/UI services, and propose every NEW/MODIFY/DELETE path and its dependencies before any code change. Do not add nested service/repository/controller/model folders by default.
 
 ## 5. Local-first database rules
 
-- Target: Flutter/Dart on **Android mobile and Windows desktop**, offline/local-first.
-- Planned local database: **SQLite**. No database package, encryption implementation, schema or table list has been approved yet.
-- Database initialization/connection ownership belongs in `lib/core/database/app_database.dart`, reused by features.
-- SQL table and index definitions belong in `lib/core/database/database_tables.dart`.
-- Avoid independent SQLite connections or duplicated CREATE TABLE scripts inside each feature.
-- Runtime database file (proposed name `kallah.db`) belongs in the platform-appropriate application data directory, **not** under `lib/` or inside source control.
-- Before implementing migrations or adding any tables, propose the exact schema and get approval.
-- Do not add cloud sync, API dependency or online-only behavior merely because older KALLAH projects had them.
+- Target: Flutter/Dart on Android mobile and Windows desktop, offline/local-first.
+- Existing encrypted SQLCipher SQLite is managed only by `lib/core/database/app_database.dart` and schema/index declarations by `lib/core/database/database_tables.dart`.
+- Module navigation is driven by activated local `app_modules`; bundled JSON supplies initial metadata/preview only. Existing `AppDataProvider` and SystemSync contracts must be reused.
+- Do not open independent SQLite databases from feature screens, duplicate CREATE TABLE statements, or change live schema, migration behavior, sync rules or API contracts without a separate, explicit approval.
+- Runtime database belongs in OS-appropriate app data, never in the source tree.
+- Preserve current Android and Windows compatibility and never introduce an online-only dependency for an offline operation without approval.
 
 ## 6. UI reuse and performance
 

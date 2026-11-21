@@ -6,7 +6,7 @@ import 'package:csv/csv.dart';
 import 'package:excel/excel.dart';
 import 'package:sqflite_common/sqlite_api.dart';
 
-import '../../../core/database/app_database.dart';
+import '../../core/database/app_database.dart';
 
 // No HTTP here: all checks and all writes use the activated SQLCipher DB.
 // Existing SQLite triggers capture changes for the existing sync_queue.
