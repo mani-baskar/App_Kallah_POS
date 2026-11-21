@@ -48,6 +48,9 @@ class _InventoryCountAdjustmentPageState
             : 'Posted adjustment: ${difference > 0 ? '+' : ''}'
               '${InventoryService.quantity(difference)}';
       });
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(_message!),
+      ));
       _count.clear();
       _reason.clear();
       widget.onSaved();
