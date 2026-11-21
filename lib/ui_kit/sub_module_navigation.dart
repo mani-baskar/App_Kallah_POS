@@ -142,9 +142,11 @@ class _UiSubModuleNavigationState<T> extends State<UiSubModuleNavigation<T>> {
     final isStacked = style == UiSubModuleStyle.stackedCards ||
         style == UiSubModuleStyle.categoryTiles;
     final isHybrid = style == UiSubModuleStyle.hybridCardList;
-    final background = active
-        ? colors.primary
-        : (isUnderline ? Colors.transparent : colors.surfaceContainerLow);
+    // Underlined Tabs (Template 04) use a transparent tab surface so the
+    // active label and its theme-coloured underline remain visible.
+    final background = isUnderline
+        ? Colors.transparent
+        : (active ? colors.primary : colors.surfaceContainerLow);
     final title = Text(
       item.title,
       maxLines: 1,
