@@ -43,6 +43,7 @@ class AppDataProvider {
   static const _themeKey = 'kallah.ui.theme.v1';
   static const _shortcutsKey = 'kallah.ui.shortcuts.v1';
   static const _menuStyleKey = 'kallah.ui.menu_style.v1';
+  static const _inventoryOrderKey = 'kallah.ui.inventory.tabs.v1';
 
   // Read contract: future SQLite data source-உம் இதே result shape தர வேண்டும்.
   Future<Object?> read(
@@ -114,6 +115,14 @@ class AppDataProvider {
         return _prefs.getString(_themeKey);
       case 'ui.menu_style':
         return _prefs.getString(_menuStyleKey);
+      case 'ui.inventory.tabs':
+        final stored = await _prefs.getString(_inventoryOrderKey);
+        if (stored == null) return null;
+        final parsed = jsonDecode(stored);
+        if (parsed is! List || !parsed.every((id) => id is String)) {
+          throw const FormatException('Invalid Inventory tab order');
+        }
+        return List<String>.from(parsed);
       case 'ui.shortcuts':
         final saved = await _prefs.getString(_shortcutsKey);
         if (saved == null) return null;
@@ -146,6 +155,18 @@ class AppDataProvider {
           throw ArgumentError.value(data, 'data', 'Menu style ID expected');
         }
         await _prefs.setString(_menuStyleKey, data);
+        return;
+      case 'ui.inventory.tabs':
+        const expected = {
+          'overview', 'products', 'categories', 'balance',
+          'count', 'ledger', 'alerts',
+        };
+        if (data is! List<String> || data.toSet().length != 7 ||
+            !data.toSet().containsAll(expected)) {
+          throw ArgumentError.value(data, 'data',
+              'Expected all seven unique Inventory tab IDs');
+        }
+        await _prefs.setString(_inventoryOrderKey, jsonEncode(data));
         return;
       case 'ui.shortcuts':
         if (data is! List<String>) {
