@@ -27,7 +27,7 @@ import 'core/system_sync/system_sync.dart';
 import 'core/database/app_database.dart';
 import 'core/database/database_tables.dart';
 import 'features/dashboard/dashboard_page.dart';
-import 'features/administration/data_import_page.dart';
+import 'features/administration/administration_page.dart';
 import 'menu/menu_drawer.dart';
 import 'menu/menu_style.dart';
 import 'menu/menu_style_preview.dart';
@@ -1771,7 +1771,7 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
                   onPrivacyToggle: _toggleDashboardPrivacy,
                 )
               : _selectedId == 'administration' && _database != null
-                  ? DataImportPage(database: _database!)
+                  ? AdministrationPage(database: _database!)
               : _selectedId == 'inventory'
                   ? _stockShareTestPage()
               : Center(

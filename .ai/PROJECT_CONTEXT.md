@@ -812,3 +812,48 @@ They remain required before a release.
 - Unchanged: `lib/core/database/Data Inject/Modules/` JSON catalog, activated `app_modules` SQLite data, all module IDs, provider, sync, SQLCipher, UI Kit, themes, Android/Windows platform files, dependencies and API/Admin repos.
 - Verification requirements: inspect Git tree for exactly 15 direct business folders and no old wrapper/More placeholder; check all source import paths and unchanged code/placeholder blob hashes. On a Flutter-enabled workstation run `flutter analyze`, `flutter test test/widget_test.dart` and relevant Administration/Android/Windows navigation smoke checks. Do not report runtime tests as passed unless actually executed.
 
+## 2026-11-21 — Administration seven sub-modules, Template 04 only
+
+**Owner approval:** Administration has exactly seven fixed sub-module pages with
+Overview first. Each lives as a separate Dart file directly inside
+`lib/features/administration/`, without adding nested folders.
+The owner explicitly selected **Sub Module Template 04 (Underlined Tabs)** for
+Administration only, not as a global UI preference or a change to other modules.
+
+**New, approved Dart pages:**
+- `administration_page.dart`: the 7-tab controller; reuses
+  `UiSubModuleNavigation<void>` with `UiSubModuleStyle.underlinedTabs`,
+  stable IDs, fixed Overview-first order (`reorderable: false`), shared
+  theme and tab-click/content-swipe synchronization.
+- `overview_page.dart`: navigation shortcuts to the six other areas, with
+  no fabricated local metrics or status.
+- `data_management_page.dart`: delegates directly to existing
+  `data_import_page.dart` and its existing `data_import_service.dart`.
+  Excel/CSV permission checks, validation and local SQLCipher save behavior
+  remain unchanged; export and import history are only proposed.
+- `access_security_page.dart`, `license_devices_page.dart`,
+  `business_settings_page.dart`, `backup_sync_page.dart`,
+  `system_maintenance_page.dart`: separately owned, labeled placeholders
+  documenting planned scope; they do not pretend to modify policies, devices,
+  business settings, backups, sync, server modules or app updates.
+
+**Modified existing paths only:**
+- `lib/app.dart`: replace the direct `DataImportPage` entry for the
+  existing `administration` main-module ID with `AdministrationPage`.
+  No other menu/navigation behaviors or module enablement logic changed.
+- `test/widget_test.dart`: regression for 7 stable tabs, Overview first,
+  Admin-only Template 04, non-reorderable order, Data Management reuse, overview
+  quick access and a content swipe.
+- `.ai/PROJECT_CONTEXT.md`: document exact approved ownership and scope.
+
+**Unchanged:** `lib/ui_kit/` and the developer Test gallery (no style change
+for other modules); `lib/core/`, SQLCipher schema, sync, provider, activation,
+module JSON, menu/layout/theme, Android/Windows native files, API and web Admin
+repositories, dependencies, and existing Data Import implementation.
+
+**Verification:** GitHub path/import review and new-blob static checks.
+No Flutter/Dart SDK or Android/Windows app runtime is available in this
+execution environment, so `flutter analyze`, `flutter test`, mobile UI
+acceptance, and Windows app tests are NOT claimed. Run on user's local machine
+before a release.
+

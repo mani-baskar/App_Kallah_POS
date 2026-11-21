@@ -11,6 +11,11 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:app_kallah_pos/core/common/app_data_provider.dart';
 import 'package:app_kallah_pos/core/system_sync/system_sync.dart';
 import 'package:app_kallah_pos/features/dashboard/dashboard_page.dart';
+import 'package:app_kallah_pos/features/administration/administration_page.dart';
+import 'package:app_kallah_pos/features/administration/data_management_page.dart';
+import 'package:app_kallah_pos/features/administration/access_security_page.dart';
+import 'package:app_kallah_pos/features/administration/license_devices_page.dart';
+import 'package:app_kallah_pos/ui_kit/ui_kit.dart';
 import 'package:app_kallah_pos/menu/menu_drawer.dart';
 import 'package:app_kallah_pos/menu/menu_style.dart';
 import 'package:flutter/material.dart';
@@ -1278,6 +1283,72 @@ void main() {
     } finally {
       await tester.pumpWidget(const SizedBox.shrink());
       provider.bindDatabase(null);
+      await database.close();
+      await folder.delete(recursive: true);
+    }
+  });
+
+
+  testWidgets('Administration uses Template 04 with seven fixed pages',
+      (WidgetTester tester) async {
+    sqfliteFfiInit();
+    final folder = await Directory.systemTemp.createTemp('kallah_admin_nav_');
+    final database = AppDatabase(
+      databaseFactory: databaseFactoryFfiNoIsolate,
+      databasePath: path.join(folder.path, 'admin_nav.db'),
+      databaseKey: base64UrlEncode(List<int>.filled(32, 7)),
+    );
+
+    try {
+      await tester.pumpWidget(MaterialApp(
+        home: Scaffold(body: AdministrationPage(database: database)),
+      ));
+      await tester.pumpAndSettle();
+
+      final navigation = tester.widget<UiSubModuleNavigation<void>>(
+        find.byKey(const ValueKey('admin-submodule-navigation')),
+      );
+      expect(navigation.style, UiSubModuleStyle.underlinedTabs);
+      expect(navigation.reorderable, isFalse);
+      expect(navigation.items.map((section) => section.id).toList(), [
+        'overview',
+        'data_management',
+        'access_security',
+        'license_devices',
+        'business_settings',
+        'backup_sync',
+        'system_maintenance',
+      ]);
+      expect(navigation.selectedId, 'overview');
+      expect(find.byKey(const ValueKey('admin-overview-page')), findsOneWidget);
+
+      // The existing CSV/Excel workflow is routed through its own page,
+      // without rebuilding its service or opening the database in this test.
+      final dataSection = navigation.items[1];
+      expect(
+        navigation.pageBuilder(
+          tester.element(find.byKey(
+              const ValueKey('admin-submodule-navigation'))),
+          dataSection,
+        ),
+        isA<DataManagementPage>(),
+      );
+
+      // Overview shortcuts navigate inside Admin; the global menu is untouched.
+      final shortcut =
+          find.byKey(const ValueKey('admin-overview-open-access_security'));
+      await tester.ensureVisible(shortcut);
+      await tester.tap(shortcut);
+      await tester.pumpAndSettle();
+      expect(find.byType(AccessSecurityPage), findsOneWidget);
+
+      // Swiping the content advances to the next Admin sub-module.
+      await tester.drag(find.byType(PageView), const Offset(-650, 0));
+      await tester.pumpAndSettle();
+      expect(find.byType(LicenseDevicesPage), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    } finally {
+      await tester.pumpWidget(const SizedBox.shrink());
       await database.close();
       await folder.delete(recursive: true);
     }
