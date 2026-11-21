@@ -167,7 +167,7 @@ class MainActivity : FlutterFragmentActivity() {
                     (mimeType == "image/jpeg" &&
                         (lowercaseName.endsWith(".jpg") || lowercaseName.endsWith(".jpeg")))
 
-                if (bytes == null || bytes.isEmpty || bytes.size > 20 * 1024 * 1024 ||
+                if (bytes == null || bytes.isEmpty() || bytes.size > 20 * 1024 * 1024 ||
                     !validName || !validType || destination !in setOf("post", "story") ||
                     (destination == "story" && !Regex("""^[0-9]{5,30}$""").matches(metaAppId))) {
                     result.error("INVALID_INSTAGRAM_SHARE", "Invalid image, destination or Meta App ID", null)

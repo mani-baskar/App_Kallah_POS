@@ -985,7 +985,7 @@ so source review does NOT count as running Flutter tests.
 
 **Affected files:**
 - `android/app/src/main/AndroidManifest.xml` — added `android.permission.REQUEST_INSTALL_PACKAGES`.
-- `android/app/src/main/kotlin/com/dnatechy/kallahpos/MainActivity.kt` — added `kallah/app_updater` `MethodChannel` (`installApk`) with SHA-256 verification and `FileProvider` package-installer launch.
+- `android/app/src/main/kotlin/com/dnatechy/kallahpos/MainActivity.kt` — added `kallah/app_updater` `MethodChannel` (`installApk`) with SHA-256 verification and `FileProvider` package-installer launch; also fixed Kotlin `bytes.isEmpty` -> `bytes.isEmpty()` syntax error introduced by the remote Instagram share channel commit on line 170.
 - `lib/core/system_sync/system_sync.dart` — added R2 `/api/v1/app-updates/latest` polling, `version_code` + 2/3-part version comparison, `installUpdate()` streaming downloader, and `SystemNoticeBar` **Update** button / progress UI.
 - `lib/app.dart` — wired `SystemNoticeBar` update action, progress, and failure `SnackBar` to `_systemSync`.
 - `.ai/Scripts/Build_Android_R2.ps1` — added `--target-platform android-arm64` to the release APK build command.
