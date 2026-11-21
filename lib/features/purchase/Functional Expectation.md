@@ -117,6 +117,7 @@
 | Supplier acknowledgement | Read Supplier-owned accepted/rejected terms; Purchase decides whether a PO amendment is required. | suppliers.purchase_coordination.record_acknowledgement | Suppliers / Purchase Coordination | Purchase Orders; Suppliers | Supplier response → local coordination event → order review | Proposed |
 | Delivery promise | Display Supplier-owned commitment and changed-date history, not a GRN or inventory entry. | suppliers.purchase_coordination.delivery_commitment | Suppliers / Purchase Coordination | Purchase Orders; Receiving | Supplier promise → expected delivery timeline | Proposed |
 | PO status timeline | Show draft, approval, issue, partial receipt, closure and cancel events with source links. | purchase.orders.order_status_timeline | Purchase / Purchase Orders | Overview; Suppliers; Purchase History | PO lifecycle + linked receipts → ordered event trail | Proposed |
+| Pending supplier orders (read-only) | List this branch's unfulfilled supplier purchase orders, filterable by supplier and approved order status, without creating or changing a PO. | purchase.orders.pending_supplier_orders | Purchase / Purchase Orders | Purchase Orders; Suppliers / Overview; Suppliers / Purchase Coordination | Existing branch-scoped Purchase order records + supplier identity + authorized status filters → read-only pending order list; reuse Purchase order lifecycle. | Proposed |
 
 ### 4. Goods Receiving
 
