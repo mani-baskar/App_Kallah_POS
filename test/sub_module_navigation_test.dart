@@ -19,6 +19,7 @@ Widget _host(
   ValueChanged<List<UiItem<int>>>? onReorder,
   bool reorderable = true,
   String? selectedId,
+  Widget Function(BuildContext, UiItem<int>)? contentBuilder,
 }) => MaterialApp(
   home: Scaffold(
     body: SingleChildScrollView(
@@ -30,7 +31,8 @@ Widget _host(
         onReorder: onReorder,
         reorderable: reorderable,
         contentHeight: 260,
-        pageBuilder: (_, item) => Center(child: Text('PAGE ' + item.id)),
+        pageBuilder: contentBuilder ??
+            (_, item) => Center(child: Text('PAGE ' + item.id)),
       ),
     ),
   ),
@@ -54,7 +56,7 @@ void main() {
     expect(UiSubModuleStyle.values, hasLength(17));
     expect(
       UiSubModuleStyle.values.map((style) => style.id).toSet(),
-      hasLength(14),
+      hasLength(17),
     );
     expect(UiSubModuleStyle.values.where((style) => style.isVertical),
         hasLength(7));
@@ -183,7 +185,7 @@ void main() {
     expect(find.text('PAGE overview'), findsOneWidget);
   });
 
-  testWidgets('long-press horizontal reorder keeps selected page by ID',
+  testWidgets('horizontal reorder preserves pinned Overview and active ID',
       (tester) async {
     List<UiItem<int>>? reordered;
     final changed = <String>[];
@@ -195,25 +197,26 @@ void main() {
         onChanged: (item) => changed.add(item.id),
       ),
     );
+    // Move Orders before Sales; Overview always occupies index zero.
     await _longPressAndMove(
       tester,
-      find.byKey(const ValueKey('sub-module-tab-sub_pill_tabs-sales')),
-      const Offset(-155, 0),
+      find.byKey(const ValueKey('sub-module-tab-sub_pill_tabs-orders')),
+      const Offset(-125, 0),
     );
     expect(reordered, isNotNull);
     expect(reordered!.map((item) => item.id).toList(), [
-      'sales', 'overview', 'orders',
+      'overview', 'orders', 'sales',
     ]);
     expect(find.text('PAGE sales'), findsOneWidget);
     expect(changed, isEmpty, reason: 'Reorder must not navigate to a new page.');
 
-    await tester.drag(find.byType(PageView), const Offset(-650, 0));
+    await tester.drag(find.byType(PageView), const Offset(650, 0));
     await tester.pumpAndSettle();
-    expect(changed.last, 'overview');
-    expect(find.text('PAGE overview'), findsOneWidget);
+    expect(changed.last, 'orders');
+    expect(find.text('PAGE orders'), findsOneWidget);
   });
 
-  testWidgets('long-press vertical reorder emits original stable IDs',
+  testWidgets('vertical reorder leaves Overview first and preserves item IDs',
       (tester) async {
     List<UiItem<int>>? reordered;
     await tester.pumpWidget(
@@ -224,12 +227,14 @@ void main() {
     );
     await _longPressAndMove(
       tester,
-      find.byKey(const ValueKey('sub-module-tab-sub_vertical_pills-sales')),
-      const Offset(0, -90),
+      find.byKey(const ValueKey('sub-module-tab-sub_vertical_pills-orders')),
+      const Offset(0, -61),
     );
     expect(reordered, isNotNull);
-    expect(reordered!.first.id, 'sales');
-    expect(reordered!.first.value, 2);
+    expect(reordered!.map((item) => item.id).toList(), [
+      'overview', 'orders', 'sales',
+    ]);
+    expect(reordered![1].value, 3);
     expect(find.text('PAGE overview'), findsOneWidget);
   });
 
@@ -244,11 +249,12 @@ void main() {
     );
     await _longPressAndMove(
       tester,
-      find.byKey(const ValueKey('sub-module-tab-sub_accordion-sales')),
-      const Offset(0, -115),
+      find.byKey(const ValueKey('sub-module-tab-sub_accordion-orders')),
+      const Offset(0, -104),
     );
     expect(reordered, isNotNull);
-    expect(reordered!.first.id, 'sales');
+    expect(reordered!.first.id, 'overview');
+    expect(reordered![1].id, 'orders');
   });
 
   testWidgets('reorder can be disabled without losing normal navigation',
@@ -262,6 +268,198 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('PAGE sales'), findsOneWidget);
+  });
+
+  testWidgets('incoming order always pins Overview at index zero',
+      (tester) async {
+    await tester.pumpWidget(
+      _host(
+        UiSubModuleStyle.pillTabs,
+        items: [_tabs[2], _tabs[1], _tabs[0]],
+      ),
+    );
+    final overview = tester.getTopLeft(
+      find.byKey(const ValueKey('sub-module-tab-sub_pill_tabs-overview')),
+    );
+    final orders = tester.getTopLeft(
+      find.byKey(const ValueKey('sub-module-tab-sub_pill_tabs-orders')),
+    );
+    expect(overview.dx, lessThan(orders.dx));
+    expect(find.text('PAGE overview'), findsOneWidget);
+  });
+
+  testWidgets('long-press cannot drag pinned Overview', (tester) async {
+    List<UiItem<int>>? reordered;
+    await tester.pumpWidget(
+      _host(
+        UiSubModuleStyle.pillTabs,
+        onReorder: (items) => reordered = items,
+      ),
+    );
+    await _longPressAndMove(
+      tester,
+      find.byKey(const ValueKey('sub-module-tab-sub_pill_tabs-overview')),
+      const Offset(165, 0),
+    );
+    expect(reordered, isNull);
+    expect(find.text('PAGE overview'), findsOneWidget);
+  });
+
+  for (final style in [
+    UiSubModuleStyle.pillTabs,
+    UiSubModuleStyle.cinematicPoster,
+    UiSubModuleStyle.verticalPillMenu,
+  ]) {
+    testWidgets('active distant tab automatically scrolls into view: ' +
+        style.id, (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final many = [
+        _tabs[0],
+        ...List.generate(
+          8,
+          (i) => UiItem<int>(
+            id: 'extra_$i',
+            title: 'Extra $i',
+            icon: Icons.star_outline,
+          ),
+        ),
+      ];
+      await tester.pumpWidget(
+        _host(
+          style,
+          items: many,
+          selectedId: 'extra_6',
+        ),
+      );
+      await tester.pumpAndSettle();
+      // A real content swipe changes to the last tab; navigation must track it.
+      await tester.drag(find.byType(PageView), const Offset(-620, 0));
+      await tester.pumpAndSettle();
+      final target = find.byKey(
+        ValueKey('sub-module-tab-' + style.id + '-extra_7'),
+      );
+      expect(target, findsOneWidget);
+      final rect = tester.getRect(target);
+      if (style.isVertical) {
+        expect(rect.top, greaterThanOrEqualTo(-1));
+        expect(rect.bottom, lessThanOrEqualTo(161));
+      } else {
+        expect(rect.left, greaterThanOrEqualTo(-1));
+        expect(rect.right, lessThanOrEqualTo(391));
+      }
+      expect(find.text('PAGE extra_7'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  for (final style in [
+    UiSubModuleStyle.pillTabs,
+    UiSubModuleStyle.verticalPillMenu,
+  ]) {
+    testWidgets('tabs hide after five idle seconds, swipe reveals: ' +
+        style.id, (tester) async {
+      await tester.pumpWidget(_host(style));
+      final key = ValueKey('sub-module-tab-' + style.id + '-overview');
+      expect(find.byKey(key), findsOneWidget);
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+      expect(find.byKey(key), findsNothing);
+      await tester.drag(find.byType(PageView), const Offset(-550, 0));
+      await tester.pumpAndSettle();
+      expect(find.byKey(key), findsOneWidget);
+      expect(find.text('PAGE sales'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('content button restarts five-second idle countdown',
+      (tester) async {
+    var presses = 0;
+    await tester.pumpWidget(
+      _host(
+        UiSubModuleStyle.underlinedTabs,
+        contentBuilder: (_, item) => Center(
+          child: FilledButton(
+            key: const ValueKey('content-action'),
+            onPressed: () => presses++,
+            child: Text('Process ' + item.id),
+          ),
+        ),
+      ),
+    );
+    const navTab = ValueKey('sub-module-tab-sub_underlined_tabs-overview');
+    await tester.pump(const Duration(seconds: 4));
+    await tester.tap(find.byKey(const ValueKey('content-action')));
+    await tester.pump();
+    expect(presses, 1);
+    await tester.pump(const Duration(seconds: 2));
+    expect(find.byKey(navTab), findsOneWidget);
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pumpAndSettle();
+    expect(find.byKey(navTab), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('vertical content scroll reveals an auto-hidden tab strip',
+      (tester) async {
+    await tester.pumpWidget(
+      _host(
+        UiSubModuleStyle.pillTabs,
+        contentBuilder: (_, item) => ListView.builder(
+          key: const ValueKey('inner-scroll-content'),
+          itemCount: 25,
+          itemBuilder: (_, i) => SizedBox(
+            height: 65,
+            child: Text('Row $i'),
+          ),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    const tabKey = ValueKey('sub-module-tab-sub_pill_tabs-overview');
+    expect(find.byKey(tabKey), findsNothing);
+    await tester.drag(
+      find.byKey(const ValueKey('inner-scroll-content')),
+      const Offset(0, -180),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(tabKey), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('bounded module content expands when the strip slides up',
+      (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Center(
+            child: SizedBox(
+              width: 390,
+              height: 316,
+              child: UiSubModuleNavigation<int>(
+                items: _tabs,
+                style: UiSubModuleStyle.underlinedTabs,
+                contentHeight: 260,
+                pageBuilder: (_, item) =>
+                    Center(child: Text('PAGE ' + item.id)),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(tester.getSize(find.byType(PageView)).height, 260);
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    expect(tester.getSize(find.byType(PageView)).height, 316);
+    expect(find.byKey(const ValueKey(
+      'sub-module-tab-sub_underlined_tabs-overview',
+    )), findsNothing);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('common Test page swaps its three previews in place',

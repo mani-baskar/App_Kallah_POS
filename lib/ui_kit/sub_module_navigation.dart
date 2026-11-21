@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import 'core/ui_item.dart';
@@ -41,9 +43,23 @@ class UiSubModuleNavigation<T> extends StatefulWidget {
 }
 
 class _UiSubModuleNavigationState<T> extends State<UiSubModuleNavigation<T>> {
+  static const _idleDelay = Duration(seconds: 5);
+  static const _slideDuration = Duration(milliseconds: 260);
   late final PageController _pageController;
+  late final ScrollController _tabScrollController;
   late List<UiItem<T>> _displayItems;
   late int _selectedIndex;
+  Timer? _idleTimer;
+  bool _tabsVisible = true;
+  bool _draggingTab = false;
+  int _activePointers = 0;
+
+  // All business modules share this rule. Never depend on a label, its
+  // translation, or a caller's incoming order to locate Overview.
+  List<UiItem<T>> _overviewFirst(List<UiItem<T>> items) => [
+    ...items.where((item) => item.id == 'overview'),
+    ...items.where((item) => item.id != 'overview'),
+  ];
 
   List<UiItem<T>> get _available =>
       _displayItems.where((item) => item.enabled).toList(growable: false);
@@ -56,9 +72,12 @@ class _UiSubModuleNavigationState<T> extends State<UiSubModuleNavigation<T>> {
   @override
   void initState() {
     super.initState();
-    _displayItems = List<UiItem<T>>.of(widget.items);
+    _displayItems = _overviewFirst(widget.items);
     _selectedIndex = _indexFor(_available, widget.selectedId);
     _pageController = PageController(initialPage: _selectedIndex);
+    _tabScrollController = ScrollController();
+    _restartIdleTimer();
+    _scheduleActiveTabScroll(jump: true);
   }
 
   @override
@@ -71,7 +90,7 @@ class _UiSubModuleNavigationState<T> extends State<UiSubModuleNavigation<T>> {
             ? _selectedIndex
             : previousItems.length - 1].id;
     if (!identical(oldWidget.items, widget.items)) {
-      _displayItems = List<UiItem<T>>.of(widget.items);
+      _displayItems = _overviewFirst(widget.items);
     }
     final items = _available;
     final externalSelectionChanged = oldWidget.selectedId != widget.selectedId;
@@ -84,21 +103,112 @@ class _UiSubModuleNavigationState<T> extends State<UiSubModuleNavigation<T>> {
     if (_pageController.hasClients && items.isNotEmpty) {
       _pageController.jumpToPage(nextIndex);
     }
+    _onActivity();
+    _scheduleActiveTabScroll();
   }
 
   @override
   void dispose() {
+    _idleTimer?.cancel();
+    _tabScrollController.dispose();
     _pageController.dispose();
     super.dispose();
+  }
+
+  void _restartIdleTimer() {
+    _idleTimer?.cancel();
+    _idleTimer = Timer(_idleDelay, () {
+      if (!mounted) return;
+      if (_draggingTab || _activePointers > 0) {
+        _restartIdleTimer();
+        return;
+      }
+      if (_tabsVisible) setState(() => _tabsVisible = false);
+    });
+  }
+
+  // Pointer down/up and nested content scrolls count as activity. The timer
+  // never changes business data and costs no frames while the user is idle.
+  void _onActivity() {
+    if (!mounted) return;
+    if (!_tabsVisible) {
+      setState(() => _tabsVisible = true);
+      _scheduleActiveTabScroll();
+    }
+    _restartIdleTimer();
+  }
+
+  void _beginTabDrag(int index) {
+    _draggingTab = true;
+    _idleTimer?.cancel();
+  }
+
+  void _endTabDrag(int index) {
+    _draggingTab = false;
+    _onActivity();
+  }
+
+  // Lazy tab builders do not guarantee that a distant tab has a render object.
+  // Scroll by stable item widths / measured viewport instead of ensureVisible,
+  // which cannot find a fourth or fifth tab until it has been built.
+  void _scheduleActiveTabScroll({bool jump = false}) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_tabsVisible || !_tabScrollController.hasClients) return;
+      final items = _available;
+      if (items.isEmpty || _selectedIndex >= items.length) return;
+      final viewport = _tabScrollController.position.viewportDimension;
+      if (viewport <= 0) return;
+
+      double center;
+      if (widget.style.isVertical) {
+        // Vertical templates use a compact stack; larger cards and accordion
+        // sections have correspondingly taller rows.
+        double rowHeight(int i) => switch (widget.style) {
+          UiSubModuleStyle.stackedCards ||
+          UiSubModuleStyle.categoryTiles => 70.0,
+          UiSubModuleStyle.hybridCardList =>
+            (_selectedIndex == i ? 65.0 : 44.0) + 6.0,
+          UiSubModuleStyle.accordionSections => 98.0,
+          _ => 50.0,
+        };
+        center = 8;
+        for (var i = 0; i < _selectedIndex; i++) {
+          center += rowHeight(i);
+        }
+        center += rowHeight(_selectedIndex) / 2;
+      } else {
+        center = 12;
+        for (var i = 0; i < _selectedIndex; i++) {
+          center += _horizontalWidth(items[i]) + 8;
+        }
+        center += _horizontalWidth(items[_selectedIndex]) / 2;
+      }
+
+      final target = (center - viewport / 2)
+          .clamp(0.0, _tabScrollController.position.maxScrollExtent)
+          .toDouble();
+      if ((_tabScrollController.offset - target).abs() < 2) return;
+      if (jump) {
+        _tabScrollController.jumpTo(target);
+      } else {
+        _tabScrollController.animateTo(
+          target,
+          duration: _slideDuration,
+          curve: Curves.easeOutCubic,
+        );
+      }
+    });
   }
 
   void _select(int index, {bool fromSwipe = false}) {
     final items = _available;
     if (index < 0 || index >= items.length) return;
+    _onActivity();
     if (index != _selectedIndex) {
       setState(() => _selectedIndex = index);
       widget.onChanged?.call(items[index]);
     }
+    _scheduleActiveTabScroll();
     if (!fromSwipe && _pageController.hasClients) {
       _pageController.animateToPage(
         index,
@@ -113,17 +223,20 @@ class _UiSubModuleNavigationState<T> extends State<UiSubModuleNavigation<T>> {
   void _reorder(int oldIndex, int newIndex) {
     final items = _available.toList();
     if (oldIndex < 0 || oldIndex >= items.length ||
-        newIndex < 0 || newIndex >= items.length ||
-        oldIndex == newIndex) return;
+        newIndex < 0 || newIndex >= items.length) return;
+    final overviewPinned = items.first.id == 'overview';
+    if (overviewPinned && oldIndex == 0) return;
+    final destination = overviewPinned && newIndex == 0 ? 1 : newIndex;
+    if (oldIndex == destination) return;
     final activeId = items[_selectedIndex].id;
     final moved = items.removeAt(oldIndex);
-    items.insert(newIndex, moved);
+    items.insert(destination, moved);
     setState(() {
       // Disabled items are not shown in navigation or moved accidentally.
-      _displayItems = [
+      _displayItems = _overviewFirst([
         ...items,
         ..._displayItems.where((item) => !item.enabled),
-      ];
+      ]);
       _selectedIndex = _indexFor(_available, activeId);
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -132,17 +245,46 @@ class _UiSubModuleNavigationState<T> extends State<UiSubModuleNavigation<T>> {
       }
     });
     widget.onReorder?.call(List<UiItem<T>>.unmodifiable(_displayItems));
+    _onActivity();
+    _scheduleActiveTabScroll();
   }
 
-  Widget _pages(List<UiItem<T>> items) => SizedBox(
-    height: widget.contentHeight,
-    child: PageView.builder(
-      controller: _pageController,
-      itemCount: items.length,
-      onPageChanged: (index) => _select(index, fromSwipe: true),
-      itemBuilder: (context, index) => KeyedSubtree(
-        key: ValueKey('sub-module-page-' + items[index].id),
-        child: widget.pageBuilder(context, items[index]),
+  Widget _pages(List<UiItem<T>> items) => Listener(
+    onPointerDown: (_) {
+      _activePointers++;
+      _onActivity();
+    },
+    onPointerMove: (_) {
+      if (!_tabsVisible) _onActivity();
+    },
+    onPointerUp: (_) {
+      if (_activePointers > 0) _activePointers--;
+      _onActivity();
+    },
+    onPointerCancel: (_) {
+      if (_activePointers > 0) _activePointers--;
+      _onActivity();
+    },
+    onPointerSignal: (_) => _onActivity(),
+    child: NotificationListener<ScrollNotification>(
+      onNotification: (notification) {
+        if (notification is ScrollStartNotification ||
+            notification is UserScrollNotification) {
+          _onActivity();
+        }
+        return false;
+      },
+      child: SizedBox(
+        height: widget.contentHeight,
+        child: PageView.builder(
+          controller: _pageController,
+          itemCount: items.length,
+          onPageChanged: (index) => _select(index, fromSwipe: true),
+          itemBuilder: (context, index) => KeyedSubtree(
+            key: ValueKey('sub-module-page-' + items[index].id),
+            child: widget.pageBuilder(context, items[index]),
+          ),
+        ),
       ),
     ),
   );
@@ -566,6 +708,7 @@ class _UiSubModuleNavigationState<T> extends State<UiSubModuleNavigation<T>> {
       return SizedBox(
         height: _horizontalHeight,
         child: ListView.separated(
+          controller: _tabScrollController,
           scrollDirection: Axis.horizontal,
           padding: padding,
           itemCount: items.length,
@@ -580,9 +723,12 @@ class _UiSubModuleNavigationState<T> extends State<UiSubModuleNavigation<T>> {
     return SizedBox(
       height: _horizontalHeight,
       child: ReorderableListView.builder(
+        scrollController: _tabScrollController,
         scrollDirection: Axis.horizontal,
         padding: padding,
         buildDefaultDragHandles: false,
+        onReorderStart: _beginTabDrag,
+        onReorderEnd: _endTabDrag,
         itemCount: items.length,
         onReorderItem: _reorder,
         proxyDecorator: (child, index, animation) =>
@@ -594,6 +740,7 @@ class _UiSubModuleNavigationState<T> extends State<UiSubModuleNavigation<T>> {
             width: _horizontalWidth(items[index]),
             child: ReorderableDelayedDragStartListener(
               index: index,
+              enabled: items[index].id != 'overview',
               child: _tile(context, items[index], index),
             ),
           ),
@@ -608,8 +755,11 @@ class _UiSubModuleNavigationState<T> extends State<UiSubModuleNavigation<T>> {
       // One sortable list allows moves across every position, including
       // Accordion Sections. Expanding an accordion item reveals its tab.
       return ReorderableListView.builder(
+        scrollController: _tabScrollController,
         padding: const EdgeInsets.all(8),
         buildDefaultDragHandles: false,
+        onReorderStart: _beginTabDrag,
+        onReorderEnd: _endTabDrag,
         itemCount: items.length,
         onReorderItem: _reorder,
         proxyDecorator: (child, index, animation) =>
@@ -628,6 +778,7 @@ class _UiSubModuleNavigationState<T> extends State<UiSubModuleNavigation<T>> {
             padding: const EdgeInsets.only(bottom: 6),
             child: ReorderableDelayedDragStartListener(
               index: index,
+              enabled: item.id != 'overview',
               child: accordion
                   ? ExpansionTile(
                       key: ValueKey('sub-module-accordion-' + item.id),
@@ -657,6 +808,7 @@ class _UiSubModuleNavigationState<T> extends State<UiSubModuleNavigation<T>> {
     if (style == UiSubModuleStyle.accordionSections) {
       final middle = (items.length / 2).ceil();
       return ListView(
+        controller: _tabScrollController,
         padding: const EdgeInsets.all(5),
         children: [
           for (var group = 0; group < 2; group++)
@@ -681,6 +833,7 @@ class _UiSubModuleNavigationState<T> extends State<UiSubModuleNavigation<T>> {
       );
     }
     return ListView.separated(
+      controller: _tabScrollController,
       padding: const EdgeInsets.all(8),
       itemCount: items.length,
       separatorBuilder: (_, _) => const SizedBox(height: 6),
@@ -706,12 +859,32 @@ class _UiSubModuleNavigationState<T> extends State<UiSubModuleNavigation<T>> {
     if (items.isEmpty) return const SizedBox.shrink();
 
     if (!widget.style.isVertical) {
-      return Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          _horizontalNavigation(items),
-          _pages(items),
-        ],
+      return LayoutBuilder(
+        builder: (context, constraints) {
+          // Actual module pages use bounded height; let the content grow
+          // smoothly into the space vacated by the sliding tab strip.
+          // Gallery previews are unbounded, so retain their fixed page height.
+          final fillHeight = constraints.maxHeight.isFinite &&
+              constraints.maxHeight >= widget.contentHeight + _horizontalHeight - 1;
+          return Column(
+            mainAxisSize: fillHeight ? MainAxisSize.max : MainAxisSize.min,
+            children: [
+              AnimatedSize(
+                key: const ValueKey('sub-module-tab-strip'),
+                duration: _slideDuration,
+                curve: Curves.easeInOutCubic,
+                alignment: Alignment.topCenter,
+                child: _tabsVisible
+                    ? _horizontalNavigation(items)
+                    : const SizedBox.shrink(),
+              ),
+              if (fillHeight)
+                Expanded(child: _pages(items))
+              else
+                _pages(items),
+            ],
+          );
+        },
       );
     }
     return LayoutBuilder(
@@ -720,11 +893,24 @@ class _UiSubModuleNavigationState<T> extends State<UiSubModuleNavigation<T>> {
         // content; wider Windows/tablet screens retain the left navigation.
         final wide = constraints.maxWidth >= 620;
         if (!wide) {
+          final fillHeight = constraints.maxHeight.isFinite &&
+              constraints.maxHeight >= widget.contentHeight + 160 - 1;
           return Column(
-            mainAxisSize: MainAxisSize.min,
+            mainAxisSize: fillHeight ? MainAxisSize.max : MainAxisSize.min,
             children: [
-              SizedBox(height: 160, child: _verticalNavigation(items)),
-              _pages(items),
+              AnimatedSize(
+                key: const ValueKey('sub-module-tab-strip'),
+                duration: _slideDuration,
+                curve: Curves.easeInOutCubic,
+                alignment: Alignment.topCenter,
+                child: _tabsVisible
+                    ? SizedBox(height: 160, child: _verticalNavigation(items))
+                    : const SizedBox.shrink(),
+              ),
+              if (fillHeight)
+                Expanded(child: _pages(items))
+              else
+                _pages(items),
             ],
           );
         }
@@ -732,11 +918,20 @@ class _UiSubModuleNavigationState<T> extends State<UiSubModuleNavigation<T>> {
           height: widget.contentHeight,
           child: Row(
             children: [
-              SizedBox(
-                width: widget.navigationWidth,
-                child: _verticalNavigation(items),
+              AnimatedSize(
+                key: const ValueKey('sub-module-tab-strip'),
+                duration: _slideDuration,
+                curve: Curves.easeInOutCubic,
+                alignment: Alignment.centerLeft,
+                child: _tabsVisible
+                    ? SizedBox(
+                        width: widget.navigationWidth,
+                        height: widget.contentHeight,
+                        child: _verticalNavigation(items),
+                      )
+                    : SizedBox(height: widget.contentHeight),
               ),
-              const VerticalDivider(width: 1),
+              if (_tabsVisible) const VerticalDivider(width: 1),
               Expanded(child: _pages(items)),
             ],
           ),
