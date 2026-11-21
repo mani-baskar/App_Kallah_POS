@@ -1554,9 +1554,9 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
               ),
               const SizedBox(height: 12),
               const Text(
-                'Opens WhatsApp directly (Android). An existing chat may open '
-                'with the attachment and caption ready; if not, WhatsApp may '
-                'ask you to select a contact. Press Send in WhatsApp.',
+                'Opens WhatsApp directly (Android). Image captions work as before. '
+                'For PDFs, WhatsApp may omit the caption: it is copied so you '
+                'can Paste it into WhatsApp before pressing Send.',
                 textAlign: TextAlign.center,
               ),
             ],

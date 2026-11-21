@@ -64,6 +64,13 @@ class WhatsAppShare {
       );
     }
 
+    // WhatsApp often ignores EXTRA_TEXT on PDF/document ACTION_SEND. Keep the
+    // best-effort intent caption, but also make it available to paste manually.
+    // Do not change the working image share path.
+    if (mimeType == 'application/pdf' && caption.trim().isNotEmpty) {
+      await Clipboard.setData(ClipboardData(text: caption));
+    }
+
     await _androidChannel.invokeMethod<void>('openAttachmentDraft', {
       'bytes': bytes,
       'filename': filename,
