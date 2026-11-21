@@ -23,8 +23,13 @@ class _InventoryProductsPageState extends State<InventoryProductsPage> {
     final code = TextEditingController(text: '${product?['item_code'] ?? ''}');
     final name = TextEditingController(text: '${product?['item_name'] ?? ''}');
     final barcode = TextEditingController(text: '${product?['barcode'] ?? ''}');
-    var unit = '${product?['unit_code'] ?? ''}';
-    var category = '${product?['category_code'] ?? ''}';
+    final savedUnit = '${product?['unit_code'] ?? ''}';
+    final savedCategory = '${product?['category_code'] ?? ''}';
+    var unit = widget.snapshot.units.any((row) => row['unit_code'] == savedUnit)
+        ? savedUnit : '';
+    var category = widget.snapshot.categories.any(
+      (row) => row['category_code'] == savedCategory,
+    ) ? savedCategory : '';
     String? error;
     var saving = false;
     try {
