@@ -20,6 +20,7 @@ import 'Secret Page/secret_db_service.dart';
 import 'activation/activation_service.dart';
 import 'activation/secure_device_store.dart';
 import 'core/common/app_data_provider.dart';
+import 'core/common/test_page.dart';
 import 'core/common/whatsapp_share.dart';
 import 'core/common/sync_engine.dart';
 import 'core/system_sync/system_sync.dart';
@@ -924,6 +925,13 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
     );
   }
 
+  // Temporary visual sandbox; the page itself contains no business logic.
+  Future<void> _openTest() async {
+    await _navigatorKey.currentState!.push<void>(
+      MaterialPageRoute(builder: (_) => const TestPage()),
+    );
+  }
+
   Future<void> _openLayout() async {
     await _navigatorKey.currentState!.push<void>(
       MaterialPageRoute(
@@ -1157,6 +1165,10 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
     onNavigate: (id) {
       _scaffoldKey.currentState?.closeDrawer();
       _navigate(id);
+    },
+    onTest: () {
+      _scaffoldKey.currentState?.closeDrawer();
+      unawaited(_openTest());
     },
     onLayout: () {
       _scaffoldKey.currentState?.closeDrawer();
