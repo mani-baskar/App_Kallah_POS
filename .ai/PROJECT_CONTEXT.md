@@ -857,3 +857,42 @@ execution environment, so `flutter analyze`, `flutter test`, mobile UI
 acceptance, and Windows app tests are NOT claimed. Run on user's local machine
 before a release.
 
+
+
+## Inventory & Stock implementation — 2026-11-21
+
+**Approved by owner:** Seven Inventory submodules with UI Kit Template 03 (Icon + Label Tabs), independent Dart pages directly under `lib/features/inventory/`, existing branch-first SQLCipher tables, no new folders, tables, migrations, API/admin edits or dependencies.
+
+### Files and responsibilities
+
+- `lib/features/inventory/inventory_page.dart` — module entry, seven stable tabs and long-press reorder using existing `UiSubModuleNavigation`; saves device-only order through `AppDataProvider`.
+- `inventory_overview_page.dart` — KPIs: products, cost-price stock value, low/out stock and recent movements.
+- `inventory_products_page.dart` — search, add/edit product and barcode, branch pricing, reorder level, optional first opening quantity.
+- `inventory_categories_units_page.dart` — list/add/edit category and unit masters; no category hierarchy or unit precision editor.
+- `inventory_stock_balance_page.dart` — current branch quantities, price/minimum view, search and status filters.
+- `inventory_count_adjustment_page.dart` — physical count, mandatory reason and difference-only ADJUSTMENT ledger writes.
+- `inventory_stock_ledger_page.dart` — latest 200 source movements with reason filters.
+- `inventory_reorder_alerts_page.dart` — read-only low/out alerts and suggested top-ups; NO Purchase Order creation.
+- `inventory_service.dart` — one branch-scoped SQLite reader, fixed milli quantity and paise formatting, single-record Administration import service reuse, and protected movement insert.
+- `test/inventory_module_test.dart` — fixed-point and snapshot unit cases, Overview/Alerts widget checks.
+
+### Existing files changed
+
+- `lib/app.dart` — activated Stock shortcut points to `InventoryPage(database: _database!)`. Existing WhatsApp demo retained unchanged and injected into developer Test gallery.
+- `lib/core/common/test_page.dart` — optional WhatsApp demo builder and fourth preview button; business sharing logic remains in app shell, not in Test page.
+- `lib/core/common/app_data_provider.dart` — new `ui.inventory.tabs` resource backed by validated `kallah.ui.inventory.tabs.v1` preference; existing theme/shortcut keys untouched.
+- `docs/FOLDER_STRUCTURE_TAMIL.md` — Inventory paths and dependencies overview.
+
+### Existing data contracts / invariants
+
+- `mst_items`, `mst_units`, `mst_categories`, `mst_branch_items`, `inv_stock_movements` and `org_branches` unchanged. Stock = SUM(non-deleted `qty_delta_milli`), never a second stored stock total. `branch_id` and tenant identity constrain reads and count writes; no other tenant/branch joins.
+- `DataImportService.commit(ImportDraft)` supplies existing local device-user Owner/Manager verification, synced plan quotas, product barcode checks, atomic upserts, and first opening-stock insert. Stock counting calls its `accessError()` before a local transaction and writes only the delta with `reason=ADJUSTMENT`.
+- No new schema, migration, API endpoint, modules JSON changes or pubspec dependencies. No changes to Sales, Purchase, Return or SystemSync modules. Their future posted movements will appear automatically when those modules write the shared movement table.
+- Category parent links and decimal precision are view-only; branch transfers, lots/expiry, global barcode catalog, manufacturing recipes, integrated supplier purchase suggestions and network sync acceptance are out of scope and require separate approval.
+- Imported product without a branch price appears in Products but not Stock Balance/Adjustments until its branch price is saved.
+
+### Verification and limitations
+
+- Read current `v1.0.1` repository source and validated table, UI Kit and import contracts during implementation. Added regression test source.
+- **Not executed:** `flutter analyze`, Flutter widget tests, Android APK/Windows builds, SQLCipher device tests or live hosting sync, because this execution environment has no Flutter/Dart SDK or checkout access. Do not interpret GitHub commit/push as device or production acceptance.
+- Existing WhatsApp PDF caption limitation remains unchanged. No external API, Admin repo, server or R2 deployment was modified.
