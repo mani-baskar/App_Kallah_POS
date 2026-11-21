@@ -29,6 +29,7 @@ import 'core/database/database_tables.dart';
 import 'features/dashboard/dashboard_page.dart';
 import 'features/inventory/inventory_page.dart';
 import 'features/administration/administration_page.dart';
+import 'features/sales/sales_page.dart';
 import 'menu/menu_drawer.dart';
 import 'menu/menu_style.dart';
 import 'menu/menu_style_preview.dart';
@@ -1779,6 +1780,8 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
                   ? AdministrationPage(database: _database!)
               : _selectedId == 'inventory' && _database != null
                   ? InventoryPage(database: _database!)
+              : _selectedId == 'sales' && _database != null
+                  ? SalesPage(database: _database!)
               : Center(
                   child: Column(
                     mainAxisSize: MainAxisSize.min,

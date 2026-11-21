@@ -896,3 +896,64 @@ before a release.
 - Read current `v1.0.1` repository source and validated table, UI Kit and import contracts during implementation. Added regression test source.
 - **Not executed:** `flutter analyze`, Flutter widget tests, Android APK/Windows builds, SQLCipher device tests or live hosting sync, because this execution environment has no Flutter/Dart SDK or checkout access. Do not interpret GitHub commit/push as device or production acceptance.
 - Existing WhatsApp PDF caption limitation remains unchanged. No external API, Admin repo, server or R2 deployment was modified.
+
+
+## 2026-11-21 — Sales & Billing seven sub-modules (owner approved)
+
+Owner approved Sales & Billing functionality, then explicitly approved exact
+10 NEW + 4 MODIFY paths for this seven-tab implementation. Work stays on
+mani-baskar/App_Kallah_POS v1.0.1. No new folder, dependency, native plugin,
+database schema/migration, API or Admin repository changes are authorized.
+
+NEW in lib/features/sales/:
+- sales_page.dart — sole 7-tab entry, Template 03, drag reorder persistence.
+- sales_overview_page.dart — active branch snapshot sales KPIs/recent bills.
+- sales_new_bill_page.dart — local product lookup/barcode, cart, discount,
+  hold/post, CASH/UPI/split/credit.
+- sales_quotation_orders_page.dart — explicitly unavailable durable quote,
+  proforma/order conversion pending separately approved schema and workflow.
+- sales_hold_recurring_page.dart — resume/void held drafts, recurring schedule
+  clearly unavailable pending approved scheduling schema.
+- sales_history_page.dart — historical invoice detail, PDF save, Android
+  WhatsApp direct PDF share using existing shared component; Windows save PDF.
+- sales_payments_page.dart — confirmed outstanding and payment registration.
+- sales_bulk_import_page.dart — Owner/Manager-gated CSV/XLSX preview/validation
+  and explicit import of historical posted invoices.
+- sales_service.dart — one encrypted local branch-scoped SQLite service.
+
+NEW test/sales_billing_test.dart: currency/qty calculation, importer validation,
+visual screens, approved submodule list.
+
+MODIFY:
+- lib/app.dart — route sales module to SalesPage; preserve Inventory/Admin.
+- lib/core/common/app_data_provider.dart — independent ui.sales.tabs order.
+- lib/features/administration/data_import_service.dart — append only Sales
+  History parser extension; preserve existing Administration import types.
+- .ai/PROJECT_CONTEXT.md — approved handoff/limitations.
+
+Sales writes reuse pos_sales, pos_sale_lines, fin_payments,
+inv_stock_movements, mst_items, mst_branch_items and AppDatabase.transaction.
+Posting PRODUCT lines checks stock and saves sale+lines+stock movements+
+payments atomically. SERVICE items do not reduce stock. Only CASH is marked
+CONFIRMED immediately; UPI/Card/Bank stay PENDING until a verified workflow
+is approved. Local branch/activation and Sales module are checked for reads
+and writes. No online business-sync guarantee is implied.
+
+Historical import keeps posted snapshot/history and payment lines but does NOT
+deduct stock again, so existing Inventory balances are preserved. Duplicate
+invoice numbers, bad dates/products/quantity/discounts/payment amounts cause
+the full transaction to roll back. Only clearly CASH-confirmed historical
+payments are permitted; pending noncash reconciliation is a future workflow.
+
+The existing schema has no distinct quotation/proforma document type, sale
+order conversion reference or recurring schedule/idempotency. Those two
+sections remain conspicuous placeholders; they NEVER fake a posted sale.
+Automatic GST setting, printer integration, noncash verification, customer
+specific pricing and historical noncash import require separate approvals.
+WhatsApp PDF captions are best-effort on Android; the shared PDF clipboard
+fallback remains in use.
+
+Verification: inspect added/changed paths; static imports/links/validators;
+run flutter analyze, flutter test and Android/Windows device acceptance on a
+machine with Flutter SDK. Connector environment lacks the Flutter/Dart SDK,
+so source review does NOT count as running Flutter tests.

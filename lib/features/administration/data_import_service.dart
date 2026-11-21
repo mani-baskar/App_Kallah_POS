@@ -597,3 +597,136 @@ class DataImportService {
     }
   }
 }
+
+
+// Sales-only import contract. The existing Administration ImportType catalogue,
+// shop-setup workbook and commit flow are deliberately unchanged.
+class SalesHistoryDraft {
+  const SalesHistoryDraft(this.filename, this.rows, this.errors);
+  final String filename;
+  final List<Map<String, String>> rows;
+  final List<String> errors;
+  bool get valid => rows.isNotEmpty && errors.isEmpty;
+}
+
+extension SalesHistoryImport on DataImportService {
+  static const _headers = <String>[
+    'sale_no', 'posted_date', 'item_code', 'qty', 'unit_price',
+    'discount', 'tax', 'customer_phone', 'payment_method', 'paid_amount',
+  ];
+
+  Uint8List salesHistoryCsvSample() => Uint8List.fromList([
+    0xEF, 0xBB, 0xBF,
+    ...utf8.encode(const ListToCsvConverter().convert([
+      _headers,
+      ['BILL-001', '2026-01-10', 'SAMPLE_PRODUCT', '2', '15.00',
+       '0', '0', '', 'CASH', '30.00'],
+    ])),
+  ]);
+
+  /// No database writes. A user must review errors and explicitly confirm.
+  /// Historical invoices have no stock movement on import.
+  SalesHistoryDraft inspectSalesHistory(String filename, Uint8List bytes) {
+    final errors = <String>[];
+    final output = <Map<String, String>>[];
+    if (bytes.isEmpty || bytes.length > DataImportService.maxBytes) {
+      return SalesHistoryDraft(filename, const [], const [
+        'File must be nonempty and at most 12 MB.',
+      ]);
+    }
+    try {
+      List<List<String>> table;
+      if (filename.toLowerCase().endsWith('.csv')) {
+        final csv = utf8.decode(bytes).replaceFirst('\uFEFF', '');
+        table = const CsvToListConverter(shouldParseNumbers: false)
+            .convert(csv)
+            .map((row) => row.map((cell) => cell.toString()).toList())
+            .toList();
+      } else if (filename.toLowerCase().endsWith('.xlsx')) {
+        final workbook = Excel.decodeBytes(bytes);
+        final sheet = workbook.tables['Sales History'];
+        if (sheet == null) {
+          return SalesHistoryDraft(filename, const [], const [
+            'Excel requires a sheet named Sales History.',
+          ]);
+        }
+        table = [];
+        for (final row in sheet.rows) {
+          if (row.any((cell) => cell?.value is FormulaCellValue)) {
+            errors.add('Formula cells are not supported.');
+          }
+          table.add(row.map((cell) => cell?.value?.toString() ?? '').toList());
+        }
+      } else {
+        errors.add('Only .csv and .xlsx files are supported.');
+        return SalesHistoryDraft(filename, const [], errors);
+      }
+      if (table.isEmpty) {
+        errors.add('The selected file has no rows.');
+        return SalesHistoryDraft(filename, const [], errors);
+      }
+      final columns = table.first.map((value) =>
+          value.trim().toLowerCase()).toList();
+      if (columns.length != _headers.length ||
+          columns.toSet().length != _headers.length ||
+          !_headers.every(columns.contains)) {
+        errors.add('Incorrect Sales History header. Download the CSV sample.');
+        return SalesHistoryDraft(filename, const [], errors);
+      }
+      final amount = RegExp(r'^\d{1,10}(\.\d{1,2})?$');
+      final qty = RegExp(r'^\d{1,9}(\.\d{1,3})?$');
+      for (var i = 1; i < table.length; i++) {
+        if (output.length >= DataImportService.maxRows) {
+          errors.add('Maximum 10,000 sales lines per upload.');
+          break;
+        }
+        final values = table[i].map((value) => value.trim()).toList();
+        if (values.every((v) => v.isEmpty)) continue;
+        if (values.length > columns.length &&
+            values.skip(columns.length).any((v) => v.isNotEmpty)) {
+          errors.add('Row '+(i+1).toString()+': too many fields.');
+          continue;
+        }
+        final row = <String, String>{
+          for (var j = 0; j < columns.length; j++)
+            columns[j]: j < values.length ? values[j] : '',
+        };
+        final prefix = 'Row '+(i+1).toString()+': ';
+        if (row['sale_no']!.isEmpty || row['sale_no']!.length > 90 ||
+            row['item_code']!.isEmpty || row['item_code']!.length > 100) {
+          errors.add(prefix+'sale_no and item_code are required.');
+        } else if (!RegExp(r'^\d{4}-\d{2}-\d{2}$')
+            .hasMatch(row['posted_date']!)) {
+          errors.add(prefix+'posted_date must be YYYY-MM-DD.');
+        } else if (!qty.hasMatch(row['qty']!) ||
+            double.parse(row['qty']!) <= 0 ||
+            !amount.hasMatch(row['unit_price']!) ||
+            (row['discount']!.isNotEmpty &&
+                !amount.hasMatch(row['discount']!)) ||
+            (row['tax']!.isNotEmpty && !amount.hasMatch(row['tax']!))) {
+          errors.add(prefix+'invalid quantity, price, discount or tax.');
+        } else if (row['customer_phone']!.length > 30) {
+          errors.add(prefix+'customer phone is too long.');
+        } else if (row['payment_method']!.isNotEmpty &&
+            row['payment_method']!.toUpperCase() != 'CASH') {
+          errors.add(prefix+'only CASH can be imported as confirmed; '
+              'leave non-cash collection blank and reconcile separately.');
+        } else if ((row['payment_method']!.isEmpty) !=
+            (row['paid_amount']!.isEmpty) ||
+            (row['paid_amount']!.isNotEmpty &&
+              (!amount.hasMatch(row['paid_amount']!) ||
+               double.parse(row['paid_amount']!) <= 0))) {
+          errors.add(prefix+'payment method/amount must both be filled '
+              'or both blank.');
+        } else {
+          output.add(row);
+        }
+      }
+    } catch (error) {
+      errors.add('Cannot read sales import: '+error.toString());
+    }
+    if (output.isEmpty && errors.isEmpty) errors.add('No sales lines found.');
+    return SalesHistoryDraft(filename, List.unmodifiable(output),
+        List.unmodifiable(errors));
+  }
+}
