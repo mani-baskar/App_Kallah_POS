@@ -165,6 +165,7 @@
 | Available Stock Preview (View Only) | Read local current-branch Inventory availability without reserving or moving stock. | `inventory.stock_balance.available_to_transfer` | Inventory / Stock Balance | Branches / Stock Transfer | Source-branch local SQLite stock → availability validation | Future (read-only) |
 | Transfer Status Timeline | Display authorized transfer progress only; cannot change transfer state. | `branches.stock_transfer.status_timeline` | Branches / Stock Transfer | Inventory | Current-branch transfer events → timeline | Future (read-only) |
 | Addressed Transfer Notices (View Only) | Display permitted notices addressed to this current branch; no accept or receive action. | `branches.stock_transfer.inbound_inbox` | Branches / Stock Transfer | Future Integration: Receiving Branch POS | Existing addressed transfer notice → read-only local inbox | Future (read-only) |
+| Transfer Receipt Discrepancy (View Only) | Show authorized current-branch transfer receipt differences such as shortage, excess or damage without accepting, reconciling, posting or editing a transfer. | `branches.stock_transfer.receipt_discrepancy` | Branches / Stock Transfer | Branches; Dashboard; Reports; Returns & Refunds; Inventory | Permitted addressed transfer receipt and local inspection evidence -> permission-gated discrepancy summary for this branch only; resolution and stock movements remain with separately approved owners. | Future (read-only) |
 
 ### 7. Branch Performance
 
