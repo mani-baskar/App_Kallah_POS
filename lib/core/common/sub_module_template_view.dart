@@ -17,19 +17,19 @@ class _SubModuleTemplateViewState extends State<SubModuleTemplateView> {
 
   static const _sections = <UiItem<void>>[
     UiItem(id: 'overview', title: 'Overview', subtitle: 'Module summary',
-        icon: Icons.dashboard_outlined),
+        icon: Icons.dashboard_outlined, color: Color(0xFF315B91)),
     UiItem(id: 'new_sale', title: 'New Sale', subtitle: 'Start a bill',
-        icon: Icons.point_of_sale_outlined),
+        icon: Icons.point_of_sale_outlined, color: Color(0xFFBB6A31)),
     UiItem(id: 'bills', title: 'Bills', subtitle: 'Recent bills',
-        icon: Icons.receipt_long_outlined),
+        icon: Icons.receipt_long_outlined, color: Color(0xFF7749A4)),
     UiItem(id: 'products', title: 'Products', subtitle: 'Available items',
-        icon: Icons.inventory_2_outlined),
+        icon: Icons.inventory_2_outlined, color: Color(0xFF29807A)),
     UiItem(id: 'stock', title: 'Stock', subtitle: 'Stock activity',
-        icon: Icons.warehouse_outlined),
+        icon: Icons.warehouse_outlined, color: Color(0xFFA84871)),
     UiItem(id: 'reports', title: 'Reports', subtitle: 'Business insights',
-        icon: Icons.bar_chart_outlined),
+        icon: Icons.bar_chart_outlined, color: Color(0xFF456B9E)),
     UiItem(id: 'settings', title: 'Settings', subtitle: 'Module preferences',
-        icon: Icons.tune_outlined),
+        icon: Icons.tune_outlined, color: Color(0xFF8B6A3D)),
   ];
 
   Widget _demoContent(BuildContext context, UiItem<void> item) {
@@ -149,7 +149,9 @@ class _SubModuleTemplateViewState extends State<SubModuleTemplateView> {
               Padding(
                 padding: const EdgeInsets.fromLTRB(14, 8, 14, 12),
                 child: Text(
-                  'Long-press a tab to drag and reorder; tap or swipe to navigate.',
+                  style.isPoster
+                      ? 'Full-card poster + text overlay (image supplied by a module, or gradient demo). Long-press to reorder.'
+                      : 'Long-press a tab to drag and reorder; tap or swipe to navigate.',
                   style: TextStyle(
                     color: colors.onSurfaceVariant,
                     fontSize: 11,

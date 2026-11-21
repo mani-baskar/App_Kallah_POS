@@ -181,10 +181,31 @@ enum UiSubModuleStyle {
   steppedNavigation,
   categoryTiles,
   hybridCardList,
+  cinematicPoster,
+  centerHeadlinePoster,
+  editorialStripPoster,
 }
 
 extension UiSubModuleStyleInfo on UiSubModuleStyle {
-  bool get isVertical => index >= 7;
+  /// Explicit membership keeps poster styles horizontal without relying on
+  /// enum positions (and preserves the existing 14 stable style IDs).
+  bool get isVertical => switch (this) {
+    UiSubModuleStyle.verticalPillMenu ||
+    UiSubModuleStyle.iconRail ||
+    UiSubModuleStyle.stackedCards ||
+    UiSubModuleStyle.accordionSections ||
+    UiSubModuleStyle.steppedNavigation ||
+    UiSubModuleStyle.categoryTiles ||
+    UiSubModuleStyle.hybridCardList => true,
+    _ => false,
+  };
+
+  bool get isPoster => switch (this) {
+    UiSubModuleStyle.cinematicPoster ||
+    UiSubModuleStyle.centerHeadlinePoster ||
+    UiSubModuleStyle.editorialStripPoster => true,
+    _ => false,
+  };
 
   String get id => switch (this) {
     UiSubModuleStyle.pillTabs => 'sub_pill_tabs',
@@ -201,6 +222,9 @@ extension UiSubModuleStyleInfo on UiSubModuleStyle {
     UiSubModuleStyle.steppedNavigation => 'sub_stepped',
     UiSubModuleStyle.categoryTiles => 'sub_category_tiles',
     UiSubModuleStyle.hybridCardList => 'sub_hybrid_cards',
+    UiSubModuleStyle.cinematicPoster => 'sub_cinematic_poster',
+    UiSubModuleStyle.centerHeadlinePoster => 'sub_center_headline_poster',
+    UiSubModuleStyle.editorialStripPoster => 'sub_editorial_strip_poster',
   };
 
   String get title => switch (this) {
@@ -218,5 +242,8 @@ extension UiSubModuleStyleInfo on UiSubModuleStyle {
     UiSubModuleStyle.steppedNavigation => 'Stepped Navigation',
     UiSubModuleStyle.categoryTiles => 'Large Category Tiles',
     UiSubModuleStyle.hybridCardList => 'Hybrid Card-List Navigation',
+    UiSubModuleStyle.cinematicPoster => 'Cinematic Poster',
+    UiSubModuleStyle.centerHeadlinePoster => 'Center Headline Poster',
+    UiSubModuleStyle.editorialStripPoster => 'Editorial Strip Poster',
   };
 }

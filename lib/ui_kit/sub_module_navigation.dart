@@ -152,6 +152,9 @@ class _UiSubModuleNavigationState<T> extends State<UiSubModuleNavigation<T>> {
     UiSubModuleStyle.segmentedCards ||
     UiSubModuleStyle.glassCards => 166,
     UiSubModuleStyle.featureCards => 90,
+    UiSubModuleStyle.cinematicPoster => 218,
+    UiSubModuleStyle.centerHeadlinePoster => 204,
+    UiSubModuleStyle.editorialStripPoster => 196,
     _ => 56,
   };
 
@@ -163,8 +166,164 @@ class _UiSubModuleNavigationState<T> extends State<UiSubModuleNavigation<T>> {
     UiSubModuleStyle.glassCards => 128,
     UiSubModuleStyle.compactChips => 118,
     UiSubModuleStyle.featureCards => 178,
+    UiSubModuleStyle.cinematicPoster => 150,
+    UiSubModuleStyle.centerHeadlinePoster => 168,
+    UiSubModuleStyle.editorialStripPoster => 160,
     _ => 116,
   };
+
+
+  /// Image-backed poster tabs use the existing UiItem.image model. When an
+  /// image is absent (e.g. offline Test previews), theme-based abstract artwork
+  /// fills the same surface; no new assets, network or custom icon is needed.
+  Widget _posterContent(
+    BuildContext context,
+    UiItem<T> item,
+    UiSubModuleStyle style,
+  ) {
+    final colors = Theme.of(context).colorScheme;
+    final center = style == UiSubModuleStyle.centerHeadlinePoster;
+    final editorial = style == UiSubModuleStyle.editorialStripPoster;
+    final primary = item.color ?? colors.primary;
+    final secondary = colors.tertiary;
+    final fallback = Stack(
+      fit: StackFit.expand,
+      children: [
+        DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [
+                Color.lerp(primary, secondary, 0.20)!,
+                Color.lerp(primary, secondary, 0.70)!,
+                colors.secondary.withValues(alpha: 0.92),
+              ],
+            ),
+          ),
+        ),
+        Positioned(
+          top: -32,
+          right: -37,
+          child: Container(
+            width: 150,
+            height: 150,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              border: Border.all(
+                color: Colors.white.withValues(alpha: 0.27),
+                width: 20,
+              ),
+            ),
+          ),
+        ),
+        Positioned(
+          bottom: 23,
+          left: -42,
+          child: Transform.rotate(
+            angle: -0.35,
+            child: Container(
+              width: 144,
+              height: 60,
+              decoration: BoxDecoration(
+                color: Colors.white.withValues(alpha: 0.17),
+                borderRadius: BorderRadius.circular(16),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+    final photo = item.image == null
+        ? fallback
+        : Image(
+            image: item.image!,
+            fit: BoxFit.cover,
+            errorBuilder: (_, _, _) => fallback,
+          );
+    final caption = Text(
+      item.title,
+      textAlign: center ? TextAlign.center : TextAlign.left,
+      maxLines: 2,
+      overflow: TextOverflow.ellipsis,
+      style: const TextStyle(
+        color: Colors.white,
+        fontSize: 17,
+        fontWeight: FontWeight.w800,
+        height: 1.12,
+        shadows: [
+          Shadow(
+            color: Colors.black54,
+            blurRadius: 9,
+            offset: Offset(0, 2),
+          ),
+        ],
+      ),
+    );
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        photo,
+        // Keep text readable even when callers supply bright product photos.
+        DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: center ? Alignment.topCenter : Alignment.center,
+              end: Alignment.bottomCenter,
+              colors: center
+                  ? [
+                      Colors.black.withValues(alpha: 0.32),
+                      Colors.black.withValues(alpha: 0.28),
+                    ]
+                  : [
+                      Colors.transparent,
+                      Colors.black.withValues(alpha: 0.14),
+                      Colors.black.withValues(alpha: 0.78),
+                    ],
+            ),
+          ),
+        ),
+        if (center)
+          Center(
+            child: Container(
+              margin: const EdgeInsets.symmetric(horizontal: 8),
+              padding: const EdgeInsets.symmetric(
+                horizontal: 12,
+                vertical: 15,
+              ),
+              decoration: BoxDecoration(
+                color: Colors.black.withValues(alpha: 0.35),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(
+                  color: Colors.white.withValues(alpha: 0.34),
+                ),
+              ),
+              child: caption,
+            ),
+          )
+        else if (editorial)
+          Align(
+            alignment: Alignment.bottomCenter,
+            child: Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(
+                horizontal: 11,
+                vertical: 13,
+              ),
+              color: colors.primary.withValues(alpha: 0.88),
+              child: caption,
+            ),
+          )
+        else
+          Positioned(
+            left: 12,
+            right: 12,
+            bottom: 16,
+            child: caption,
+          ),
+      ],
+    );
+  }
 
   Widget _tile(BuildContext context, UiItem<T> item, int index) {
     final colors = Theme.of(context).colorScheme;
@@ -176,6 +335,7 @@ class _UiSubModuleNavigationState<T> extends State<UiSubModuleNavigation<T>> {
         : colors.onSurfaceVariant;
     final accent = active ? colors.onPrimary : colors.primary;
     final isUnderline = style == UiSubModuleStyle.underlinedTabs;
+    final isPoster = style.isPoster;
     final isIconLabel = style == UiSubModuleStyle.iconLabelTabs;
     final isCompact = style == UiSubModuleStyle.compactChips;
     final isRail = style == UiSubModuleStyle.iconRail;
@@ -188,7 +348,7 @@ class _UiSubModuleNavigationState<T> extends State<UiSubModuleNavigation<T>> {
     final isHybrid = style == UiSubModuleStyle.hybridCardList;
     // Underlined Tabs (Template 04) use a transparent tab surface so the
     // active label and its theme-coloured underline remain visible.
-    final background = isUnderline
+    final background = isUnderline || isPoster
         ? Colors.transparent
         : (active ? colors.primary : colors.surfaceContainerLow);
     final title = Text(
@@ -210,7 +370,9 @@ class _UiSubModuleNavigationState<T> extends State<UiSubModuleNavigation<T>> {
     );
 
     Widget content;
-    if (isStepper) {
+    if (isPoster) {
+      content = _posterContent(context, item, style);
+    } else if (isStepper) {
       content = Row(
         children: [
           CircleAvatar(
@@ -343,10 +505,13 @@ class _UiSubModuleNavigationState<T> extends State<UiSubModuleNavigation<T>> {
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 160),
             alignment: Alignment.center,
-            padding: EdgeInsets.symmetric(
-              horizontal: isCompact ? 9 : 12,
-              vertical: 7,
-            ),
+            clipBehavior: isPoster ? Clip.antiAlias : Clip.none,
+            padding: isPoster
+                ? EdgeInsets.zero
+                : EdgeInsets.symmetric(
+                    horizontal: isCompact ? 9 : 12,
+                    vertical: 7,
+                  ),
             decoration: BoxDecoration(
               color: background,
               gradient: style == UiSubModuleStyle.glassCards && active
@@ -366,6 +531,7 @@ class _UiSubModuleNavigationState<T> extends State<UiSubModuleNavigation<T>> {
                     : active
                         ? colors.primary
                         : colors.outlineVariant.withValues(alpha: 0.6),
+                width: isPoster && active ? 3 : 1,
               ),
               boxShadow: active && (isFeature || isCard || isStacked)
                   ? [

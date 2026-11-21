@@ -50,14 +50,16 @@ Future<void> _longPressAndMove(
 }
 
 void main() {
-  test('sub-module styles have 14 stable unique IDs and preserve old styles', () {
-    expect(UiSubModuleStyle.values, hasLength(14));
+  test('sub-module styles have 17 stable unique IDs and preserve old styles', () {
+    expect(UiSubModuleStyle.values, hasLength(17));
     expect(
       UiSubModuleStyle.values.map((style) => style.id).toSet(),
       hasLength(14),
     );
     expect(UiSubModuleStyle.values.where((style) => style.isVertical),
         hasLength(7));
+    expect(UiSubModuleStyle.values.where((style) => style.isPoster),
+        hasLength(3));
     expect(UiHorizontalStyle.values, hasLength(14));
     expect(UiVerticalStyle.values, hasLength(14));
   });
@@ -83,6 +85,33 @@ void main() {
       expect(icon, findsOneWidget);
       expect(tester.widget<Icon>(icon).size, 54);
       expect(find.text('Overview'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  // New poster templates show full-bleed artwork behind the title and never
+  // introduce an icon on the tab itself.
+  for (final config in [
+    (UiSubModuleStyle.cinematicPoster, 150.0),
+    (UiSubModuleStyle.centerHeadlinePoster, 168.0),
+    (UiSubModuleStyle.editorialStripPoster, 160.0),
+  ]) {
+    final style = config.$1;
+    testWidgets('full poster with overlaid text: ' + style.id,
+        (tester) async {
+      await tester.pumpWidget(_host(style));
+      final tab = find.byKey(
+        ValueKey('sub-module-tab-' + style.id + '-overview'),
+      );
+      final bounds = tester.getSize(tab);
+      expect(bounds.height, greaterThan(bounds.width));
+      expect(bounds.width, config.$2);
+      expect(find.descendant(of: tab, matching: find.text('Overview')),
+          findsOneWidget);
+      expect(find.descendant(of: tab, matching: find.byType(Icon)),
+          findsNothing);
+      expect(find.text('PAGE overview'), findsOneWidget);
+      expect(find.byType(ReorderableListView), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   }
