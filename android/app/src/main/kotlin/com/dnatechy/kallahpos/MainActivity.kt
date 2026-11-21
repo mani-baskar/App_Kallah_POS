@@ -94,7 +94,7 @@ class MainActivity : FlutterFragmentActivity() {
                                             type = mimeType
                                             putExtra(Intent.EXTRA_STREAM, fileUri)
                                             putExtra(Intent.EXTRA_TEXT, caption)
-                                            clipData = ClipData.newRawUri(contentResolver, filename, fileUri)
+                                            clipData = ClipData.newUri(contentResolver, filename, fileUri)
                                             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                                             if (!phone.isNullOrBlank()) {
                                                 // Unofficial routing hint, not a WhatsApp API guarantee.
