@@ -244,6 +244,25 @@ class SystemSyncEngine {
     _emit(_inFlight);
   }
 
+  /// Dismiss every currently visible, dismissible notice.
+  /// Mandatory updates remain visible until they are installed.
+  Future<void> dismissAll() async {
+    for (final notice in _cached.where(_eligible)) {
+      if (notice.isForceUpdate) continue;
+      if (notice.dismissPolicy == 'once') {
+        _dismissed.add(notice.id);
+      } else {
+        _repeatHidden.add(notice.id);
+      }
+    }
+    try {
+      await _prefs.setStringList('$_key.dismissed', _dismissed.toList());
+    } catch (_) {
+      // The current list is still cleared for this session.
+    }
+    _emit(_inFlight);
+  }
+
   Uri _apiUri(String path, Map<String, String> queryParameters) {
     return Uri.parse(const String.fromEnvironment(
       'KALLAH_API_BASE_URL',
