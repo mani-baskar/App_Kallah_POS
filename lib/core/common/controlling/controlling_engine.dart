@@ -138,6 +138,11 @@ class ControllingEngine {
     if (page != null) request({SyncChannel.page});
   }
 
+  /// Manual full refresh: System Sync must finish successfully before the
+  /// remaining Controlling Engine channels (health, business, recovery, commands)
+  /// are processed by the same serialized drain.
+  void refreshAll() => request(SyncChannel.values.toSet());
+
   void request(Set<SyncChannel> channels) {
     if (!_active || _disposed) return;
     _pending.addAll(channels);
@@ -157,16 +162,18 @@ class ControllingEngine {
       final work = Set.of(_pending);
       _pending.clear();
       try {
-        if (work.contains(SyncChannel.health)) {
-          await infrastructure.refreshCounts();
-        }
-        if (!active()) return;
+        // Control-plane catalog, license, plan, feature and roster updates
+        // always complete before any Controlling Engine data work starts.
         if (work.contains(SyncChannel.system) ||
             infrastructure.readiness != ApiReadiness.ready) {
           final ok = await _system.syncNow();
           if (!active()) return;
           infrastructure.heartbeat(ok);
           if (!ok) throw StateError('Control check unavailable');
+        }
+        if (!active()) return;
+        if (work.contains(SyncChannel.health)) {
+          await infrastructure.refreshCounts();
         }
         if (active() && work.contains(SyncChannel.health)) {
           await infrastructure.checkCompatibility(
