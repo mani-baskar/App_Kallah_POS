@@ -11,9 +11,10 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import '../../activation/secure_device_store.dart';
-import '../common/app_data_provider.dart';
-import '../database/app_database.dart';
+import '../../../../activation/secure_device_store.dart';
+import '../../app_data_provider.dart';
+import '../sync_policy.dart';
+import '../../../database/app_database.dart';
 
 // System-only: activation, effective modules/features, app update & license.
 // Announcements, promotional alerts, orders and financial PUSH/PULL stay separate.
@@ -55,8 +56,8 @@ class SystemNotice {
   };
 }
 
-class SystemSync {
-  SystemSync({
+class SystemSyncEngine {
+  SystemSyncEngine({
     required this.database,
     required this.initialSession,
     required this.sessionProvider,
@@ -71,12 +72,14 @@ class SystemSync {
     this.installedVersionOverride,
     this.installedBuildNumberOverride,
     this.platformOverride,
+    this.writeLeases,
   }) : _client = client ?? http.Client(),
        _ownsClient = client == null,
        _prefs = preferences ?? SharedPreferencesAsync(),
        _tempDirProvider = tempDirectoryProvider ?? getTemporaryDirectory,
        _apkInstaller = apkInstaller ?? _defaultInstallApk;
 
+  final WriteLeaseAuthority? writeLeases;
   final AppDatabase database;
   final ActivationSession initialSession;
   final Future<ActivationSession> Function() sessionProvider;
@@ -104,8 +107,10 @@ class SystemSync {
   final Set<String> _dismissed = {};
   final Set<String> _repeatHidden = {};
   List<SystemNotice> _cached = [];
-  Timer? _timer;
+  bool get due => _lastCheckedAt == null ||
+      DateTime.now().difference(_lastCheckedAt!) >= interval;
   bool _active = false, _disposed = false, _inFlight = false, _loaded = false;
+  int _generation = 0;
   bool _updating = false;
   double? _updateProgress;
   String? _updateStatus;
@@ -133,30 +138,14 @@ class SystemSync {
   String get _key =>
       'kallah.system.v1.${initialSession.tenantUid}.${initialSession.branchUid}.${initialSession.deviceUid}';
 
-  void start() {
-    if (_active || _disposed) return;
-    _active = true;
-    _timer = Timer.periodic(interval, (_) => unawaited(syncNow()));
-    unawaited(syncNow());
+  void activate() {
+    if (!_disposed) _active = true;
   }
 
   void pause() {
+    _generation++;
     _active = false;
-    _timer?.cancel();
-    _timer = null;
     _emit(false);
-  }
-
-  void resume() {
-    if (_active || _disposed) return;
-    _active = true;
-    _timer = Timer.periodic(interval, (_) => unawaited(syncNow()));
-    if (_lastCheckedAt == null ||
-        DateTime.now().difference(_lastCheckedAt!) >= interval) {
-      unawaited(syncNow());
-    } else {
-      _emit(false);
-    }
   }
 
   Future<void> _loadCache() async {
@@ -177,7 +166,7 @@ class SystemSync {
       }
     } catch (error) {
       developer.log('Optional system cache unavailable: $error',
-          name: 'Kallah.SystemSync');
+          name: 'Kallah.SystemSyncEngine');
       _catalogRevision = null;
       _noticesRevision = null;
       _cached = [];
@@ -321,7 +310,7 @@ class SystemSync {
       );
     } catch (error) {
       developer.log('R2 app update check skipped: $error',
-          name: 'Kallah.SystemSync');
+          name: 'Kallah.SystemSyncEngine');
     }
   }
 
@@ -424,7 +413,7 @@ class SystemSync {
       await _apkInstaller(apkFile.path, sha256);
       return true;
     } catch (error) {
-      developer.log('App update failed: $error', name: 'Kallah.SystemSync');
+      developer.log('App update failed: $error', name: 'Kallah.SystemSyncEngine');
       _updateError = error is PlatformException
           ? (error.message ?? 'Could not open Android package installer')
           : 'Update download failed. Please check internet and try again.';
@@ -437,10 +426,11 @@ class SystemSync {
     }
   }
 
-  Future<void> syncNow() async {
-    if (!_active || _disposed || _inFlight) return;
+  Future<bool> syncNow() async {
+    if (!_active || _disposed || _inFlight) return false;
+    final generation = _generation;
+    bool active() => _active && !_disposed && generation == _generation;
     _inFlight = true;
-    _lastCheckedAt = DateTime.now();
     _emit(true);
     try {
       await _loadCache();
@@ -463,10 +453,13 @@ class SystemSync {
         // Version plugin failure must not block license/module checks.
       }
       _emit(true);
+      if (!active()) return false;
       await _syncR2AppUpdate();
+      if (!active()) return false;
       final session = await sessionProvider();
       final token = session.accessToken;
-      if (token == null || token.isEmpty ||
+      if (token == null ||
+          token.isEmpty ||
           session.deviceUid != initialSession.deviceUid ||
           session.branchUid != initialSession.branchUid ||
           session.tenantUid != initialSession.tenantUid) {
@@ -485,13 +478,18 @@ class SystemSync {
         args['notices_revision'] = _noticesRevision!;
       }
       final endpoint = _apiUri(_path, args);
-      final reply = await _client.get(endpoint, headers: {
-        'Accept': 'application/json',
-        'Authorization': 'Bearer $token',
-      }).timeout(_timeout);
+      final reply = await _client
+          .get(
+            endpoint,
+            headers: {
+              'Accept': 'application/json',
+              'Authorization': 'Bearer $token',
+            },
+          )
+          .timeout(_timeout);
       if (reply.statusCode == 401 || reply.statusCode == 403) {
-        if (_active && !_disposed) onSessionRejected();
-        return;
+        if (active()) onSessionRejected();
+        return false;
       }
       if (reply.statusCode < 200 || reply.statusCode >= 300) {
         throw StateError('System Sync HTTP ${reply.statusCode}');
@@ -501,110 +499,172 @@ class SystemSync {
         throw const FormatException('Invalid system sync response');
       }
       final data = Map<String, dynamic>.from(body['data'] as Map);
-      if (data['contract'] != 1 || data['activated'] != true ||
+      if (data['contract'] != 1 ||
+          data['activated'] != true ||
           data['tenant_id'].toString() != session.tenantUid ||
           data['branch_id'].toString() != session.branchUid ||
           data['device_id'].toString() != session.deviceUid) {
         throw StateError('System Sync scope mismatch');
       }
-      if (!_active || _disposed) return;
-      if (data['catalog_changed'] == true) {
-        final modules = data['modules'], features = data['features'];
-        final devices = data['branch_devices'], users = data['branch_users'];
-        if (modules is! List || features is! List ||
-            devices is! List || users is! List) {
-          throw const FormatException('System catalog or branch roster missing');
-        }
-        // Both branch lists are committed together in one SQLite transaction,
-        // scoped to the currently activated tenant/branch. No PUSH is emitted.
-        await database.applySystemRoster(
-          devices: devices.map((v) =>
-              Map<String, dynamic>.from(v as Map)).toList(),
-          users: users.map((v) =>
-              Map<String, dynamic>.from(v as Map)).toList(),
-        );
-        // JSON is only a one-time metadata seed for new SQLite module rows;
-        // it must never determine the activated device's menu.
-        final assets = await provider.readModuleSeedMetadata();
-        await database.applySystemCatalog(
-          modules: modules.map((v) => Map<String, dynamic>.from(v as Map)).toList(),
-          features: features.map((v) => Map<String, dynamic>.from(v as Map)).toList(),
-          assetModules: assets,
-        );
-        await onCatalogChanged();
-        _catalogRevision = data['catalog_revision'] as String;
-        await _prefs.setString('$_key.catalog', _catalogRevision!);
+      if (!active()) return false;
+      final current = DateTime.tryParse(
+        data['license_expires_at']?.toString() ?? '',
+      )?.toUtc();
+      if (current == null ||
+          data['catalog_changed'] is! bool ||
+          data['notices_changed'] is! bool) {
+        throw const FormatException('Incomplete system snapshot');
       }
-      // Plans/limits ride the existing hourly response. No business action
-      // makes a separate API call. Old API responses can omit these fields.
-      final rawPlan = data['plan'];
-      final rawLimits = data['plan_limits'];
-      if (rawPlan != null || rawLimits != null) {
-        if ((rawPlan != null && rawPlan is! Map) ||
-            (rawLimits != null && rawLimits is! Map)) {
-          throw const FormatException('Invalid plan sync payload');
-        }
-        await database.applySystemPlan(
-          plan: rawPlan == null ? null :
-              Map<String, dynamic>.from(rawPlan as Map),
-          limits: rawLimits == null ? null :
-              Map<String, dynamic>.from(rawLimits as Map),
-        );
+      if (!current.isAfter(DateTime.now().toUtc())) {
+        onSessionRejected();
+        return false;
       }
-      if (data['notices_changed'] == true) {
-        final rawNotices = data['notices'];
-        if (rawNotices is! List || rawNotices.length > 60) {
-          throw const FormatException('Invalid system notices snapshot');
+      final catalogChanged = data['catalog_changed'] == true;
+      final noticesChanged = data['notices_changed'] == true;
+      String revision(String key) {
+        final value = data[key];
+        if (value is! String || value.isEmpty || value.length > 128) {
+          throw FormatException('Invalid $key');
         }
-        final preserved = _cached
-            .where((n) =>
-                n.kind == 'license_extended' ||
-                n.id.startsWith('r2-app-update:'))
+        return value;
+      }
+
+      List<Map<String, dynamic>> rows(String key, int limit) {
+        final raw = data[key];
+        if (raw is! List || raw.length > limit) {
+          throw FormatException('Invalid $key');
+        }
+        return raw
+            .map((item) => Map<String, dynamic>.from(item as Map))
             .toList();
-        _cached = [
-          ...preserved,
-          ...rawNotices.map((v) =>
-              SystemNotice.fromJson(Map<String, dynamic>.from(v as Map))),
-        ];
-        _noticesRevision = data['notices_revision'] as String;
-        _repeatHidden.clear();
-        await _prefs.setString('$_key.notices_rev', _noticesRevision!);
       }
-      final expiryRaw = data['license_expires_at'];
-      final current = expiryRaw is String
-          ? DateTime.tryParse(expiryRaw)?.toUtc() : null;
-      if (current == null) {
-        throw const FormatException('System Sync license expiry missing');
+
+      final catalogRevision = revision('catalog_revision');
+      final noticesRevision = revision('notices_revision');
+      final notices = noticesChanged
+          ? rows('notices', 60).map(SystemNotice.fromJson).toList()
+          : null;
+      final modules = catalogChanged ? rows('modules', 1000) : null;
+      final features = catalogChanged ? rows('features', 10000) : null;
+      final devices = catalogChanged ? rows('branch_devices', 100) : null;
+      final users = catalogChanged ? rows('branch_users', 300) : null;
+      final assets = catalogChanged
+          ? await provider.readModuleSeedMetadata()
+          : null;
+      final plan = data['plan'] as Map<String, dynamic>?;
+      final limits = data['plan_limits'] as Map<String, dynamic>?;
+      if (!active()) return false;
+      final envelope = data['signed_write_lease'];
+      final lease = envelope != null && writeLeases != null
+          ? await writeLeases!.validate(
+              envelope as String,
+              session.tenantUid!,
+              session.branchUid!,
+              session.deviceUid!,
+            )
+          : null;
+      if (catalogChanged || plan != null || limits != null || lease != null) {
+        final db = await database.open();
+        await db.transaction((txn) async {
+          if (lease != null) {
+            final localBranch =
+                (await txn.query(
+                      'org_branches',
+                      columns: ['branch_id'],
+                      where: 'tenant_uid=? AND branch_uid=? AND is_active=1',
+                      whereArgs: [session.tenantUid, session.branchUid],
+                    )).single['branch_id']
+                    as int;
+            await writeLeases!.cache(
+              txn,
+              localBranch,
+              envelope as String,
+              lease,
+            );
+          }
+          if (catalogChanged) {
+            await database.applySystemRoster(
+              devices: devices!,
+              users: users!,
+              transaction: txn,
+            );
+            await database.applySystemCatalog(
+              modules: modules!,
+              features: features!,
+              assetModules: assets!,
+              transaction: txn,
+            );
+          }
+          await database.applySystemPlan(
+            plan: plan,
+            limits: limits,
+            transaction: txn,
+          );
+          if (!active()) throw StateError('Control sync paused');
+        });
+      }
+      if (!active()) return false;
+      if (catalogChanged) {
+        _catalogRevision = catalogRevision;
+        await _prefs.setString('$_key.catalog', catalogRevision);
+        await onCatalogChanged();
+      }
+      if (notices != null) {
+        _cached = [
+          ..._cached.where(
+            (n) =>
+                n.kind == 'license_extended' ||
+                n.id.startsWith('r2-app-update:'),
+          ),
+          ...notices,
+        ];
+        _noticesRevision = noticesRevision;
       }
       final previous = DateTime.tryParse(_lastExpiry ?? '')?.toUtc();
       if (previous != null && current.isAfter(previous)) {
         _cached.removeWhere((n) => n.kind == 'license_extended');
-        _cached.insert(0, SystemNotice(
-          id: 'license-extended:${current.millisecondsSinceEpoch}',
-          kind: 'license_extended',
-          title: 'License Extended',
-          message: 'Your KALLAH license has been renewed until '
-              '${current.day}/${current.month}/${current.year}.',
-          dismissPolicy: 'once',
-          condition: {'license_expires_at': current.toIso8601String()},
-        ));
+        _cached.insert(
+          0,
+          SystemNotice(
+            id: 'license-extended:${current.millisecondsSinceEpoch}',
+            kind: 'license_extended',
+            title: 'License Extended',
+            message:
+                'Your KALLAH license has been renewed until '
+                '${current.day}/${current.month}/${current.year}.',
+            dismissPolicy: 'once',
+            condition: {'license_expires_at': current.toIso8601String()},
+          ),
+        );
       }
       // A repeat notice may return at the next successful hourly refresh,
       // even when its server revision remains unchanged.
       _repeatHidden.clear();
       _lastExpiry = current.toIso8601String();
       await _prefs.setString('$_key.expiry', _lastExpiry!);
-      await _prefs.setString('$_key.notices',
-          jsonEncode(_cached.map((n) => n.toJson()).toList()));
+      await _prefs.setString(
+        '$_key.notices',
+        jsonEncode(_cached.map((n) => n.toJson()).toList()),
+      );
+      if (noticesChanged) {
+        await _prefs.setString('$_key.notices_rev', noticesRevision);
+      }
+      _lastCheckedAt = DateTime.now();
       _emit(true);
+      return true;
     } catch (error) {
-      developer.log('System Sync skipped: $error',
-          name: 'Kallah.SystemSync');
+      developer.log(
+        'System Sync skipped: $error',
+        name: 'Kallah.SystemSyncEngine',
+      );
       // Offline, missing endpoint and optional notices never block billing.
       try {
-        await _prefs.setString('$_key.notices',
-            jsonEncode(_cached.map((n) => n.toJson()).toList()));
+        await _prefs.setString(
+          '$_key.notices',
+          jsonEncode(_cached.map((n) => n.toJson()).toList()),
+        );
       } catch (_) {}
+      return false;
     } finally {
       _inFlight = false;
       _emit(false);
@@ -614,7 +674,6 @@ class SystemSync {
   void dispose() {
     _disposed = true;
     _active = false;
-    _timer?.cancel();
     if (_ownsClient) _client.close();
   }
 }

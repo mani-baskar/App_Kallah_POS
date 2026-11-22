@@ -1,7 +1,10 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:sqflite_common/sqlite_api.dart';
 
+import '../common/migration_manager/migration_manager.dart';
+import '../common/sync/sync_policy.dart';
 import 'database_tables.dart';
 
 // KALLAH POS — local SQLite connection மற்றும் Version-7 schema lifecycle.
@@ -33,10 +36,9 @@ class AppDatabase {
   final String? branchUid;
   final String? tenantUid;
 
-  static const Set<String> _localOnlyTables = {'sys_audit_events'};
-  // Identity/config rows are delivered only from hosting to this device.
-  // Keep them readable for PULL and local foreign keys, never outbound PUSH.
-  static const Set<String> _hostOwnedTables = {'org_branches'};
+  // Subscribers belong to the active controller and detach before close.
+  final _outbox = StreamController<void>.broadcast();
+  Stream<void> get outboxCommitted => _outbox.stream;
 
   // Server-issued 32-byte per-device key; only its base64url form is held here.
   String _keyAsHex() {
@@ -80,55 +82,8 @@ class AppDatabase {
             await db.rawQuery('SELECT count(*) FROM sqlite_master');
             await db.execute('PRAGMA foreign_keys = ON');
           },
-          // புதிய database: business tables + server-owned org_devices.
-          onCreate: (db, version) async {
-            await DatabaseTables.create(db);
-          },
-          // Version 1 -> 2: existing audit rows பாதுகாக்கப்படும்.
-          // புதிய column nullable; பழைய event-களுக்கு device_id இல்லை.
-          onUpgrade: (db, oldVersion, newVersion) async {
-            if (oldVersion < 2 && newVersion >= 2) {
-              await db.execute(
-                'ALTER TABLE sys_audit_events ADD COLUMN device_id INTEGER',
-              );
-              await db.execute(
-                'CREATE INDEX IF NOT EXISTS idx_audit_device_date '
-                'ON sys_audit_events(device_id,event_at_ms DESC)',
-              );
-            }
-            if (oldVersion < 3 && newVersion >= 3) {
-              await DatabaseTables.createSyncQueue(db);
-              await DatabaseTables.migrateVersion7TableNames(
-                db,
-                allowMissing: true,
-              );
-              await DatabaseTables.refreshDirtyTriggers(db);
-            }
-            if (oldVersion < 4 && newVersion >= 4) {
-              await DatabaseTables.createSystemDevices(db);
-            }
-            if (oldVersion < 5 && newVersion >= 5) {
-              final columns = await db.rawQuery('PRAGMA table_info(org_devices)');
-              if (!columns.any((row) => row['name'] == 'assigned_user_id')) {
-                await db.execute(
-                  'ALTER TABLE org_devices ADD COLUMN '
-                  'assigned_user_id INTEGER REFERENCES org_users(user_id)',
-                );
-              }
-            }
-            if (oldVersion < 6 && newVersion >= 6) {
-              await DatabaseTables.createVersion6Foundations(db);
-            }
-            if (oldVersion < 7 && newVersion >= 7) {
-              await DatabaseTables.migrateVersion7TableNames(db);
-            }
-            if (newVersion > 7) {
-              throw UnsupportedError(
-                'No approved KALLAH migration from version '
-                '$oldVersion to $newVersion',
-              );
-            }
-          },
+          onCreate: MigrationManager.create,
+          onUpgrade: MigrationManager.upgrade,
         ),
       );
       try {
@@ -240,6 +195,7 @@ class AppDatabase {
   Future<void> applySystemRoster({
     required List<Map<String, dynamic>> devices,
     required List<Map<String, dynamic>> users,
+    Transaction? transaction,
   }) async {
     final activeTenant = tenantUid;
     final activeBranch = branchUid;
@@ -288,8 +244,7 @@ class AppDatabase {
       }
     }
 
-    final db = await open();
-    await db.transaction((txn) async {
+    Future<void> apply(Transaction txn) async {
       final branches = await txn.query(
         'org_branches', columns: ['branch_id'],
         where: 'tenant_uid=? AND branch_uid=? AND is_active=1',
@@ -483,7 +438,9 @@ class AppDatabase {
           whereArgs: ['system:branch-roster:$activeBranch', activeBranch]);
       await txn.delete('syn_queue',
           where: 'event_uid=?', whereArgs: [markerUid]);
-    });
+    }
+    if (transaction != null) return apply(transaction);
+    await (await open()).transaction(apply);
   }
 
   // System catalog is display-only, always supplied by the scoped hosting API.
@@ -522,6 +479,7 @@ class AppDatabase {
   Future<void> applySystemPlan({
     Map<String, dynamic>? plan,
     Map<String, dynamic>? limits,
+    Transaction? transaction,
   }) async {
     if (plan == null && limits == null) return;
     final tenant = tenantUid;
@@ -548,8 +506,7 @@ class AppDatabase {
       throw const FormatException('Invalid plan.import_limits snapshot');
     }
 
-    final db = await open();
-    await db.transaction((txn) async {
+    Future<void> apply(Transaction txn) async {
       final branches = await txn.query('org_branches',
           columns: ['branch_id'],
           where: 'tenant_uid=? AND branch_uid=? AND is_active=1',
@@ -607,13 +564,15 @@ class AppDatabase {
           ]);
       await txn.delete('syn_queue',
           where: 'event_uid=?', whereArgs: [markerUid]);
-    });
+    }
+    if (transaction != null) return apply(transaction);
+    await (await open()).transaction(apply);
   }
 
   // Offline-only access to plan values; absent snapshot stays absent.
   Future<Map<String, dynamic>?> readSystemPlan(String key) async {
-    if (!const {'plan.current', 'plan.import_limits'}.contains(key) ||
-        tenantUid == null || branchUid == null) return null;
+    if (tenantUid == null || branchUid == null || !SyncPolicy.receivesControl('app_settings',
+        scope: 'BRANCH', scopeUid: branchUid!, key: key, activeBranch: branchUid!)) return null;
     final db = await open();
     final rows = await db.query('app_settings',
         columns: ['value_json'],
@@ -629,6 +588,7 @@ class AppDatabase {
     required List<Map<String, dynamic>> modules,
     required List<Map<String, dynamic>> features,
     required List<Map<String, dynamic>> assetModules,
+    Transaction? transaction,
   }) async {
     final activeBranch = branchUid;
     final activeTenant = tenantUid;
@@ -664,8 +624,7 @@ class AppDatabase {
       for (final asset in assetModules)
         if (asset['id'] is String) asset['id'] as String: asset,
     };
-    final db = await open();
-    await db.transaction((txn) async {
+    Future<void> apply(Transaction txn) async {
       final branches = await txn.query('org_branches',
           columns: ['branch_id'],
           where: 'tenant_uid=? AND branch_uid=? AND is_active=1',
@@ -796,7 +755,9 @@ class AppDatabase {
           whereArgs: [activeBranch]);
       await txn.delete('syn_queue',
           where: 'event_uid=?', whereArgs: [markerUid]);
-    });
+    }
+    if (transaction != null) return apply(transaction);
+    await (await open()).transaction(apply);
   }
 
   // Upsert the hosting-owned active branch by its stable remote UID.
@@ -921,11 +882,42 @@ class AppDatabase {
 
   // Sale + lines + payment + stock movement அனைத்தும் ஒரே atomic transaction
   // ஆக future feature implementation-ல் எழுத வேண்டும்.
-  Future<T> transaction<T>(
-    Future<T> Function(Transaction txn) action,
-  ) async {
+  Future<T> transaction<T>(Future<T> Function(Transaction txn) action) async {
     final db = await open();
-    return db.transaction<T>(action);
+    if (!_outbox.hasListener) return db.transaction<T>(action);
+    // Use the indexed AUTOINCREMENT sequence so read-only transactions and
+    // rolled-back inserts never wake the network worker.
+    Future<(int, int)> sequence(Transaction txn) async {
+      final row = (await txn.rawQuery(
+        "SELECT coalesce((SELECT seq FROM sqlite_sequence WHERE name='syn_queue'),0) AS legacy, "
+        "coalesce((SELECT MAX(rowid) FROM syn_replica_commands),0) AS commands",
+      )).single;
+      return (row['legacy'] as int, row['commands'] as int);
+    }
+
+    var queued = false;
+    final value = await db.transaction((txn) async {
+      final before = await sequence(txn);
+      final result = await action(txn);
+      final work = (await txn.rawQuery(
+        "SELECT EXISTS(SELECT 1 FROM syn_queue WHERE id>? AND direction='PUSH' "
+        "AND status='PENDING' AND branch_uid=? AND device_uid=?) OR "
+        "EXISTS(SELECT 1 FROM syn_replica_commands c JOIN org_branches b USING(branch_id) "
+        "WHERE c.rowid>? AND c.state='PENDING' AND b.tenant_uid=? AND b.branch_uid=?) AS queued",
+        [
+          before.$1,
+          branchUid,
+          deviceId?.toString(),
+          before.$2,
+          tenantUid,
+          branchUid,
+        ],
+      )).single;
+      queued = work['queued'] == 1;
+      return result;
+    });
+    if (queued) _outbox.add(null);
+    return value;
   }
 
   // Sync worker எதிர்காலத்தில் ஒவ்வொரு table-லிருந்தும் pending rows-ஐ
@@ -937,7 +929,7 @@ class AppDatabase {
     int limit = 100,
   }) async {
     DatabaseTables.primaryKeyFor(table); // SQL identifier whitelist
-    if (_localOnlyTables.contains(table) || _hostOwnedTables.contains(table)) {
+    if (!SyncPolicy.capturesLegacyTable(table)) {
       return const <Map<String, Object?>>[];
     }
     if (limit < 1 || limit > 1000) {
@@ -971,7 +963,7 @@ class AppDatabase {
     required int expectedRowVersion,
   }) async {
     final pk = DatabaseTables.primaryKeyFor(table); // safe known identifier
-    if (_localOnlyTables.contains(table) || _hostOwnedTables.contains(table)) {
+    if (!SyncPolicy.capturesLegacyTable(table)) {
       throw ArgumentError.value(table, 'table', 'Table cannot be pushed to hosting');
     }
     if (localId <= 0 || expectedRowVersion < 1) {
@@ -999,7 +991,7 @@ class AppDatabase {
   ) async {
     final tableName = queueEntry['table_name'] as String;
     DatabaseTables.primaryKeyFor(tableName);
-    if (_hostOwnedTables.contains(tableName)) {
+    if (!SyncPolicy.capturesLegacyTable(tableName)) {
       throw StateError('Hosting-owned branch cannot be pushed');
     }
     final decoded = jsonDecode(queueEntry['changes_json'] as String);
@@ -1040,18 +1032,49 @@ class AppDatabase {
     return {...changes, 'ref_uids': resolved};
   }
 
-  // 2-second worker reads only persisted outbox events. No UI / network coupling.
+  // Legacy outbox records stay durable until an approved transport can accept them.
   Future<List<Map<String, Object?>>> pendingPush({int limit = 10}) async {
     if (limit < 1 || limit > 100) {
       throw RangeError.range(limit, 1, 100, 'limit');
     }
     final db = await open();
+    final tables = DatabaseTables.tableNames.where(SyncPolicy.capturesLegacyTable);
+    final placeholders = List.filled(tables.length, '?').join(',');
     return db.query(
       'syn_queue',
-      where: "direction='PUSH' AND status='PENDING' AND table_name!='org_branches'",
+      where: "direction='PUSH' AND status='PENDING' AND branch_uid=? "
+          "AND device_uid=? AND table_name IN ($placeholders)",
+      whereArgs: [branchUid, deviceId?.toString(), ...tables],
       orderBy: 'id ASC',
       limit: limit,
     );
+  }
+
+  // One fixed projection, constrained by the authenticated device and its
+  // local branch identity. Internal health and approved diagnostics share it.
+  Future<List<Map<String, Object?>>> queueSummary({required int limit}) async {
+    if (limit < 1 || limit > 10001) throw RangeError.range(limit, 1, 10001);
+    final db = await open();
+    return db.rawQuery(
+      "SELECT COUNT(*) AS pending_count FROM (SELECT 1 FROM syn_queue q "
+      "JOIN org_branches b ON b.branch_uid=q.branch_uid "
+      "WHERE q.direction='PUSH' AND q.status='PENDING' AND q.device_uid=? "
+      "AND b.tenant_uid=? AND b.branch_uid=? AND b.is_active=1 LIMIT ?)",
+      [deviceId?.toString(), tenantUid, branchUid, limit],
+    );
+  }
+
+  Future<bool> hasActiveDeviceAssignment() async {
+    final db = await open();
+    return (await db.rawQuery(
+      'SELECT 1 FROM org_devices d JOIN org_branches b USING(branch_id) '
+      'JOIN org_users u ON u.user_id=d.assigned_user_id AND u.tenant_uid=b.tenant_uid '
+      'JOIN org_user_branches ub ON ub.user_id=u.user_id AND ub.branch_id=b.branch_id '
+      "WHERE b.branch_uid=? AND b.tenant_uid=? AND b.is_active=1 AND d.device_id=? "
+      "AND d.status='active' AND u.status='ACTIVE' AND u.deleted_at_ms IS NULL "
+      'AND ub.deleted_at_ms IS NULL LIMIT 1',
+      [branchUid, tenantUid, deviceId],
+    )).isNotEmpty;
   }
 
   // ACK only after hosting says APPLIED, never merely HTTP 200/RECEIVED.
@@ -1060,8 +1083,8 @@ class AppDatabase {
     await db.transaction((txn) async {
       final entries = await txn.query(
         'syn_queue',
-        where: "event_uid=? AND direction='PUSH' AND status='PENDING'",
-        whereArgs: [eventUid],
+        where: "event_uid=? AND direction='PUSH' AND status='PENDING' AND branch_uid=? AND device_uid=?",
+        whereArgs: [eventUid, branchUid, deviceId?.toString()],
         limit: 1,
       );
       if (entries.isEmpty) return;
@@ -1069,7 +1092,7 @@ class AppDatabase {
       final table = event['table_name'] as String;
       final recordUid = event['record_uid'] as String;
       final uidField = DatabaseTables.recordUidColumnFor(table);
-      if (_localOnlyTables.contains(table) || _hostOwnedTables.contains(table)) {
+      if (!SyncPolicy.capturesLegacyTable(table)) {
         throw StateError('Local/hosting-owned event cannot be acknowledged');
       }
 
@@ -1101,8 +1124,8 @@ class AppDatabase {
     await db.update(
       'syn_queue',
       const {'status': 'CONFLICT'},
-      where: "event_uid=? AND direction='PUSH' AND status='PENDING'",
-      whereArgs: [eventUid],
+      where: "event_uid=? AND direction='PUSH' AND status='PENDING' AND branch_uid=? AND device_uid=?",
+      whereArgs: [eventUid, branchUid, deviceId?.toString()],
     );
   }
 
@@ -1113,7 +1136,8 @@ class AppDatabase {
     final rows = await db.query(
       'syn_queue',
       columns: ['changes_json'],
-      where: "direction='PULL' AND status='SYNCED'",
+      where: "direction='PULL' AND status='SYNCED' AND branch_uid=?",
+      whereArgs: [branchUid],
       orderBy: 'id DESC',
       limit: 1,
     );
@@ -1123,6 +1147,24 @@ class AppDatabase {
       throw const FormatException('Persisted PULL sequence missing');
     }
     return data['server_sequence'] as int;
+  }
+
+  // Legacy rows without a provable scope stay local. Document lines inherit
+  // scope from their header, and roster users require a branch assignment.
+  Future<bool> _belongsToBranch(DatabaseExecutor db,String table,Map<String,Object?> row,int branch) async {
+    if (row.containsKey('tenant_uid') && row['tenant_uid']!=tenantUid) return false;
+    if (row.containsKey('branch_id')) return row['branch_id']==branch;
+    final parent = const {
+      'pos_sale_lines':('pos_sales','sale_id'),
+      'pos_purchase_lines':('pos_purchases','purchase_id'),
+      'pos_return_lines':('pos_returns','return_id'),
+      'org_users':('org_user_branches','user_id'),
+      'mst_items':('mst_branch_items','item_id'),
+    }[table];
+    if (parent == null) return false;
+    return (await db.query(parent.$1,columns:['branch_id'],
+      where:'branch_id=? AND ${parent.$2}=? AND deleted_at_ms IS NULL',
+      whereArgs:[branch,row[parent.$2]],limit:1)).isNotEmpty;
   }
 
   // A PULL is saved and applied in ONE transaction. The APPLYING marker
@@ -1138,28 +1180,27 @@ class AppDatabase {
     required Map<String, dynamic> changes,
   }) async {
     final uidField = DatabaseTables.recordUidColumnFor(tableName);
-    if (_localOnlyTables.contains(tableName) ||
+    if (!SyncPolicy.capturesLegacyTable(tableName) ||
         eventUid.isEmpty ||
         recordUid.isEmpty ||
         serverSequence < 1) {
       throw ArgumentError('Invalid incoming sync event');
     }
     final scope = branchUid;
-    if (scope != null && sourceBranchUid != scope) {
+    if (scope == null || tenantUid == null || sourceBranchUid != scope) {
       throw StateError('Incoming event is outside the activated branch');
     }
 
     final db = await open();
     return db.transaction<bool>((txn) async {
-      final previous = await txn.query(
-        'syn_queue',
-        columns: ['status'],
-        where: 'event_uid=?',
-        whereArgs: [eventUid],
-        limit: 1,
-      );
-      if (previous.isNotEmpty) {
-        return previous.first['status'] == 'SYNCED';
+      final branch=(await txn.query('org_branches',columns:['branch_id'],
+        where:'tenant_uid=? AND branch_uid=? AND is_active=1',whereArgs:[tenantUid,scope])).single['branch_id'] as int;
+      final eventBody=jsonEncode({...changes,'server_sequence':serverSequence});
+      final previous = (await txn.query('syn_queue', where:'event_uid=?',whereArgs:[eventUid],limit:1)).firstOrNull;
+      if (previous!=null) {
+        return previous['direction']=='PULL' && previous['status']=='SYNCED' &&
+          previous['branch_uid']==scope && previous['device_uid']==sourceDeviceUid &&
+          previous['record_uid']==recordUid && previous['table_name']==tableName && previous['changes_json']==eventBody;
       }
 
       await txn.insert('syn_queue', {
@@ -1167,10 +1208,7 @@ class AppDatabase {
         'direction': 'PULL',
         'table_name': tableName,
         'record_uid': recordUid,
-        'changes_json': jsonEncode({
-          ...changes,
-          'server_sequence': serverSequence,
-        }),
+        'changes_json': eventBody,
         'device_uid': sourceDeviceUid,
         'branch_uid': sourceBranchUid,
         'created_at': DateTime.now().toUtc().millisecondsSinceEpoch,
@@ -1217,6 +1255,7 @@ class AppDatabase {
         limit: 1,
       );
       if (existing.isEmpty && op != 'INSERT') return conflict();
+      if (existing.isNotEmpty && !await _belongsToBranch(txn,tableName,existing.single,branch)) return conflict();
 
       final tableInfo = await txn.rawQuery('PRAGMA table_info($tableName)');
       final columns = {
@@ -1258,12 +1297,11 @@ class AppDatabase {
           final parentPk = DatabaseTables.primaryKeyFor(parentTable);
           final parent = await txn.query(
             parentTable,
-            columns: [parentPk],
             where: '$parentUidColumn=?',
             whereArgs: [foreignUid],
             limit: 1,
           );
-          if (parent.isEmpty) return conflict();
+          if (parent.isEmpty || !await _belongsToBranch(txn,parentTable,parent.single,branch)) return conflict();
           writes[column] = parent.single[parentPk];
         } else if (incoming is String || incoming is num || incoming == null) {
           writes[column] = incoming;
@@ -1275,15 +1313,9 @@ class AppDatabase {
         }
       }
 
+      final merged = {...?existing.firstOrNull,...writes};
+      if (!await _belongsToBranch(txn,tableName,merged,branch)) return conflict();
       if (existing.isEmpty) {
-        // Imported profiles use negative local IDs on every device. A PULL
-        // must not allocate a positive ID reserved for hosted system roster.
-        if (tableName == 'org_users' && recordUid.startsWith('import:')) {
-          final minRows = await txn.rawQuery(
-              'SELECT COALESCE(MIN(user_id),0) AS minimum FROM org_users');
-          final minimum = minRows.single['minimum'] as int;
-          writes['user_id'] = minimum <= 0 ? minimum - 1 : -1;
-        }
         await txn.insert(tableName, {
           ...writes,
           uidField: recordUid,

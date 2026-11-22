@@ -2,10 +2,12 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:app_kallah_pos/activation/secure_device_store.dart';
+import 'package:app_kallah_pos/core/common/sync/business_transaction/business_transaction_engine.dart';
+import 'package:app_kallah_pos/core/common/sync/sync_policy.dart';
 import 'package:app_kallah_pos/core/common/app_data_provider.dart';
 import 'package:app_kallah_pos/core/database/app_database.dart';
 import 'package:app_kallah_pos/core/database/database_tables.dart';
-import 'package:app_kallah_pos/core/system_sync/system_sync.dart';
+import 'package:app_kallah_pos/core/common/sync/system_sync/system_sync_engine.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -79,8 +81,205 @@ Future<AppDatabase> _createDatabase(Directory folder) async {
   return db;
 }
 
+class _TestReplica implements BusinessReplica {
+  @override
+  final installation = 'installation';
+  @override
+  final epoch = 'epoch-1';
+  @override
+  final filterVersion = 1;
+  @override
+  final domains = {'test-domain'};
+  @override
+  Set<String> domainsForPage(String page) =>
+      page == 'page:inventory' ? domains : {};
+  bool wrongBranch = false, lostReceipt = true;
+  final sent = <String>[];
+  final acknowledgements = <(String, int)>[];
+  @override
+  Future<CommandReceipt> push(
+    ActivationSession session,
+    Map<String, Object?> row,
+  ) async {
+    sent.add(row['record_uid'] as String);
+    if (lostReceipt)
+      throw StateError('Test lost connection after server commit');
+    return (
+      operation: sent.last,
+      hash: row['request_hash'] as String,
+      status: 'APPLIED',
+    );
+  }
+
+  @override
+  Future<ChangePage> pull(
+    ActivationSession session,
+    String stream,
+    int after,
+  ) async => (
+    epoch: epoch,
+    stream: stream,
+    after: after,
+    more: false,
+    changes: after > 0
+        ? <ReplicaChange>[]
+        : [
+            (
+              sequence: 1,
+              domain: 'test-domain',
+              aggregateUid: 'record',
+              baseRevision: 0,
+              revision: 1,
+              tenantUid: session.tenantUid!,
+              branchUid: session.branchUid!,
+              aggregate: <String, Object?>{},
+            ),
+            if (wrongBranch)
+              (
+                sequence: 2,
+                domain: 'test-domain',
+                aggregateUid: 'record',
+                baseRevision: 0,
+                revision: 1,
+                tenantUid: session.tenantUid!,
+                branchUid: 'other',
+                aggregate: <String, Object?>{},
+              ),
+          ],
+  );
+  @override
+  Future<void> apply(Transaction txn, int branch, ReplicaChange change) async {
+    await txn.insert('sys_audit_events', {
+      'branch_id': branch,
+      'audit_uid': 'test:${change.sequence}',
+      'entity_uid': 'record',
+      'entity_type': 'fixture',
+      'action': 'APPLY',
+      'event_at_ms': 1,
+    }, conflictAlgorithm: ConflictAlgorithm.ignore);
+  }
+
+  @override
+  Future<void> acknowledge(
+    ActivationSession session,
+    String stream,
+    int sequence,
+  ) async {
+    acknowledgements.add((stream, sequence));
+  }
+}
+
 void main() {
   setUpAll(sqfliteFfiInit);
+
+  test(
+    'Policy inventory, durable replay and independent scoped checkpoints',
+    () async {
+      final folder = await Directory.systemTemp.createTemp('kallah_replica_');
+      final database = await _createDatabase(folder);
+      addTearDown(() async {
+        await database.close();
+        await folder.delete(recursive: true);
+      });
+      final db = await database.open();
+      final names = (await db.rawQuery(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'",
+      )).map((r) => r['name']).toSet();
+      expect(names, SyncPolicy.tables.keys.toSet());
+      expect(
+        SyncPolicy.tables.values.where((p) => p.kind == TableClass.business),
+        hasLength(47),
+      );
+      expect(
+        SyncPolicy.receivesControl(
+          'app_settings',
+          scope: 'BRANCH',
+          scopeUid: 'B',
+          activeBranch: 'B',
+          key: 'plan.current',
+        ),
+        isTrue,
+      );
+      expect(
+        SyncPolicy.receivesControl(
+          'app_settings',
+          scope: 'BRANCH',
+          scopeUid: 'X',
+          activeBranch: 'B',
+          key: 'plan.current',
+        ),
+        isFalse,
+      );
+      expect(SyncPolicy.remoteQueries('org_users'), isEmpty);
+      final adapter = _TestReplica();
+      final session = ActivationSession(
+        username: 'owner',
+        deviceKey: 'fixture',
+        licenseKey: 'fixture',
+        databaseKey: 'fixture',
+        tenantUid: database.tenantUid,
+        branchUid: database.branchUid,
+        deviceUid: '42',
+        accessToken: 'fixture',
+        expiresAt: DateTime.now().add(const Duration(days: 1)),
+      );
+      final business = BusinessTransactionEngine(
+        database,
+        () async => session,
+        replica: adapter,
+      );
+      final branch = (await db.query('org_branches')).single['branch_id'];
+      final wake = database.outboxCommitted.first;
+      await database.transaction(
+        (txn) => txn.insert('syn_replica_commands', {
+          'branch_id': branch,
+          'record_uid': 'operation',
+          'installation_uid': adapter.installation,
+          'local_seq': 1,
+          'aggregate_kind': 'test-domain',
+          'aggregate_uid': 'record',
+          'base_revision': 0,
+          'actor_uid': 'owner',
+          'policy_revision': 'rev',
+          'function_key': 'test.domain.write',
+          'command_body': '{}',
+          'request_hash': 'hash',
+          'state': 'PENDING',
+          'modified_at_ms': 1,
+        }),
+      );
+      await wake.timeout(const Duration(seconds: 2));
+      await expectLater(
+        business.run(active: () => true, push: true),
+        throwsStateError,
+      );
+      expect(
+        (await db.query('syn_replica_commands')).single['state'],
+        'PENDING',
+      );
+      adapter.lostReceipt = false;
+      await business.run(active: () => true, push: true);
+      expect(adapter.sent, ['operation', 'operation']);
+      expect(
+        (await db.query('syn_replica_commands')).single['state'],
+        'APPLIED',
+      );
+      adapter.wrongBranch = true;
+      await expectLater(
+        business.run(active: () => true, push: false, stream: 'general'),
+        throwsFormatException,
+      );
+      expect(await db.query('syn_replica_checkpoints'), isEmpty);
+      expect(await db.query('sys_audit_events'), isEmpty);
+      expect(adapter.acknowledgements, isEmpty);
+      adapter.wrongBranch = false;
+      for (final stream in ['page:inventory', 'general']) {
+        await business.run(active: () => true, push: false, stream: stream);
+      }
+      expect(await db.query('syn_replica_checkpoints'), hasLength(2));
+      expect(adapter.acknowledgements, [('page:inventory', 1), ('general', 1)]);
+    },
+  );
 
   test(
     'SQLite v6 to v7 migration renames tables and preserves queued references',
@@ -103,82 +302,36 @@ void main() {
             await db.execute('PRAGMA foreign_keys = ON');
           },
           onCreate: (db, version) async {
+            await DatabaseTables.create(db);
             for (final entry in DatabaseTables.version7TableRenames.entries) {
-              switch (entry.key) {
-                case 'sync_queue':
-                  await db.execute(
-                    'CREATE TABLE sync_queue ('
-                    'id INTEGER PRIMARY KEY AUTOINCREMENT, '
-                    'table_name TEXT NOT NULL)',
-                  );
-                  break;
-                case 'credit_obligations':
-                  await db.execute(
-                    'CREATE TABLE credit_obligations ('
-                    'record_uid TEXT PRIMARY KEY)',
-                  );
-                  break;
-                case 'credit_allocations':
-                  await db.execute(
-                    'CREATE TABLE credit_allocations ('
-                    'record_uid TEXT PRIMARY KEY, '
-                    'obligation_uid TEXT NOT NULL, '
-                    'FOREIGN KEY(obligation_uid) '
-                    'REFERENCES credit_obligations(record_uid))',
-                  );
-                  break;
-                case 'staff_shifts':
-                  await db.execute(
-                    'CREATE TABLE staff_shifts (record_uid TEXT PRIMARY KEY)',
-                  );
-                  break;
-                case 'staff_punches':
-                  await db.execute(
-                    'CREATE TABLE staff_punches ('
-                    'record_uid TEXT PRIMARY KEY, '
-                    'shift_uid TEXT NOT NULL, '
-                    'FOREIGN KEY(shift_uid) REFERENCES staff_shifts(record_uid))',
-                  );
-                  break;
-                case 'media_assets':
-                  await db.execute(
-                    'CREATE TABLE media_assets (record_uid TEXT PRIMARY KEY)',
-                  );
-                  break;
-                case 'media_links':
-                  await db.execute(
-                    'CREATE TABLE media_links ('
-                    'record_uid TEXT PRIMARY KEY, '
-                    'media_uid TEXT NOT NULL, '
-                    'FOREIGN KEY(media_uid) REFERENCES media_assets(record_uid))',
-                  );
-                  break;
-                default:
-                  await db.execute(
-                    'CREATE TABLE "${entry.key}" (record_uid TEXT PRIMARY KEY)',
-                  );
-                  break;
-              }
+              await db.execute('ALTER TABLE "${entry.value}" RENAME TO "${entry.key}"');
             }
-
-            await db.insert('credit_obligations', {'record_uid': 'due-1'});
-            await db.insert('credit_allocations', {
-              'record_uid': 'allocation-1',
-              'obligation_uid': 'due-1',
+            final branch = await db.insert('org_branches', {
+              'tenant_uid':'tenant','branch_uid':'branch','branch_code':'B',
+              'name':'Branch','business_type':'retail',
             });
-            await db.insert('staff_shifts', {'record_uid': 'shift-1'});
-            await db.insert('staff_punches', {
-              'record_uid': 'punch-1',
-              'shift_uid': 'shift-1',
-            });
-            await db.insert('media_assets', {'record_uid': 'media-1'});
-            await db.insert('media_links', {
-              'record_uid': 'media-link-1',
-              'media_uid': 'media-1',
-            });
-            await db.insert('sync_queue', {'table_name': 'credit_obligations'});
-            await db.insert('sync_queue', {'table_name': 'media_assets'});
-            await db.insert('sync_queue', {'table_name': 'sync_queue'});
+            await db.insert('org_users', {'user_uid':'user','tenant_uid':'tenant','display_name':'User'});
+            await db.insert('mst_parties', {'party_uid':'party','tenant_uid':'tenant','branch_id':branch,
+              'party_name':'Customer','party_type':'CUSTOMER'});
+            final scoped = {'branch_id':branch,'modified_at_ms':1};
+            await db.insert('credit_obligations',{...scoped,'record_uid':'due-1','party_uid':'party',
+              'side':'RECEIVABLE','source_kind':'sale','source_uid':'sale','principal_paise':100,
+              'issue_ms':1,'currency':'INR','state':'OPEN'});
+            await db.insert('credit_allocations',{...scoped,'record_uid':'allocation','obligation_uid':'due-1',
+              'evidence_kind':'payment','evidence_uid':'payment','leg_no':1,'amount_paise':50,
+              'direction':'APPLY','effective_ms':2});
+            await db.insert('staff_shifts',{...scoped,'record_uid':'shift-1','user_uid':'user',
+              'shift_kind':'regular','start_ms':1,'end_ms':2,'state':'active','timezone_name':'UTC'});
+            await db.insert('staff_punches',{...scoped,'record_uid':'punch','user_uid':'user',
+              'shift_uid':'shift-1','clock_in_ms':1,'method':'manual','state':'open'});
+            final media = await db.insert('media_assets',{'media_uid':'media-1',
+              'relative_path':'test.jpg','mime_type':'image/jpeg'});
+            await db.insert('media_links',{'media_link_uid':'link','media_id':media,'branch_id':branch});
+            for (final table in ['credit_obligations','media_assets','sync_queue']) {
+              await db.insert('sync_queue',{'event_uid':'event-$table','direction':'PUSH',
+                'table_name':table,'record_uid':'record','changes_json':'{}','device_uid':'42',
+                'branch_uid':'branch','created_at':1});
+            }
           },
         ),
       );
@@ -229,27 +382,27 @@ void main() {
           'shift-1',
         );
         expect(
-          (await migrated.query('med_links')).single['media_uid'],
+          (await migrated.rawQuery('SELECT media_uid FROM med_links JOIN med_assets USING(media_id)')).single['media_uid'],
           'media-1',
         );
 
         expect(
           (await migrated.rawQuery(
             'PRAGMA foreign_key_list(crd_allocations)',
-          )).single['table'],
-          'crd_obligations',
+          )).map((r) => r['table']),
+          contains('crd_obligations'),
         );
         expect(
           (await migrated.rawQuery(
             'PRAGMA foreign_key_list(hrm_staff_punches)',
-          )).single['table'],
-          'hrm_staff_shifts',
+          )).map((r) => r['table']),
+          contains('hrm_staff_shifts'),
         );
         expect(
           (await migrated.rawQuery(
             'PRAGMA foreign_key_list(med_links)',
-          )).single['table'],
-          'med_assets',
+          )).map((r) => r['table']),
+          contains('med_assets'),
         );
         expect(await migrated.rawQuery('PRAGMA foreign_key_check'), isEmpty);
         expect(
@@ -262,6 +415,39 @@ void main() {
       }
     },
   );
+
+  test('Invalid limits roll back the roster and catalog in the same system snapshot', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    SharedPreferencesAsyncPlatform.instance=InMemorySharedPreferencesAsync.empty();
+    final folder=await Directory.systemTemp.createTemp('kallah_control_');
+    final db=await _createDatabase(folder);
+    addTearDown(() async { await db.close(); await folder.delete(recursive:true); });
+    final session=ActivationSession(username:'owner',licenseKey:'fixture',deviceKey:'fixture',
+      databaseKey:'fixture',expiresAt:DateTime.now().add(const Duration(days:1)),
+      accessToken:'fixture',deviceUid:'42',tenantUid:db.tenantUid,branchUid:db.branchUid);
+    final data=<String,Object?>{
+      'contract':1,'activated':true,'tenant_id':db.tenantUid,'branch_id':db.branchUid,'device_id':'42',
+      'license_expires_at':session.expiresAt.toUtc().toIso8601String(),'catalog_revision':'one',
+      'notices_revision':'one','catalog_changed':true,'notices_changed':false,
+      'modules':_modules,'features':[],'branch_devices':_devices,'branch_users':_users,
+      'plan_limits':{'items':-1},
+    };
+    final worker=SystemSyncEngine(database:db,initialSession:session,sessionProvider:()async=>session,
+      provider:AppDataProvider()..bindDatabase(db),onState:(_,_) {},onCatalogChanged:() async {},
+      onSessionRejected:() {},platformOverride:TargetPlatform.windows,
+      installedVersionOverride:'1.0',installedBuildNumberOverride:3,
+      client:MockClient((_) async=>http.Response(jsonEncode({'success':true,'data':data}),200)));
+    addTearDown(worker.dispose);
+    worker.activate();
+    expect(await worker.syncNow(),isFalse);
+    expect(await db.hasSystemRoster(),isFalse);
+    expect(await db.hasSystemCatalog(),isFalse);
+    data['plan_limits']={'items':10};
+    expect(await worker.syncNow(),isTrue);
+    expect(await db.hasSystemRoster(),isTrue);
+    expect(await db.hasSystemCatalog(),isTrue);
+    expect(await db.pendingPush(),isEmpty);
+  });
 
   test('Device-to-user assignment and plan limits stay in scoped local SQLite',
       () async {
@@ -486,11 +672,24 @@ void main() {
 
   test('Old version 4 device rows upgrade without being deleted', () async {
     final folder = await Directory.systemTemp.createTemp('kallah_v4_migration_');
-    var db = await _createDatabase(folder);
+    final databaseKey = base64UrlEncode(List<int>.generate(32,(i)=>i+1));
+    final db = AppDatabase(databaseFactory:databaseFactoryFfiNoIsolate,
+      databasePath:path.join(folder.path,'kallah.db'),databaseKey:databaseKey,
+      tenantUid:'test-tenant',branchUid:'test-branch', deviceId:42);
+    final keyHex = base64Url.decode(databaseKey).map((b)=>b.toRadixString(16).padLeft(2,'0')).join();
     try {
-      final opened = await db.open();
-      final branch = (await opened.query('org_branches',
-          columns: ['branch_id'], limit: 1)).single['branch_id'] as int;
+      final opened = await databaseFactoryFfiNoIsolate.openDatabase(path.join(folder.path,'kallah.db'),
+        options:OpenDatabaseOptions(version:4,onConfigure:(db) async {
+          await db.execute("PRAGMA key = \"x'$keyHex'\"");
+          await db.execute('PRAGMA foreign_keys=ON');
+        }, onCreate:(db,_) async {
+          await DatabaseTables.createLegacySchema(db);
+          for (final name in ['sync_queue','media_assets','media_links']) {
+            await db.execute('ALTER TABLE ${DatabaseTables.version7TableRenames[name]} RENAME TO $name');
+          }
+        }));
+      final branch = await opened.insert('org_branches',{'tenant_uid':'test-tenant',
+        'branch_uid':'test-branch','branch_code':'B','business_type':'retail','name':'Branch'});
       await opened.execute('DROP TABLE org_devices');
       await opened.execute('CREATE TABLE org_devices ('
           'device_id INTEGER PRIMARY KEY, '
@@ -503,14 +702,7 @@ void main() {
         'device_id': 42, 'branch_id': branch, 'device_label': 'Existing Tablet',
         'platform': 'android', 'status': 'active',
       });
-      await opened.execute('PRAGMA user_version = 4');
-      await db.close();
-
-      db = AppDatabase(
-        databaseFactory: databaseFactoryFfiNoIsolate,
-        databasePath: path.join(folder.path, 'kallah.db'),
-        databaseKey: base64UrlEncode(List<int>.generate(32, (i) => i + 1)),
-        tenantUid: 'test-tenant', branchUid: 'test-branch', deviceId: 42);
+      await opened.close();
       final migrated = await db.open();
       final columns = await migrated.rawQuery('PRAGMA table_info(org_devices)');
       expect(columns.any((row) => row['name'] == 'assigned_user_id'), isTrue);
@@ -600,7 +792,7 @@ void main() {
       accessToken: 'test-token',
     );
     List<SystemNotice> currentNotices = const [];
-    final worker = SystemSync(
+    final worker = SystemSyncEngine(
       database: db,
       initialSession: session,
       sessionProvider: () async => session,
@@ -620,7 +812,8 @@ void main() {
     );
 
     try {
-      worker.start();
+      worker.activate();
+      await worker.syncNow();
       for (var i = 0; i < 100 && currentNotices.isEmpty; i++) {
         await Future<void>.delayed(const Duration(milliseconds: 20));
       }

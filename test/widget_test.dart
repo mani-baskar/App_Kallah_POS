@@ -9,7 +9,7 @@ import 'package:app_kallah_pos/core/database/app_database.dart';
 import 'package:path/path.dart' as path;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:app_kallah_pos/core/common/app_data_provider.dart';
-import 'package:app_kallah_pos/core/system_sync/system_sync.dart';
+import 'package:app_kallah_pos/core/common/sync/system_sync/system_sync_engine.dart';
 import 'package:app_kallah_pos/features/dashboard/dashboard_page.dart';
 import 'package:app_kallah_pos/features/administration/administration_page.dart';
 import 'package:app_kallah_pos/features/administration/data_management_page.dart';
@@ -854,47 +854,53 @@ void main() {
         'name': 'Tea Shop',
         'business_type': 'tea',
       });
+      expect(await db.query('syn_queue'), isEmpty);
+      final localBranch = (await db.query('org_branches')).single['branch_id'];
+      await db.insert('mst_parties', {
+        'party_uid':'party-1','tenant_uid':'tenant-1','branch_id':localBranch,
+        'party_type':'CUSTOMER','party_name':'Tea Shop',
+      });
       var queued = await db.query('syn_queue', orderBy: 'id ASC');
       expect(queued.length, 1);
       expect(queued.first['direction'], 'PUSH');
       expect(queued.first['status'], 'PENDING');
 
       await db.update(
-        'org_branches',
-        {'name': 'Tea and Coffee'},
-        where: 'branch_uid=?',
-        whereArgs: ['branch-1'],
+        'mst_parties',
+        {'party_name': 'Tea and Coffee'},
+        where: 'party_uid=?',
+        whereArgs: ['party-1'],
       );
       queued = await db.query('syn_queue', orderBy: 'id ASC');
       expect(queued.length, 2);
       final firstUid = queued.first['event_uid'] as String;
       final secondUid = queued.last['event_uid'] as String;
       await database.acknowledgePush(firstUid);
-      var branch = (await db.query('org_branches')).single;
-      expect(branch['sync_status'], 'NOT_SYNCED');
+      var party = (await db.query('mst_parties')).single;
+      expect(party['sync_status'], 'NOT_SYNCED');
 
       await database.acknowledgePush(secondUid);
-      branch = (await db.query('org_branches')).single;
-      expect(branch['sync_status'], 'SYNCED');
+      party = (await db.query('mst_parties')).single;
+      expect(party['sync_status'], 'SYNCED');
 
       final applied = await database.applyPulledEvent(
         eventUid: 'remote-event-1',
-        tableName: 'org_branches',
-        recordUid: 'branch-1',
+        tableName: 'mst_parties',
+        recordUid: 'party-1',
         sourceDeviceUid: '8',
         sourceBranchUid: 'branch-1',
         serverSequence: 1,
         changes: {
           'op': 'UPDATE',
-          'old': {'name': 'Tea and Coffee'},
-          'new': {'name': 'Coffee Shop'},
+          'old': {'party_name': 'Tea and Coffee'},
+          'new': {'party_name': 'Coffee Shop'},
         },
       );
       expect(applied, isTrue);
       expect(await database.lastPulledSequence(), 1);
-      branch = (await db.query('org_branches')).single;
-      expect(branch['name'], 'Coffee Shop');
-      expect(branch['sync_status'], 'SYNCED');
+      party = (await db.query('mst_parties')).single;
+      expect(party['party_name'], 'Coffee Shop');
+      expect(party['sync_status'], 'SYNCED');
       queued = await db.query('syn_queue', orderBy: 'id ASC');
       expect(queued.length, 3);
       expect(queued.last['direction'], 'PULL');
@@ -903,14 +909,15 @@ void main() {
 
       final replay = await database.applyPulledEvent(
         eventUid: 'remote-event-1',
-        tableName: 'org_branches',
-        recordUid: 'branch-1',
+        tableName: 'mst_parties',
+        recordUid: 'party-1',
         sourceDeviceUid: '8',
         sourceBranchUid: 'branch-1',
         serverSequence: 1,
         changes: {
           'op': 'UPDATE',
-          'new': {'name': 'Coffee Shop'},
+          'old': {'party_name': 'Tea and Coffee'},
+          'new': {'party_name': 'Coffee Shop'},
         },
       );
       expect(replay, isTrue);

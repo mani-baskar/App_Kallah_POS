@@ -23,8 +23,8 @@ import 'core/common/app_data_provider.dart';
 import 'core/common/test_page.dart';
 import 'core/common/whatsapp_share.dart';
 import 'core/common/instagram_share.dart';
-import 'core/common/sync_engine.dart';
-import 'core/system_sync/system_sync.dart';
+import 'core/common/controlling/controlling_engine.dart';
+import 'core/common/sync/system_sync/system_sync_engine.dart';
 import 'core/database/app_database.dart';
 import 'core/database/database_tables.dart';
 import 'features/dashboard/dashboard_page.dart';
@@ -387,8 +387,7 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
   bool _dashboardPrivacyAuthenticating = false;
   ActivationSession? _activationSession;
   AppDatabase? _database;
-  SyncEngine? _syncEngine;
-  SystemSync? _systemSync;
+  ControllingEngine? _controller;
   bool _systemSyncLoading = false;
   bool _stockShareBusy = false;
   final TextEditingController _stockWhatsappNumber = TextEditingController();
@@ -462,11 +461,9 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
       _lockDashboardPrivacy();
     }
     if (state == AppLifecycleState.resumed) {
-      _syncEngine?.start();
-      _systemSync?.resume();
+      _controller?.resume();
     } else {
-      _syncEngine?.stop();
-      _systemSync?.pause();
+      _controller?.pause();
     }
     if (state == AppLifecycleState.resumed &&
         !widget._skipActivation &&
@@ -573,21 +570,6 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
     );
   }
 
-  void _startSyncWorker(AppDatabase database) {
-    _syncEngine?.dispose();
-    final engine = SyncEngine(
-      database: database,
-      sessionProvider: _activationService.sessionForSync,
-    );
-    _syncEngine = engine;
-    engine.start();
-  }
-
-  void _stopSyncWorker() {
-    _syncEngine?.dispose();
-    _syncEngine = null;
-  }
-
   Future<void> _reloadSystemModules() async {
     final loaded = await _readModuleAssets(_provider);
     if (!mounted) return;
@@ -601,12 +583,12 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
             : (_enabledModules.isEmpty ? '' : _enabledModules.first.id);
       }
     });
+    _controller?.selectPage(_selectedId);
   }
 
-  void _startSystemSync(AppDatabase database, ActivationSession session) {
-    _systemSync?.dispose();
+  void _startController(AppDatabase database, ActivationSession session) {
     _provider.bindDatabase(database);
-    final worker = SystemSync(
+    final worker = ControllingEngine(
       database: database,
       initialSession: session,
       sessionProvider: _activationService.sessionForSync,
@@ -623,16 +605,19 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
         if (mounted) unawaited(_checkActivationExpiry());
       },
     );
-    _systemSync = worker;
-    worker.start();
+    _controller = worker;
+    worker.selectPage(_selectedId);
+    final state = WidgetsBinding.instance.lifecycleState;
+    if (state == null || state == AppLifecycleState.resumed) worker.resume();
   }
 
-  void _stopSystemSync() {
-    _systemSync?.dispose();
-    _systemSync = null;
+  Future<void> _stopController() async {
+    final worker = _controller;
+    _controller = null;
     _provider.bindDatabase(null);
     _systemSyncLoading = false;
     _systemNotices = [];
+    await worker?.dispose();
   }
 
   Future<void> _restoreActivation() async {
@@ -657,8 +642,7 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
         _activationError = null;
       });
       if (session != null && database != null) {
-        _startSyncWorker(database);
-        _startSystemSync(database, session);
+        _startController(database, session);
         _scheduleActivationExpiryCheck();
         _initialize();
       }
@@ -700,8 +684,7 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
       _loading = true;
       _error = null;
     });
-    _startSyncWorker(database);
-    _startSystemSync(database, verifiedSession);
+    _startController(database, verifiedSession);
     _scheduleActivationExpiryCheck();
     _initialize();
   }
@@ -735,8 +718,7 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
       setState(() => _activationSession = verified);
     } catch (error) {
       _activationExpiryTimer?.cancel();
-      _stopSyncWorker();
-      _stopSystemSync();
+      await _stopController();
       final database = _database;
       _database = null;
       await database?.close();
@@ -758,9 +740,8 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
     _dashboardPrivacyIdleTimer?.cancel();
     _activationExpiryTimer?.cancel();
     _secretAccessTapResetTimer?.cancel();
-    _stopSyncWorker();
-    _stopSystemSync();
-    _database?.close();
+    final database = _database;
+    unawaited(_stopController().then((_) => database?.close()));
     _activationService.dispose();
     _stockWhatsappNumber.dispose();
     _instagramMetaAppId.dispose();
@@ -817,6 +798,7 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
             : (_enabledModules.isEmpty ? '' : _enabledModules.first.id);
         _loading = false;
       });
+      _controller?.selectPage(_selectedId);
       unawaited(_syncWindowsTitleBar());
     } catch (error) {
       if (!mounted) return;
@@ -866,6 +848,7 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
     if (id != 'dashboard') _lockDashboardPrivacy();
     _lastBackPressedAt = null;
     setState(() => _selectedId = id);
+    _controller?.selectPage(id);
   }
 
   Future<bool> _chooseTheme(_ThemePreset next) async {
@@ -1051,7 +1034,7 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
               consoleActive = false;
               if (!mounted) return;
               _lockDashboardPrivacy();
-              setState(() => _selectedId = 'dashboard');
+              _navigate('dashboard');
             },
           ),
         ),
@@ -1833,6 +1816,15 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
               ],
             ),
             actions: [
+              if (_controller != null)
+                IconButton(
+                  tooltip: 'Sync',
+                  icon: Icon(Icons.sync, color: p.onPrimary),
+                  onPressed: () => _controller?.request({
+                    SyncChannel.system, SyncChannel.health, SyncChannel.outbox,
+                    SyncChannel.page, SyncChannel.recovery,
+                  }),
+                ),
               IconButton(
                 tooltip: 'Alerts',
                 icon: Icon(Icons.warning_amber_outlined, color: p.onPrimary),
@@ -1861,11 +1853,11 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
               if (_systemNotices.isNotEmpty)
                 SystemNoticeBar(
                   notices: _systemNotices,
-                  updating: _systemSync?.updating ?? false,
-                  updateProgress: _systemSync?.updateProgress,
-                  updateStatus: _systemSync?.updateStatus,
+                  updating: _controller?.updating ?? false,
+                  updateProgress: _controller?.updateProgress,
+                  updateStatus: _controller?.updateStatus,
                   onUpdate: (notice) async {
-                    final worker = _systemSync;
+                    final worker = _controller;
                     if (worker == null) return;
                     final messenger = ScaffoldMessenger.of(context);
                     final ok = await worker.installUpdate(notice);
@@ -1876,7 +1868,7 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
                     }
                   },
                   onDismiss: (notice) {
-                    final worker = _systemSync;
+                    final worker = _controller;
                     if (worker != null) unawaited(worker.dismiss(notice));
                   },
                 ),

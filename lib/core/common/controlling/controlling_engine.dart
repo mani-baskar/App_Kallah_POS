@@ -1,0 +1,275 @@
+import 'dart:async';
+import 'dart:developer' as developer;
+import 'dart:io';
+
+import '../../../activation/secure_device_store.dart';
+import '../../database/app_database.dart';
+import '../app_data_provider.dart';
+import '../device_data_access/device_data_request_engine.dart';
+import '../sync/business_transaction/business_transaction_engine.dart';
+import '../sync/infrastructure/infrastructure_engine.dart';
+import '../sync/system_sync/system_sync_engine.dart';
+import '../sync/sync_policy.dart';
+
+enum SyncChannel { system, outbox, page, recovery, commands, health }
+
+class ControllingEngine {
+  ControllingEngine({
+    required AppDatabase database,
+    required ActivationSession initialSession,
+    required Future<ActivationSession> Function() sessionProvider,
+    required AppDataProvider provider,
+    required void Function(bool, List<SystemNotice>) onState,
+    required Future<void> Function() onCatalogChanged,
+    required void Function() onSessionRejected,
+    BusinessReplica? replica,
+    WriteLeaseAuthority? writeLeases,
+    DeviceCommandChannel? commandChannel,
+  }) : _system = SystemSyncEngine(
+         database: database,
+         initialSession: initialSession,
+         writeLeases: writeLeases,
+         sessionProvider: sessionProvider,
+         provider: provider,
+         onState: onState,
+         onCatalogChanged: onCatalogChanged,
+         onSessionRejected: onSessionRejected,
+       ),
+       _business = BusinessTransactionEngine(
+         database,
+         sessionProvider,
+         replica: replica,
+         writeLeases: writeLeases,
+       ),
+       infrastructure = InfrastructureEngine(database, sessionProvider),
+       _requests = DeviceDataRequestEngine(
+         database,
+         sessionProvider,
+         channel: commandChannel,
+       ) {
+    _subscription = database.outboxCommitted.listen(
+      (_) => request({SyncChannel.outbox}),
+    );
+  }
+  final SystemSyncEngine _system;
+  final BusinessTransactionEngine _business;
+  final InfrastructureEngine infrastructure;
+  final DeviceDataRequestEngine _requests;
+  late final StreamSubscription<void> _subscription;
+  final _pending = <SyncChannel>{};
+  Timer? _hourly, _retry, _network;
+  bool _active = false, _disposed = false, _checkingNetwork = false;
+  int _generation = 0;
+  Future<void>? _cycle;
+  String? _interfaces, _page;
+  static const _interfaceInterval = Duration(minutes: 1);
+
+  Future<void> commit(LocalBusinessCommand command) {
+    if (_disposed || !_active) throw StateError('Inactive business session');
+    return _business.commit(command);
+  }
+
+  bool get updating => _system.updating;
+  double? get updateProgress => _system.updateProgress;
+  String? get updateStatus => _system.updateStatus;
+  String? get updateError => _system.updateError;
+  Future<bool> installUpdate(SystemNotice notice) =>
+      _system.installUpdate(notice);
+  Future<void> dismiss(SystemNotice notice) => _system.dismiss(notice);
+
+  void resume() {
+    if (_active || _disposed) return;
+    _active = true;
+    _system.activate();
+    _hourly = Timer.periodic(
+      SystemSyncEngine.interval,
+      (_) => request(SyncChannel.values.toSet()),
+    );
+    _network = Timer.periodic(
+      _interfaceInterval,
+      (_) => unawaited(_checkInterfaces()),
+    );
+    unawaited(_checkInterfaces());
+    _catchUp();
+  }
+
+  Future<void> _checkInterfaces() async {
+    if (_checkingNetwork || !_active) return;
+    _checkingNetwork = true;
+    final generation = _generation;
+    try {
+      final interfaces = await NetworkInterface.list();
+      final addresses =
+          interfaces.expand((i) => i.addresses.map((a) => a.address)).toList()
+            ..sort();
+      if (!_active || generation != _generation) return;
+      final previous = _interfaces;
+      _interfaces = addresses.join(',');
+      if (previous != null && previous != _interfaces && addresses.isNotEmpty) {
+        _retry?.cancel();
+        _retry = null;
+        _catchUp();
+      }
+    } on SocketException {
+      // The authenticated heartbeat is authoritative.
+    } finally {
+      _checkingNetwork = false;
+    }
+  }
+
+  void _catchUp() {
+    final last = infrastructure.lastGeneralRecovery;
+    request({
+      SyncChannel.health,
+      SyncChannel.commands,
+      SyncChannel.outbox,
+      SyncChannel.page,
+      if (_system.due || infrastructure.readiness != ApiReadiness.ready)
+        SyncChannel.system,
+      if (last == null ||
+          DateTime.now().difference(last) >= SystemSyncEngine.interval)
+        SyncChannel.recovery,
+    });
+  }
+
+  void selectPage(String? page) {
+    if (_page == page) return;
+    _page = page;
+    if (page != null) request({SyncChannel.page});
+  }
+
+  void request(Set<SyncChannel> channels) {
+    if (!_active || _disposed) return;
+    _pending.addAll(channels);
+    if (_cycle != null || _retry?.isActive == true) return;
+    _cycle = _drain().whenComplete(() {
+      _cycle = null;
+      if (_pending.isNotEmpty && _active && _retry?.isActive != true) {
+        request({});
+      }
+    });
+  }
+
+  Future<void> _drain() async {
+    final generation = _generation;
+    bool active() => _active && generation == _generation;
+    while (active() && _pending.isNotEmpty) {
+      final work = Set.of(_pending);
+      _pending.clear();
+      try {
+        if (work.contains(SyncChannel.health)) {
+          await infrastructure.refreshCounts();
+        }
+        if (!active()) return;
+        if (work.contains(SyncChannel.system) ||
+            infrastructure.readiness != ApiReadiness.ready) {
+          final ok = await _system.syncNow();
+          if (!active()) return;
+          infrastructure.heartbeat(ok);
+          if (!ok) throw StateError('Control check unavailable');
+        }
+        if (active() && work.contains(SyncChannel.health)) {
+          await infrastructure.checkCompatibility(
+            negotiation: _business.compatible || _requests.channel != null,
+          );
+        }
+        final replica = _business.replica;
+        if (infrastructure.businessWrites &&
+            replica != null &&
+            _business.compatible &&
+            active() &&
+            replica.installation == infrastructure.serverInstallation &&
+            replica.epoch == infrastructure.serverEpoch &&
+            replica.filterVersion == infrastructure.serverFilter &&
+            infrastructure.serverDomains.containsAll(replica.domains)) {
+          if (work.contains(SyncChannel.outbox) ||
+              work.contains(SyncChannel.recovery)) {
+            final more = await _business.run(
+              active: active,
+              push: true,
+              stream: work.contains(SyncChannel.recovery) ? 'general' : null,
+            );
+            if (active() && more) {
+              _pending.add(
+                work.contains(SyncChannel.recovery)
+                    ? SyncChannel.recovery
+                    : SyncChannel.outbox,
+              );
+            } else if (active() && work.contains(SyncChannel.recovery)) {
+              infrastructure.lastGeneralRecovery = DateTime.now().toUtc();
+            }
+          }
+          final page = _page;
+          bool pageActive() => active() && page == _page;
+          if (page != null && pageActive() && work.contains(SyncChannel.page)) {
+            final more = await _business.run(
+              active: pageActive,
+              push: true,
+              stream: 'page:$page',
+            );
+            if (more && pageActive()) _pending.add(SyncChannel.page);
+            if (pageActive()) {
+              infrastructure.lastPageSync = DateTime.now().toUtc();
+            }
+          }
+        }
+        if (active() &&
+            infrastructure.deviceCommands &&
+            _requests.channel?.installation ==
+                infrastructure.serverInstallation &&
+            work.contains(SyncChannel.commands)) {
+          await _requests.check(active);
+        }
+        infrastructure.recovered();
+      } catch (error) {
+        if (error is FormatException ||
+            error is ReplicaHold ||
+            (error is BackendHttpError &&
+                error.status >= 400 &&
+                error.status < 500 &&
+                error.status != 408 &&
+                error.status != 429)) {
+          infrastructure.lastHold = error is BackendHttpError
+              ? 'http_${error.status}'
+              : error is ReplicaHold
+              ? error.reason
+              : 'invalid_response';
+          // Preserve pending records. A future authorized refresh or recovery
+          // can resolve a policy denial, missing predecessor or contract change.
+          continue;
+        }
+        if (active()) {
+          developer.log(
+            'Sync postponed (${error.runtimeType})',
+            name: 'Kallah.Sync',
+          );
+          _pending.addAll(work);
+          _retry = Timer(infrastructure.retryDelay(), () {
+            _retry = null;
+            request({});
+          });
+        }
+        return;
+      }
+    }
+  }
+
+  void pause() {
+    _active = false;
+    _generation++;
+    _pending.clear();
+    _hourly?.cancel();
+    _retry?.cancel();
+    _network?.cancel();
+    if (!_disposed) _system.pause();
+  }
+
+  Future<void> dispose() async {
+    _disposed = true;
+    pause();
+    _system.dispose();
+    infrastructure.dispose();
+    await _subscription.cancel();
+    await _cycle;
+  }
+}

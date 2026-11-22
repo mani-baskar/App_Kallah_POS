@@ -1,5 +1,7 @@
 import 'package:sqflite_common/sqlite_api.dart';
 
+import '../common/sync/sync_policy.dart';
+
 // KALLAH POS — Approved hybrid SQLite schema, Version 7.
 //
 // The 25 legacy business tables keep the v1 capture contract. Version 6
@@ -1577,73 +1579,6 @@ CREATE TABLE fin_standalone_settlements (
     'CREATE INDEX ix_fin_standalone_settlements_2 ON fin_standalone_settlements (branch_id, party_uid, confirmed_ms)',
   ];
 
-  // In-place v6 -> v7 rename. Missing old names are permitted only during
-  // earlier upgrades where v6 tables are created directly with v7 names.
-  // SQLite ALTER TABLE RENAME preserves rows and updates FK/trigger SQL.
-  static Future<void> migrateVersion7TableNames(
-    DatabaseExecutor db, {
-    bool allowMissing = false,
-  }) async {
-    final tableRows = await db.rawQuery(
-      "SELECT name FROM sqlite_master WHERE type='table'",
-    );
-    final existingTables = <String>{
-      for (final row in tableRows)
-        if (row['name'] is String) row['name'] as String,
-    };
-
-    for (final entry in version7TableRenames.entries) {
-      final hasLegacy = existingTables.contains(entry.key);
-      final hasCurrent = existingTables.contains(entry.value);
-      if (hasLegacy && hasCurrent) {
-        throw StateError(
-          'Both legacy and v7 tables exist: ${entry.key}, ${entry.value}',
-        );
-      }
-      if (hasLegacy) {
-        await db.execute(
-          'ALTER TABLE "${entry.key}" RENAME TO "${entry.value}"',
-        );
-        existingTables
-          ..remove(entry.key)
-          ..add(entry.value);
-      } else if (!hasCurrent && !allowMissing) {
-        throw StateError(
-          'Cannot complete v7 migration; table missing: ${entry.key}',
-        );
-      }
-    }
-
-    if (existingTables.contains('syn_queue')) {
-      final queueColumns = await db.rawQuery('PRAGMA table_info(syn_queue)');
-      if (!queueColumns.any((row) => row['name'] == 'table_name')) {
-        throw StateError('syn_queue.table_name is required for v7 migration');
-      }
-      // Existing pending v1 events carry their source table name as data.
-      for (final entry in version7TableRenames.entries) {
-        await db.update(
-          'syn_queue',
-          <String, Object?>{'table_name': entry.value},
-          where: 'table_name = ?',
-          whereArgs: <Object?>[entry.key],
-        );
-      }
-    } else if (!allowMissing) {
-      throw StateError('Cannot complete v7 migration; syn_queue is missing');
-    }
-
-    // ALTER TABLE updates trigger bodies, but not trigger names. Remove the
-    // old capture triggers so the activated open can install exactly one set.
-    for (final legacyTable in const <String>['media_assets', 'media_links']) {
-      await db.execute(
-        'DROP TRIGGER IF EXISTS trg_${legacyTable}_sync_insert',
-      );
-      await db.execute(
-        'DROP TRIGGER IF EXISTS trg_${legacyTable}_sync_update',
-      );
-    }
-  }
-
   static Future<void> refreshDirtyTriggers(Database db) async {
     for (final table in _tables) {
       await db.execute('DROP TRIGGER IF EXISTS trg_${table.name}_dirty');
@@ -1668,14 +1603,16 @@ CREATE TABLE fin_standalone_settlements (
     final deviceSql = "'${deviceId.toString()}'";
     final branchSql = "'${branchUid.replaceAll("'", "''")}'";
     await db.transaction((txn) async {
+      await txn.execute('CREATE INDEX IF NOT EXISTS idx_queue_device_health '
+          'ON syn_queue(branch_uid,device_uid,direction,status,created_at)');
       for (final table in _tables) {
-        if (table.name == 'sys_audit_events') continue;
         await txn.execute(
           'DROP TRIGGER IF EXISTS trg_${table.name}_sync_insert',
         );
         await txn.execute(
           'DROP TRIGGER IF EXISTS trg_${table.name}_sync_update',
         );
+        if (!SyncPolicy.capturesLegacyTable(table.name)) continue;
         await txn.execute(table.syncInsertSql(deviceSql, branchSql));
         await txn.execute(table.syncUpdateSql(deviceSql, branchSql));
         // v2 records written before the outbox existed need initial snapshots.
@@ -1687,13 +1624,17 @@ CREATE TABLE fin_standalone_settlements (
   // புதிய database உருவான முதல் version-ல் மட்டும் create செய்யவும்.
   // sqflite onCreate callback ஒரு transaction-ல் இயங்குகிறது.
   static Future<void> create(Database db) async {
+    await createLegacySchema(db);
+    await createVersion6Foundations(db);
+  }
+
+  static Future<void> createLegacySchema(Database db) async {
     // FK enforcement தனியாக app_database.dart onConfigure-ல் ON செய்யப்படும்.
     for (final table in _tables) {
       await db.execute(table.createSql);
     }
     await createSyncQueue(db);
     await createSystemDevices(db);
-    await createVersion6Foundations(db);
     for (final table in _tables) {
       for (final index in table.indexes) {
         await db.execute(index);
