@@ -577,10 +577,23 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
 
   Future<void> _reloadSystemModules() async {
     final loaded = await _readModuleAssets(_provider);
+    String? refreshedBusinessName;
+    try {
+      final business = await _provider.read('business');
+      final name = business is Map ? business['name'] : null;
+      if (name is String && name.trim().isNotEmpty) {
+        refreshedBusinessName = name.trim();
+      }
+    } catch (_) {
+      // Keep existing business label if read fails transiently.
+    }
     if (!mounted) return;
     _provider.notifyCatalogChanged();
     setState(() {
       _modules = loaded;
+      if (refreshedBusinessName != null) {
+        _businessName = refreshedBusinessName;
+      }
       if ((_selectedId == 'people' && !_peopleEnabled) ||
           (_selectedId != 'people' &&
               !_enabledModules.any((m) => m.id == _selectedId))) {

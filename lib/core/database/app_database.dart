@@ -637,6 +637,84 @@ class AppDatabase {
     return value is Map ? Map<String, dynamic>.from(value) : null;
   }
 
+  Future<void> applySystemBusiness({
+    Map<String, dynamic>? business,
+    Transaction? transaction,
+  }) async {
+    if (business == null) return;
+    final activeTenant = tenantUid;
+    final activeBranch = branchUid;
+    final currentDevice = deviceId;
+    if (activeTenant == null ||
+        activeTenant.isEmpty ||
+        activeBranch == null ||
+        activeBranch.isEmpty ||
+        currentDevice == null ||
+        currentDevice <= 0) {
+      throw StateError('Activated local business identity missing');
+    }
+    final rawName = business['tenant_name'];
+    if (rawName is! String || rawName.trim().isEmpty || rawName.trim().length > 120) {
+      throw const FormatException('Invalid business tenant_name snapshot');
+    }
+    final tenantName = rawName.trim();
+
+    Future<void> apply(Transaction txn) async {
+      final markerUid = (await txn.rawQuery(
+        'SELECT lower(hex(randomblob(16))) AS uid',
+      )).single['uid'] as String;
+      await txn.insert('syn_queue', {
+        'event_uid': markerUid,
+        'direction': 'PULL',
+        'table_name': 'app_settings',
+        'record_uid': activeBranch,
+        'changes_json': '{}',
+        'device_uid': currentDevice.toString(),
+        'branch_uid': activeBranch,
+        'created_at': DateTime.now().toUtc().millisecondsSinceEpoch,
+        'status': 'APPLYING',
+      });
+      final setting = await txn.query(
+        'app_settings',
+        columns: ['setting_id'],
+        where: 'scope_type=? AND scope_uid=? AND setting_key=?',
+        whereArgs: ['TENANT', activeTenant, 'tenant.name'],
+        limit: 1,
+      );
+      final tenantSetting = <String, Object?>{
+        'value_json': jsonEncode({'name': tenantName}),
+        'sync_status': 'SYNCED',
+        'deleted_at_ms': null,
+      };
+      if (setting.isEmpty) {
+        await txn.insert('app_settings', {
+          ...tenantSetting,
+          'setting_uid': 'system:tenant:$activeTenant:tenant.name',
+          'scope_type': 'TENANT',
+          'scope_uid': activeTenant,
+          'setting_key': 'tenant.name',
+        });
+      } else {
+        await txn.update(
+          'app_settings',
+          tenantSetting,
+          where: 'setting_id=?',
+          whereArgs: [setting.single['setting_id']],
+        );
+      }
+      await txn.delete(
+        'syn_queue',
+        where: "direction='PUSH' AND table_name='app_settings' "
+            'AND record_uid=? AND branch_uid=?',
+        whereArgs: ['system:tenant:$activeTenant:tenant.name', activeBranch],
+      );
+      await txn.delete('syn_queue', where: 'event_uid=?', whereArgs: [markerUid]);
+    }
+
+    if (transaction != null) return apply(transaction);
+    await (await open()).transaction(apply);
+  }
+
   Future<void> applySystemCatalog({
     required List<Map<String, dynamic>> modules,
     required List<Map<String, dynamic>> features,
@@ -650,15 +728,32 @@ class AppDatabase {
         modules.isEmpty || modules.length > 1000 || features.length > 10000) {
       throw StateError('Incomplete activated system catalog scope');
     }
+    const allowedGroups = <String>{
+      'YOUR SHOP',
+      'DAILY OPERATIONS',
+      'PEOPLE & PARTNERS',
+      'BUSINESS MANAGEMENT',
+    };
     final moduleKeys = <String>{};
     for (final module in modules) {
       final key = module['module_key'];
       final title = module['title'];
+      final groupKey = module['group_key'];
+      final iconKey = module['icon_key'];
+      final displayOrder = module['display_order'];
       if (key is! String || key.isEmpty || key.length > 64 ||
           !RegExp(r'^[a-z][a-z0-9_]*$').hasMatch(key) ||
           (title != null &&
               (title is! String || title.trim().isEmpty ||
                title.length > 160)) ||
+          (groupKey != null &&
+              (groupKey is! String || !allowedGroups.contains(groupKey))) ||
+          (iconKey != null &&
+              (iconKey is! String || iconKey.trim().isEmpty ||
+               iconKey.length > 64)) ||
+          (displayOrder != null &&
+              (displayOrder is! int || displayOrder < 0 ||
+               displayOrder > 9999)) ||
           module['enabled'] is! bool || !moduleKeys.add(key)) {
         throw const FormatException('Invalid system module snapshot');
       }
@@ -704,33 +799,52 @@ class AppDatabase {
       for (final item in modules) {
         final key = item['module_key'] as String;
         final asset = metadata[key] ?? const <String, dynamic>{};
-        // Hosting feature_group supplies the title only for NEW module rows.
-        // Existing local module title/icon/order customizations survive.
+        final hasServerMetadata = item['group_key'] is String &&
+            item['icon_key'] is String &&
+            item['display_order'] is int;
         final title = item['title'] is String
             ? (item['title'] as String).trim()
             : (asset['title'] is String ? asset['title'] as String : key);
+        final groupKey = item['group_key'] is String
+            ? item['group_key'] as String
+            : (asset['group'] is String
+                ? asset['group'] as String
+                : 'BUSINESS MANAGEMENT');
+        final iconKey = item['icon_key'] is String
+            ? (item['icon_key'] as String).trim()
+            : (asset['icon'] is String
+                ? asset['icon'] as String
+                : (key == 'credit' ? 'account_balance_wallet' : 'widgets'));
+        final displayOrder = item['display_order'] is int
+            ? item['display_order'] as int
+            : (asset['order'] is int ? asset['order'] as int : 999);
         final enabled = item['enabled'] == true ? 1 : 0;
         final previous = await txn.query('app_modules',
             columns: ['module_id'],
             where: 'module_key=?', whereArgs: [key], limit: 1);
         if (previous.isEmpty) {
-          // The bundled JSON supplies a default for NEW SQLite rows only.
+          // Hosting org_modules supplies metadata when present; bundled JSON
+          // remains only a legacy fallback for NEW rows.
           moduleIds[key] = await txn.insert('app_modules', {
             'module_uid': 'system:module:$key',
             'module_key': key,
             'title': title,
-            'group_key': asset['group'] is String
-                ? asset['group'] : 'BUSINESS MANAGEMENT',
-            'icon_key': asset['icon'] is String
-                ? asset['icon']
-                : (key == 'credit' ? 'account_balance_wallet' : 'widgets'),
-            'display_order': asset['order'] is int ? asset['order'] : 999,
+            'group_key': groupKey,
+            'icon_key': iconKey,
+            'display_order': displayOrder,
             'enabled': enabled, 'sync_status': 'SYNCED',
           });
         } else {
           final id = previous.single['module_id'] as int;
-          // Menu metadata stays SQLite-owned across hourly snapshots.
+          // Apply authoritative Hosting org_modules metadata when provided;
+          // legacy snapshots without group/icon/order preserve local metadata.
           await txn.update('app_modules', {
+            if (hasServerMetadata) ...{
+              'title': title,
+              'group_key': groupKey,
+              'icon_key': iconKey,
+              'display_order': displayOrder,
+            },
             'enabled': enabled, 'sync_status': 'SYNCED',
           }, where: 'module_id=?', whereArgs: [id]);
           moduleIds[key] = id;

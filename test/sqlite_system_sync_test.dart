@@ -948,4 +948,195 @@ void main() {
     }
   });
 
+  test(
+      'Activation + SystemSyncEngine populates all expected SQLite tables even if write lease is rejected',
+      () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    SharedPreferencesAsyncPlatform.instance =
+        InMemorySharedPreferencesAsync.empty();
+    final folder = await Directory.systemTemp.createTemp('kallah_full_sync_');
+    final database = await _createDatabase(folder);
+    try {
+      final provider = AppDataProvider()..bindDatabase(database);
+      final session = ActivationSession(
+        username: 'senior@kallah.test',
+        licenseKey: 'LIC-1',
+        deviceKey: 'DEV-1',
+        databaseKey: base64UrlEncode(List<int>.generate(32, (i) => i + 1)),
+        expiresAt: DateTime.now().toUtc().add(const Duration(days: 60)),
+        accessToken: 'test-access-token',
+        tenantUid: 'test-tenant',
+        branchUid: 'test-branch',
+        deviceUid: '42',
+      );
+      final expiry = DateTime.now().toUtc().add(const Duration(days: 60));
+      final payload = {
+        'success': true,
+        'data': {
+          'contract': 1,
+          'activated': true,
+          'tenant_id': 'test-tenant',
+          'branch_id': 'test-branch',
+          'device_id': 42,
+          'license_expires_at': expiry.toIso8601String(),
+          'catalog_revision': List.filled(64, 'a').join(),
+          'catalog_changed': true,
+          'business': {'tenant_name': 'Aadhavan Home and Hardware'},
+          'modules': [
+            {
+              'module_key': 'dashboard',
+              'title': 'Dashboard',
+              'group_key': 'YOUR SHOP',
+              'icon_key': 'space_dashboard',
+              'display_order': 1,
+              'enabled': true,
+            },
+            {
+              'module_key': 'sales',
+              'title': 'Sales & Billing',
+              'group_key': 'YOUR SHOP',
+              'icon_key': 'point_of_sale',
+              'display_order': 2,
+              'enabled': true,
+            },
+            {
+              'module_key': 'administration',
+              'title': 'Administration',
+              'group_key': 'BUSINESS MANAGEMENT',
+              'icon_key': 'admin_panel_settings',
+              'display_order': 14,
+              'enabled': false,
+            },
+          ],
+          'features': [
+            {
+              'module_key': 'dashboard',
+              'feature_key': 'dashboard.view',
+              'feature_name': 'Dashboard View',
+              'feature_group': 'Dashboard',
+              'enabled': true,
+              'reason_code': 'ROLE_GRANTED',
+            },
+            {
+              'module_key': 'sales',
+              'feature_key': 'Sales.NewSale',
+              'feature_name': 'New Sale',
+              'feature_group': 'Sales & Billing',
+              'enabled': true,
+              'reason_code': 'ROLE_GRANTED',
+            },
+            {
+              'module_key': 'administration',
+              'feature_key': 'admin.view',
+              'feature_name': 'Admin View',
+              'feature_group': 'Admin',
+              'enabled': false,
+              'reason_code': 'ROLE_DENIED',
+            },
+          ],
+          'branch_devices': [
+            {
+              'device_id': 42,
+              'label': 'Counter Tablet 1',
+              'platform': 'android',
+              'status': 'active',
+            },
+          ],
+          'branch_users': [
+            {
+              'user_id': 77,
+              'display_name': 'Senior Staff',
+              'role_code': 'senior_employee',
+              'status': 'active',
+            },
+          ],
+          'plan': {
+            'code': 'gold',
+            'name': 'Gold',
+            'status': 'ACTIVE',
+            'valid_until': expiry.toIso8601String(),
+          },
+          'plan_limits': {'devices': 4},
+          'notices_revision': List.filled(64, 'b').join(),
+          'notices_changed': true,
+          'notices': const [],
+          'app_updates_configured': false,
+          // Deliberately invalid envelope to prove lease rejection never blocks System Sync.
+          'signed_write_lease': 'invalid.lease.envelope',
+        },
+      };
+
+      var catalogReloads = 0;
+      final client = MockClient((request) async {
+        if (request.url.path == '/api/v1/devices/system-sync') {
+          return http.Response(jsonEncode(payload), 200);
+        }
+        return http.Response('{"success":false}', 404);
+      });
+      final engine = SystemSyncEngine(
+        database: database,
+        initialSession: session,
+        sessionProvider: () async => session,
+        provider: provider,
+        onState: (_, _) {},
+        onCatalogChanged: () async => catalogReloads++,
+        onSessionRejected: () => fail('Valid session must not be rejected'),
+        client: client,
+        installedVersionOverride: '1.0.0',
+        installedBuildNumberOverride: 1,
+        writeLeases: WriteLeaseAuthority.pinned(
+          installation: 'inst-1',
+          verifier: SignedEnvelopeVerifier(),
+        ),
+      );
+      engine.activate();
+      final ok = await engine.syncNow();
+      expect(ok, isTrue);
+      expect(catalogReloads, 1);
+
+      final sql = await database.open();
+      // 1. org_branches
+      final branches = await sql.query('org_branches');
+      expect(branches, hasLength(1));
+      // 2. org_devices
+      final devices = await sql.query('org_devices');
+      expect(devices, hasLength(1));
+      expect(devices.single['device_id'], 42);
+      expect(devices.single['device_label'], 'Counter Tablet 1');
+      // 3. org_users
+      final users = await sql.query('org_users');
+      expect(users, hasLength(1));
+      expect(users.single['user_id'], 77);
+      expect(users.single['display_name'], 'Senior Staff');
+      // 4. org_user_branches (assigned role)
+      final roles = await sql.query('org_user_branches');
+      expect(roles, hasLength(1));
+      expect(roles.single['role_code'], 'SENIOR_EMPLOYEE');
+      // 5. app_modules (Hosting metadata + enabled flags)
+      final modules = await provider.read('modules') as List<Map<String, dynamic>>;
+      expect(modules.map((m) => m['id']), ['dashboard', 'sales', 'administration']);
+      expect(modules.singleWhere((m) => m['id'] == 'dashboard')['status'], 'enable');
+      expect(modules.singleWhere((m) => m['id'] == 'sales')['status'], 'enable');
+      expect(modules.singleWhere((m) => m['id'] == 'administration')['status'], 'disable');
+      // 6. app_features (submodule permissions)
+      expect(
+        await provider.readEnabledSubmodules('sales', const {
+          'billing': ['NewSale'],
+          'history': ['SalesHistory'],
+        }),
+        {'billing'},
+      );
+      // 7. app_settings (tenant business name + plan + plan limits)
+      expect((await provider.read('business') as Map)['name'], 'Aadhavan Home and Hardware');
+      expect((await provider.read('plan.current') as Map)['code'], 'gold');
+      expect((await provider.read('plan.import_limits') as Map)['devices'], 4);
+      expect(await database.pendingPush(), isEmpty);
+      expect(await sql.rawQuery('PRAGMA foreign_key_check'), isEmpty);
+      engine.dispose();
+    } finally {
+      await database.close();
+      await folder.delete(recursive: true);
+    }
+  });
+
 }

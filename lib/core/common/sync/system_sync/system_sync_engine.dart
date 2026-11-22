@@ -546,6 +546,9 @@ class SystemSyncEngine {
           : null;
       final modules = catalogChanged ? rows('modules', 1000) : null;
       final features = catalogChanged ? rows('features', 10000) : null;
+      final business = catalogChanged && data['business'] is Map
+          ? Map<String, dynamic>.from(data['business'] as Map)
+          : null;
       final devices = catalogChanged ? rows('branch_devices', 100) : null;
       final users = catalogChanged ? rows('branch_users', 300) : null;
       final assets = catalogChanged
@@ -555,14 +558,25 @@ class SystemSyncEngine {
       final limits = data['plan_limits'] as Map<String, dynamic>?;
       if (!active()) return false;
       final envelope = data['signed_write_lease'];
-      final lease = envelope != null && writeLeases != null
-          ? await writeLeases!.validate(
-              envelope as String,
-              session.tenantUid!,
-              session.branchUid!,
-              session.deviceUid!,
-            )
-          : null;
+      final lease = await () async {
+        if (envelope == null || writeLeases == null) return null;
+        try {
+          return await writeLeases!.validate(
+            envelope as String,
+            session.tenantUid!,
+            session.branchUid!,
+            session.deviceUid!,
+          );
+        } catch (error) {
+          // A mismatched or expired offline write lease must fail closed for
+          // offline writes without blocking System Sync catalog/roster updates.
+          developer.log(
+            'System Sync write lease ignored: $error',
+            name: 'Kallah.SystemSyncEngine',
+          );
+          return null;
+        }
+      }();
       if (catalogChanged || plan != null || limits != null || lease != null) {
         final db = await database.open();
         await db.transaction((txn) async {
@@ -592,6 +606,10 @@ class SystemSyncEngine {
               modules: modules!,
               features: features!,
               assetModules: assets!,
+              transaction: txn,
+            );
+            await database.applySystemBusiness(
+              business: business,
               transaction: txn,
             );
           }

@@ -1116,3 +1116,25 @@ The 16 feature specifications now have an owner-by-owner database and API mappin
 **Remaining work / limitations:**
 - Only the `customer` domain adapter is enabled in v2; all other business domains remain disabled until their validated adapters are built.
 - Live Hosting SQL (`ops_device_commands` additive table), Hosting API deployment, release builds with `KALLAH_LEASE_PUBLIC_KEY_HEX`, and native Android/Windows SQLCipher device UAT remain separate steps.
+
+### 2026-11-22 — Fix System Sync SQLite persistence for Hosting `org_modules`, `business`, and write-lease isolation
+
+**Problem:**
+After POS activation, only `app_settings` (`tenant.name` from `/api/v1/devices/status`) and `org_branches` updated, while `org_devices`, `org_users`, `org_user_branches`, `app_modules`, `app_features`, and `plan` were not populated. Investigation found:
+1. API `Publish` (`app/modules/devices/system_sync.py`) threw HTTP 500 (`NameError: name '_revision' is not defined`) on every `/api/v1/devices/system-sync` request due to deleted helper functions in commit `095c465`.
+2. In POS `system_sync_engine.dart`, any `writeLeases!.validate(...)` exception aborted the entire `syncNow()` call before `applySystemRoster`, `applySystemCatalog`, and `applySystemPlan` ran.
+3. POS `system_sync_engine.dart` ignored `data['business']` (`tenant_name`), `app_database.dart` ignored Hosting-owned `group_key`/`icon_key`/`display_order` from `org_modules`, and `app.dart` `_reloadSystemModules()` did not refresh `_businessName`.
+
+**What changed:**
+- `lib/core/database/app_database.dart`: Added `applySystemBusiness(...)` reusing existing `app_settings` (`TENANT` / `tenant.name`); updated `applySystemCatalog(...)` to validate and persist Hosting-owned `group_key`, `icon_key`, `display_order`, and `title` from `org_modules` while preserving backwards compatibility with legacy snapshots.
+- `lib/core/common/sync/system_sync/system_sync_engine.dart`: Parsed and persisted `data['business']`; isolated `writeLeases!.validate(...)` inside a `try/catch` so an invalid/mismatched offline write lease fails closed for offline writes without aborting System Sync catalog/roster/plan persistence.
+- `lib/app.dart`: Refreshed `_businessName` from `_provider.read('business')` inside `_reloadSystemModules()`.
+- `test/sqlite_system_sync_test.dart`: Added end-to-end `SystemSyncEngine.syncNow()` test verifying actual SQLite rows across `org_branches`, `org_devices`, `org_users`, `org_user_branches` (`SENIOR_EMPLOYEE`), `app_modules`, `app_features`, and `app_settings` (tenant name, plan, plan limits), plus module visibility and submodule permissions even when `signed_write_lease` fails validation.
+
+**Checks run:**
+- `flutter analyze`: 0 errors, 0 warnings.
+- `flutter test test/sqlite_system_sync_test.dart`: 12/12 PASS.
+
+**Remaining work / limitations:**
+- Deploy API `Publish` fix to Hosting first, then rebuild/install POS on device/emulator and verify live activation and System Sync acceptance.
+
