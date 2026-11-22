@@ -854,7 +854,7 @@ void main() {
         'name': 'Tea Shop',
         'business_type': 'tea',
       });
-      var queued = await db.query('sync_queue', orderBy: 'id ASC');
+      var queued = await db.query('syn_queue', orderBy: 'id ASC');
       expect(queued.length, 1);
       expect(queued.first['direction'], 'PUSH');
       expect(queued.first['status'], 'PENDING');
@@ -865,7 +865,7 @@ void main() {
         where: 'branch_uid=?',
         whereArgs: ['branch-1'],
       );
-      queued = await db.query('sync_queue', orderBy: 'id ASC');
+      queued = await db.query('syn_queue', orderBy: 'id ASC');
       expect(queued.length, 2);
       final firstUid = queued.first['event_uid'] as String;
       final secondUid = queued.last['event_uid'] as String;
@@ -895,7 +895,7 @@ void main() {
       branch = (await db.query('org_branches')).single;
       expect(branch['name'], 'Coffee Shop');
       expect(branch['sync_status'], 'SYNCED');
-      queued = await db.query('sync_queue', orderBy: 'id ASC');
+      queued = await db.query('syn_queue', orderBy: 'id ASC');
       expect(queued.length, 3);
       expect(queued.last['direction'], 'PULL');
       expect(queued.last['status'], 'SYNCED');
@@ -914,7 +914,7 @@ void main() {
         },
       );
       expect(replay, isTrue);
-      expect((await db.query('sync_queue')).length, 3);
+      expect((await db.query('syn_queue')).length, 3);
     } finally {
       await database.close();
       await directory.delete(recursive: true);

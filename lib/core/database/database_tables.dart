@@ -1,11 +1,11 @@
 import 'package:sqflite_common/sqlite_api.dart';
 
-// KALLAH POS — Approved hybrid SQLite schema, Version 6.
+// KALLAH POS — Approved hybrid SQLite schema, Version 7.
 //
 // The 25 legacy business tables keep the v1 capture contract. Version 6
 // adds isolated workflow, authorization and replication foundations.
 // DB path, connection, migration lifecycle -> app_database.dart.
-// Image files DB-க்குள் இல்லை; media_assets.relative_path மட்டுமே DB-ல்.
+// Image files DB-க்குள் இல்லை; med_assets.relative_path மட்டுமே DB-ல்.
 //
 // அனைத்து tables-லுமுள்ள common columns:
 //   last_updated : UTC epoch MILLISECONDS; INSERT-ல் current time.
@@ -27,8 +27,38 @@ import 'package:sqflite_common/sqlite_api.dart';
 class DatabaseTables {
   DatabaseTables._();
 
-  static const int version = 6;
+  static const int version = 7;
   static const String suggestedFileName = 'kallah.db';
+
+  // Version 7: approved three-letter table prefixes. The map is also used
+  // to migrate pending v1 outbox table_name values without losing queued work.
+  static const Map<String, String> version7TableRenames = <String, String>{
+    'asset_agreements': 'ops_asset_agreements',
+    'asset_events': 'ops_asset_events',
+    'asset_jobs': 'ops_asset_jobs',
+    'cash_entries': 'fin_cash_entries',
+    'credit_allocations': 'crd_allocations',
+    'credit_obligations': 'crd_obligations',
+    'media_assets': 'med_assets',
+    'media_links': 'med_links',
+    'party_contacts': 'mst_party_contacts',
+    'party_terms': 'mst_party_terms',
+    'policy_leases': 'sys_policy_leases',
+    'replica_checkpoints': 'syn_replica_checkpoints',
+    'replica_commands': 'syn_replica_commands',
+    'replica_identity': 'syn_replica_identity',
+    'report_definitions': 'rpt_definitions',
+    'staff_leave_entries': 'hrm_staff_leave_entries',
+    'staff_pay_lines': 'hrm_staff_pay_lines',
+    'staff_profiles': 'hrm_staff_profiles',
+    'staff_punches': 'hrm_staff_punches',
+    'staff_shifts': 'hrm_staff_shifts',
+    'stock_cost_entries': 'inv_stock_cost_entries',
+    'stock_reservations': 'inv_stock_reservations',
+    'supplier_catalog_lines': 'sup_catalog_lines',
+    'sync_queue': 'syn_queue',
+    'unit_conversions': 'mst_unit_conversions',
+  };
 
   static const _tables = <_TableSpec>[
     // ஒரு tenant-ன் branches. tenant_uid server identity; branch_id local FK, branch_uid sync identity.
@@ -208,7 +238,7 @@ class DatabaseTables {
     // Shared Product/Service master. item_id local join; item_uid global sync. Image bytes இங்கே இல்லை.
     // category_id -> mst_categories; unit_id -> mst_units FK.
     // mst_branch_items விலை/availability; sale/purchase/stock lines item_id FK.
-    // item_uid stable global sync ID; product images media_links மூலம்; image blob இல்லை.
+    // item_uid stable global sync ID; product images med_links மூலம்; image blob இல்லை.
     _TableSpec(
       name: "mst_items", primaryKey: "item_id",
       columns: [
@@ -255,9 +285,9 @@ class DatabaseTables {
         "CREATE INDEX IF NOT EXISTS idx_branch_items_item ON mst_branch_items(item_id,branch_id)",
       ],
     ),
-    // Customer/Supplier/Both. Employee login user table-ல்; party photo media_links மூலம்.
+    // Customer/Supplier/Both. Employee login user table-ல்; party photo med_links மூலம்.
     // party_type CUSTOMER/SUPPLIER/BOTH; optional branch_id -> org_branches.
-    // Sales.customer_id, Purchases.supplier_id, Expenses.party_id மற்றும் media_links FK.
+    // Sales.customer_id, Purchases.supplier_id, Expenses.party_id மற்றும் med_links FK.
     _TableSpec(
       name: "mst_parties", primaryKey: "party_id",
       columns: [
@@ -282,7 +312,7 @@ class DatabaseTables {
     ),
     // Restaurant TABLE / EQUIPMENT / ASSET resource. Linked orders மற்றும் photos support.
     // branch_id -> org_branches; resource_type TABLE/EQUIPMENT/ASSET.
-    // pos_sales.resource_id, media_links.resource_id மூலம் restaurant/table/photo reuse.
+    // pos_sales.resource_id, med_links.resource_id மூலம் restaurant/table/photo reuse.
     _TableSpec(
       name: "biz_resources", primaryKey: "resource_id",
       columns: [
@@ -304,7 +334,7 @@ class DatabaseTables {
     ),
     // Sales header/restaurant open order. Draft/OPEN/POSTED/VOID; posted bill history hard delete கூடாது.
     // branch_id -> org_branches; customer_id -> mst_parties; resource_id -> biz_resources.
-    // pos_sale_lines, pos_returns, fin_payments, media_links இந்த Sale-க்கு FK.
+    // pos_sale_lines, pos_returns, fin_payments, med_links இந்த Sale-க்கு FK.
     // POSTED bill amount snapshot; high-volume Sale query branch/status/date index.
     _TableSpec(
       name: "pos_sales", primaryKey: "sale_id",
@@ -360,7 +390,7 @@ class DatabaseTables {
     ),
     // Supplier purchase header; Sales-இல் இருந்து தனியாக இருப்பதால் indexes மற்றும் reads வேகமாக.
     // branch_id -> org_branches; supplier_id -> mst_parties.
-    // pos_purchase_lines, pos_returns, fin_payments, media_links FK.
+    // pos_purchase_lines, pos_returns, fin_payments, med_links FK.
     // Sales table-இல் இருந்து தனி storage; branch/status/received_date indexes.
     _TableSpec(
       name: "pos_purchases", primaryKey: "purchase_id",
@@ -409,7 +439,7 @@ class DatabaseTables {
     ),
     // Sales return/Purchase return header, original bill FK exact one. Refund post தனி process.
     // sale_id -> pos_sales அல்லது purchase_id -> pos_purchases (exactly one).
-    // pos_return_lines, fin_payments, media_links இங்கே FK; return_type CHECK.
+    // pos_return_lines, fin_payments, med_links இங்கே FK; return_type CHECK.
     _TableSpec(
       name: "pos_returns", primaryKey: "return_id",
       columns: [
@@ -464,7 +494,7 @@ class DatabaseTables {
     ),
     // Expenses document; approved expense மற்றும் payment தனித்தனி record.
     // branch_id -> org_branches; party_id -> mst_parties FK.
-    // fin_payments.expense_id மூலம் payout; media_links.expense_id மூலம் receipts.
+    // fin_payments.expense_id மூலம் payout; med_links.expense_id மூலம் receipts.
     _TableSpec(
       name: "fin_expenses", primaryKey: "expense_id",
       columns: [
@@ -576,10 +606,10 @@ class DatabaseTables {
     ),
     // Local photo bytes SQLite-ல் கிடையாது; relative path/thumbnail/checksum மட்டும். File + DB atomic அல்ல.
     // media_uid UNIQUE; relative_path app-local relative file path, bytes file system-ல்.
-    // media_links.media_id மூலம் Product/Branch/Person/Asset/Receipt-க்கு link.
+    // med_links.media_id மூலம் Product/Branch/Person/Asset/Receipt-க்கு link.
     // File/DB atomic அல்ல; file copy+cleanup/recovery future media service-ல் செய்ய வேண்டும்.
     _TableSpec(
-      name: "media_assets", primaryKey: "media_id",
+      name: "med_assets", primaryKey: "media_id",
       columns: [
         "media_id INTEGER PRIMARY KEY",
         "media_uid TEXT NOT NULL UNIQUE",
@@ -596,20 +626,20 @@ class DatabaseTables {
 
       ],
       indexes: [
-        "CREATE INDEX IF NOT EXISTS idx_media_checksum ON media_assets(sha256) WHERE sha256 IS NOT NULL",
-        "CREATE INDEX IF NOT EXISTS idx_media_file_status ON media_assets(file_status)",
+        "CREATE INDEX IF NOT EXISTS idx_media_checksum ON med_assets(sha256) WHERE sha256 IS NOT NULL",
+        "CREATE INDEX IF NOT EXISTS idx_media_file_status ON med_assets(file_status)",
       ],
     ),
     // Product/Branch/Person/Asset/Bill attachment: exactly one owner FK; polymorphic unvalidated ID இல்லை.
-    // media_id -> media_assets; ஒவ்வொரு row-க்கும் owner FK exactly ONE.
+    // media_id -> med_assets; ஒவ்வொரு row-க்கும் owner FK exactly ONE.
     // item/branch/party/user/resource/sale/purchase/return/expense IDs explicit FK.
     // ஒவ்வொரு owner type-க்கும் index; future new entity தேவையென்றால் migration தேவை.
     _TableSpec(
-      name: "media_links", primaryKey: "media_link_id",
+      name: "med_links", primaryKey: "media_link_id",
       columns: [
         "media_link_id INTEGER PRIMARY KEY",
         "media_link_uid TEXT NOT NULL UNIQUE",
-        "media_id INTEGER NOT NULL REFERENCES media_assets(media_id)",
+        "media_id INTEGER NOT NULL REFERENCES med_assets(media_id)",
         "item_id INTEGER REFERENCES mst_items(item_id)",
         "branch_id INTEGER REFERENCES org_branches(branch_id)",
         "party_id INTEGER REFERENCES mst_parties(party_id)",
@@ -627,16 +657,16 @@ class DatabaseTables {
         "CHECK ((item_id IS NOT NULL) + (branch_id IS NOT NULL) + (party_id IS NOT NULL) + (user_id IS NOT NULL) + (resource_id IS NOT NULL) + (sale_id IS NOT NULL) + (purchase_id IS NOT NULL) + (return_id IS NOT NULL) + (expense_id IS NOT NULL) = 1)",
       ],
       indexes: [
-        "CREATE INDEX IF NOT EXISTS idx_media_links_item ON media_links(item_id,display_order) WHERE item_id IS NOT NULL",
-        "CREATE INDEX IF NOT EXISTS idx_media_links_branch ON media_links(branch_id,display_order) WHERE branch_id IS NOT NULL",
-        "CREATE INDEX IF NOT EXISTS idx_media_links_party ON media_links(party_id,display_order) WHERE party_id IS NOT NULL",
-        "CREATE INDEX IF NOT EXISTS idx_media_links_user ON media_links(user_id) WHERE user_id IS NOT NULL",
-        "CREATE INDEX IF NOT EXISTS idx_media_links_resource ON media_links(resource_id) WHERE resource_id IS NOT NULL",
-        "CREATE INDEX IF NOT EXISTS idx_media_links_sale ON media_links(sale_id) WHERE sale_id IS NOT NULL",
-        "CREATE INDEX IF NOT EXISTS idx_media_links_purchase ON media_links(purchase_id) WHERE purchase_id IS NOT NULL",
-        "CREATE INDEX IF NOT EXISTS idx_media_links_return ON media_links(return_id) WHERE return_id IS NOT NULL",
-        "CREATE INDEX IF NOT EXISTS idx_media_links_expense ON media_links(expense_id) WHERE expense_id IS NOT NULL",
-        "CREATE INDEX IF NOT EXISTS idx_media_links_media ON media_links(media_id)",
+        "CREATE INDEX IF NOT EXISTS idx_media_links_item ON med_links(item_id,display_order) WHERE item_id IS NOT NULL",
+        "CREATE INDEX IF NOT EXISTS idx_media_links_branch ON med_links(branch_id,display_order) WHERE branch_id IS NOT NULL",
+        "CREATE INDEX IF NOT EXISTS idx_media_links_party ON med_links(party_id,display_order) WHERE party_id IS NOT NULL",
+        "CREATE INDEX IF NOT EXISTS idx_media_links_user ON med_links(user_id) WHERE user_id IS NOT NULL",
+        "CREATE INDEX IF NOT EXISTS idx_media_links_resource ON med_links(resource_id) WHERE resource_id IS NOT NULL",
+        "CREATE INDEX IF NOT EXISTS idx_media_links_sale ON med_links(sale_id) WHERE sale_id IS NOT NULL",
+        "CREATE INDEX IF NOT EXISTS idx_media_links_purchase ON med_links(purchase_id) WHERE purchase_id IS NOT NULL",
+        "CREATE INDEX IF NOT EXISTS idx_media_links_return ON med_links(return_id) WHERE return_id IS NOT NULL",
+        "CREATE INDEX IF NOT EXISTS idx_media_links_expense ON med_links(expense_id) WHERE expense_id IS NOT NULL",
+        "CREATE INDEX IF NOT EXISTS idx_media_links_media ON med_links(media_id)",
       ],
     ),
     // Append-only audit: actor/branch FK; entity_type + entity_uid deliberate generic audit reference.
@@ -701,7 +731,7 @@ class DatabaseTables {
 
   static Future<void> createSyncQueue(Database db) async {
     await db.execute(
-      "CREATE TABLE IF NOT EXISTS sync_queue ("
+      "CREATE TABLE IF NOT EXISTS syn_queue ("
       "id INTEGER PRIMARY KEY AUTOINCREMENT, "
       "event_uid TEXT NOT NULL UNIQUE, "
       "direction TEXT NOT NULL CHECK(direction IN ('PUSH','PULL')), "
@@ -717,11 +747,11 @@ class DatabaseTables {
     );
     await db.execute(
       'CREATE INDEX IF NOT EXISTS idx_sync_queue_pending '
-      'ON sync_queue(direction,status,id)',
+      'ON syn_queue(direction,status,id)',
     );
     await db.execute(
       'CREATE INDEX IF NOT EXISTS idx_sync_queue_record '
-      'ON sync_queue(table_name,record_uid,direction,status)',
+      'ON syn_queue(table_name,record_uid,direction,status)',
     );
   }
 
@@ -881,7 +911,7 @@ CREATE TABLE ops_bookings (
     'CREATE INDEX ix_ops_bookings_1 ON ops_bookings (branch_id, resource_uid, start_ms)',
     'CREATE INDEX ix_ops_bookings_2 ON ops_bookings (branch_id, state, start_ms)',
     '''
-CREATE TABLE supplier_catalog_lines (
+CREATE TABLE sup_catalog_lines (
   branch_id INTEGER NOT NULL,
   record_uid TEXT NOT NULL CHECK (length(record_uid) BETWEEN 1 AND 128),
   party_uid TEXT NOT NULL,
@@ -907,10 +937,10 @@ CREATE TABLE supplier_catalog_lines (
   CHECK (valid_to_ms IS NULL OR valid_to_ms >= valid_from_ms)
 )
 ''',
-    'CREATE INDEX ix_supplier_catalog_lines_1 ON supplier_catalog_lines (branch_id, item_uid, state)',
-    'CREATE INDEX ix_supplier_catalog_lines_2 ON supplier_catalog_lines (branch_id, party_uid, valid_from_ms)',
+    'CREATE INDEX ix_supplier_catalog_lines_1 ON sup_catalog_lines (branch_id, item_uid, state)',
+    'CREATE INDEX ix_supplier_catalog_lines_2 ON sup_catalog_lines (branch_id, party_uid, valid_from_ms)',
     '''
-CREATE TABLE party_terms (
+CREATE TABLE mst_party_terms (
   branch_id INTEGER NOT NULL,
   record_uid TEXT NOT NULL CHECK (length(record_uid) BETWEEN 1 AND 128),
   party_uid TEXT NOT NULL,
@@ -933,9 +963,9 @@ CREATE TABLE party_terms (
   CHECK (side IN ('CUSTOMER','SUPPLIER'))
 )
 ''',
-    'CREATE INDEX ix_party_terms_1 ON party_terms (branch_id, side, state)',
+    'CREATE INDEX ix_party_terms_1 ON mst_party_terms (branch_id, side, state)',
     '''
-CREATE TABLE party_contacts (
+CREATE TABLE mst_party_contacts (
   branch_id INTEGER NOT NULL,
   record_uid TEXT NOT NULL CHECK (length(record_uid) BETWEEN 1 AND 128),
   party_uid TEXT NOT NULL,
@@ -956,7 +986,7 @@ CREATE TABLE party_contacts (
   CHECK (valid_to_ms IS NULL OR valid_to_ms >= valid_from_ms)
 )
 ''',
-    'CREATE INDEX ix_party_contacts_1 ON party_contacts (branch_id, party_uid, contact_kind)',
+    'CREATE INDEX ix_party_contacts_1 ON mst_party_contacts (branch_id, party_uid, contact_kind)',
     '''
 CREATE TABLE crm_groups (
   branch_id INTEGER NOT NULL,
@@ -1046,7 +1076,7 @@ CREATE TABLE crm_reward_entries (
 ''',
     'CREATE INDEX ix_crm_reward_entries_1 ON crm_reward_entries (branch_id, party_uid, program_uid, event_ms)',
     '''
-CREATE TABLE credit_obligations (
+CREATE TABLE crd_obligations (
   branch_id INTEGER NOT NULL,
   record_uid TEXT NOT NULL CHECK (length(record_uid) BETWEEN 1 AND 128),
   party_uid TEXT NOT NULL,
@@ -1069,10 +1099,10 @@ CREATE TABLE credit_obligations (
   CHECK (side IN ('RECEIVABLE','PAYABLE'))
 )
 ''',
-    'CREATE INDEX ix_credit_obligations_1 ON credit_obligations (branch_id, party_uid, due_ms)',
-    'CREATE INDEX ix_credit_obligations_2 ON credit_obligations (branch_id, state, due_ms)',
+    'CREATE INDEX ix_credit_obligations_1 ON crd_obligations (branch_id, party_uid, due_ms)',
+    'CREATE INDEX ix_credit_obligations_2 ON crd_obligations (branch_id, state, due_ms)',
     '''
-CREATE TABLE credit_allocations (
+CREATE TABLE crd_allocations (
   branch_id INTEGER NOT NULL,
   record_uid TEXT NOT NULL CHECK (length(record_uid) BETWEEN 1 AND 128),
   obligation_uid TEXT NOT NULL,
@@ -1090,15 +1120,15 @@ CREATE TABLE credit_allocations (
   PRIMARY KEY (branch_id, record_uid),
   FOREIGN KEY (branch_id) REFERENCES org_branches(branch_id),
   UNIQUE (branch_id, evidence_kind, evidence_uid, leg_no),
-  FOREIGN KEY (branch_id, obligation_uid) REFERENCES credit_obligations(branch_id, record_uid),
-  FOREIGN KEY (branch_id, reversal_of) REFERENCES credit_allocations(branch_id, record_uid),
+  FOREIGN KEY (branch_id, obligation_uid) REFERENCES crd_obligations(branch_id, record_uid),
+  FOREIGN KEY (branch_id, reversal_of) REFERENCES crd_allocations(branch_id, record_uid),
   FOREIGN KEY (branch_id, approval_uid) REFERENCES ops_work_items(branch_id, record_uid),
   CHECK (direction IN ('APPLY','REVERSE'))
 )
 ''',
-    'CREATE INDEX ix_credit_allocations_1 ON credit_allocations (branch_id, obligation_uid, effective_ms)',
+    'CREATE INDEX ix_credit_allocations_1 ON crd_allocations (branch_id, obligation_uid, effective_ms)',
     '''
-CREATE TABLE cash_entries (
+CREATE TABLE fin_cash_entries (
   branch_id INTEGER NOT NULL,
   record_uid TEXT NOT NULL CHECK (length(record_uid) BETWEEN 1 AND 128),
   session_uid TEXT NOT NULL,
@@ -1120,9 +1150,9 @@ CREATE TABLE cash_entries (
   CHECK (direction IN ('IN','OUT'))
 )
 ''',
-    'CREATE INDEX ix_cash_entries_1 ON cash_entries (branch_id, session_uid, event_ms)',
+    'CREATE INDEX ix_cash_entries_1 ON fin_cash_entries (branch_id, session_uid, event_ms)',
     '''
-CREATE TABLE staff_shifts (
+CREATE TABLE hrm_staff_shifts (
   branch_id INTEGER NOT NULL,
   record_uid TEXT NOT NULL CHECK (length(record_uid) BETWEEN 1 AND 128),
   user_uid TEXT NOT NULL,
@@ -1139,16 +1169,16 @@ CREATE TABLE staff_shifts (
   deleted_at_ms INTEGER,
   PRIMARY KEY (branch_id, record_uid),
   FOREIGN KEY (branch_id) REFERENCES org_branches(branch_id),
-  FOREIGN KEY (branch_id, parent_uid) REFERENCES staff_shifts(branch_id, record_uid),
+  FOREIGN KEY (branch_id, parent_uid) REFERENCES hrm_staff_shifts(branch_id, record_uid),
   FOREIGN KEY (branch_id, request_uid) REFERENCES ops_work_items(branch_id, record_uid),
   FOREIGN KEY (user_uid) REFERENCES org_users(user_uid),
   CHECK (end_ms > start_ms)
 )
 ''',
-    'CREATE INDEX ix_staff_shifts_1 ON staff_shifts (branch_id, user_uid, start_ms)',
-    'CREATE INDEX ix_staff_shifts_2 ON staff_shifts (branch_id, state, start_ms)',
+    'CREATE INDEX ix_staff_shifts_1 ON hrm_staff_shifts (branch_id, user_uid, start_ms)',
+    'CREATE INDEX ix_staff_shifts_2 ON hrm_staff_shifts (branch_id, state, start_ms)',
     '''
-CREATE TABLE staff_punches (
+CREATE TABLE hrm_staff_punches (
   branch_id INTEGER NOT NULL,
   record_uid TEXT NOT NULL CHECK (length(record_uid) BETWEEN 1 AND 128),
   user_uid TEXT NOT NULL,
@@ -1164,14 +1194,14 @@ CREATE TABLE staff_punches (
   PRIMARY KEY (branch_id, record_uid),
   FOREIGN KEY (branch_id) REFERENCES org_branches(branch_id),
   UNIQUE (branch_id, user_uid, clock_in_ms),
-  FOREIGN KEY (branch_id, shift_uid) REFERENCES staff_shifts(branch_id, record_uid),
+  FOREIGN KEY (branch_id, shift_uid) REFERENCES hrm_staff_shifts(branch_id, record_uid),
   FOREIGN KEY (user_uid) REFERENCES org_users(user_uid),
   CHECK (clock_out_ms IS NULL OR clock_out_ms >= clock_in_ms)
 )
 ''',
-    'CREATE INDEX ix_staff_punches_1 ON staff_punches (branch_id, user_uid, state)',
+    'CREATE INDEX ix_staff_punches_1 ON hrm_staff_punches (branch_id, user_uid, state)',
     '''
-CREATE TABLE staff_leave_entries (
+CREATE TABLE hrm_staff_leave_entries (
   branch_id INTEGER NOT NULL,
   record_uid TEXT NOT NULL CHECK (length(record_uid) BETWEEN 1 AND 128),
   user_uid TEXT NOT NULL,
@@ -1193,9 +1223,9 @@ CREATE TABLE staff_leave_entries (
   FOREIGN KEY (user_uid) REFERENCES org_users(user_uid)
 )
 ''',
-    'CREATE INDEX ix_staff_leave_entries_1 ON staff_leave_entries (branch_id, user_uid, start_ms)',
+    'CREATE INDEX ix_staff_leave_entries_1 ON hrm_staff_leave_entries (branch_id, user_uid, start_ms)',
     '''
-CREATE TABLE staff_pay_lines (
+CREATE TABLE hrm_staff_pay_lines (
   branch_id INTEGER NOT NULL,
   record_uid TEXT NOT NULL CHECK (length(record_uid) BETWEEN 1 AND 128),
   user_uid TEXT NOT NULL,
@@ -1219,10 +1249,10 @@ CREATE TABLE staff_pay_lines (
   FOREIGN KEY (user_uid) REFERENCES org_users(user_uid)
 )
 ''',
-    'CREATE INDEX ix_staff_pay_lines_1 ON staff_pay_lines (branch_id, period_key, state)',
-    'CREATE INDEX ix_staff_pay_lines_2 ON staff_pay_lines (branch_id, user_uid, effective_ms)',
+    'CREATE INDEX ix_staff_pay_lines_1 ON hrm_staff_pay_lines (branch_id, period_key, state)',
+    'CREATE INDEX ix_staff_pay_lines_2 ON hrm_staff_pay_lines (branch_id, user_uid, effective_ms)',
     '''
-CREATE TABLE asset_jobs (
+CREATE TABLE ops_asset_jobs (
   branch_id INTEGER NOT NULL,
   record_uid TEXT NOT NULL CHECK (length(record_uid) BETWEEN 1 AND 128),
   resource_uid TEXT NOT NULL,
@@ -1247,10 +1277,10 @@ CREATE TABLE asset_jobs (
   CHECK (completed_ms IS NULL OR completed_ms >= opened_ms)
 )
 ''',
-    'CREATE INDEX ix_asset_jobs_1 ON asset_jobs (branch_id, resource_uid, opened_ms)',
-    'CREATE INDEX ix_asset_jobs_2 ON asset_jobs (branch_id, state, planned_ms)',
+    'CREATE INDEX ix_asset_jobs_1 ON ops_asset_jobs (branch_id, resource_uid, opened_ms)',
+    'CREATE INDEX ix_asset_jobs_2 ON ops_asset_jobs (branch_id, state, planned_ms)',
     '''
-CREATE TABLE asset_agreements (
+CREATE TABLE ops_asset_agreements (
   branch_id INTEGER NOT NULL,
   record_uid TEXT NOT NULL CHECK (length(record_uid) BETWEEN 1 AND 128),
   resource_uid TEXT NOT NULL,
@@ -1273,10 +1303,10 @@ CREATE TABLE asset_agreements (
   CHECK (end_ms >= start_ms)
 )
 ''',
-    'CREATE INDEX ix_asset_agreements_1 ON asset_agreements (branch_id, resource_uid, end_ms)',
-    'CREATE INDEX ix_asset_agreements_2 ON asset_agreements (branch_id, state, end_ms)',
+    'CREATE INDEX ix_asset_agreements_1 ON ops_asset_agreements (branch_id, resource_uid, end_ms)',
+    'CREATE INDEX ix_asset_agreements_2 ON ops_asset_agreements (branch_id, state, end_ms)',
     '''
-CREATE TABLE asset_events (
+CREATE TABLE ops_asset_events (
   branch_id INTEGER NOT NULL,
   record_uid TEXT NOT NULL CHECK (length(record_uid) BETWEEN 1 AND 128),
   resource_uid TEXT NOT NULL,
@@ -1299,8 +1329,8 @@ CREATE TABLE asset_events (
   FOREIGN KEY (custodian_uid) REFERENCES org_users(user_uid)
 )
 ''',
-    'CREATE INDEX ix_asset_events_1 ON asset_events (branch_id, custodian_uid, event_ms)',
-    'CREATE INDEX ix_asset_events_2 ON asset_events (branch_id, resource_uid, event_ms)',
+    'CREATE INDEX ix_asset_events_1 ON ops_asset_events (branch_id, custodian_uid, event_ms)',
+    'CREATE INDEX ix_asset_events_2 ON ops_asset_events (branch_id, resource_uid, event_ms)',
     '''
 CREATE TABLE fin_budgets (
   branch_id INTEGER NOT NULL,
@@ -1323,7 +1353,7 @@ CREATE TABLE fin_budgets (
 ''',
     'CREATE INDEX ix_fin_budgets_1 ON fin_budgets (branch_id, start_ms, end_ms)',
     '''
-CREATE TABLE stock_reservations (
+CREATE TABLE inv_stock_reservations (
   branch_id INTEGER NOT NULL,
   record_uid TEXT NOT NULL CHECK (length(record_uid) BETWEEN 1 AND 128),
   item_uid TEXT NOT NULL,
@@ -1341,9 +1371,9 @@ CREATE TABLE stock_reservations (
   FOREIGN KEY (item_uid) REFERENCES mst_items(item_uid)
 )
 ''',
-    'CREATE INDEX ix_stock_reservations_1 ON stock_reservations (branch_id, item_uid, state)',
+    'CREATE INDEX ix_stock_reservations_1 ON inv_stock_reservations (branch_id, item_uid, state)',
     '''
-CREATE TABLE unit_conversions (
+CREATE TABLE mst_unit_conversions (
   branch_id INTEGER NOT NULL,
   record_uid TEXT NOT NULL CHECK (length(record_uid) BETWEEN 1 AND 128),
   item_uid TEXT NOT NULL,
@@ -1364,9 +1394,9 @@ CREATE TABLE unit_conversions (
   CHECK (from_unit_uid <> to_unit_uid)
 )
 ''',
-    'CREATE INDEX ix_unit_conversions_1 ON unit_conversions (branch_id, from_unit_uid, to_unit_uid)',
+    'CREATE INDEX ix_unit_conversions_1 ON mst_unit_conversions (branch_id, from_unit_uid, to_unit_uid)',
     '''
-CREATE TABLE stock_cost_entries (
+CREATE TABLE inv_stock_cost_entries (
   branch_id INTEGER NOT NULL,
   record_uid TEXT NOT NULL CHECK (length(record_uid) BETWEEN 1 AND 128),
   movement_uid TEXT NOT NULL,
@@ -1386,10 +1416,10 @@ CREATE TABLE stock_cost_entries (
   CHECK (qty_delta_milli <> 0)
 )
 ''',
-    'CREATE INDEX ix_stock_cost_entries_1 ON stock_cost_entries (branch_id, item_uid, event_ms)',
-    'CREATE INDEX ix_stock_cost_entries_2 ON stock_cost_entries (branch_id, layer_ref, event_ms)',
+    'CREATE INDEX ix_stock_cost_entries_1 ON inv_stock_cost_entries (branch_id, item_uid, event_ms)',
+    'CREATE INDEX ix_stock_cost_entries_2 ON inv_stock_cost_entries (branch_id, layer_ref, event_ms)',
     '''
-CREATE TABLE report_definitions (
+CREATE TABLE rpt_definitions (
   branch_id INTEGER NOT NULL,
   record_uid TEXT NOT NULL CHECK (length(record_uid) BETWEEN 1 AND 128),
   owner_uid TEXT NOT NULL,
@@ -1408,9 +1438,9 @@ CREATE TABLE report_definitions (
   FOREIGN KEY (branch_id, schedule_uid) REFERENCES ops_schedules(branch_id, record_uid)
 )
 ''',
-    'CREATE INDEX ix_report_definitions_1 ON report_definitions (branch_id, owner_uid, state)',
+    'CREATE INDEX ix_report_definitions_1 ON rpt_definitions (branch_id, owner_uid, state)',
     '''
-CREATE TABLE staff_profiles (
+CREATE TABLE hrm_staff_profiles (
   branch_id INTEGER NOT NULL,
   record_uid TEXT NOT NULL CHECK (length(record_uid) BETWEEN 1 AND 128),
   user_uid TEXT NOT NULL,
@@ -1428,9 +1458,9 @@ CREATE TABLE staff_profiles (
   FOREIGN KEY (user_uid) REFERENCES org_users(user_uid)
 )
 ''',
-    'CREATE INDEX ix_staff_profiles_1 ON staff_profiles (branch_id, employment_state)',
+    'CREATE INDEX ix_staff_profiles_1 ON hrm_staff_profiles (branch_id, employment_state)',
     '''
-CREATE TABLE replica_identity (
+CREATE TABLE syn_replica_identity (
   branch_id INTEGER NOT NULL,
   record_uid TEXT NOT NULL CHECK (length(record_uid) BETWEEN 1 AND 128),
   entity_kind TEXT NOT NULL,
@@ -1446,9 +1476,9 @@ CREATE TABLE replica_identity (
   UNIQUE (branch_id, entity_kind, host_key)
 )
 ''',
-    'CREATE INDEX ix_replica_identity_1 ON replica_identity (branch_id, entity_kind, server_revision)',
+    'CREATE INDEX ix_replica_identity_1 ON syn_replica_identity (branch_id, entity_kind, server_revision)',
     '''
-CREATE TABLE replica_checkpoints (
+CREATE TABLE syn_replica_checkpoints (
   branch_id INTEGER NOT NULL,
   record_uid TEXT NOT NULL CHECK (length(record_uid) BETWEEN 1 AND 128),
   installation_uid TEXT NOT NULL,
@@ -1466,9 +1496,9 @@ CREATE TABLE replica_checkpoints (
   UNIQUE (branch_id, installation_uid, stream_key, filter_version)
 )
 ''',
-    'CREATE INDEX ix_replica_checkpoints_1 ON replica_checkpoints (branch_id, stream_key, applied_seq)',
+    'CREATE INDEX ix_replica_checkpoints_1 ON syn_replica_checkpoints (branch_id, stream_key, applied_seq)',
     '''
-CREATE TABLE replica_commands (
+CREATE TABLE syn_replica_commands (
   branch_id INTEGER NOT NULL,
   record_uid TEXT NOT NULL CHECK (length(record_uid) BETWEEN 1 AND 128),
   installation_uid TEXT NOT NULL,
@@ -1491,10 +1521,10 @@ CREATE TABLE replica_commands (
   UNIQUE (branch_id, installation_uid, local_seq)
 )
 ''',
-    'CREATE INDEX ix_replica_commands_1 ON replica_commands (branch_id, state, next_attempt_ms)',
-    'CREATE INDEX ix_replica_commands_2 ON replica_commands (branch_id, aggregate_kind, aggregate_uid)',
+    'CREATE INDEX ix_replica_commands_1 ON syn_replica_commands (branch_id, state, next_attempt_ms)',
+    'CREATE INDEX ix_replica_commands_2 ON syn_replica_commands (branch_id, aggregate_kind, aggregate_uid)',
     '''
-CREATE TABLE policy_leases (
+CREATE TABLE sys_policy_leases (
   branch_id INTEGER NOT NULL,
   record_uid TEXT NOT NULL CHECK (length(record_uid) BETWEEN 1 AND 128),
   installation_uid TEXT NOT NULL,
@@ -1515,7 +1545,7 @@ CREATE TABLE policy_leases (
   CHECK (expires_ms > issued_ms)
 )
 ''',
-    'CREATE INDEX ix_policy_leases_1 ON policy_leases (branch_id, expires_ms)',
+    'CREATE INDEX ix_policy_leases_1 ON sys_policy_leases (branch_id, expires_ms)',
     '''
 CREATE TABLE fin_standalone_settlements (
   branch_id INTEGER NOT NULL,
@@ -1546,6 +1576,73 @@ CREATE TABLE fin_standalone_settlements (
     'CREATE INDEX ix_fin_standalone_settlements_1 ON fin_standalone_settlements (branch_id, state, confirmed_ms)',
     'CREATE INDEX ix_fin_standalone_settlements_2 ON fin_standalone_settlements (branch_id, party_uid, confirmed_ms)',
   ];
+
+  // In-place v6 -> v7 rename. Missing old names are permitted only during
+  // earlier upgrades where v6 tables are created directly with v7 names.
+  // SQLite ALTER TABLE RENAME preserves rows and updates FK/trigger SQL.
+  static Future<void> migrateVersion7TableNames(
+    DatabaseExecutor db, {
+    bool allowMissing = false,
+  }) async {
+    final tableRows = await db.rawQuery(
+      "SELECT name FROM sqlite_master WHERE type='table'",
+    );
+    final existingTables = <String>{
+      for (final row in tableRows)
+        if (row['name'] is String) row['name'] as String,
+    };
+
+    for (final entry in version7TableRenames.entries) {
+      final hasLegacy = existingTables.contains(entry.key);
+      final hasCurrent = existingTables.contains(entry.value);
+      if (hasLegacy && hasCurrent) {
+        throw StateError(
+          'Both legacy and v7 tables exist: ${entry.key}, ${entry.value}',
+        );
+      }
+      if (hasLegacy) {
+        await db.execute(
+          'ALTER TABLE "${entry.key}" RENAME TO "${entry.value}"',
+        );
+        existingTables
+          ..remove(entry.key)
+          ..add(entry.value);
+      } else if (!hasCurrent && !allowMissing) {
+        throw StateError(
+          'Cannot complete v7 migration; table missing: ${entry.key}',
+        );
+      }
+    }
+
+    if (existingTables.contains('syn_queue')) {
+      final queueColumns = await db.rawQuery('PRAGMA table_info(syn_queue)');
+      if (!queueColumns.any((row) => row['name'] == 'table_name')) {
+        throw StateError('syn_queue.table_name is required for v7 migration');
+      }
+      // Existing pending v1 events carry their source table name as data.
+      for (final entry in version7TableRenames.entries) {
+        await db.update(
+          'syn_queue',
+          <String, Object?>{'table_name': entry.value},
+          where: 'table_name = ?',
+          whereArgs: <Object?>[entry.key],
+        );
+      }
+    } else if (!allowMissing) {
+      throw StateError('Cannot complete v7 migration; syn_queue is missing');
+    }
+
+    // ALTER TABLE updates trigger bodies, but not trigger names. Remove the
+    // old capture triggers so the activated open can install exactly one set.
+    for (final legacyTable in const <String>['media_assets', 'media_links']) {
+      await db.execute(
+        'DROP TRIGGER IF EXISTS trg_${legacyTable}_sync_insert',
+      );
+      await db.execute(
+        'DROP TRIGGER IF EXISTS trg_${legacyTable}_sync_update',
+      );
+    }
+  }
 
   static Future<void> refreshDirtyTriggers(Database db) async {
     for (final table in _tables) {
@@ -1677,7 +1774,7 @@ class _TableSpec {
     return 'CREATE TRIGGER IF NOT EXISTS trg_${name}_dirty '
         'AFTER UPDATE OF ${fields.join(', ')} ON $name '
         'FOR EACH ROW WHEN ($changed) AND NOT EXISTS ('
-        "SELECT 1 FROM sync_queue WHERE direction='PULL' "
+        "SELECT 1 FROM syn_queue WHERE direction='PULL' "
         "AND status='APPLYING') BEGIN "
         'UPDATE $name SET '
         "sync_status = 'NOT_SYNCED', "
@@ -1698,9 +1795,9 @@ class _TableSpec {
     final uidField = primaryKey.replaceFirst(RegExp(r'_id$'), '_uid');
     return 'CREATE TRIGGER trg_${name}_sync_insert '
         'AFTER INSERT ON $name FOR EACH ROW '
-        'WHEN NOT EXISTS (SELECT 1 FROM sync_queue '
+        'WHEN NOT EXISTS (SELECT 1 FROM syn_queue '
         "WHERE direction='PULL' AND status='APPLYING') "
-        'BEGIN INSERT INTO sync_queue '
+        'BEGIN INSERT INTO syn_queue '
         '(event_uid,direction,table_name,record_uid,changes_json,'
         'device_uid,branch_uid,created_at,status) VALUES '
         '(lower(hex(randomblob(16))),'
@@ -1717,9 +1814,9 @@ class _TableSpec {
         .join(' OR ');
     return 'CREATE TRIGGER trg_${name}_sync_update '
         'AFTER UPDATE OF ${fields.join(', ')} ON $name FOR EACH ROW '
-        'WHEN ($changed) AND NOT EXISTS (SELECT 1 FROM sync_queue '
+        'WHEN ($changed) AND NOT EXISTS (SELECT 1 FROM syn_queue '
         "WHERE direction='PULL' AND status='APPLYING') "
-        'BEGIN INSERT INTO sync_queue '
+        'BEGIN INSERT INTO syn_queue '
         '(event_uid,direction,table_name,record_uid,changes_json,'
         'device_uid,branch_uid,created_at,status) VALUES '
         '(lower(hex(randomblob(16))),'
@@ -1731,7 +1828,7 @@ class _TableSpec {
 
   String syncBackfillSql(String deviceSql, String branchSql) {
     final uidField = primaryKey.replaceFirst(RegExp(r'_id$'), '_uid');
-    return 'INSERT INTO sync_queue '
+    return 'INSERT INTO syn_queue '
         '(event_uid,direction,table_name,record_uid,changes_json,'
         'device_uid,branch_uid,created_at,status) '
         'SELECT lower(hex(randomblob(16))),'
@@ -1739,7 +1836,7 @@ class _TableSpec {
         "json_object('op','INSERT','new',${snapshotJsonSql('t')}),"
         "$deviceSql,$branchSql,$_utcMilliseconds,'PENDING' "
         'FROM $name AS t WHERE t.sync_status = '
-        "'NOT_SYNCED' AND NOT EXISTS (SELECT 1 FROM sync_queue AS q "
+        "'NOT_SYNCED' AND NOT EXISTS (SELECT 1 FROM syn_queue AS q "
         "WHERE q.table_name='$name' AND q.record_uid=t.$uidField "
         "AND q.direction='PUSH')";
   }

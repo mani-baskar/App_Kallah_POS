@@ -157,6 +157,42 @@ SupplierService supplier profile/catalog/quote coordination-ku owner. Existing s
 
 **Indha module-la strict-a follow panna vendiyadhu:** Supplier quote or dispatch notice-ai stock/payment transaction-nu treat panna koodathu. Actual receipt, payable, payment respective owner moolama confirm aaganum.
 
+## Version 7 — Table name prefix standard
+
+Ippo SQLite-um Hosting-um use pannura application-owned physical table names ellam **3 lowercase letters + underscore + table name** format-la irukkanum. Example: `crd_obligations`, `inv_stock_reservations`, `syn_queue`.
+
+Function key, binding code, column name, API route ellam idhunaala change aagaadhu. Physical table identifier mattum approved mapping padi maarum. Local SQLite table-um Hosting destination table-um different-a irukkalaam; mapping document-la exact destination retain pannanum.
+
+| Old SQLite name | New SQLite name |
+| --- | --- |
+| `asset_agreements` | `ops_asset_agreements` |
+| `asset_events` | `ops_asset_events` |
+| `asset_jobs` | `ops_asset_jobs` |
+| `cash_entries` | `fin_cash_entries` |
+| `credit_allocations` | `crd_allocations` |
+| `credit_obligations` | `crd_obligations` |
+| `media_assets` | `med_assets` |
+| `media_links` | `med_links` |
+| `party_contacts` | `mst_party_contacts` |
+| `party_terms` | `mst_party_terms` |
+| `policy_leases` | `sys_policy_leases` |
+| `replica_checkpoints` | `syn_replica_checkpoints` |
+| `replica_commands` | `syn_replica_commands` |
+| `replica_identity` | `syn_replica_identity` |
+| `report_definitions` | `rpt_definitions` |
+| `staff_leave_entries` | `hrm_staff_leave_entries` |
+| `staff_pay_lines` | `hrm_staff_pay_lines` |
+| `staff_profiles` | `hrm_staff_profiles` |
+| `staff_punches` | `hrm_staff_punches` |
+| `staff_shifts` | `hrm_staff_shifts` |
+| `stock_cost_entries` | `inv_stock_cost_entries` |
+| `stock_reservations` | `inv_stock_reservations` |
+| `supplier_catalog_lines` | `sup_catalog_lines` |
+| `sync_queue` | `syn_queue` |
+| `unit_conversions` | `mst_unit_conversions` |
+
+Version 7 migration old v6 table-ai `ALTER TABLE ... RENAME TO` moolama preserve pannum. `syn_queue.table_name`-la pending events-oda old table references-um new name-ku update aagum. Fresh install direct-a new names use pannum. Data wipe, SQLCipher key change, app uninstall thevai illa.
+
 ## 8. SQLite table bindings and Hosting mapping
 
 Keela irukkura binding code ovvoru function row-layum use aagum. Idhu SQLite local table-aiyum Hosting source/destination table-aiyum connect pannum. Column names exact technical identifiers; spelling change panna koodathu. Ovvoru query-um active `branch_id`, revision, visibility, soft-delete filters apply pannanum.
@@ -185,43 +221,43 @@ Keela irukkura binding code ovvoru function row-layum use aagum. Idhu SQLite loc
 | CS | `fin_cash_sessions` | cash_session_id, cash_session_uid, branch_id, opened_by_user_id, closed_by_user_id, opening_paise, closing_paise, opened_at_ms, closed_at_ms, status, drawer_code | fin_cash_sessions |
 | PY | `fin_payments` | payment_id, payment_uid, branch_id, sale_id, purchase_id, return_id, expense_id, cash_session_id, method, direction, amount_paise, payment_status, reference_code, occurred_at_ms | fin_payments |
 | MV | `inv_stock_movements` | movement_id, movement_uid, branch_id, item_id, sale_line_id, purchase_line_id, return_line_id, reason, qty_delta_milli, movement_at_ms, notes | inv_stock_movements / inv_stock_balances (projection) |
-| MD | `media_assets` | media_id, media_uid, relative_path, thumbnail_path, mime_type, width_px, height_px, byte_count, sha256, file_status | mst_images / ops_evidence_links + object storage |
-| ML | `media_links` | media_link_id, media_link_uid, media_id, item_id, branch_id, party_id, user_id, resource_id, sale_id, purchase_id, return_id, expense_id, purpose, display_order, is_primary | mst_images / ops_evidence_links |
+| MD | `med_assets` | media_id, media_uid, relative_path, thumbnail_path, mime_type, width_px, height_px, byte_count, sha256, file_status | mst_images / ops_evidence_links + object storage |
+| ML | `med_links` | media_link_id, media_link_uid, media_id, item_id, branch_id, party_id, user_id, resource_id, sale_id, purchase_id, return_id, expense_id, purpose, display_order, is_primary | mst_images / ops_evidence_links |
 | A | `sys_audit_events` | audit_id, audit_uid, branch_id, actor_user_id, device_id, entity_type, entity_uid, action, event_at_ms, details_json | ops_revision_audit (business) / org_audit_logs (control) |
 | D | `org_devices` | device_id, branch_id, assigned_user_id, device_label, platform, status | org_devices |
-| Q | `sync_queue` | id, event_uid, direction, table_name, record_uid, changes_json, device_uid, branch_uid, created_at, status | ops_sync_operations / ops_sync_changes (published v1 pilot, incompatible client envelope) |
+| Q | `syn_queue` | id, event_uid, direction, table_name, record_uid, changes_json, device_uid, branch_uid, created_at, status | ops_sync_operations / ops_sync_changes (published v1 pilot, incompatible client envelope) |
 | W | `ops_work_items` | source_kind, source_uid, action_code, state, requested_by, assignee_uid, peer_branch_ref, previous_uid, reason, due_at_ms, decided_by, decided_at_ms, amount_paise, request_key | ops_work_items |
 | SC | `ops_schedules` | source_kind, source_uid, cadence, timezone_name, start_ms, next_due_ms, end_ms, last_cycle_key, state | ops_schedules |
 | DS | `ops_document_steps` | step_kind, source_uid, previous_uid, party_uid, resource_uid, staff_uid, counterparty_ref, state, document_no, request_key, occurred_at_ms, due_at_ms, completed_at_ms, charge_paise, note | ops_document_steps |
 | DL | `ops_step_lines` | step_uid, line_no, item_uid, source_line_uid, qty_milli, accepted_milli, rejected_milli, unit_price_paise, charge_paise, tax_paise, line_state, instruction | ops_step_lines |
 | BK | `ops_bookings` | resource_uid, party_uid, order_uid, start_ms, end_ms, covers, state, contact_ref | ops_bookings |
-| SO | `supplier_catalog_lines` | party_uid, item_uid, offer_ref, pack_milli, min_milli, unit_price_paise, freight_paise, tax_paise, lead_days, valid_from_ms, valid_to_ms, state | supplier_catalog_lines |
-| PT | `party_terms` | party_uid, side, valid_from_ms, terms_days, limit_paise, state, tier, preferred_contact_uid, approval_uid | party_terms |
-| PC | `party_contacts` | party_uid, contact_kind, label, phone, email, address_text, tax_ref, valid_from_ms, valid_to_ms | party_contacts |
+| SO | `sup_catalog_lines` | party_uid, item_uid, offer_ref, pack_milli, min_milli, unit_price_paise, freight_paise, tax_paise, lead_days, valid_from_ms, valid_to_ms, state | sup_catalog_lines |
+| PT | `mst_party_terms` | party_uid, side, valid_from_ms, terms_days, limit_paise, state, tier, preferred_contact_uid, approval_uid | mst_party_terms |
+| PC | `mst_party_contacts` | party_uid, contact_kind, label, phone, email, address_text, tax_ref, valid_from_ms, valid_to_ms | mst_party_contacts |
 | CG | `crm_groups` | group_code, name, group_kind, state, rule_ref | crm_groups |
 | GM | `crm_group_members` | group_uid, party_uid, start_ms, end_ms | crm_group_members |
 | CI | `crm_interactions` | party_uid, interaction_kind, source_uid, channel, state, actor_uid, event_ms, due_ms, score, amount_paise, evidence_ref, note | crm_interactions |
 | RW | `crm_reward_entries` | party_uid, program_uid, source_uid, entry_kind, points_delta, event_ms, expires_ms, reversal_of | crm_reward_entries |
-| OB | `credit_obligations` | party_uid, side, source_kind, source_uid, principal_paise, issue_ms, due_ms, original_due_ms, currency, state | credit_obligations |
-| AL | `credit_allocations` | obligation_uid, evidence_kind, evidence_uid, leg_no, amount_paise, direction, effective_ms, reversal_of, approval_uid | credit_allocations |
-| CE | `cash_entries` | session_uid, source_kind, source_uid, leg_no, direction, amount_paise, actor_uid, event_ms, note | fin_cash_entries |
-| SH | `staff_shifts` | user_uid, shift_kind, start_ms, end_ms, state, parent_uid, request_uid, paid, timezone_name | staff_shifts |
-| PN | `staff_punches` | user_uid, shift_uid, clock_in_ms, clock_out_ms, method, state, proof_ref | org_staff_attendance |
-| LE | `staff_leave_entries` | user_uid, leave_kind, source_uid, entry_kind, minutes_delta, start_ms, end_ms, state, approval_uid | staff_leave_entries |
-| PAY | `staff_pay_lines` | user_uid, period_key, component, source_uid, effective_ms, quantity_milli, rate_paise, amount_paise, state, paid_ref, approval_uid | staff_pay_lines |
-| AJ | `asset_jobs` | resource_uid, job_kind, state, technician_uid, planned_ms, opened_ms, completed_ms, expense_uid, work_uid, downtime_ms, note | ops_asset_maintenance |
-| AA | `asset_agreements` | resource_uid, agreement_kind, party_uid, start_ms, end_ms, cost_paise, residual_paise, useful_months, contract_ref, state | asset_agreements |
-| AE | `asset_events` | resource_uid, event_kind, actor_uid, custodian_uid, source_uid, event_ms, amount_paise, approval_uid, note | asset_events |
+| OB | `crd_obligations` | party_uid, side, source_kind, source_uid, principal_paise, issue_ms, due_ms, original_due_ms, currency, state | crd_obligations |
+| AL | `crd_allocations` | obligation_uid, evidence_kind, evidence_uid, leg_no, amount_paise, direction, effective_ms, reversal_of, approval_uid | crd_allocations |
+| CE | `fin_cash_entries` | session_uid, source_kind, source_uid, leg_no, direction, amount_paise, actor_uid, event_ms, note | fin_cash_entries |
+| SH | `hrm_staff_shifts` | user_uid, shift_kind, start_ms, end_ms, state, parent_uid, request_uid, paid, timezone_name | hrm_staff_shifts |
+| PN | `hrm_staff_punches` | user_uid, shift_uid, clock_in_ms, clock_out_ms, method, state, proof_ref | org_staff_attendance |
+| LE | `hrm_staff_leave_entries` | user_uid, leave_kind, source_uid, entry_kind, minutes_delta, start_ms, end_ms, state, approval_uid | hrm_staff_leave_entries |
+| PAY | `hrm_staff_pay_lines` | user_uid, period_key, component, source_uid, effective_ms, quantity_milli, rate_paise, amount_paise, state, paid_ref, approval_uid | hrm_staff_pay_lines |
+| AJ | `ops_asset_jobs` | resource_uid, job_kind, state, technician_uid, planned_ms, opened_ms, completed_ms, expense_uid, work_uid, downtime_ms, note | ops_asset_maintenance |
+| AA | `ops_asset_agreements` | resource_uid, agreement_kind, party_uid, start_ms, end_ms, cost_paise, residual_paise, useful_months, contract_ref, state | ops_asset_agreements |
+| AE | `ops_asset_events` | resource_uid, event_kind, actor_uid, custodian_uid, source_uid, event_ms, amount_paise, approval_uid, note | ops_asset_events |
 | FB | `fin_budgets` | category_code, start_ms, end_ms, amount_paise, state, approval_uid | fin_budgets |
-| SR | `stock_reservations` | item_uid, source_line_uid, bucket, qty_milli, state, expires_ms | stock_reservations |
-| UC | `unit_conversions` | item_uid, from_unit_uid, to_unit_uid, numerator, denominator, effective_ms | unit_conversions |
-| CO | `stock_cost_entries` | movement_uid, layer_ref, item_uid, qty_delta_milli, value_delta_paise, event_ms | stock_cost_entries |
-| RD | `report_definitions` | owner_uid, name, spec_version, definition_json, state, output_format, schedule_uid | report_definitions |
-| SP | `staff_profiles` | user_uid, display_name, phone, joined_ms, employment_type, employment_state | org_staff_profiles |
-| ID | `replica_identity` | entity_kind, entity_uid, host_key, server_revision | replica_identity |
-| CK | `replica_checkpoints` | installation_uid, stream_key, filter_version, epoch, applied_seq, snapshot_uid, confirmed_ms | replica_checkpoints |
-| CMD | `replica_commands` | installation_uid, local_seq, aggregate_kind, aggregate_uid, base_revision, actor_uid, policy_revision, function_key, command_body, request_hash, state, next_attempt_ms | ops_replica_log (v2) |
-| LS | `policy_leases` | installation_uid, actor_uid, purpose, policy_revision, issued_ms, expires_ms, verified_server_ms, key_id, signed_envelope | org_licenses / org_plans / org_user_branches / org_devices + signed policy endpoint |
+| SR | `inv_stock_reservations` | item_uid, source_line_uid, bucket, qty_milli, state, expires_ms | inv_stock_reservations |
+| UC | `mst_unit_conversions` | item_uid, from_unit_uid, to_unit_uid, numerator, denominator, effective_ms | mst_unit_conversions |
+| CO | `inv_stock_cost_entries` | movement_uid, layer_ref, item_uid, qty_delta_milli, value_delta_paise, event_ms | inv_stock_cost_entries |
+| RD | `rpt_definitions` | owner_uid, name, spec_version, definition_json, state, output_format, schedule_uid | rpt_definitions |
+| SP | `hrm_staff_profiles` | user_uid, display_name, phone, joined_ms, employment_type, employment_state | org_staff_profiles |
+| ID | `syn_replica_identity` | entity_kind, entity_uid, host_key, server_revision | syn_replica_identity |
+| CK | `syn_replica_checkpoints` | installation_uid, stream_key, filter_version, epoch, applied_seq, snapshot_uid, confirmed_ms | syn_replica_checkpoints |
+| CMD | `syn_replica_commands` | installation_uid, local_seq, aggregate_kind, aggregate_uid, base_revision, actor_uid, policy_revision, function_key, command_body, request_hash, state, next_attempt_ms | ops_replica_log (v2) |
+| LS | `sys_policy_leases` | installation_uid, actor_uid, purpose, policy_revision, issued_ms, expires_ms, verified_server_ms, key_id, signed_envelope | org_licenses / org_plans / org_user_branches / org_devices + signed policy endpoint |
 | ST | `fin_standalone_settlements` | source_kind, source_uid, leg_no, party_uid, user_uid, method, direction, amount_paise, state, reference_code, confirmed_ms | fin_standalone_settlements |
 
 ## 9. Ovvoru function-oda owner mapping

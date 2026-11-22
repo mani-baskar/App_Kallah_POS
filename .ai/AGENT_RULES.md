@@ -4,7 +4,7 @@
 
 **Source of truth:** `mani-baskar/App_Kallah_POS`, branch `v1.0.1`.
 **Companion document:** [PROJECT_CONTEXT.md](./PROJECT_CONTEXT.md).
-**Last agreed:** 2026-11-18.
+**Last agreed:** 2026-11-22.
 
 > User's core rule (Tamil): "Enoda approval illama entha folder structure ayum change or modify panna koodathu. Already ulla code-ah first reuse pannunga. Enakku puriyura maadhiri simple-a maintain pannunga."
 >
@@ -79,6 +79,15 @@ For future work, keep module-specific screens and functionality in the correspon
 - Do not open independent SQLite databases from feature screens, duplicate CREATE TABLE statements, or change live schema, migration behavior, sync rules or API contracts without a separate, explicit approval.
 - Runtime database belongs in OS-appropriate app data, never in the source tree.
 - Preserve current Android and Windows compatibility and never introduce an online-only dependency for an offline operation without approval.
+
+### 5.1 Physical table naming standard (approved 2026-11-22)
+
+- Every application-owned physical table in SQLite and Hosting MariaDB MUST use exactly three lowercase ASCII letters, followed by an underscore and a descriptive snake_case name: `<prefix>_<table_name>`.
+- Do not create unprefixed application tables. SQLite engine-owned objects such as `sqlite_sequence` are exempt. Views, indexes and triggers are not physical tables.
+- Approved domain prefixes: `org_`, `app_`, `mst_`, `biz_`, `pos_`, `fin_`, `inv_`, `med_`, `ops_`, `crm_`, `crd_`, `hrm_`, `sup_`, `sys_`, `syn_`, and `rpt_`.
+- SQLite and Hosting table names may differ when the approved mapping explicitly points to a shared canonical Hosting table. Keep both identifiers explicit in the mapping documents.
+- An approved table rename must update CREATE/ALTER SQL, foreign-key references, runtime SQL, triggers, indexes where their definitions reference the table, and queued `table_name` values. Preserve records and verify foreign keys; never use uninstall/reinstall or DROP/CREATE as a migration substitute.
+- Increment the SQLite schema version for a rename and support both fresh installation and in-place migration from the previous version.
 
 ## 6. UI reuse and performance
 

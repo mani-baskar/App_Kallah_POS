@@ -13,6 +13,7 @@ import 'package:http/testing.dart';
 import 'package:path/path.dart' as path;
 import 'package:shared_preferences_platform_interface/in_memory_shared_preferences_async.dart';
 import 'package:shared_preferences_platform_interface/shared_preferences_async_platform_interface.dart';
+import 'package:sqflite_common/sqlite_api.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 const _devices = <Map<String, dynamic>>[
@@ -81,6 +82,187 @@ Future<AppDatabase> _createDatabase(Directory folder) async {
 void main() {
   setUpAll(sqfliteFfiInit);
 
+  test(
+    'SQLite v6 to v7 migration renames tables and preserves queued references',
+    () async {
+      final folder = await Directory.systemTemp.createTemp('kallah_schema_v7_');
+      final databasePath = path.join(folder.path, 'v6.db');
+      final databaseKey =
+          base64UrlEncode(List<int>.generate(32, (i) => i + 1));
+      final keyHex = base64Url
+          .decode(base64Url.normalize(databaseKey))
+          .map((value) => value.toRadixString(16).padLeft(2, '0'))
+          .join();
+
+      final fixture = await databaseFactoryFfiNoIsolate.openDatabase(
+        databasePath,
+        options: OpenDatabaseOptions(
+          version: 6,
+          onConfigure: (db) async {
+            await db.execute("PRAGMA key = \"x'$keyHex'\"");
+            await db.execute('PRAGMA foreign_keys = ON');
+          },
+          onCreate: (db, version) async {
+            for (final entry in DatabaseTables.version7TableRenames.entries) {
+              switch (entry.key) {
+                case 'sync_queue':
+                  await db.execute(
+                    'CREATE TABLE sync_queue ('
+                    'id INTEGER PRIMARY KEY AUTOINCREMENT, '
+                    'table_name TEXT NOT NULL)',
+                  );
+                  break;
+                case 'credit_obligations':
+                  await db.execute(
+                    'CREATE TABLE credit_obligations ('
+                    'record_uid TEXT PRIMARY KEY)',
+                  );
+                  break;
+                case 'credit_allocations':
+                  await db.execute(
+                    'CREATE TABLE credit_allocations ('
+                    'record_uid TEXT PRIMARY KEY, '
+                    'obligation_uid TEXT NOT NULL, '
+                    'FOREIGN KEY(obligation_uid) '
+                    'REFERENCES credit_obligations(record_uid))',
+                  );
+                  break;
+                case 'staff_shifts':
+                  await db.execute(
+                    'CREATE TABLE staff_shifts (record_uid TEXT PRIMARY KEY)',
+                  );
+                  break;
+                case 'staff_punches':
+                  await db.execute(
+                    'CREATE TABLE staff_punches ('
+                    'record_uid TEXT PRIMARY KEY, '
+                    'shift_uid TEXT NOT NULL, '
+                    'FOREIGN KEY(shift_uid) REFERENCES staff_shifts(record_uid))',
+                  );
+                  break;
+                case 'media_assets':
+                  await db.execute(
+                    'CREATE TABLE media_assets (record_uid TEXT PRIMARY KEY)',
+                  );
+                  break;
+                case 'media_links':
+                  await db.execute(
+                    'CREATE TABLE media_links ('
+                    'record_uid TEXT PRIMARY KEY, '
+                    'media_uid TEXT NOT NULL, '
+                    'FOREIGN KEY(media_uid) REFERENCES media_assets(record_uid))',
+                  );
+                  break;
+                default:
+                  await db.execute(
+                    'CREATE TABLE "${entry.key}" (record_uid TEXT PRIMARY KEY)',
+                  );
+                  break;
+              }
+            }
+
+            await db.insert('credit_obligations', {'record_uid': 'due-1'});
+            await db.insert('credit_allocations', {
+              'record_uid': 'allocation-1',
+              'obligation_uid': 'due-1',
+            });
+            await db.insert('staff_shifts', {'record_uid': 'shift-1'});
+            await db.insert('staff_punches', {
+              'record_uid': 'punch-1',
+              'shift_uid': 'shift-1',
+            });
+            await db.insert('media_assets', {'record_uid': 'media-1'});
+            await db.insert('media_links', {
+              'record_uid': 'media-link-1',
+              'media_uid': 'media-1',
+            });
+            await db.insert('sync_queue', {'table_name': 'credit_obligations'});
+            await db.insert('sync_queue', {'table_name': 'media_assets'});
+            await db.insert('sync_queue', {'table_name': 'sync_queue'});
+          },
+        ),
+      );
+      await fixture.close();
+
+      final database = AppDatabase(
+        databaseFactory: databaseFactoryFfiNoIsolate,
+        databasePath: databasePath,
+        databaseKey: databaseKey,
+      );
+
+      try {
+        final migrated = await database.open();
+        final tableRows = await migrated.rawQuery(
+          "SELECT name FROM sqlite_master WHERE type='table'",
+        );
+        final tableNames = tableRows
+            .map((row) => row['name'] as String)
+            .toSet();
+
+        expect(DatabaseTables.version, 7);
+        expect(DatabaseTables.version7TableRenames.length, 25);
+        for (final entry in DatabaseTables.version7TableRenames.entries) {
+          expect(tableNames, contains(entry.value), reason: entry.value);
+          expect(tableNames, isNot(contains(entry.key)), reason: entry.key);
+        }
+
+        final queued = await migrated.query(
+          'syn_queue',
+          columns: ['table_name'],
+          orderBy: 'id ASC',
+        );
+        expect(
+          queued.map((row) => row['table_name']).toList(),
+          ['crd_obligations', 'med_assets', 'syn_queue'],
+        );
+
+        expect(
+          (await migrated.query('crd_obligations')).single['record_uid'],
+          'due-1',
+        );
+        expect(
+          (await migrated.query('crd_allocations')).single['obligation_uid'],
+          'due-1',
+        );
+        expect(
+          (await migrated.query('hrm_staff_punches')).single['shift_uid'],
+          'shift-1',
+        );
+        expect(
+          (await migrated.query('med_links')).single['media_uid'],
+          'media-1',
+        );
+
+        expect(
+          (await migrated.rawQuery(
+            'PRAGMA foreign_key_list(crd_allocations)',
+          )).single['table'],
+          'crd_obligations',
+        );
+        expect(
+          (await migrated.rawQuery(
+            'PRAGMA foreign_key_list(hrm_staff_punches)',
+          )).single['table'],
+          'hrm_staff_shifts',
+        );
+        expect(
+          (await migrated.rawQuery(
+            'PRAGMA foreign_key_list(med_links)',
+          )).single['table'],
+          'med_assets',
+        );
+        expect(await migrated.rawQuery('PRAGMA foreign_key_check'), isEmpty);
+        expect(
+          (await migrated.rawQuery('PRAGMA user_version')).single['user_version'],
+          7,
+        );
+      } finally {
+        await database.close();
+        await folder.delete(recursive: true);
+      }
+    },
+  );
+
   test('Device-to-user assignment and plan limits stay in scoped local SQLite',
       () async {
     final folder = await Directory.systemTemp.createTemp('kallah_system_local_');
@@ -118,7 +300,7 @@ void main() {
         whereArgs: ['plan.current', 'plan.import_limits']);
       expect(settings.length, 2);
       expect(settings.every((row) => row['sync_status'] == 'SYNCED'), isTrue);
-      final planPush = await rows.query('sync_queue',
+      final planPush = await rows.query('syn_queue',
           where: "direction='PUSH' AND table_name='app_settings'");
       expect(planPush, isEmpty);
       await expectLater(db.applySystemPlan(

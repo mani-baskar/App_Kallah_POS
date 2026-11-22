@@ -4,7 +4,7 @@ import 'package:sqflite_common/sqlite_api.dart';
 
 import 'database_tables.dart';
 
-// KALLAH POS — local SQLite connection மற்றும் Version-6 schema lifecycle.
+// KALLAH POS — local SQLite connection மற்றும் Version-7 schema lifecycle.
 //
 // முக்கியமான பிரிவுகள்:
 //   database_tables.dart -> CREATE TABLE/INDEX/VIEW/TRIGGER definitions
@@ -98,6 +98,10 @@ class AppDatabase {
             }
             if (oldVersion < 3 && newVersion >= 3) {
               await DatabaseTables.createSyncQueue(db);
+              await DatabaseTables.migrateVersion7TableNames(
+                db,
+                allowMissing: true,
+              );
               await DatabaseTables.refreshDirtyTriggers(db);
             }
             if (oldVersion < 4 && newVersion >= 4) {
@@ -115,7 +119,10 @@ class AppDatabase {
             if (oldVersion < 6 && newVersion >= 6) {
               await DatabaseTables.createVersion6Foundations(db);
             }
-            if (newVersion > 6) {
+            if (oldVersion < 7 && newVersion >= 7) {
+              await DatabaseTables.migrateVersion7TableNames(db);
+            }
+            if (newVersion > 7) {
               throw UnsupportedError(
                 'No approved KALLAH migration from version '
                 '$oldVersion to $newVersion',
@@ -296,7 +303,7 @@ class AppDatabase {
       final markerUid = (await txn.rawQuery(
         'SELECT lower(hex(randomblob(16))) AS uid',
       )).single['uid'] as String;
-      await txn.insert('sync_queue', {
+      await txn.insert('syn_queue', {
         'event_uid': markerUid,
         'direction': 'PULL',
         'table_name': 'org_users',
@@ -470,11 +477,11 @@ class AppDatabase {
       }
 
       // Clear only old roster metadata echoes, not business events.
-      await txn.delete('sync_queue',
+      await txn.delete('syn_queue',
           where: "direction='PUSH' AND table_name='app_settings' "
                  'AND record_uid=? AND branch_uid=?',
           whereArgs: ['system:branch-roster:$activeBranch', activeBranch]);
-      await txn.delete('sync_queue',
+      await txn.delete('syn_queue',
           where: 'event_uid=?', whereArgs: [markerUid]);
     });
   }
@@ -552,7 +559,7 @@ class AppDatabase {
       }
       final markerUid = (await txn.rawQuery(
           'SELECT lower(hex(randomblob(16))) AS uid')).single['uid'] as String;
-      await txn.insert('sync_queue', {
+      await txn.insert('syn_queue', {
         'event_uid': markerUid,
         'direction': 'PULL',
         'table_name': 'app_settings',
@@ -590,7 +597,7 @@ class AppDatabase {
         }
       }
       // A system-owned setting cannot create an outgoing business PUSH.
-      await txn.delete('sync_queue',
+      await txn.delete('syn_queue',
           where: "direction='PUSH' AND table_name='app_settings' "
               'AND branch_uid=? AND record_uid IN (?, ?)',
           whereArgs: [
@@ -598,7 +605,7 @@ class AppDatabase {
             'system:plan:' + branch + ':plan.current',
             'system:plan:' + branch + ':plan.import_limits',
           ]);
-      await txn.delete('sync_queue',
+      await txn.delete('syn_queue',
           where: 'event_uid=?', whereArgs: [markerUid]);
     });
   }
@@ -670,7 +677,7 @@ class AppDatabase {
       final branchId = branches.single['branch_id'] as int;
       final markerUid = (await txn.rawQuery(
           'SELECT lower(hex(randomblob(16))) AS uid')).single['uid'] as String;
-      await txn.insert('sync_queue', {
+      await txn.insert('syn_queue', {
         'event_uid': markerUid,
         'direction': 'PULL',
         'table_name': 'app_modules',
@@ -783,11 +790,11 @@ class AppDatabase {
         }
       }
       // These are server-owned UI projections, never mobile-origin commands.
-      await txn.delete('sync_queue',
+      await txn.delete('syn_queue',
           where: "direction='PUSH' AND branch_uid=? "
               "AND table_name IN ('app_modules','app_features')",
           whereArgs: [activeBranch]);
-      await txn.delete('sync_queue',
+      await txn.delete('syn_queue',
           where: 'event_uid=?', whereArgs: [markerUid]);
     });
   }
@@ -831,7 +838,7 @@ class AppDatabase {
       final markerRow =
           await txn.rawQuery('SELECT lower(hex(randomblob(16))) AS uid');
       final markerUid = markerRow.single['uid'] as String;
-      await txn.insert('sync_queue', {
+      await txn.insert('syn_queue', {
         'event_uid': markerUid,
         'direction': 'PULL',
         'table_name': 'org_branches',
@@ -866,12 +873,12 @@ class AppDatabase {
       // A branch is server-authoritative: discard only that branch's
       // old accidental outgoing events, never any sales/purchase events.
       await txn.delete(
-        'sync_queue',
+        'syn_queue',
         where: "direction='PUSH' AND table_name='org_branches' AND record_uid=?",
         whereArgs: [hostedBranchUid],
       );
       await txn.delete(
-        'sync_queue',
+        'syn_queue',
         where: 'event_uid=?',
         whereArgs: [markerUid],
       );
@@ -1040,7 +1047,7 @@ class AppDatabase {
     }
     final db = await open();
     return db.query(
-      'sync_queue',
+      'syn_queue',
       where: "direction='PUSH' AND status='PENDING' AND table_name!='org_branches'",
       orderBy: 'id ASC',
       limit: limit,
@@ -1052,7 +1059,7 @@ class AppDatabase {
     final db = await open();
     await db.transaction((txn) async {
       final entries = await txn.query(
-        'sync_queue',
+        'syn_queue',
         where: "event_uid=? AND direction='PUSH' AND status='PENDING'",
         whereArgs: [eventUid],
         limit: 1,
@@ -1067,14 +1074,14 @@ class AppDatabase {
       }
 
       await txn.update(
-        'sync_queue',
+        'syn_queue',
         {'status': 'SYNCED'},
         where: 'event_uid=?',
         whereArgs: [eventUid],
       );
       // A later local edit may still be pending; an old ACK must not hide it.
       final outstanding = await txn.rawQuery(
-        'SELECT 1 FROM sync_queue WHERE direction=? AND table_name=? '
+        'SELECT 1 FROM syn_queue WHERE direction=? AND table_name=? '
         "AND record_uid=? AND status!='SYNCED' LIMIT 1",
         ['PUSH', table, recordUid],
       );
@@ -1092,7 +1099,7 @@ class AppDatabase {
   Future<void> markPushConflict(String eventUid) async {
     final db = await open();
     await db.update(
-      'sync_queue',
+      'syn_queue',
       const {'status': 'CONFLICT'},
       where: "event_uid=? AND direction='PUSH' AND status='PENDING'",
       whereArgs: [eventUid],
@@ -1104,7 +1111,7 @@ class AppDatabase {
   Future<int> lastPulledSequence() async {
     final db = await open();
     final rows = await db.query(
-      'sync_queue',
+      'syn_queue',
       columns: ['changes_json'],
       where: "direction='PULL' AND status='SYNCED'",
       orderBy: 'id DESC',
@@ -1145,7 +1152,7 @@ class AppDatabase {
     final db = await open();
     return db.transaction<bool>((txn) async {
       final previous = await txn.query(
-        'sync_queue',
+        'syn_queue',
         columns: ['status'],
         where: 'event_uid=?',
         whereArgs: [eventUid],
@@ -1155,7 +1162,7 @@ class AppDatabase {
         return previous.first['status'] == 'SYNCED';
       }
 
-      await txn.insert('sync_queue', {
+      await txn.insert('syn_queue', {
         'event_uid': eventUid,
         'direction': 'PULL',
         'table_name': tableName,
@@ -1171,7 +1178,7 @@ class AppDatabase {
       });
       Future<bool> conflict() async {
         await txn.update(
-          'sync_queue',
+          'syn_queue',
           const {'status': 'CONFLICT'},
           where: 'event_uid=?',
           whereArgs: [eventUid],
@@ -1180,7 +1187,7 @@ class AppDatabase {
       }
 
       final pending = await txn.rawQuery(
-        'SELECT 1 FROM sync_queue WHERE table_name=? AND record_uid=? '
+        'SELECT 1 FROM syn_queue WHERE table_name=? AND record_uid=? '
         "AND direction='PUSH' AND status!='SYNCED' LIMIT 1",
         [tableName, recordUid],
       );
@@ -1291,7 +1298,7 @@ class AppDatabase {
         );
       }
       await txn.update(
-        'sync_queue',
+        'syn_queue',
         const {'status': 'SYNCED'},
         where: 'event_uid=?',
         whereArgs: [eventUid],

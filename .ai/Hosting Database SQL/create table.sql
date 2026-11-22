@@ -1,5 +1,6 @@
 -- KALLAH POS | Manual staging draft | MariaDB 10.11 / InnoDB
 -- Run on an authorized disposable copy first. Existing base schema is required.
+-- Physical table naming: exactly three lowercase letters + underscore + descriptive name.
 -- Compare SHOW CREATE TABLE on retry: IF NOT EXISTS cannot reconcile drift.
 -- The companion architecture describes backup, ordering, verification and rollout.
 
@@ -142,7 +143,7 @@ CREATE TABLE IF NOT EXISTS ops_bookings (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- Suppliers. Branch-approved supplier offer, MOQ, purchase pack, price, lead time and validity. Approved revisions are inputs to Purchase.
-CREATE TABLE IF NOT EXISTS supplier_catalog_lines (
+CREATE TABLE IF NOT EXISTS sup_catalog_lines (
   tenant_id BIGINT UNSIGNED NOT NULL,
   branch_id BIGINT UNSIGNED NOT NULL,
   record_uid VARCHAR(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL CHECK (length(record_uid) BETWEEN 1 AND 128),
@@ -170,7 +171,7 @@ CREATE TABLE IF NOT EXISTS supplier_catalog_lines (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- Customers / Suppliers. Effective branch relationship, eligibility, credit policy, credit hold, terms and tier. Retain revisions used by posted documents.
-CREATE TABLE IF NOT EXISTS party_terms (
+CREATE TABLE IF NOT EXISTS mst_party_terms (
   tenant_id BIGINT UNSIGNED NOT NULL,
   branch_id BIGINT UNSIGNED NOT NULL,
   record_uid VARCHAR(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL CHECK (length(record_uid) BETWEEN 1 AND 128),
@@ -195,7 +196,7 @@ CREATE TABLE IF NOT EXISTS party_terms (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- Customers / Suppliers. Multiple contacts and addresses, including billing, delivery and authorized supplier collector.
-CREATE TABLE IF NOT EXISTS party_contacts (
+CREATE TABLE IF NOT EXISTS mst_party_contacts (
   tenant_id BIGINT UNSIGNED NOT NULL,
   branch_id BIGINT UNSIGNED NOT NULL,
   record_uid VARCHAR(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL CHECK (length(record_uid) BETWEEN 1 AND 128),
@@ -307,7 +308,7 @@ CREATE TABLE IF NOT EXISTS crm_reward_entries (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- Credit & Dues. Open item for a posted invoice, advance or credit note. Balance derives from immutable allocations; pending claims never reduce principal.
-CREATE TABLE IF NOT EXISTS credit_obligations (
+CREATE TABLE IF NOT EXISTS crd_obligations (
   tenant_id BIGINT UNSIGNED NOT NULL,
   branch_id BIGINT UNSIGNED NOT NULL,
   record_uid VARCHAR(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL CHECK (length(record_uid) BETWEEN 1 AND 128),
@@ -333,7 +334,7 @@ CREATE TABLE IF NOT EXISTS credit_obligations (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- Credit & Dues. Evidence-backed allocation or reversal against one obligation. Amount and source leg deduplicate multi-invoice split payments.
-CREATE TABLE IF NOT EXISTS credit_allocations (
+CREATE TABLE IF NOT EXISTS crd_allocations (
   tenant_id BIGINT UNSIGNED NOT NULL,
   branch_id BIGINT UNSIGNED NOT NULL,
   record_uid VARCHAR(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL CHECK (length(record_uid) BETWEEN 1 AND 128),
@@ -352,15 +353,15 @@ CREATE TABLE IF NOT EXISTS credit_allocations (
   PRIMARY KEY (branch_id, record_uid),
   FOREIGN KEY (branch_id, tenant_id) REFERENCES org_tenants(branch_id, tenant_id),
   UNIQUE (branch_id, evidence_kind, evidence_uid, leg_no),
-  FOREIGN KEY (branch_id, obligation_uid) REFERENCES credit_obligations(branch_id, record_uid),
-  FOREIGN KEY (branch_id, reversal_of) REFERENCES credit_allocations(branch_id, record_uid),
+  FOREIGN KEY (branch_id, obligation_uid) REFERENCES crd_obligations(branch_id, record_uid),
+  FOREIGN KEY (branch_id, reversal_of) REFERENCES crd_allocations(branch_id, record_uid),
   FOREIGN KEY (branch_id, approval_uid) REFERENCES ops_work_items(branch_id, record_uid),
   CHECK (direction IN ('APPLY','REVERSE')),
   KEY ix_credit_allocations_1 (branch_id, obligation_uid, effective_ms)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- Employees. Scheduled duty, approved swap, break or absence plan. Parent shift ties a break to its duty day.
-CREATE TABLE IF NOT EXISTS staff_shifts (
+CREATE TABLE IF NOT EXISTS hrm_staff_shifts (
   tenant_id BIGINT UNSIGNED NOT NULL,
   branch_id BIGINT UNSIGNED NOT NULL,
   record_uid VARCHAR(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL CHECK (length(record_uid) BETWEEN 1 AND 128),
@@ -378,7 +379,7 @@ CREATE TABLE IF NOT EXISTS staff_shifts (
   deleted_at_ms BIGINT,
   PRIMARY KEY (branch_id, record_uid),
   FOREIGN KEY (branch_id, tenant_id) REFERENCES org_tenants(branch_id, tenant_id),
-  FOREIGN KEY (branch_id, parent_uid) REFERENCES staff_shifts(branch_id, record_uid),
+  FOREIGN KEY (branch_id, parent_uid) REFERENCES hrm_staff_shifts(branch_id, record_uid),
   FOREIGN KEY (branch_id, request_uid) REFERENCES ops_work_items(branch_id, record_uid),
   CHECK (end_ms > start_ms),
   KEY ix_staff_shifts_1 (branch_id, user_uid, start_ms),
@@ -386,7 +387,7 @@ CREATE TABLE IF NOT EXISTS staff_shifts (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- Employees. Accrual, requests, approvals and reversals in minutes; approved leave balances use only posted movements.
-CREATE TABLE IF NOT EXISTS staff_leave_entries (
+CREATE TABLE IF NOT EXISTS hrm_staff_leave_entries (
   tenant_id BIGINT UNSIGNED NOT NULL,
   branch_id BIGINT UNSIGNED NOT NULL,
   record_uid VARCHAR(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL CHECK (length(record_uid) BETWEEN 1 AND 128),
@@ -410,7 +411,7 @@ CREATE TABLE IF NOT EXISTS staff_leave_entries (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- Employees. Effective pay component, target, commission, bonus, advance, deduction or final settlement. Persist input measure and rate for deterministic payroll.
-CREATE TABLE IF NOT EXISTS staff_pay_lines (
+CREATE TABLE IF NOT EXISTS hrm_staff_pay_lines (
   tenant_id BIGINT UNSIGNED NOT NULL,
   branch_id BIGINT UNSIGNED NOT NULL,
   record_uid VARCHAR(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL CHECK (length(record_uid) BETWEEN 1 AND 128),
@@ -437,7 +438,7 @@ CREATE TABLE IF NOT EXISTS staff_pay_lines (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- Assets. Warranty, AMC, coverage terms, renewal and cost/depreciation parameters.
-CREATE TABLE IF NOT EXISTS asset_agreements (
+CREATE TABLE IF NOT EXISTS ops_asset_agreements (
   tenant_id BIGINT UNSIGNED NOT NULL,
   branch_id BIGINT UNSIGNED NOT NULL,
   record_uid VARCHAR(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL CHECK (length(record_uid) BETWEEN 1 AND 128),
@@ -462,7 +463,7 @@ CREATE TABLE IF NOT EXISTS asset_agreements (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- Assets. Custody, offboarding, lifecycle, valuation, sale or disposal evidence with accountable actor and approval.
-CREATE TABLE IF NOT EXISTS asset_events (
+CREATE TABLE IF NOT EXISTS ops_asset_events (
   tenant_id BIGINT UNSIGNED NOT NULL,
   branch_id BIGINT UNSIGNED NOT NULL,
   record_uid VARCHAR(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL CHECK (length(record_uid) BETWEEN 1 AND 128),
@@ -509,7 +510,7 @@ CREATE TABLE IF NOT EXISTS fin_budgets (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- Inventory. Non-posting reservations and quarantine for unfulfilled quantities. Release/consume once when movement posts.
-CREATE TABLE IF NOT EXISTS stock_reservations (
+CREATE TABLE IF NOT EXISTS inv_stock_reservations (
   tenant_id BIGINT UNSIGNED NOT NULL,
   branch_id BIGINT UNSIGNED NOT NULL,
   record_uid VARCHAR(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL CHECK (length(record_uid) BETWEEN 1 AND 128),
@@ -529,7 +530,7 @@ CREATE TABLE IF NOT EXISTS stock_reservations (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- Inventory. Item or branch conversion using an exact rational factor. Round only at the destination precision.
-CREATE TABLE IF NOT EXISTS unit_conversions (
+CREATE TABLE IF NOT EXISTS mst_unit_conversions (
   tenant_id BIGINT UNSIGNED NOT NULL,
   branch_id BIGINT UNSIGNED NOT NULL,
   record_uid VARCHAR(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL CHECK (length(record_uid) BETWEEN 1 AND 128),
@@ -550,7 +551,7 @@ CREATE TABLE IF NOT EXISTS unit_conversions (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- Inventory. Cost layer receipt or consumption tied to movement and original layer. Multiple layers may satisfy one sale. Freeze historical cost.
-CREATE TABLE IF NOT EXISTS stock_cost_entries (
+CREATE TABLE IF NOT EXISTS inv_stock_cost_entries (
   tenant_id BIGINT UNSIGNED NOT NULL,
   branch_id BIGINT UNSIGNED NOT NULL,
   record_uid VARCHAR(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL CHECK (length(record_uid) BETWEEN 1 AND 128),
@@ -572,7 +573,7 @@ CREATE TABLE IF NOT EXISTS stock_cost_entries (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- Reports. Saved branch report measures, allowlisted dimensions, filters, output and schedule owner; specification is versioned, structured configuration.
-CREATE TABLE IF NOT EXISTS report_definitions (
+CREATE TABLE IF NOT EXISTS rpt_definitions (
   tenant_id BIGINT UNSIGNED NOT NULL,
   branch_id BIGINT UNSIGNED NOT NULL,
   record_uid VARCHAR(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL CHECK (length(record_uid) BETWEEN 1 AND 128),
@@ -594,7 +595,7 @@ CREATE TABLE IF NOT EXISTS report_definitions (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- Sync adapters. Branch-scoped stable keys for established tables with differing local and hosted PKs; server revision is distinct from SQLite dirty counter.
-CREATE TABLE IF NOT EXISTS replica_identity (
+CREATE TABLE IF NOT EXISTS syn_replica_identity (
   tenant_id BIGINT UNSIGNED NOT NULL,
   branch_id BIGINT UNSIGNED NOT NULL,
   record_uid VARCHAR(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL CHECK (length(record_uid) BETWEEN 1 AND 128),
@@ -613,7 +614,7 @@ CREATE TABLE IF NOT EXISTS replica_identity (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- Replication. Last durably applied sequence for one installation, stream and filter version; only general-stream ACK participates in compaction.
-CREATE TABLE IF NOT EXISTS replica_checkpoints (
+CREATE TABLE IF NOT EXISTS syn_replica_checkpoints (
   tenant_id BIGINT UNSIGNED NOT NULL,
   branch_id BIGINT UNSIGNED NOT NULL,
   record_uid VARCHAR(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL CHECK (length(record_uid) BETWEEN 1 AND 128),
