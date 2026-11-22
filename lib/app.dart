@@ -408,7 +408,16 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
   _ThemePreset _theme = _ThemePreset.coral;
   KallahMenuStyle _menuStyle = KallahMenuStyle.premiumCurve;
   String _businessName = 'Your business';
+  String? _deviceRoleCode;
   String _appVersion = 'Unavailable';
+
+  String get _deviceRoleLabel => switch (_deviceRoleCode?.toUpperCase()) {
+    'OWNER' => 'Owner',
+    'MANAGER' => 'Manager',
+    'SENIOR_EMPLOYEE' => 'Senior Employee',
+    'EMPLOYEE' => 'Employee',
+    _ => 'Not assigned',
+  };
   String _selectedId = 'dashboard';
   String? _error;
   bool _loading = true;
@@ -578,6 +587,8 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
   Future<void> _reloadSystemModules() async {
     final loaded = await _readModuleAssets(_provider);
     String? refreshedBusinessName;
+    String? refreshedDeviceRole;
+    var deviceRoleRead = false;
     try {
       final business = await _provider.read('business');
       final name = business is Map ? business['name'] : null;
@@ -587,6 +598,15 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
     } catch (_) {
       // Keep existing business label if read fails transiently.
     }
+    try {
+      final database = _database;
+      if (database != null) {
+        refreshedDeviceRole = await database.readCurrentDeviceRole();
+        deviceRoleRead = true;
+      }
+    } catch (_) {
+      // Keep the last verified device role if the roster is temporarily unreadable.
+    }
     if (!mounted) return;
     _provider.notifyCatalogChanged();
     setState(() {
@@ -594,6 +614,7 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
       if (refreshedBusinessName != null) {
         _businessName = refreshedBusinessName;
       }
+      if (deviceRoleRead) _deviceRoleCode = refreshedDeviceRole;
       if ((_selectedId == 'people' && !_peopleEnabled) ||
           (_selectedId != 'people' &&
               !_enabledModules.any((m) => m.id == _selectedId))) {
@@ -738,6 +759,7 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
     setState(() {
       _activationSession = verifiedSession;
       _database = database;
+      _deviceRoleCode = null;
       _checkingActivation = false;
       _activationError = null;
       _loading = true;
@@ -788,6 +810,7 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
       if (!mounted) return;
       setState(() {
         _activationSession = null;
+        _deviceRoleCode = null;
         _activationError = error.toString();
         _checkingActivation = false;
         _loading = true;
@@ -835,6 +858,13 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
         // Preferences-ஐ படிக்க முடியாவிட்டாலும் app navigation ஓடட்டும்.
       }
 
+      String? deviceRoleCode;
+      try {
+        deviceRoleCode = await _database?.readCurrentDeviceRole();
+      } catch (_) {
+        // Role is optional until the first complete branch roster sync.
+      }
+
       final preset = _ThemePreset.values.where(
         (value) => value.name == storedTheme,
       );
@@ -856,6 +886,7 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
         _menuStyle = KallahMenuStyle.fromStorage(storedMenuStyle);
         _shortcuts = shortcuts;
         _businessName = name.trim();
+        _deviceRoleCode = deviceRoleCode;
         _selectedId = _enabledModules.any((m) => m.id == 'dashboard')
             ? 'dashboard'
             : (_enabledModules.isEmpty ? '' : _enabledModules.first.id);
@@ -1013,6 +1044,36 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
           TextButton(
             onPressed: () => Navigator.of(dialog).pop(),
             child: const Text('Close'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _showHelp() {
+    showDialog<void>(
+      context: _navigatorKey.currentContext!,
+      builder: (dialog) => AlertDialog(
+        title: const Text('KALLAH Help'),
+        content: const Text(
+          'Choose a module from the sidebar. Use Layout to change the theme '
+          'and shortcuts. Open the Test Page to preview UI templates.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialog).pop(),
+            child: const Text('Close'),
+          ),
+          FilledButton.icon(
+            key: const ValueKey('help-test-button'),
+            onPressed: () {
+              Navigator.of(dialog).pop();
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (mounted) unawaited(_openTest());
+              });
+            },
+            icon: const Icon(Icons.science_outlined),
+            label: const Text('Test Page'),
           ),
         ],
       ),
@@ -1214,6 +1275,7 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
     ],
     selectedId: _selectedId,
     businessName: _businessName,
+    deviceRole: _deviceRoleLabel,
     appVersion: _appVersion,
     logoAsset: _logo,
     topInset: topInset,
@@ -1221,10 +1283,6 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
     onNavigate: (id) {
       _scaffoldKey.currentState?.closeDrawer();
       _navigate(id);
-    },
-    onTest: () {
-      _scaffoldKey.currentState?.closeDrawer();
-      unawaited(_openTest());
     },
     onLayout: () {
       _scaffoldKey.currentState?.closeDrawer();
@@ -1869,9 +1927,14 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
                       ),
                       Text(
                         'KALLAH · $_businessName',
+                        key: const ValueKey('kallah-header-subtitle'),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 10, color: p.onPrimary.withValues(alpha: 0.86)),
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w500,
+                          color: p.onPrimary.withValues(alpha: 0.92),
+                        ),
                       ),
                     ],
                   ),
@@ -1889,18 +1952,19 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
                   }),
                 ),
               IconButton(
-                tooltip: 'Alerts',
-                icon: Icon(Icons.warning_amber_outlined, color: p.onPrimary),
-                onPressed: () => _showInfo('Alerts', 'Alerts will be connected later.'),
+                key: const ValueKey('notifications-button'),
+                tooltip: 'Notifications',
+                icon: Icon(Icons.notifications_none_rounded, color: p.onPrimary),
+                onPressed: () => _showInfo(
+                  'Notifications',
+                  'Notifications will be connected later.',
+                ),
               ),
               IconButton(
+                key: const ValueKey('help-button'),
                 tooltip: 'Help',
                 icon: const Icon(Icons.help_outline),
-                onPressed: () => _showInfo(
-                  'KALLAH Navigation',
-                  'Choose a module in the menu or bottom bar. '
-                  'More → Layout changes the theme and shortcuts.',
-                ),
+                onPressed: _showHelp,
               ),
             ],
           ),
