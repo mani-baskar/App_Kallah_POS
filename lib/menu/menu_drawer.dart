@@ -15,7 +15,6 @@ class MenuDrawer extends StatelessWidget {
     required this.modules,
     required this.selectedId,
     required this.businessName,
-    required this.appVersion,
     required this.logoAsset,
     required this.topInset,
     this.compact = false,
@@ -33,7 +32,6 @@ class MenuDrawer extends StatelessWidget {
   final List<MenuModule> modules;
   final String selectedId;
   final String businessName;
-  final String appVersion;
   final String logoAsset;
   final double topInset;
   /// Persistent sidebar icon-only mode for tablet and Windows.
@@ -131,14 +129,6 @@ class MenuDrawer extends StatelessWidget {
                     icon: Icons.exit_to_app_outlined,
                     title: 'Exit',
                     onTap: onExit,
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(4, 2, 4, 5),
-                    child: Text(
-                      'KALLAH POS · Version $appVersion',
-                      key: const ValueKey('kallah-app-version'),
-                      style: TextStyle(fontSize: 10, color: p.muted),
-                    ),
                   ),
                 ],
               ),
