@@ -76,6 +76,7 @@ class ControllingEngine {
   Future<bool> installUpdate(SystemNotice notice) =>
       _system.installUpdate(notice);
   Future<void> dismiss(SystemNotice notice) => _system.dismiss(notice);
+  Future<void> dismissAll() => _system.dismissAll();
 
   void resume() {
     if (_active || _disposed) return;
@@ -140,18 +141,39 @@ class ControllingEngine {
 
   /// Manual full refresh: System Sync must finish successfully before the
   /// remaining Controlling Engine channels (health, business, recovery, commands)
-  /// are processed by the same serialized drain.
-  void refreshAll() => request(SyncChannel.values.toSet());
+  /// are processed by the same serialized drain. The returned future completes
+  /// after all queued work has drained, or after a failed attempt is handed to retry.
+  Future<bool> refreshAll() async {
+    if (!_active || _disposed) return false;
+    _retry?.cancel();
+    _retry = null;
+    _pending.addAll(SyncChannel.values.toSet());
+    while (true) {
+      _startDrain();
+      final cycle = _cycle;
+      if (cycle == null) break;
+      await cycle;
+    }
+    return _pending.isEmpty && _retry?.isActive != true;
+  }
 
   void request(Set<SyncChannel> channels) {
     if (!_active || _disposed) return;
     _pending.addAll(channels);
-    if (_cycle != null || _retry?.isActive == true) return;
+    _startDrain();
+  }
+
+  void _startDrain() {
+    if (!_active ||
+        _disposed ||
+        _cycle != null ||
+        _retry?.isActive == true ||
+        _pending.isEmpty) {
+      return;
+    }
     _cycle = _drain().whenComplete(() {
       _cycle = null;
-      if (_pending.isNotEmpty && _active && _retry?.isActive != true) {
-        request({});
-      }
+      _startDrain();
     });
   }
 
