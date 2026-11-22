@@ -469,19 +469,61 @@ class AppDatabase {
 
   Future<List<Map<String, Object?>>> readSystemFeatures() async {
     final db = await open();
-    if (branchUid == null) return const [];
+    if (branchUid == null || tenantUid == null) return const [];
     final branch = await db.query(
       'org_branches',
       columns: ['branch_id'],
-      where: 'branch_uid=? AND tenant_uid=?',
+      where: 'branch_uid=? AND tenant_uid=? AND is_active=1',
       whereArgs: [branchUid, tenantUid],
       limit: 1,
     );
     if (branch.isEmpty) return const [];
-    return db.query('app_features',
-        where: 'branch_id=?',
-        whereArgs: [branch.single['branch_id']],
-        orderBy: 'feature_key ASC');
+    return db.rawQuery(
+      'SELECT f.feature_key, f.enabled, f.config_json, m.module_key '
+      'FROM app_features f '
+      'JOIN app_modules m ON m.module_id=f.module_id '
+      'WHERE f.branch_id=? '
+      'ORDER BY m.module_key ASC, f.feature_key ASC',
+      [branch.single['branch_id']],
+    );
+  }
+
+  // Tenant display name is a control-plane projection stored in the existing
+  // TENANT-scoped app_settings table. Branch name is the safe offline fallback.
+  Future<String?> readSystemBusinessName() async {
+    final db = await open();
+    final tenant = tenantUid;
+    if (tenant != null && tenant.isNotEmpty) {
+      final settings = await db.query(
+        'app_settings',
+        columns: ['value_json'],
+        where: 'scope_type=? AND scope_uid=? AND setting_key=? '
+            "AND sync_status='SYNCED' AND deleted_at_ms IS NULL",
+        whereArgs: ['TENANT', tenant, 'tenant.name'],
+        limit: 1,
+      );
+      if (settings.isNotEmpty) {
+        try {
+          final decoded = jsonDecode(settings.single['value_json'] as String);
+          final name = decoded is Map ? decoded['name'] : decoded;
+          if (name is String && name.trim().isNotEmpty) return name.trim();
+        } catch (_) {
+          // A malformed optional label must not block POS startup.
+        }
+      }
+    }
+    final branch = branchUid;
+    if (tenant == null || branch == null) return null;
+    final branches = await db.query(
+      'org_branches',
+      columns: ['name'],
+      where: 'tenant_uid=? AND branch_uid=? AND is_active=1 '
+          'AND deleted_at_ms IS NULL',
+      whereArgs: [tenant, branch],
+      limit: 1,
+    );
+    final name = branches.isEmpty ? null : branches.single['name'];
+    return name is String && name.trim().isNotEmpty ? name.trim() : null;
   }
 
 
@@ -776,6 +818,7 @@ class AppDatabase {
   Future<void> upsertHostedBranch({
     required String hostedTenantUid,
     required String hostedBranchUid,
+    String? hostedTenantName,
     required String hostedBranchCode,
     required String hostedBranchName,
     required String hostedBusinessType,
@@ -840,6 +883,45 @@ class AppDatabase {
           values,
           where: 'branch_id=?',
           whereArgs: [existing.single['branch_id']],
+        );
+      }
+
+      // Cache tenant_name only when Hosting supplies it. No schema/table change.
+      final tenantName = hostedTenantName?.trim();
+      if (tenantName != null && tenantName.isNotEmpty) {
+        final setting = await txn.query(
+          'app_settings',
+          columns: ['setting_id'],
+          where: 'scope_type=? AND scope_uid=? AND setting_key=?',
+          whereArgs: ['TENANT', hostedTenantUid, 'tenant.name'],
+          limit: 1,
+        );
+        final tenantSetting = <String, Object?>{
+          'value_json': jsonEncode({'name': tenantName}),
+          'sync_status': 'SYNCED',
+          'deleted_at_ms': null,
+        };
+        if (setting.isEmpty) {
+          await txn.insert('app_settings', {
+            ...tenantSetting,
+            'setting_uid': 'system:tenant:$hostedTenantUid:tenant.name',
+            'scope_type': 'TENANT',
+            'scope_uid': hostedTenantUid,
+            'setting_key': 'tenant.name',
+          });
+        } else {
+          await txn.update('app_settings', tenantSetting,
+              where: 'setting_id=?',
+              whereArgs: [setting.single['setting_id']]);
+        }
+        await txn.delete(
+          'syn_queue',
+          where: "direction='PUSH' AND table_name='app_settings' "
+              'AND record_uid=? AND branch_uid=?',
+          whereArgs: [
+            'system:tenant:$hostedTenantUid:tenant.name',
+            hostedBranchUid,
+          ],
         );
       }
       // A branch is server-authoritative: discard only that branch's

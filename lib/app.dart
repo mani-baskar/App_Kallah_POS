@@ -557,6 +557,7 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
       await database.upsertHostedBranch(
         hostedTenantUid: hosted.tenantUid,
         hostedBranchUid: hosted.branchUid,
+        hostedTenantName: hosted.tenantName,
         hostedBranchCode: hosted.branchCode,
         hostedBranchName: hosted.name,
         hostedBusinessType: hosted.businessType,
@@ -577,6 +578,7 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
   Future<void> _reloadSystemModules() async {
     final loaded = await _readModuleAssets(_provider);
     if (!mounted) return;
+    _provider.notifyCatalogChanged();
     setState(() {
       _modules = loaded;
       if ((_selectedId == 'people' && !_peopleEnabled) ||

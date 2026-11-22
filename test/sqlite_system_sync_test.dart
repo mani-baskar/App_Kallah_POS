@@ -870,4 +870,82 @@ void main() {
     await tester.pump();
     expect(tappedNotice?.id, notice.id);
   });
+
+  test('Module.submodule catalog flags expose only enabled tabs', () async {
+    final folder = await Directory.systemTemp.createTemp('kallah_submodule_flags_');
+    final database = await _createDatabase(folder);
+    try {
+      await database.applySystemCatalog(
+        modules: const [
+          {'module_key': 'inventory', 'title': 'Inventory & Stock', 'enabled': true},
+          {'module_key': 'sales', 'title': 'Sales & Billing', 'enabled': true},
+        ],
+        features: const [
+          {'module_key': 'inventory', 'feature_key': 'Inventory.Products', 'enabled': true},
+          {'module_key': 'inventory', 'feature_key': 'Inventory.StockAdjustment', 'enabled': false},
+          {'module_key': 'sales', 'feature_key': 'Sales.NewSale', 'enabled': true},
+          {'module_key': 'sales', 'feature_key': 'Sales.SalesHistory', 'enabled': true},
+          {'module_key': 'sales', 'feature_key': 'Sales.SalesHistory.open', 'enabled': true},
+        ],
+        assetModules: const [
+          {'id': 'inventory', 'title': 'Inventory & Stock', 'group': 'YOUR SHOP', 'icon': 'inventory', 'order': 2},
+          {'id': 'sales', 'title': 'Sales & Billing', 'group': 'YOUR SHOP', 'icon': 'point_of_sale', 'order': 3},
+        ],
+      );
+
+      final provider = AppDataProvider()..bindDatabase(database);
+      expect(
+        await provider.readEnabledSubmodules('inventory', const {
+          'products': ['Products'],
+          'count': ['StockAdjustment'],
+        }),
+        {'products'},
+      );
+      expect(
+        await provider.readEnabledSubmodules('sales', const {
+          'billing': ['NewSale'],
+          'history': ['SalesHistory'],
+        }),
+        {'billing', 'history'},
+      );
+      expect(await database.pendingPush(), isEmpty);
+    } finally {
+      await database.close();
+      await folder.delete(recursive: true);
+    }
+  });
+
+  test('Hosting tenant_name is cached without adding a table or PUSH event',
+      () async {
+    final folder = await Directory.systemTemp.createTemp('kallah_tenant_name_');
+    final database = await _createDatabase(folder);
+    try {
+      await database.upsertHostedBranch(
+        hostedTenantUid: 'test-tenant',
+        hostedBranchUid: 'test-branch',
+        hostedTenantName: 'KALLAH Retail Group',
+        hostedBranchCode: 'BR-1',
+        hostedBranchName: 'Demo Shop',
+        hostedBusinessType: 'retail',
+      );
+      final provider = AppDataProvider()..bindDatabase(database);
+      expect(
+        (await provider.read('business') as Map)['name'],
+        'KALLAH Retail Group',
+      );
+      final sql = await database.open();
+      final setting = await sql.query(
+        'app_settings',
+        where: "scope_type='TENANT' AND scope_uid='test-tenant' "
+            "AND setting_key='tenant.name'",
+      );
+      expect(setting, hasLength(1));
+      expect(await database.pendingPush(), isEmpty);
+      expect(await sql.rawQuery('PRAGMA foreign_key_check'), isEmpty);
+    } finally {
+      await database.close();
+      await folder.delete(recursive: true);
+    }
+  });
+
 }

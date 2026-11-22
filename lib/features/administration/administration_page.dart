@@ -1,5 +1,8 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
+import '../../core/common/app_data_provider.dart';
 import '../../core/database/app_database.dart';
 import '../../ui_kit/ui_kit.dart';
 import 'access_security_page.dart';
@@ -67,10 +70,67 @@ class _AdministrationPageState extends State<AdministrationPage> {
     ),
   ];
 
+  static const _featureAliases = <String, List<String>>{
+    'overview': ['overview'],
+    'data_management': ['data_management', 'datamanagement'],
+    'access_security': ['access_security', 'accesssecurity'],
+    'license_devices': ['license_devices', 'licensedevices'],
+    'business_settings': ['business_settings', 'businesssettings'],
+    'backup_sync': ['backup_sync', 'backupsync'],
+    'system_maintenance': ['system_maintenance', 'systemmaintenance'],
+  };
+
   String _selectedId = 'overview';
+  Set<String> _enabledSubmodules = <String>{};
+  bool _permissionsLoaded = false;
+  StreamSubscription<void>? _catalogSubscription;
+
+  List<UiItem<void>> get _visibleSections => _sections
+      .where((section) => _enabledSubmodules.contains(section.id))
+      .toList(growable: false);
+
+  @override
+  void initState() {
+    super.initState();
+    _catalogSubscription =
+        AppDataProvider.shared.catalogChanges.listen((_) => _loadPermissions());
+    _loadPermissions();
+  }
+
+  @override
+  void dispose() {
+    _catalogSubscription?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _loadPermissions() async {
+    try {
+      final enabled = await AppDataProvider.shared.readEnabledSubmodules(
+        'administration',
+        _featureAliases,
+      );
+      if (!mounted) return;
+      setState(() {
+        _enabledSubmodules = enabled;
+        _permissionsLoaded = true;
+        if (!_enabledSubmodules.contains(_selectedId)) {
+          final visible = _visibleSections;
+          _selectedId = visible.isEmpty ? '' : visible.first.id;
+        }
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _enabledSubmodules = <String>{};
+        _permissionsLoaded = true;
+        _selectedId = '';
+      });
+    }
+  }
 
   void _selectSection(String id) {
-    if (_sections.any((section) => section.id == id) && id != _selectedId) {
+    if (_visibleSections.any((section) => section.id == id) &&
+        id != _selectedId) {
       setState(() => _selectedId = id);
     }
   }
@@ -78,7 +138,9 @@ class _AdministrationPageState extends State<AdministrationPage> {
   Widget _sectionPage(BuildContext context, UiItem<void> section) =>
       switch (section.id) {
         'overview' => OverviewPage(
-            sections: _sections.skip(1).toList(growable: false),
+            sections: _visibleSections
+                .where((section) => section.id != 'overview')
+                .toList(growable: false),
             onOpenSection: _selectSection,
           ),
         'data_management' => DataManagementPage(database: widget.database),
@@ -92,6 +154,11 @@ class _AdministrationPageState extends State<AdministrationPage> {
 
   @override
   Widget build(BuildContext context) {
+    if (!_permissionsLoaded) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    final visibleSections = _visibleSections;
+    if (visibleSections.isEmpty) return const SizedBox.shrink();
     return LayoutBuilder(
       builder: (context, constraints) {
         // Template 04 uses a 56px tab strip. Give the rest to the real pages,
@@ -101,7 +168,7 @@ class _AdministrationPageState extends State<AdministrationPage> {
             : 500.0;
         return UiSubModuleNavigation<void>(
           key: const ValueKey('admin-submodule-navigation'),
-          items: _sections,
+          items: visibleSections,
           style: UiSubModuleStyle.underlinedTabs, // Template 04
           reorderable: false, // Overview must always be first.
           selectedId: _selectedId,

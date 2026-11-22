@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:shared_preferences/shared_preferences.dart';
@@ -18,6 +19,14 @@ class AppDataProvider {
 
   final JsonLoader _json;
   AppDatabase? _database;
+  final StreamController<void> _catalogChanges =
+      StreamController<void>.broadcast();
+
+  Stream<void> get catalogChanges => _catalogChanges.stream;
+
+  void notifyCatalogChanged() {
+    if (!_catalogChanges.isClosed) _catalogChanges.add(null);
+  }
 
   // The activated database is a read-only display source for server modules.
   // The existing bundled JSON remains the fallback before first sync.
@@ -26,6 +35,57 @@ class AppDataProvider {
   // Activated navigation must call read('modules'), not this helper.
   Future<List<Map<String, dynamic>>> readModuleSeedMetadata() =>
       _json.readFolder(_moduleFolder);
+
+  static String _featureToken(String value) =>
+      value.replaceAll(RegExp(r'[^A-Za-z0-9]'), '').toLowerCase();
+
+  /// Returns enabled tab IDs from branch-scoped Hosting Module.submodule rows.
+  /// Unactivated previews retain the bundled UI; an activated DB with no row
+  /// fails closed and exposes no sub-module.
+  Future<Set<String>> readEnabledSubmodules(
+    String moduleKey,
+    Map<String, List<String>> aliases,
+  ) async {
+    final database = _database;
+    if (database == null) return aliases.keys.toSet();
+
+    final moduleTokens = <String>{_featureToken(moduleKey)};
+    if (moduleKey == 'administration') {
+      moduleTokens.add('admin');
+    } else if (moduleKey == 'inventory') {
+      moduleTokens.add('inventorystock');
+    } else if (moduleKey == 'orders') {
+      moduleTokens.add('order');
+    }
+
+    final enabled = <String>{};
+    final rows = await database.readSystemFeatures();
+    for (final row in rows) {
+      final flag = row['enabled'];
+      if (flag != 1 && flag != true) continue;
+      final owner = row['module_key'];
+      final featureKey = row['feature_key'];
+      if (owner is! String || featureKey is! String) continue;
+      if (!moduleTokens.contains(_featureToken(owner))) continue;
+
+      // Only Module.submodule rows are navigation permissions. Ignore any
+      // legacy Module.submodule.function records rather than over-granting.
+      final parts = featureKey.split('.');
+      if (parts.length != 2 ||
+          !moduleTokens.contains(_featureToken(parts.first))) {
+        continue;
+      }
+      final submoduleToken = _featureToken(parts.last);
+      for (final entry in aliases.entries) {
+        if (entry.value.any(
+          (alias) => _featureToken(alias) == submoduleToken,
+        )) {
+          enabled.add(entry.key);
+        }
+      }
+    }
+    return Set<String>.unmodifiable(enabled);
+  }
 
   SharedPreferencesAsync? _preferencesCache;
 
@@ -109,6 +169,13 @@ class AppDataProvider {
           'users': users,
         };
       case 'business':
+        final db = _database;
+        if (db != null) {
+          final name = await db.readSystemBusinessName();
+          if (name != null && name.trim().isNotEmpty) {
+            return <String, dynamic>{'name': name};
+          }
+        }
         return _json.readObject(_businessAsset);
       case 'dashboard':
         return _json.readObject(_dashboardAsset);

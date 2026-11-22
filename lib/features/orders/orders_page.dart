@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../core/common/app_data_provider.dart';
@@ -46,11 +48,62 @@ class _OrdersPageState extends State<OrdersPage> {
         icon: Icons.history_outlined),
   ];
   List<UiItem<void>> _ordered = List<UiItem<void>>.of(_tabs);
+  static const _featureAliases = <String, List<String>>{
+    'overview': ['overview'],
+    'new': ['new_order', 'neworder', 'new'],
+    'live': ['live_orders', 'liveorders', 'live'],
+    'tables': ['tables', 'tables_seating', 'tablesseating', 'table_seating'],
+    'kitchen': ['kitchen', 'kitchen_kot', 'kitchenkot'],
+    'management': ['management', 'order_management', 'ordermanagement'],
+    'history': ['history', 'order_history', 'orderhistory'],
+  };
+
+  Set<String> _enabledSubmodules = <String>{};
+  bool _permissionsLoaded = false;
+  StreamSubscription<void>? _catalogSubscription;
+
+  List<UiItem<void>> get _visibleTabs => _ordered
+      .where((tab) => _enabledSubmodules.contains(tab.id))
+      .toList(growable: false);
 
   @override
   void initState() {
     super.initState();
+    _catalogSubscription =
+        AppDataProvider.shared.catalogChanges.listen((_) => _loadPermissions());
     _loadOrder();
+    _loadPermissions();
+  }
+
+  @override
+  void dispose() {
+    _catalogSubscription?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _loadPermissions() async {
+    try {
+      final enabled = await AppDataProvider.shared.readEnabledSubmodules(
+        'orders',
+        _featureAliases,
+      );
+      if (!mounted) return;
+      setState(() {
+        _enabledSubmodules = enabled;
+        _permissionsLoaded = true;
+        if (!_enabledSubmodules.contains(_selected)) {
+          final visible = _visibleTabs;
+          _selected = visible.isEmpty ? '' : visible.first.id;
+        }
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _enabledSubmodules = <String>{};
+        _permissionsLoaded = true;
+        _selected = '';
+      });
+    }
   }
 
   Future<void> _loadOrder() async {
@@ -75,11 +128,17 @@ class _OrdersPageState extends State<OrdersPage> {
   }
 
   void _reorder(List<UiItem<void>> incoming) {
+    final visibleIds = _visibleTabs.map((tab) => tab.id).toSet();
     final rest = incoming.where((item) => item.id != 'overview').toList();
-    final ordered = <UiItem<void>>[_tabs.first, ...rest];
-    setState(() => _ordered = ordered);
+    var next = 0;
+    final reordered = <UiItem<void>>[
+      for (final current in _ordered)
+        if (current.id == 'overview') current
+        else if (visibleIds.contains(current.id)) rest[next++] else current,
+    ];
+    setState(() => _ordered = reordered);
     AppDataProvider.shared.write('ui.orders.tabs',
-      data: ordered.map((tab) => tab.id).toList(),
+      data: reordered.map((tab) => tab.id).toList(),
     ).catchError((Object error) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -170,13 +229,18 @@ class _OrdersPageState extends State<OrdersPage> {
       if (!result.hasData) {
         return const Center(child: CircularProgressIndicator());
       }
+      if (!_permissionsLoaded) {
+        return const Center(child: CircularProgressIndicator());
+      }
+      final visibleTabs = _visibleTabs;
+      if (visibleTabs.isEmpty) return const SizedBox.shrink();
       return LayoutBuilder(builder: (context, constraints) {
         final height = constraints.maxHeight.isFinite
             ? (constraints.maxHeight - 56).clamp(160.0, 3000.0).toDouble()
             : 480.0;
         return UiSubModuleNavigation<void>(
           key: const ValueKey('orders-submodules'),
-          items: _ordered,
+          items: visibleTabs,
           style: UiSubModuleStyle.iconLabelTabs, // existing Template 03
           selectedId: _selected,
           contentHeight: height,

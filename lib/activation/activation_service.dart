@@ -22,6 +22,7 @@ class HostedBranchDetails {
   const HostedBranchDetails({
     required this.tenantUid,
     required this.branchUid,
+    this.tenantName,
     required this.branchCode,
     required this.name,
     required this.businessType,
@@ -29,6 +30,7 @@ class HostedBranchDetails {
 
   final String tenantUid;
   final String branchUid;
+  final String? tenantName;
   final String branchCode;
   final String name;
   final String businessType;
@@ -333,6 +335,17 @@ class ActivationService {
       final branchCode = _readString(data, const ['branch_code']);
       final branchName = _readString(data, const ['branch_name']);
       final businessType = _readString(data, const ['business_type']);
+      final tenantPayload = data['tenant'];
+      final tenantName = _readString(data, const [
+            'tenant_name',
+            'business_name',
+          ]) ??
+          (tenantPayload is Map
+              ? _readString(
+                  Map<String, dynamic>.from(tenantPayload),
+                  const ['tenant_name', 'name', 'business_name'],
+                )
+              : null);
       if (tenantId == null ||
           branchId == null ||
           branchCode == null ||
@@ -346,6 +359,7 @@ class ActivationService {
       _verifiedBranchDetails = HostedBranchDetails(
         tenantUid: tenantId,
         branchUid: branchId,
+        tenantName: tenantName,
         branchCode: branchCode,
         name: branchName,
         businessType: businessType,
