@@ -1279,6 +1279,7 @@ void main() {
               ],
               selectedId: 'dashboard',
               businessName: 'Demo Shop',
+              currentUserRole: 'Manager',
               appVersion: '1.0',
               logoAsset: 'assets/Kallah Logo.png',
               topInset: 0,
@@ -1318,6 +1319,7 @@ void main() {
         ],
       );
       await showMenu();
+      expect(find.text('Manager'), findsOneWidget);
       expect(find.text('Sales & Billing'), findsOneWidget);
       expect(find.text('Suppliers'), findsNothing);
 
