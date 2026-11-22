@@ -1,8 +1,7 @@
-# KALLAH POS - Android release build for manual Cloudflare R2 upload
-# Run from the repository root:
+# KALLAH POS - Common Android build manager
+# Run once and choose Phone, Emulator, Combined, or Google Play Store from the menu.
 # powershell -NoProfile -ExecutionPolicy Bypass -File ".ai\Scripts\Build_Android_R2.ps1"
-# Optional local phone test (only when explicitly requested):
-# powershell -NoProfile -ExecutionPolicy Bypass -File ".ai\Scripts\Build_Android_R2.ps1" -InstallOnPhone
+# Optional: add -InstallOnPhone to install the Phone APK after its R2 package is prepared.
 
 [CmdletBinding()]
 param(
@@ -31,9 +30,68 @@ try {
         }
         $localChanges = @(& $gitCommand.Source status --porcelain)
         if ($localChanges.Count -gt 0) {
-            Write-Warning 'Local uncommitted changes will be included in the APK.'
+            Write-Warning 'Local uncommitted changes will be included in the build.'
         }
     }
+
+    # Ask for the target on every normal run.
+    $buildTarget = $null
+    $cancelBuild = $false
+    while (-not $buildTarget -and -not $cancelBuild) {
+        Write-Host ''
+        Write-Host '=============================================' -ForegroundColor Cyan
+        Write-Host '       KALLAH POS - ANDROID BUILD MANAGER' -ForegroundColor Cyan
+        Write-Host '=============================================' -ForegroundColor Cyan
+        Write-Host '  1. Physical Android Mobile  (ARM64 APK)'
+        Write-Host '  2. Android Studio Emulator  (x86_64 APK)'
+        Write-Host '  3. Combined Android         (ARM64 + x86_64 APK)'
+        Write-Host '  4. Google Play Store        (Signed AAB)'
+        Write-Host '  0. Cancel'
+        Write-Host ''
+        $choice = Read-Host 'Enter your choice (0-4)'
+        $normalizedChoice = if ($null -eq $choice) { '' } else { $choice.Trim() }
+
+        switch ($normalizedChoice) {
+            '1' { $buildTarget = 'Phone' }
+            '2' { $buildTarget = 'Emulator' }
+            '3' { $buildTarget = 'Combined' }
+            '4' { $buildTarget = 'PlayStore' }
+            '0' { $cancelBuild = $true }
+            default { Write-Warning 'Invalid selection. Enter 1, 2, 3, 4, or 0.' }
+        }
+    }
+
+    if ($cancelBuild) {
+        Write-Host 'Build cancelled. No files were generated.' -ForegroundColor Yellow
+        return
+    }
+    if ($InstallOnPhone -and $buildTarget -ne 'Phone') {
+        throw '-InstallOnPhone is supported only with menu option 1 (Physical Android Mobile).'
+    }
+
+    $flutterBuildCommand = 'apk'
+    $targetPlatform = $null
+    $targetDescription = ''
+    switch ($buildTarget) {
+        'Phone' {
+            $targetPlatform = 'android-arm64'
+            $targetDescription = 'Physical Android Mobile (ARM64 APK)'
+        }
+        'Emulator' {
+            $targetPlatform = 'android-x64'
+            $targetDescription = 'Android Studio Emulator (x86_64 APK)'
+        }
+        'Combined' {
+            $targetPlatform = 'android-arm64,android-x64'
+            $targetDescription = 'Combined Android (ARM64 + x86_64 APK)'
+        }
+        'PlayStore' {
+            $flutterBuildCommand = 'appbundle'
+            $targetDescription = 'Google Play Store (Android App Bundle)'
+        }
+    }
+    Write-Host ''
+    Write-Host "Selected build: $targetDescription" -ForegroundColor Green
 
     $pubspec = Get-Content -LiteralPath (Join-Path $repoRoot 'pubspec.yaml') -Raw
     $versionMatch = [regex]::Match(
@@ -53,6 +111,7 @@ try {
         throw 'Application ID differs from the approved existing app. Stop and verify update compatibility.'
     }
 
+    # Locate Android SDK and ADB using existing local configuration.
     $sdkCandidates = @()
     $localProperties = Join-Path $repoRoot 'android\local.properties'
     if (Test-Path -LiteralPath $localProperties) {
@@ -124,6 +183,7 @@ try {
         throw 'Flutter not found. Add Flutter bin to PATH (check: flutter doctor).'
     }
 
+    # All four production signing values are mandatory for Google Play AAB.
     $signingValues = @(
         $env:KALLAH_RELEASE_KEYSTORE_PATH,
         $env:KALLAH_RELEASE_STORE_PASSWORD,
@@ -136,14 +196,26 @@ try {
     if ($setCount -gt 0 -and $setCount -lt 4) {
         throw 'Incomplete KALLAH_RELEASE_* signing configuration. Provide all four variables or none.'
     }
+    if ($buildTarget -eq 'PlayStore' -and $setCount -ne 4) {
+        throw 'Google Play Store AAB requires all four KALLAH_RELEASE_* variables and the production release keystore.'
+    }
     if ($setCount -eq 0) {
-        Write-Warning 'This APK will use the existing DEBUG signing fallback. For local/test devices only, not a public production release.'
+        Write-Warning 'This local/test build will use the existing DEBUG signing fallback. It is not suitable for public production release.'
         Write-Warning 'An already-installed app upgrades only with the SAME signing certificate.'
     } else {
         if (-not (Test-Path -LiteralPath $env:KALLAH_RELEASE_KEYSTORE_PATH -PathType Leaf)) {
             throw 'KALLAH_RELEASE_KEYSTORE_PATH does not point to an existing keystore.'
         }
-        Write-Host 'External release keystore is configured; compare its certificate to the installed APK before updating.' -ForegroundColor Yellow
+        Write-Host 'External release keystore is configured.' -ForegroundColor Yellow
+    }
+
+    # The public key is safe to embed. The API private key must never enter this app.
+    if ([string]::IsNullOrWhiteSpace($LeasePublicKeyHex)) {
+        throw 'KALLAH_LEASE_PUBLIC_KEY_HEX is required. Set the environment variable before running this script.'
+    }
+    $LeasePublicKeyHex = $LeasePublicKeyHex.Trim()
+    if ($LeasePublicKeyHex -notmatch '^[0-9a-fA-F]{64}$') {
+        throw 'KALLAH_LEASE_PUBLIC_KEY_HEX must contain exactly 64 hexadecimal characters.'
     }
 
     Write-Host "Building KALLAH POS $displayVersion (Flutter $versionName, build $buildNumber)" -ForegroundColor Cyan
@@ -153,47 +225,74 @@ try {
     Write-Host "Dependency resolution duration: $($pubTimer.Elapsed)" -ForegroundColor Cyan
     if ($LASTEXITCODE -ne 0) { throw "flutter pub get failed ($LASTEXITCODE)." }
 
-    # The Ed25519 public key is public and matches the private signing key held only by the API host.
-    # Never place the API private key in this app or in this build script.
-    if ([string]::IsNullOrWhiteSpace($LeasePublicKeyHex)) {
-        throw 'KALLAH_LEASE_PUBLIC_KEY_HEX is required. Set the environment variable or pass -LeasePublicKeyHex.'
-    }
-    $LeasePublicKeyHex = $LeasePublicKeyHex.Trim()
-    if ($LeasePublicKeyHex.Length -ne 64 -or $LeasePublicKeyHex -notmatch '^[0-9a-fA-F]{64}') {
-        throw 'KALLAH_LEASE_PUBLIC_KEY_HEX must contain exactly 64 hexadecimal characters.'
+    $flutterBuildArgs = @(
+        'build',
+        $flutterBuildCommand,
+        '--release',
+        '--no-pub',
+        "--dart-define=KALLAH_LEASE_PUBLIC_KEY_HEX=$LeasePublicKeyHex"
+    )
+    if (-not [string]::IsNullOrWhiteSpace($targetPlatform)) {
+        $flutterBuildArgs += @('--target-platform', $targetPlatform)
     }
 
-    # Build slim arm64-v8a release APK with the pinned Ed25519 verification key.
     $buildTimer = [System.Diagnostics.Stopwatch]::StartNew()
-    & $flutterExe build apk --release --target-platform android-arm64 --no-pub "--dart-define=KALLAH_LEASE_PUBLIC_KEY_HEX=$LeasePublicKeyHex"
+    & $flutterExe @flutterBuildArgs
     $buildTimer.Stop()
     Write-Host "Release compilation duration: $($buildTimer.Elapsed)" -ForegroundColor Cyan
-    if ($LASTEXITCODE -ne 0) { throw "flutter build apk --release failed ($LASTEXITCODE)." }
-
-    $sourceApk = Join-Path $repoRoot 'build\app\outputs\flutter-apk\app-release.apk'
-    if (-not (Test-Path -LiteralPath $sourceApk -PathType Leaf)) {
-        throw "Release APK not found: $sourceApk"
-    }
-    if ((Get-Item -LiteralPath $sourceApk).Length -le 0) {
-        throw 'Release APK is empty.'
+    if ($LASTEXITCODE -ne 0) {
+        throw "flutter build $flutterBuildCommand failed ($LASTEXITCODE)."
     }
 
-    $fileName = "kallah-pos-v$versionName-b$buildNumber.apk"
-    $r2ObjectKey = "app-updates/kallah-pos/android/releases/$fileName"
-    $r2Dir = Join-Path $repoRoot 'build\R2_Upload\app-updates\kallah-pos\android'
-    $releaseDir = Join-Path $r2Dir 'releases'
-    New-Item -ItemType Directory -Path $releaseDir -Force | Out-Null
-    $readyApk = Join-Path $releaseDir $fileName
-    Copy-Item -LiteralPath $sourceApk -Destination $readyApk -Force
+    # Resolve Flutter's standard output path for the selected artifact type.
+    if ($flutterBuildCommand -eq 'appbundle') {
+        $sourceArtifact = Join-Path $repoRoot 'build\app\outputs\bundle\release\app-release.aab'
+        $artifactExtension = 'aab'
+    } else {
+        $sourceArtifact = Join-Path $repoRoot 'build\app\outputs\flutter-apk\app-release.apk'
+        $artifactExtension = 'apk'
+    }
+    if (-not (Test-Path -LiteralPath $sourceArtifact -PathType Leaf)) {
+        throw "Build artifact not found: $sourceArtifact"
+    }
+    if ((Get-Item -LiteralPath $sourceArtifact).Length -le 0) {
+        throw 'Build artifact is empty.'
+    }
 
-    # Verify the copied file before producing the update manifest.
-    $originalHash = (Get-FileHash -LiteralPath $sourceApk -Algorithm SHA256).Hash.ToLowerInvariant()
-    $readyHash = (Get-FileHash -LiteralPath $readyApk -Algorithm SHA256).Hash.ToLowerInvariant()
+    # Preserve the R2 updater contract only for physical-phone release builds.
+    switch ($buildTarget) {
+        'Phone' {
+            $fileName = "kallah-pos-v$versionName-b$buildNumber.apk"
+            $r2ObjectKey = "app-updates/kallah-pos/android/releases/$fileName"
+            $outputRoot = Join-Path $repoRoot 'build\R2_Upload\app-updates\kallah-pos\android'
+            $outputDir = Join-Path $outputRoot 'releases'
+        }
+        'Emulator' {
+            $fileName = "kallah-pos-v$versionName-b$buildNumber-x86_64.apk"
+            $outputDir = Join-Path $repoRoot 'build\Device_Builds\Emulator'
+        }
+        'Combined' {
+            $fileName = "kallah-pos-v$versionName-b$buildNumber-arm64-x86_64.apk"
+            $outputDir = Join-Path $repoRoot 'build\Device_Builds\Combined'
+        }
+        'PlayStore' {
+            $fileName = "kallah-pos-v$versionName-b$buildNumber.aab"
+            $outputDir = Join-Path $repoRoot 'build\PlayStore'
+        }
+    }
+
+    New-Item -ItemType Directory -Path $outputDir -Force | Out-Null
+    $readyArtifact = Join-Path $outputDir $fileName
+    Copy-Item -LiteralPath $sourceArtifact -Destination $readyArtifact -Force
+
+    # Verify the copied artifact before presenting it for use or upload.
+    $originalHash = (Get-FileHash -LiteralPath $sourceArtifact -Algorithm SHA256).Hash.ToLowerInvariant()
+    $readyHash = (Get-FileHash -LiteralPath $readyArtifact -Algorithm SHA256).Hash.ToLowerInvariant()
     if ($originalHash -ne $readyHash) {
-        throw 'APK SHA-256 mismatch after copy: do not upload.'
+        throw 'Artifact SHA-256 mismatch after copy.'
     }
 
-    if ($sdkRoot) {
+    if ($artifactExtension -eq 'apk' -and $sdkRoot) {
         $buildToolsPath = Join-Path $sdkRoot 'build-tools'
         if (Test-Path -LiteralPath $buildToolsPath) {
             $signer = Get-ChildItem -LiteralPath $buildToolsPath -Directory |
@@ -222,54 +321,69 @@ try {
                     }
                 }
                 Write-Host 'APK certificate / signature verification:' -ForegroundColor Cyan
-                & $signer verify --print-certs $readyApk
-                if ($LASTEXITCODE -ne 0) { throw 'APK signing verification failed; do not upload.' }
+                & $signer verify --print-certs $readyArtifact
+                if ($LASTEXITCODE -ne 0) { throw 'APK signing verification failed.' }
             } else {
                 Write-Warning 'apksigner not found; signing fingerprint was not checked.'
             }
         }
     }
 
-    # These keys match the existing Cloudflare R2 app-update API manifest contract.
-    $manifest = [ordered]@{
-        version       = $displayVersion
-        version_code  = $buildNumber
-        apk_key       = $r2ObjectKey
-        sha256        = $readyHash
-        force_update  = $false
-        release_notes = "KALLAH POS $displayVersion (build $buildNumber)"
-    }
-    $manifestPath = Join-Path $r2Dir 'latest.json'
-    $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
-    [System.IO.File]::WriteAllText(
-        $manifestPath,
-        ($manifest | ConvertTo-Json -Depth 3),
-        $utf8NoBom
-    )
+    if ($buildTarget -eq 'Phone') {
+        # These keys match the existing Cloudflare R2 app-update API manifest contract.
+        $manifest = [ordered]@{
+            version       = $displayVersion
+            version_code  = $buildNumber
+            apk_key       = $r2ObjectKey
+            sha256        = $readyHash
+            force_update  = $false
+            release_notes = "KALLAH POS $displayVersion (build $buildNumber)"
+        }
+        $manifestPath = Join-Path $outputRoot 'latest.json'
+        $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+        [System.IO.File]::WriteAllText(
+            $manifestPath,
+            ($manifest | ConvertTo-Json -Depth 3),
+            $utf8NoBom
+        )
 
-    Write-Host ''
-    Write-Host 'BUILD COMPLETE - MANUAL R2 UPLOAD FILES' -ForegroundColor Green
-    Write-Host "Bucket:        kallah"
-    Write-Host "APK local:     $readyApk"
-    Write-Host "APK R2 key:    $r2ObjectKey"
-    Write-Host "Manifest:      $manifestPath"
-    Write-Host 'Manifest R2:   app-updates/kallah-pos/android/latest.json'
-    Write-Host "Version:       $displayVersion  |  build: $buildNumber"
-    Write-Host "SHA-256:       $readyHash"
-    Write-Host 'Upload the versioned APK FIRST, then latest.json to R2. This script does NOT upload automatically.' -ForegroundColor Yellow
-    Write-Host 'For future updates, increase the +build number in pubspec.yaml before rebuilding.' -ForegroundColor Yellow
-
-    if ($adbPath) {
         Write-Host ''
-        Write-Host "ADB executable: $adbPath" -ForegroundColor Cyan
-        & $adbPath devices
-        Write-Host "Manual update command: & \`"$adbPath\`" install -r \`"$readyApk\`""
-        if ($InstallOnPhone) {
-            Write-Host 'Installing over existing app without uninstall (-r)...' -ForegroundColor Yellow
-            & $adbPath install -r $readyApk
-            if ($LASTEXITCODE -ne 0) {
-                throw 'ADB install failed. Do not uninstall the existing app; verify signing certificate, package ID and version code.'
+        Write-Host 'BUILD COMPLETE - MANUAL R2 UPLOAD FILES' -ForegroundColor Green
+        Write-Host 'Bucket:        kallah'
+        Write-Host "APK local:     $readyArtifact"
+        Write-Host "APK R2 key:    $r2ObjectKey"
+        Write-Host "Manifest:      $manifestPath"
+        Write-Host 'Manifest R2:   app-updates/kallah-pos/android/latest.json'
+        Write-Host "Version:       $displayVersion  |  build: $buildNumber"
+        Write-Host "SHA-256:       $readyHash"
+        Write-Host 'Upload the versioned APK FIRST, then latest.json to R2. This script does NOT upload automatically.' -ForegroundColor Yellow
+        Write-Host 'Increase the +build number in pubspec.yaml before creating a future update.' -ForegroundColor Yellow
+
+        if ($adbPath) {
+            Write-Host ''
+            Write-Host "ADB executable: $adbPath" -ForegroundColor Cyan
+            & $adbPath devices
+            Write-Host ('Manual install command: "{0}" install -r "{1}"' -f $adbPath, $readyArtifact)
+            if ($InstallOnPhone) {
+                Write-Host 'Installing over existing app without uninstall (-r)...' -ForegroundColor Yellow
+                & $adbPath install -r $readyArtifact
+                if ($LASTEXITCODE -ne 0) {
+                    throw 'ADB install failed. Do not uninstall the existing app; verify signing certificate, package ID and version code.'
+                }
             }
+        }
+    } else {
+        Write-Host ''
+        Write-Host 'BUILD COMPLETE - LOCAL ARTIFACT' -ForegroundColor Green
+        Write-Host "Build target:  $targetDescription"
+        Write-Host "File:          $readyArtifact"
+        Write-Host "Format:        $artifactExtension"
+        Write-Host "Version:       $displayVersion  |  build: $buildNumber"
+        Write-Host "SHA-256:       $readyHash"
+        if ($buildTarget -eq 'PlayStore') {
+            Write-Host 'Ready for Google Play Console internal testing / publishing review.' -ForegroundColor Yellow
+        } else {
+            Write-Host 'This local test build does NOT create or modify the R2 latest.json manifest.' -ForegroundColor Yellow
         }
     }
 } finally {
