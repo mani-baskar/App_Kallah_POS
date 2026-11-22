@@ -113,6 +113,9 @@ void main() {
     expect(find.byKey(const ValueKey('menu-layout')), findsOneWidget);
     expect(find.byKey(const ValueKey('menu-exit')), findsOneWidget);
     expect(find.byKey(const ValueKey('kallah-app-version')), findsOneWidget);
+    expect(find.byKey(const ValueKey('menu-test')), findsNothing);
+    expect(find.text('Device Role'), findsOneWidget);
+    expect(find.text('Not assigned'), findsOneWidget);
 
     await tester.tap(find.byKey(const ValueKey('menu-layout')));
     await tester.pumpAndSettle();
@@ -174,6 +177,47 @@ void main() {
       expect(button.style!.foregroundColor!.resolve({}), accent);
       expect(button.onPressed, isNotNull);
     }
+  });
+
+
+  testWidgets('Header notifications and Help open the existing Test Page',
+      (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(const KallahApp.testing());
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('notifications-button')), findsOneWidget);
+    expect(find.byTooltip('Notifications'), findsOneWidget);
+    expect(find.byIcon(Icons.notifications_none_rounded), findsOneWidget);
+    expect(find.byIcon(Icons.warning_amber_outlined), findsNothing);
+    expect(find.byKey(const ValueKey('help-button')), findsOneWidget);
+
+    final subtitle = tester.widget<Text>(
+      find.byKey(const ValueKey('kallah-header-subtitle')),
+    );
+    expect(subtitle.style?.fontSize, 12);
+    expect(subtitle.style?.fontWeight, FontWeight.w500);
+
+    await tester.tap(find.byKey(const ValueKey('hub-more')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('menu-test')), findsNothing);
+    await tester.tap(find.byTooltip('Close menu'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('help-button')));
+    await tester.pumpAndSettle();
+    expect(find.text('KALLAH Help'), findsOneWidget);
+    expect(find.byKey(const ValueKey('help-test-button')), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('help-test-button')));
+    await tester.pumpAndSettle();
+    expect(find.text('KALLAH UI Templates · Test'), findsOneWidget);
+    expect(find.byKey(const ValueKey('test-template-button-0')), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('Added themes apply one dark and three light palettes',
@@ -674,6 +718,9 @@ void main() {
     expect(find.byKey(const ValueKey('drawer-header-gradient')), findsOneWidget);
     expect(find.byKey(const ValueKey('menu-exit')), findsOneWidget);
     expect(find.byKey(const ValueKey('menu-about')), findsOneWidget);
+    expect(find.text('Device Role'), findsOneWidget);
+    expect(find.text('Not assigned'), findsOneWidget);
+    expect(find.byKey(const ValueKey('menu-test')), findsNothing);
     expect(tester.getSize(find.byKey(const ValueKey('menu-layout'))).height, lessThan(48));
     expect(tester.getSize(find.byKey(const ValueKey('menu-exit'))).height, lessThan(48));
     expect(tester.getSize(find.byKey(const ValueKey('menu-about'))).height, lessThan(48));
