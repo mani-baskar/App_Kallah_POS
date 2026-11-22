@@ -1285,7 +1285,6 @@ class _KallahAppState extends State<KallahApp>
     selectedId: _selectedId,
     businessName: _businessName,
     currentUserRole: _currentUserRoleLabel,
-    appVersion: _appVersion,
     logoAsset: _logo,
     topInset: topInset,
     compact: compact,
@@ -1949,10 +1948,17 @@ class _KallahAppState extends State<KallahApp>
         ),
       ),
       child: SafeArea(
+        top: false,
         child: Column(
           children: [
             Container(
-              padding: const EdgeInsets.fromLTRB(18, 15, 12, 15),
+              key: const ValueKey('notifications-header'),
+              padding: EdgeInsets.fromLTRB(
+                18,
+                MediaQuery.paddingOf(context).top + 15,
+                12,
+                15,
+              ),
               decoration: BoxDecoration(
                 gradient: LinearGradient(
                   begin: Alignment.topLeft,
