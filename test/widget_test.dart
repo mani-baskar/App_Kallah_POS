@@ -114,7 +114,7 @@ void main() {
     expect(find.byKey(const ValueKey('menu-exit')), findsOneWidget);
     expect(find.byKey(const ValueKey('kallah-app-version')), findsOneWidget);
     expect(find.byKey(const ValueKey('menu-test')), findsNothing);
-    expect(find.text('Device Role'), findsOneWidget);
+    expect(find.text('Device Role'), findsNothing);
     expect(find.text('Not assigned'), findsOneWidget);
 
     await tester.tap(find.byKey(const ValueKey('menu-layout')));
@@ -718,7 +718,7 @@ void main() {
     expect(find.byKey(const ValueKey('drawer-header-gradient')), findsOneWidget);
     expect(find.byKey(const ValueKey('menu-exit')), findsOneWidget);
     expect(find.byKey(const ValueKey('menu-about')), findsOneWidget);
-    expect(find.text('Device Role'), findsOneWidget);
+    expect(find.text('Device Role'), findsNothing);
     expect(find.text('Not assigned'), findsOneWidget);
     expect(find.byKey(const ValueKey('menu-test')), findsNothing);
     expect(tester.getSize(find.byKey(const ValueKey('menu-layout'))).height, lessThan(48));
