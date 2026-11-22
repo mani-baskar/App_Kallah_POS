@@ -655,7 +655,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('open-drawer')));
     await tester.pumpAndSettle();
 
-    final drawer = tester.widget<Drawer>(find.byType(Drawer));
+    final drawer = tester.widget<Drawer>(find.byKey(const ValueKey('menu-drawer')));
     expect(drawer.width, 300);
     final shape = drawer.shape! as RoundedRectangleBorder;
     final radius = shape.borderRadius as BorderRadius;
@@ -666,14 +666,14 @@ void main() {
     // SafeArea must not insert a white strip above it.
     final drawerSafeArea = tester.widget<SafeArea>(
       find.descendant(
-        of: find.byType(Drawer),
+        of: find.byKey(const ValueKey('menu-drawer')),
         matching: find.byType(SafeArea),
       ).first,
     );
     expect(drawerSafeArea.top, isFalse);
     expect(
       tester.getTopLeft(find.byKey(const ValueKey('drawer-header-gradient'))).dy,
-      tester.getTopLeft(find.byType(Drawer)).dy,
+      tester.getTopLeft(find.byKey(const ValueKey('menu-drawer'))).dy,
     );
     expect(find.text('YOUR SHOP'), findsOneWidget);
     expect(find.byKey(const ValueKey('module-dashboard')), findsOneWidget);
