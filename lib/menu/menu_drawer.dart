@@ -19,7 +19,7 @@ class MenuDrawer extends StatelessWidget {
     required this.logoAsset,
     required this.topInset,
     this.compact = false,
-    this.deviceRole = 'Not assigned',
+    this.currentUserRole = 'Not assigned',
     required this.onNavigate,
     required this.onLayout,
     required this.onExit,
@@ -38,7 +38,7 @@ class MenuDrawer extends StatelessWidget {
   final double topInset;
   /// Persistent sidebar icon-only mode for tablet and Windows.
   final bool compact;
-  final String deviceRole;
+  final String currentUserRole;
   final ValueChanged<String> onNavigate;
   final VoidCallback onLayout;
   final VoidCallback onExit;
@@ -387,13 +387,13 @@ class MenuDrawer extends StatelessWidget {
             ),
           ],
         ),
-        const SizedBox(height: 4),
+        const SizedBox(height: 10),
         Row(
           children: [
             SizedBox(
               width: 132,
               child: Text(
-                deviceRole,
+                currentUserRole,
                 key: const ValueKey('drawer-device-role'),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
