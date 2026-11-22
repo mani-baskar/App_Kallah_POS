@@ -851,6 +851,9 @@ void main() {
       expect(installedSha256, fakeSha256);
       expect(installedApkPath, isNotNull);
       expect(File(installedApkPath!).readAsBytesSync(), fakeApkBytes);
+
+      await worker.dismissAll();
+      expect(currentNotices, isEmpty);
     } finally {
       worker.dispose();
       await db.close();
