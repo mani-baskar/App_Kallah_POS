@@ -239,13 +239,6 @@ class MenuDrawer extends StatelessWidget {
               ),
             ),
             Divider(height: 1, color: p.primary.withValues(alpha: 0.15)),
-            if (onTest != null)
-              _compactAction(
-                keyName: 'menu-test',
-                tooltip: 'Test',
-                icon: Icons.science_outlined,
-                onTap: onTest!,
-              ),
             _compactAction(
               keyName: 'menu-layout',
               tooltip: 'Layout',
