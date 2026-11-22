@@ -461,6 +461,7 @@ void main() {
       final users = roster['users'] as List;
       expect(devices[0]['assigned_user_name'], 'Shop Owner');
       expect(devices[0]['assigned_role_code'], 'OWNER');
+      expect(await db.readCurrentDeviceRole(), 'OWNER');
       expect(devices[1]['assigned_user_name'], 'Shop Manager');
       expect(users[0]['assigned_devices'], contains('Cash Counter Tablet'));
 
