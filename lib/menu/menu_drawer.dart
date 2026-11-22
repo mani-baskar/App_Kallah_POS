@@ -19,8 +19,8 @@ class MenuDrawer extends StatelessWidget {
     required this.logoAsset,
     required this.topInset,
     this.compact = false,
+    this.deviceRole = 'Not assigned',
     required this.onNavigate,
-    this.onTest,
     required this.onLayout,
     required this.onExit,
     required this.onClose,
@@ -38,8 +38,8 @@ class MenuDrawer extends StatelessWidget {
   final double topInset;
   /// Persistent sidebar icon-only mode for tablet and Windows.
   final bool compact;
+  final String deviceRole;
   final ValueChanged<String> onNavigate;
-  final VoidCallback? onTest;
   final VoidCallback onLayout;
   final VoidCallback onExit;
   final VoidCallback onClose;
@@ -120,13 +120,6 @@ class MenuDrawer extends StatelessWidget {
                     color: p.primary.withValues(alpha: 0.21),
                   ),
                   const SizedBox(height: 5),
-                  if (onTest != null)
-                    _action(
-                      keyName: 'menu-test',
-                      icon: Icons.science_outlined,
-                      title: 'Test',
-                      onTap: onTest!,
-                    ),
                   _action(
                     keyName: 'menu-layout',
                     icon: Icons.palette_outlined,
@@ -298,102 +291,143 @@ class MenuDrawer extends StatelessWidget {
 
   Widget _brandRow() {
     final p = palette;
-    return Row(
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        CircleAvatar(
-          radius: 24,
-          backgroundColor: Colors.white,
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(39 / 4),
-            child: Image.asset(
-              logoAsset,
-              width: 39,
-              height: 39,
-              fit: BoxFit.contain,
-              errorBuilder: (_, _, _) => Icon(
-                Icons.currency_rupee,
-                size: 39,
-                color: p.primary,
-              ),
-            ),
-          ),
-        ),
-        const SizedBox(width: 10),
-        Container(
-          width: 2,
-          height: 42,
-          color: p.primary.withValues(alpha: 0.23),
-        ),
-        const SizedBox(width: 10),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              FittedBox(
-                fit: BoxFit.scaleDown,
-                alignment: Alignment.centerLeft,
-                child: GestureDetector(
-                  key: const ValueKey('drawer-secret-access-trigger'),
-                  behavior: HitTestBehavior.opaque,
-                  onTap: onSecretTap,
-                  child: Row(
-                    key: const ValueKey('drawer-brand-lockup'),
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        'KALLAH',
-                        maxLines: 1,
-                        style: TextStyle(
-                          color: p.ink,
-                          fontSize: 20,
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: 0.8,
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Text(
-                        'POS',
-                        maxLines: 1,
-                        style: TextStyle(
-                          color: p.primary,
-                          fontSize: 20,
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: 0.8,
-                        ),
-                      ),
-                    ],
+        Row(
+          children: [
+            CircleAvatar(
+              radius: 24,
+              backgroundColor: Colors.white,
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(39 / 4),
+                child: Image.asset(
+                  logoAsset,
+                  width: 39,
+                  height: 39,
+                  fit: BoxFit.contain,
+                  errorBuilder: (_, _, _) => Icon(
+                    Icons.currency_rupee,
+                    size: 39,
+                    color: p.primary,
                   ),
                 ),
               ),
-              const SizedBox(height: 3),
-              Text(
-                businessName,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  color: p.muted,
-                  fontSize: 11,
-                  height: 1.2,
-                ),
+            ),
+            const SizedBox(width: 10),
+            Container(
+              width: 2,
+              height: 42,
+              color: p.primary.withValues(alpha: 0.23),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: GestureDetector(
+                      key: const ValueKey('drawer-secret-access-trigger'),
+                      behavior: HitTestBehavior.opaque,
+                      onTap: onSecretTap,
+                      child: Row(
+                        key: const ValueKey('drawer-brand-lockup'),
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            'KALLAH',
+                            maxLines: 1,
+                            style: TextStyle(
+                              color: p.ink,
+                              fontSize: 20,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: 0.8,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            'POS',
+                            maxLines: 1,
+                            style: TextStyle(
+                              color: p.primary,
+                              fontSize: 20,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: 0.8,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    businessName,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: p.muted,
+                      fontSize: 11,
+                      height: 1.2,
+                    ),
+                  ),
+                ],
               ),
-            ],
-          ),
+            ),
+            const SizedBox(width: 3),
+            Container(
+              width: 42,
+              height: 42,
+              decoration: BoxDecoration(
+                color: p.selected,
+                shape: BoxShape.circle,
+              ),
+              child: IconButton(
+                tooltip: 'Close menu',
+                padding: EdgeInsets.zero,
+                iconSize: 23,
+                icon: Icon(Icons.close_rounded, color: p.primary),
+                onPressed: onClose,
+              ),
+            ),
+          ],
         ),
-        const SizedBox(width: 3),
-        Container(
-          width: 42,
-          height: 42,
-          decoration: BoxDecoration(
-            color: p.selected,
-            shape: BoxShape.circle,
-          ),
-          child: IconButton(
-            tooltip: 'Close menu',
-            padding: EdgeInsets.zero,
-            iconSize: 23,
-            icon: Icon(Icons.close_rounded, color: p.primary),
-            onPressed: onClose,
-          ),
+        const SizedBox(height: 4),
+        Row(
+          children: [
+            SizedBox(
+              width: 132,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    'Device Role',
+                    style: TextStyle(
+                      color: p.muted,
+                      fontSize: 8.5,
+                      fontWeight: FontWeight.w600,
+                      letterSpacing: 0.25,
+                    ),
+                  ),
+                  Text(
+                    deviceRole,
+                    key: const ValueKey('drawer-device-role'),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: p.primary,
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const Expanded(child: SizedBox.shrink()),
+          ],
         ),
       ],
     );
