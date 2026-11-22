@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../core/common/app_data_provider.dart';
+import '../../core/common/controlling/controlling_engine.dart';
+import '../../core/common/sync/system_sync/system_sync_engine.dart';
 import '../../core/database/app_database.dart';
 import '../../ui_kit/ui_kit.dart';
 import 'access_security_page.dart';
@@ -16,9 +18,22 @@ import 'system_maintenance_page.dart';
 /// Administration's seven fixed sub-modules use UI Kit Template 04 only.
 /// The global app menu, other modules and their layout preferences are unchanged.
 class AdministrationPage extends StatefulWidget {
-  const AdministrationPage({super.key, required this.database});
+  const AdministrationPage({
+    super.key,
+    required this.database,
+    this.controller,
+    this.notices = const <SystemNotice>[],
+    this.appVersion,
+    this.onRequestRecovery,
+    this.onInstallUpdate,
+  });
 
   final AppDatabase database;
+  final ControllingEngine? controller;
+  final List<SystemNotice> notices;
+  final String? appVersion;
+  final VoidCallback? onRequestRecovery;
+  final Future<void> Function(SystemNotice notice)? onInstallUpdate;
 
   @override
   State<AdministrationPage> createState() => _AdministrationPageState();
@@ -92,8 +107,9 @@ class _AdministrationPageState extends State<AdministrationPage> {
   @override
   void initState() {
     super.initState();
-    _catalogSubscription =
-        AppDataProvider.shared.catalogChanges.listen((_) => _loadPermissions());
+    _catalogSubscription = AppDataProvider.shared.catalogChanges.listen(
+      (_) => _loadPermissions(),
+    );
     _loadPermissions();
   }
 
@@ -138,17 +154,37 @@ class _AdministrationPageState extends State<AdministrationPage> {
   Widget _sectionPage(BuildContext context, UiItem<void> section) =>
       switch (section.id) {
         'overview' => OverviewPage(
-            sections: _visibleSections
-                .where((section) => section.id != 'overview')
-                .toList(growable: false),
-            onOpenSection: _selectSection,
-          ),
+          sections: _visibleSections
+              .where((section) => section.id != 'overview')
+              .toList(growable: false),
+          onOpenSection: _selectSection,
+          database: widget.database,
+          controller: widget.controller,
+          notices: widget.notices,
+          appVersion: widget.appVersion,
+        ),
         'data_management' => DataManagementPage(database: widget.database),
-        'access_security' => const AccessSecurityPage(),
-        'license_devices' => const LicenseDevicesPage(),
-        'business_settings' => const BusinessSettingsPage(),
-        'backup_sync' => const BackupSyncPage(),
-        'system_maintenance' => const SystemMaintenancePage(),
+        'access_security' => AccessSecurityPage(
+          database: widget.database,
+          onRequestRecovery: widget.onRequestRecovery,
+        ),
+        'license_devices' => LicenseDevicesPage(
+          database: widget.database,
+          notices: widget.notices,
+          onRequestRecovery: widget.onRequestRecovery,
+        ),
+        'business_settings' => BusinessSettingsPage(database: widget.database),
+        'backup_sync' => BackupSyncPage(
+          database: widget.database,
+          controller: widget.controller,
+        ),
+        'system_maintenance' => SystemMaintenancePage(
+          database: widget.database,
+          controller: widget.controller,
+          notices: widget.notices,
+          appVersion: widget.appVersion,
+          onInstallUpdate: widget.onInstallUpdate,
+        ),
         _ => const SizedBox.shrink(),
       };
 

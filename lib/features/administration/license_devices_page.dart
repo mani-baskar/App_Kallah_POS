@@ -1,34 +1,851 @@
 import 'package:flutter/material.dart';
 
-/// License and device management will reuse local system-sync snapshots.
-class LicenseDevicesPage extends StatelessWidget {
-  const LicenseDevicesPage({super.key});
+import '../../core/common/sync/system_sync/system_sync_engine.dart';
+import '../../core/database/app_database.dart';
+import 'data_import_service.dart';
+
+/// Administration License & Devices submodule + Owner Device Management.
+/// Strictly uses dynamic synced plan limits (never hardcoded) and enforces
+/// designated Owner Device authority.
+class LicenseDevicesPage extends StatefulWidget {
+  const LicenseDevicesPage({
+    super.key,
+    this.database,
+    this.notices = const <SystemNotice>[],
+    this.onRequestRecovery,
+  });
+
+  final AppDatabase? database;
+  final List<SystemNotice> notices;
+  final VoidCallback? onRequestRecovery;
 
   @override
-  Widget build(BuildContext context) => ListView(
-    key: const ValueKey('admin-license-devices-page'),
-    padding: const EdgeInsets.all(18),
-    children: [
-      Text('License & Devices', style: Theme.of(context).textTheme.titleLarge),
-      const SizedBox(height: 8),
-      const Text('Device and plan controls will use verified local data. '
-          'No license or server-managed device changes are available yet.'),
-      const SizedBox(height: 14),
-      const Card(child: ListTile(
-        leading: Icon(Icons.workspace_premium_outlined),
-        title: Text('Subscription & plan'),
-        subtitle: Text('Plan limits and expiry — planned'),
-      )),
-      const Card(child: ListTile(
-        leading: Icon(Icons.devices_outlined),
-        title: Text('Assigned devices'),
-        subtitle: Text('Branch device and user assignments — planned'),
-      )),
-      const Card(child: ListTile(
-        leading: Icon(Icons.verified_user_outlined),
-        title: Text('Activation status'),
-        subtitle: Text('Local license and device health — planned'),
-      )),
-    ],
-  );
+  State<LicenseDevicesPage> createState() => _LicenseDevicesPageState();
+}
+
+class _LicenseDevicesPageState extends State<LicenseDevicesPage> {
+  Map<String, Object?>? _snapshot;
+  bool _loading = false;
+  String? _error;
+  String? _message;
+
+  AdministrationService? get _service =>
+      widget.database == null ? null : AdministrationService(widget.database!);
+
+  @override
+  void initState() {
+    super.initState();
+    if (_service?.isActivated == true) _load();
+  }
+
+  Future<void> _load() async {
+    final service = _service;
+    if (service == null || !service.isActivated) {
+      if (mounted) setState(() => _snapshot = null);
+      return;
+    }
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final snap = await service.loadLicenseDevicesSnapshot(
+        notices: widget.notices,
+      );
+      if (!mounted) return;
+      setState(() {
+        _snapshot = snap;
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = e.toString();
+        _loading = false;
+      });
+    }
+  }
+
+  Future<void> _openPrepareStaffDeviceDialog(
+    List<Map<String, Object?>> users,
+    List<Map<String, Object?>> modules,
+  ) async {
+    final activeUsers = users
+        .where(
+          (u) =>
+              u['user_id'] is int &&
+              (u['status']?.toString().toUpperCase() ?? 'ACTIVE') == 'ACTIVE',
+        )
+        .toList();
+    if (activeUsers.isEmpty) {
+      setState(
+        () => _error =
+            'No active branch staff members found. Sync branch users first.',
+      );
+      return;
+    }
+    final enabledModules = modules
+        .where((m) => m['enabled'] == 1 || m['enabled'] == true)
+        .toList();
+
+    final labelCtrl = TextEditingController();
+    final reasonCtrl = TextEditingController();
+    String platform = 'android';
+    String roleCode = 'EMPLOYEE';
+    int staffUserId = activeUsers.first['user_id'] as int;
+    final selectedModules = <String>{
+      for (final m in enabledModules)
+        if (m['module_key'] != 'administration') m['module_key'].toString(),
+    };
+
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: const Text('Prepare Additional Staff Device'),
+          content: SizedBox(
+            width: 500,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Stages a governed staff device enrollment within your '
+                    'active plan device quota. Provisioning keys are issued '
+                    'by Hosting once Owner Device API sync completes.',
+                    style: TextStyle(fontSize: 12),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: labelCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Device Label (e.g. Counter 2 Billing)',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  DropdownButtonFormField<String>(
+                    initialValue: platform,
+                    decoration: const InputDecoration(
+                      labelText: 'Platform',
+                      border: OutlineInputBorder(),
+                    ),
+                    items: const [
+                      DropdownMenuItem(
+                        value: 'android',
+                        child: Text('Android'),
+                      ),
+                      DropdownMenuItem(
+                        value: 'windows',
+                        child: Text('Windows'),
+                      ),
+                    ],
+                    onChanged: (v) {
+                      if (v != null) setDialogState(() => platform = v);
+                    },
+                  ),
+                  const SizedBox(height: 10),
+                  DropdownButtonFormField<int>(
+                    initialValue: staffUserId,
+                    decoration: const InputDecoration(
+                      labelText: 'Assign Staff Member',
+                      border: OutlineInputBorder(),
+                    ),
+                    items: [
+                      for (final u in activeUsers)
+                        DropdownMenuItem<int>(
+                          value: u['user_id'] as int,
+                          child: Text(
+                            '${u['display_name']} (${u['role_code'] ?? ''})',
+                          ),
+                        ),
+                    ],
+                    onChanged: (v) {
+                      if (v != null) setDialogState(() => staffUserId = v);
+                    },
+                  ),
+                  const SizedBox(height: 10),
+                  DropdownButtonFormField<String>(
+                    initialValue: roleCode,
+                    decoration: const InputDecoration(
+                      labelText: 'Assigned Staff Role',
+                      border: OutlineInputBorder(),
+                    ),
+                    items: const [
+                      DropdownMenuItem(
+                        value: 'EMPLOYEE',
+                        child: Text('Employee'),
+                      ),
+                      DropdownMenuItem(
+                        value: 'SENIOR_EMPLOYEE',
+                        child: Text('Senior Employee'),
+                      ),
+                      DropdownMenuItem(
+                        value: 'MANAGER',
+                        child: Text('Manager'),
+                      ),
+                    ],
+                    onChanged: (v) {
+                      if (v != null) setDialogState(() => roleCode = v);
+                    },
+                  ),
+                  const SizedBox(height: 10),
+                  const Text(
+                    'Allowed Modules (bounded by branch plan):',
+                    style: TextStyle(fontWeight: FontWeight.w600, fontSize: 12),
+                  ),
+                  for (final m in enabledModules)
+                    CheckboxListTile(
+                      dense: true,
+                      value: selectedModules.contains(
+                        m['module_key'].toString(),
+                      ),
+                      onChanged: (v) => setDialogState(() {
+                        final key = m['module_key'].toString();
+                        if (v == true) {
+                          selectedModules.add(key);
+                        } else {
+                          selectedModules.remove(key);
+                        }
+                      }),
+                      title: Text(
+                        '${m['title'] ?? m['module_key']}',
+                        style: const TextStyle(fontSize: 12),
+                      ),
+                    ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: reasonCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Reason / Counter Note',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: const Text('Stage Staff Device'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    if (ok != true || !mounted) return;
+    try {
+      final uid = await _service!.requestPrepareStaffDevice(
+        deviceLabel: labelCtrl.text,
+        platform: platform,
+        staffUserId: staffUserId,
+        roleCode: roleCode,
+        allowedModules: selectedModules.toList()..sort(),
+        reason: reasonCtrl.text,
+      );
+      await _load();
+      if (mounted) {
+        setState(
+          () => _message =
+              'Staff device enrollment $uid staged (PENDING_HOSTING_SYNC).',
+        );
+      }
+    } catch (e) {
+      if (mounted) setState(() => _error = e.toString());
+    }
+  }
+
+  Future<void> _openReassignDialog(
+    Map<String, Object?> device,
+    List<Map<String, Object?>> users,
+  ) async {
+    final activeUsers = users
+        .where(
+          (u) =>
+              u['user_id'] is int &&
+              (u['status']?.toString().toUpperCase() ?? 'ACTIVE') == 'ACTIVE',
+        )
+        .toList();
+    if (activeUsers.isEmpty) return;
+
+    int targetUserId = activeUsers.first['user_id'] as int;
+    String targetRole = 'EMPLOYEE';
+    final reasonCtrl = TextEditingController();
+
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: Text('Reassign ${device['device_label'] ?? 'Device'}'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              DropdownButtonFormField<int>(
+                initialValue: targetUserId,
+                decoration: const InputDecoration(
+                  labelText: 'New Assigned Staff',
+                  border: OutlineInputBorder(),
+                ),
+                items: [
+                  for (final u in activeUsers)
+                    DropdownMenuItem<int>(
+                      value: u['user_id'] as int,
+                      child: Text('${u['display_name']}'),
+                    ),
+                ],
+                onChanged: (v) {
+                  if (v != null) setDialogState(() => targetUserId = v);
+                },
+              ),
+              const SizedBox(height: 10),
+              DropdownButtonFormField<String>(
+                initialValue: targetRole,
+                decoration: const InputDecoration(
+                  labelText: 'Role on Device',
+                  border: OutlineInputBorder(),
+                ),
+                items: const [
+                  DropdownMenuItem(value: 'EMPLOYEE', child: Text('Employee')),
+                  DropdownMenuItem(
+                    value: 'SENIOR_EMPLOYEE',
+                    child: Text('Senior Employee'),
+                  ),
+                  DropdownMenuItem(value: 'MANAGER', child: Text('Manager')),
+                ],
+                onChanged: (v) {
+                  if (v != null) setDialogState(() => targetRole = v);
+                },
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: reasonCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Reason',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: const Text('Stage Reassignment'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (ok != true || !mounted) return;
+    try {
+      final uid = await _service!.requestDeviceReassignment(
+        targetDeviceId: device['device_id'] as int,
+        targetUserId: targetUserId,
+        targetRoleCode: targetRole,
+        reason: reasonCtrl.text,
+      );
+      await _load();
+      if (mounted) {
+        setState(
+          () => _message =
+              'Device reassignment $uid staged (PENDING_HOSTING_SYNC).',
+        );
+      }
+    } catch (e) {
+      if (mounted) setState(() => _error = e.toString());
+    }
+  }
+
+  Future<void> _openRevokeDialog(Map<String, Object?> device) async {
+    final reasonCtrl = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Revoke ${device['device_label'] ?? 'Device'}'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Revoking a staff device queues a Hosting revocation request so '
+              'the target device loses access on its next validation.',
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: reasonCtrl,
+              decoration: const InputDecoration(
+                labelText: 'Revocation Reason (required)',
+                hintText: 'e.g. Device lost or employee left branch',
+                border: OutlineInputBorder(),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Stage Revocation'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    try {
+      final verified = await _service!.authenticateStepUp(
+        'Confirm staff device revocation',
+      );
+      if (!verified) {
+        if (mounted) {
+          setState(() => _error = 'Step-up authentication cancelled.');
+        }
+        return;
+      }
+      final uid = await _service!.requestDeviceRevocation(
+        targetDeviceId: device['device_id'] as int,
+        reason: reasonCtrl.text,
+      );
+      await _load();
+      if (mounted) {
+        setState(
+          () => _message =
+              'Device revocation $uid staged (PENDING_HOSTING_SYNC).',
+        );
+      }
+    } catch (e) {
+      if (mounted) setState(() => _error = e.toString());
+    }
+  }
+
+  Future<void> _openLicenseRotationDialog() async {
+    final reasonCtrl = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Request License Key Rotation'),
+        content: TextField(
+          controller: reasonCtrl,
+          decoration: const InputDecoration(
+            labelText: 'Reason (required)',
+            hintText: 'e.g. Suspected exposure or scheduled security rotation',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Stage Rotation Request'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    try {
+      final uid = await _service!.requestLicenseRotation(
+        reason: reasonCtrl.text,
+      );
+      await _load();
+      if (mounted) {
+        setState(
+          () => _message =
+              'License key rotation request $uid staged (PENDING_HOSTING_SYNC).',
+        );
+      }
+    } catch (e) {
+      if (mounted) setState(() => _error = e.toString());
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final snap = _snapshot;
+    final activated = snap?['activated'] == true;
+    final policy = snap?['policy'] as AdminPolicySnapshot?;
+
+    if (!activated || snap == null || policy == null) {
+      return ListView(
+        key: const ValueKey('admin-license-devices-page'),
+        padding: const EdgeInsets.all(18),
+        children: [
+          Text('License & Devices', style: theme.textTheme.titleLarge),
+          const SizedBox(height: 8),
+          const Text(
+            'Activate this POS device to view your synced subscription plan, '
+            'dynamic device quota, authorized devices, and Owner device controls.',
+          ),
+          const SizedBox(height: 14),
+          const Card(
+            child: ListTile(
+              leading: Icon(Icons.workspace_premium_outlined),
+              title: Text('Subscription & plan'),
+              subtitle: Text('Synced plan tier, expiry, and resource limits'),
+            ),
+          ),
+          const Card(
+            child: ListTile(
+              leading: Icon(Icons.devices_outlined),
+              title: Text('Assigned devices & Owner device management'),
+              subtitle: Text('Branch device quota and staff assignments'),
+            ),
+          ),
+          const Card(
+            child: ListTile(
+              leading: Icon(Icons.verified_user_outlined),
+              title: Text('Activation & lease health'),
+              subtitle: Text(
+                'Local license and signed write-lease verification',
+              ),
+            ),
+          ),
+        ],
+      );
+    }
+
+    final plan = snap['plan'] as Map<String, Object?>?;
+    final limits = snap['limits'] as Map<String, Object?>?;
+    final devices =
+        (snap['devices'] as List<Map<String, Object?>>?) ?? const [];
+    final users = (snap['users'] as List<Map<String, Object?>>?) ?? const [];
+    final modules =
+        (snap['modules'] as List<Map<String, Object?>>?) ?? const [];
+    final pendingRequests =
+        (snap['pending_device_requests'] as List<Map<String, Object?>>?) ??
+        const [];
+    final activeCount = (snap['active_device_count'] as int?) ?? 0;
+    final pendingEnroll = (snap['pending_enrollment_count'] as int?) ?? 0;
+    final deviceLimit = snap['device_limit'] as int?;
+    final currentDeviceId = snap['current_device_id'] as int?;
+    final actor = policy.actor;
+
+    final userNames = <int, String>{
+      for (final u in users)
+        if (u['user_id'] is int)
+          u['user_id'] as int:
+              '${u['display_name'] ?? 'User'} (${u['role_code'] ?? ''})',
+    };
+    final usedTotal = activeCount + pendingEnroll;
+    final quotaFull = deviceLimit == null || usedTotal >= deviceLimit;
+    final quotaRatio = (deviceLimit != null && deviceLimit > 0)
+        ? (usedTotal / deviceLimit).clamp(0.0, 1.0)
+        : 0.0;
+
+    return ListView(
+      key: const ValueKey('admin-license-devices-page'),
+      padding: const EdgeInsets.all(16),
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                'License & Devices',
+                style: theme.textTheme.titleLarge,
+              ),
+            ),
+            IconButton(
+              tooltip: 'Refresh',
+              onPressed: _loading ? null : _load,
+              icon: const Icon(Icons.refresh),
+            ),
+          ],
+        ),
+        if (_loading) const LinearProgressIndicator(),
+        if (_message != null) ...[
+          const SizedBox(height: 8),
+          Card(
+            color: theme.colorScheme.primaryContainer,
+            child: ListTile(
+              leading: const Icon(Icons.check_circle_outline),
+              title: Text(_message!),
+            ),
+          ),
+        ],
+        if (_error != null) ...[
+          const SizedBox(height: 8),
+          Card(
+            color: theme.colorScheme.errorContainer,
+            child: ListTile(
+              leading: Icon(
+                Icons.error_outline,
+                color: theme.colorScheme.onErrorContainer,
+              ),
+              title: Text(
+                _error!,
+                style: TextStyle(color: theme.colorScheme.onErrorContainer),
+              ),
+            ),
+          ),
+        ],
+        const SizedBox(height: 12),
+
+        // 1. Subscription & Plan Summary
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(
+                      Icons.workspace_premium_outlined,
+                      color: theme.colorScheme.primary,
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      'Plan: ${plan?['name'] ?? plan?['plan_name'] ?? plan?['code'] ?? 'Not synced'}',
+                      style: theme.textTheme.titleMedium,
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  'Status: ${plan?['status'] ?? 'ACTIVE'} · '
+                  'Expires: ${plan?['expires_at'] ?? plan?['valid_until'] ?? 'Managed centrally'}',
+                  style: theme.textTheme.bodySmall,
+                ),
+                if (limits != null && limits.isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      for (final e in limits.entries)
+                        Chip(
+                          label: Text(
+                            '${e.key}: ${e.value}',
+                            style: const TextStyle(fontSize: 11),
+                          ),
+                          visualDensity: VisualDensity.compact,
+                        ),
+                    ],
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+
+        // 2. Dynamic Device Quota + Owner Device Management Actions
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'Dynamic Device Quota & Owner Controls',
+                        style: theme.textTheme.titleMedium,
+                      ),
+                    ),
+                    Chip(
+                      label: Text(
+                        deviceLimit == null
+                            ? '$activeCount active (limit not synced)'
+                            : '$activeCount active + $pendingEnroll pending / $deviceLimit max',
+                        style: const TextStyle(fontSize: 11),
+                      ),
+                      visualDensity: VisualDensity.compact,
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                LinearProgressIndicator(value: quotaRatio),
+                const SizedBox(height: 8),
+                Text(actor.ownerDeviceReason, style: theme.textTheme.bodySmall),
+                if (quotaFull && deviceLimit != null) ...[
+                  const SizedBox(height: 6),
+                  Text(
+                    'Device limit reached for current plan ($usedTotal/$deviceLimit). '
+                    'Upgrade your plan or revoke an unused device to add another.',
+                    style: TextStyle(
+                      color: theme.colorScheme.error,
+                      fontSize: 12,
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 8,
+                  children: [
+                    FilledButton.icon(
+                      onPressed: (actor.isOwnerDevice && !quotaFull)
+                          ? () => _openPrepareStaffDeviceDialog(users, modules)
+                          : null,
+                      icon: const Icon(Icons.add_to_queue_outlined),
+                      label: const Text('Prepare Staff Device'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: actor.isOwnerDevice
+                          ? _openLicenseRotationDialog
+                          : null,
+                      icon: const Icon(Icons.vpn_key_outlined),
+                      label: const Text('Request License Rotation'),
+                    ),
+                    if (widget.onRequestRecovery != null)
+                      OutlinedButton.icon(
+                        onPressed: widget.onRequestRecovery,
+                        icon: const Icon(Icons.admin_panel_settings_outlined),
+                        label: const Text('Central Recovery'),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 16),
+
+        // 3. Authorized Device List & User Mapping
+        Text('Authorized Branch Devices', style: theme.textTheme.titleMedium),
+        const SizedBox(height: 8),
+        if (devices.isEmpty)
+          const Card(
+            child: ListTile(
+              leading: Icon(Icons.devices_outlined),
+              title: Text('No synced devices found'),
+              subtitle: Text('Run System Sync to refresh branch devices.'),
+            ),
+          )
+        else
+          for (final d in devices)
+            Builder(
+              builder: (context) {
+                final dId = d['device_id'] as int?;
+                final isSelf = dId != null && dId == currentDeviceId;
+                final assignedId = d['assigned_user_id'] as int?;
+                final assignedLabel = assignedId == null
+                    ? 'Unassigned'
+                    : (userNames[assignedId] ?? 'User #$assignedId');
+                return Card(
+                  child: ListTile(
+                    leading: Icon(
+                      (d['platform']?.toString().toLowerCase() == 'windows')
+                          ? Icons.desktop_windows_outlined
+                          : Icons.smartphone_outlined,
+                      color: isSelf ? theme.colorScheme.primary : null,
+                    ),
+                    title: Text(
+                      '${d['device_label'] ?? 'Device #$dId'}'
+                      '${isSelf ? ' (This Device)' : ''}',
+                    ),
+                    subtitle: Text(
+                      'Platform: ${d['platform']} · Status: ${d['status']}\n'
+                      'Assigned Staff: $assignedLabel',
+                    ),
+                    isThreeLine: true,
+                    trailing: actor.isOwnerDevice && !isSelf && dId != null
+                        ? Wrap(
+                            spacing: 4,
+                            children: [
+                              TextButton(
+                                onPressed: () => _openReassignDialog(d, users),
+                                child: const Text('Reassign'),
+                              ),
+                              TextButton(
+                                onPressed: () => _openRevokeDialog(d),
+                                child: Text(
+                                  'Revoke',
+                                  style: TextStyle(
+                                    color: theme.colorScheme.error,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          )
+                        : Chip(
+                            label: Text(
+                              isSelf && actor.isOwnerDevice
+                                  ? 'PRIMARY OWNER'
+                                  : '${d['status']}',
+                              style: const TextStyle(fontSize: 10),
+                            ),
+                            visualDensity: VisualDensity.compact,
+                          ),
+                  ),
+                );
+              },
+            ),
+
+        const SizedBox(height: 16),
+        // 4. Activation & Signed Write Lease Health
+        Text('Activation & Lease Health', style: theme.textTheme.titleMedium),
+        const SizedBox(height: 8),
+        Card(
+          child: ListTile(
+            leading: Icon(
+              actor.leaseValid ? Icons.verified_outlined : Icons.info_outline,
+              color: actor.leaseValid ? Colors.green[700] : null,
+            ),
+            title: Text(
+              'Device #$currentDeviceId · ${actor.leaseValid ? 'Signed Lease Active' : 'Lease Pending Hosting Sync'}',
+            ),
+            subtitle: Text(
+              'Tenant: ${widget.database?.tenantUid ?? '-'}\n'
+              'Branch: ${widget.database?.branchUid ?? '-'}\n'
+              'Key ID: ${actor.leaseKeyId ?? 'none'} · Policy Rev: ${actor.leasePolicyRevision ?? '-'}',
+            ),
+            isThreeLine: true,
+          ),
+        ),
+
+        if (pendingRequests.isNotEmpty) ...[
+          const SizedBox(height: 16),
+          Text(
+            'Pending Owner Device Requests',
+            style: theme.textTheme.titleMedium,
+          ),
+          const SizedBox(height: 8),
+          for (final req in pendingRequests)
+            Card(
+              child: ListTile(
+                leading: const Icon(Icons.hourglass_top_outlined),
+                title: Text('${req['action_code']} · ${req['source_uid']}'),
+                subtitle: Text(
+                  'Status: ${req['state']} (Awaiting Hosting Owner API sync)',
+                ),
+                trailing: actor.isOwnerDevice
+                    ? TextButton(
+                        onPressed: () async {
+                          try {
+                            await _service!.cancelPendingWorkItem(
+                              req['record_uid'].toString(),
+                              'Cancelled by Owner',
+                            );
+                            await _load();
+                          } catch (e) {
+                            if (mounted) setState(() => _error = e.toString());
+                          }
+                        },
+                        child: const Text('Cancel'),
+                      )
+                    : null,
+              ),
+            ),
+        ],
+      ],
+    );
+  }
 }

@@ -38,6 +38,10 @@ class AppDatabase {
   final String? branchUid;
   final String? tenantUid;
 
+  /// Read-only path to the encrypted SQLCipher file for local diagnostics
+  /// and encrypted backup copying. The SQLCipher key is never exposed.
+  String get databasePath => _path;
+
   // Subscribers belong to the active controller and detach before close.
   final _outbox = StreamController<void>.broadcast();
   Stream<void> get outboxCommitted => _outbox.stream;

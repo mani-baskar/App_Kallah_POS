@@ -1,12 +1,21 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:csv/csv.dart';
 import 'package:excel/excel.dart';
+import 'package:local_auth/local_auth.dart';
+import 'package:path/path.dart' as path;
+import 'package:path_provider/path_provider.dart';
 import 'package:sqflite_common/sqlite_api.dart';
 
+import '../../core/common/controlling/controlling_engine.dart';
+import '../../core/common/sync/infrastructure/infrastructure_engine.dart';
+import '../../core/common/sync/sync_policy.dart';
+import '../../core/common/sync/system_sync/system_sync_engine.dart';
 import '../../core/database/app_database.dart';
+import '../../core/database/database_tables.dart';
 
 // No HTTP here: all checks and all writes use the activated SQLCipher DB.
 // Existing SQLite triggers capture changes for the existing sync_queue.
@@ -95,6 +104,11 @@ class DataImportService {
       .map((v) => v.toRadixString(16).padLeft(2, '0')).join();
 
   Future<String?> accessError() async {
+    if (database.tenantUid == null ||
+        database.branchUid == null ||
+        database.deviceId == null) {
+      return 'Bad state: Activated local identity missing.';
+    }
     try {
       await database.transaction((txn) => _requireAccess(txn));
       return null;
@@ -421,6 +435,37 @@ class DataImportService {
         await _saveRow(txn, row);
         if (existed) { updated++; } else { added++; }
       }
+      final branchId = await _branchId(txn);
+      final datasets = sorted.map((r) => r.type.title).toSet().toList()..sort();
+      int? verifiedActorId;
+      if (database.userId != null) {
+        final uRow = await txn.query(
+          'org_users',
+          columns: ['user_id'],
+          where: 'user_id=?',
+          whereArgs: [database.userId],
+          limit: 1,
+        );
+        if (uRow.isNotEmpty) verifiedActorId = database.userId;
+      }
+      await txn.insert('sys_audit_events', {
+        'audit_uid': 'admin:import:${_newUid()}',
+        'branch_id': branchId,
+        'actor_user_id': verifiedActorId,
+        'device_id': database.deviceId,
+        'entity_type': 'data_import',
+        'entity_uid': draft.name,
+        'action': 'IMPORT_COMMIT',
+        'event_at_ms': DateTime.now().toUtc().millisecondsSinceEpoch,
+        'details_json': jsonEncode({
+          'file': draft.name,
+          'datasets': datasets,
+          'added': added,
+          'updated': updated,
+          'total_rows': sorted.length,
+        }),
+        'sync_status': 'SYNCED',
+      });
       return ImportSaved(added, updated);
     });
   }
@@ -728,5 +773,3234 @@ extension SalesHistoryImport on DataImportService {
     if (output.isEmpty && errors.isEmpty) errors.add('No sales lines found.');
     return SalesHistoryDraft(filename, List.unmodifiable(output),
         List.unmodifiable(errors));
+  }
+}
+
+
+// ============================================================================
+// Administration Module Service Layer (49 canonical admin.* keys, zero new keys)
+// Reuses existing AppDatabase, SQLCipher tables, ControllingEngine & local_auth.
+// ============================================================================
+
+/// All 49 canonical Administration function keys from Function Backend &
+/// Database Mapping.md. No new keys, no duplicates, no consumer aliases.
+abstract final class AdminFunctionKeys {
+  // 1. Overview (5)
+  static const overviewOpen = 'admin.overview.open';
+  static const overviewSystemStatusSummary = 'admin.overview.system_status_summary';
+  static const overviewSyncAttention = 'admin.overview.sync_attention';
+  static const overviewLicenseAttention = 'admin.overview.license_attention';
+  static const overviewPermissionFilteredShortcuts =
+      'admin.overview.permission_filtered_shortcuts';
+
+  // 2. Data Management (9)
+  static const dataManagementOpen = 'admin.data_management.open';
+  static const dataManagementDownloadTemplate =
+      'admin.data_management.download_excel_template';
+  static const dataManagementValidateImport =
+      'admin.data_management.validate_import';
+  static const dataManagementConfirmLocalImport =
+      'admin.data_management.confirm_local_import';
+  static const dataManagementVerifyImportAccess =
+      'admin.data_management.verify_import_access';
+  static const dataManagementDuplicateRecordCheck =
+      'admin.data_management.duplicate_record_check';
+  static const dataManagementExportBusinessData =
+      'admin.data_management.export_business_data';
+  static const dataManagementDataQualityReview =
+      'admin.data_management.data_quality_review';
+  static const dataManagementV2OnboardingMapping =
+      'admin.data_management.v2_onboarding_mapping';
+
+  // 3. Access & Security (7)
+  static const accessSecurityOpen = 'admin.access_security.open';
+  static const accessSecurityRolePermissionMatrix =
+      'admin.access_security.role_permission_matrix';
+  static const accessSecurityFunctionPermissionPolicy =
+      'admin.access_security.function_permission_policy';
+  static const accessSecurityAccessDeniedFeedback =
+      'admin.access_security.access_denied_feedback';
+  static const accessSecuritySessionTimeoutPolicy =
+      'admin.access_security.session_timeout_policy';
+  static const accessSecurityAuditLogView =
+      'admin.access_security.audit_log_view';
+  static const accessSecurityCriticalChangeApproval =
+      'admin.access_security.critical_change_approval';
+
+  // 4. License & Devices (7)
+  static const licenseDevicesOpen = 'admin.license_devices.open';
+  static const licenseDevicesPlanSummary = 'admin.license_devices.plan_summary';
+  static const licenseDevicesDeviceQuota = 'admin.license_devices.device_quota';
+  static const licenseDevicesDeviceList = 'admin.license_devices.device_list';
+  static const licenseDevicesDeviceUserMapping =
+      'admin.license_devices.device_user_mapping';
+  static const licenseDevicesActivationHealth =
+      'admin.license_devices.activation_health';
+  static const licenseDevicesDeviceReassignmentRequest =
+      'admin.license_devices.device_reassignment_request';
+
+  // 5. Business Settings (8)
+  static const businessSettingsOpen = 'admin.business_settings.open';
+  static const businessSettingsTaxDefaults =
+      'admin.business_settings.tax_defaults';
+  static const businessSettingsFinancialPeriod =
+      'admin.business_settings.financial_period';
+  static const businessSettingsInvoiceNumbering =
+      'admin.business_settings.invoice_numbering';
+  static const businessSettingsReceiptTemplate =
+      'admin.business_settings.receipt_template';
+  static const businessSettingsPrinterSetup =
+      'admin.business_settings.printer_setup';
+  static const businessSettingsBarcodePrinterSetup =
+      'admin.business_settings.barcode_printer_setup';
+  static const businessSettingsValidation =
+      'admin.business_settings.settings_validation';
+
+  // 6. Backup & Sync (7)
+  static const backupSyncOpen = 'admin.backup_sync.open';
+  static const backupSyncCreateEncryptedBackup =
+      'admin.backup_sync.create_encrypted_backup';
+  static const backupSyncRestorePreview = 'admin.backup_sync.restore_preview';
+  static const backupSyncBusinessSyncQueue =
+      'admin.backup_sync.business_sync_queue';
+  static const backupSyncRetryBusinessSync =
+      'admin.backup_sync.retry_business_sync';
+  static const backupSyncSystemSyncStatus =
+      'admin.backup_sync.system_sync_status';
+  static const backupSyncConflictReview =
+      'admin.backup_sync.sync_conflict_review';
+
+  // 7. System & Maintenance (6)
+  static const systemMaintenanceOpen = 'admin.system_maintenance.open';
+  static const systemMaintenanceModuleCatalogStatus =
+      'admin.system_maintenance.module_catalog_status';
+  static const systemMaintenanceFeatureCatalogStatus =
+      'admin.system_maintenance.feature_catalog_status';
+  static const systemMaintenanceSafeCacheCleanup =
+      'admin.system_maintenance.safe_cache_cleanup';
+  static const systemMaintenanceUpdateAvailability =
+      'admin.system_maintenance.update_availability';
+  static const systemMaintenanceAppHealth =
+      'admin.system_maintenance.app_health';
+
+  static const Set<String> all = <String>{
+    overviewOpen,
+    overviewSystemStatusSummary,
+    overviewSyncAttention,
+    overviewLicenseAttention,
+    overviewPermissionFilteredShortcuts,
+    dataManagementOpen,
+    dataManagementDownloadTemplate,
+    dataManagementValidateImport,
+    dataManagementConfirmLocalImport,
+    dataManagementVerifyImportAccess,
+    dataManagementDuplicateRecordCheck,
+    dataManagementExportBusinessData,
+    dataManagementDataQualityReview,
+    dataManagementV2OnboardingMapping,
+    accessSecurityOpen,
+    accessSecurityRolePermissionMatrix,
+    accessSecurityFunctionPermissionPolicy,
+    accessSecurityAccessDeniedFeedback,
+    accessSecuritySessionTimeoutPolicy,
+    accessSecurityAuditLogView,
+    accessSecurityCriticalChangeApproval,
+    licenseDevicesOpen,
+    licenseDevicesPlanSummary,
+    licenseDevicesDeviceQuota,
+    licenseDevicesDeviceList,
+    licenseDevicesDeviceUserMapping,
+    licenseDevicesActivationHealth,
+    licenseDevicesDeviceReassignmentRequest,
+    businessSettingsOpen,
+    businessSettingsTaxDefaults,
+    businessSettingsFinancialPeriod,
+    businessSettingsInvoiceNumbering,
+    businessSettingsReceiptTemplate,
+    businessSettingsPrinterSetup,
+    businessSettingsBarcodePrinterSetup,
+    businessSettingsValidation,
+    backupSyncOpen,
+    backupSyncCreateEncryptedBackup,
+    backupSyncRestorePreview,
+    backupSyncBusinessSyncQueue,
+    backupSyncRetryBusinessSync,
+    backupSyncSystemSyncStatus,
+    backupSyncConflictReview,
+    systemMaintenanceOpen,
+    systemMaintenanceModuleCatalogStatus,
+    systemMaintenanceFeatureCatalogStatus,
+    systemMaintenanceSafeCacheCleanup,
+    systemMaintenanceUpdateAvailability,
+    systemMaintenanceAppHealth,
+  };
+}
+
+class AdminAccessDeniedException implements Exception {
+  const AdminAccessDeniedException({
+    required this.functionKey,
+    required this.reasonCode,
+    required this.message,
+    this.requiresPlanUpgrade = false,
+  });
+
+  final String functionKey;
+  final String reasonCode;
+  final String message;
+  final bool requiresPlanUpgrade;
+
+  @override
+  String toString() => message;
+}
+
+class AdminFeatureRecord {
+  const AdminFeatureRecord({
+    required this.moduleKey,
+    required this.featureKey,
+    required this.enabled,
+    required this.reasonCode,
+    required this.featureName,
+    required this.featureGroup,
+  });
+
+  final String moduleKey;
+  final String featureKey;
+  final bool enabled;
+  final String reasonCode;
+  final String featureName;
+  final String featureGroup;
+}
+
+class AdminActorContext {
+  const AdminActorContext({
+    this.userId,
+    this.userUid,
+    this.displayName,
+    this.roleCode,
+    required this.verified,
+    required this.isOwnerDevice,
+    required this.ownerDeviceReason,
+    this.leaseKeyId,
+    this.leasePolicyRevision,
+    this.leaseExpiresMs,
+    this.leaseVerifiedServerMs,
+    required this.leaseValid,
+  });
+
+  static const unverified = AdminActorContext(
+    verified: false,
+    isOwnerDevice: false,
+    ownerDeviceReason: 'No locally verified Hosting user-to-device binding.',
+    leaseValid: false,
+  );
+
+  final int? userId;
+  final String? userUid;
+  final String? displayName;
+  final String? roleCode;
+  final bool verified;
+  final bool isOwnerDevice;
+  final String ownerDeviceReason;
+  final String? leaseKeyId;
+  final String? leasePolicyRevision;
+  final int? leaseExpiresMs;
+  final int? leaseVerifiedServerMs;
+  final bool leaseValid;
+
+  bool get isOwner => verified && roleCode == 'OWNER';
+  bool get isManagerOrOwner =>
+      verified && (roleCode == 'OWNER' || roleCode == 'MANAGER');
+}
+
+class AdminPolicySnapshot {
+  const AdminPolicySnapshot({
+    required this.isActivated,
+    required this.moduleEnabled,
+    required this.enabledSubmodules,
+    required this.features,
+    required this.actor,
+  });
+
+  static const unactivated = AdminPolicySnapshot(
+    isActivated: false,
+    moduleEnabled: true,
+    enabledSubmodules: <String>{
+      'overview',
+      'data_management',
+      'access_security',
+      'license_devices',
+      'business_settings',
+      'backup_sync',
+      'system_maintenance',
+    },
+    features: <String, AdminFeatureRecord>{},
+    actor: AdminActorContext.unverified,
+  );
+
+  final bool isActivated;
+  final bool moduleEnabled;
+  final Set<String> enabledSubmodules;
+  final Map<String, AdminFeatureRecord> features;
+  final AdminActorContext actor;
+
+  static String _token(String value) =>
+      value.replaceAll(RegExp(r'[^A-Za-z0-9]'), '').toLowerCase();
+
+  static String explainReasonCode(String reasonCode) => switch (reasonCode) {
+    'PLAN_TIER_DENIED' =>
+      'This capability requires a higher KALLAH subscription tier. '
+          'Upgrade your branch plan to unlock it.',
+    'PLAN_ENTITLEMENT_REQUIRED' =>
+      'This capability is not enabled in the active commercial plan entitlement.',
+    'MODULE_DISABLED' =>
+      'The Administration module is disabled for this branch.',
+    'BRANCH_DISABLED' =>
+      'This function has been disabled for the active branch.',
+    'PARENT_FEATURE_DENIED' =>
+      'Parent module or submodule access is restricted for this account.',
+    'ROLE_DENIED' =>
+      'Access is explicitly denied for your assigned branch role.',
+    'ROLE_GRANT_REQUIRED' =>
+      'Your assigned role does not have a branch permission grant for this function.',
+    'OWNER_DEVICE_REQUIRED' =>
+      'Only the authorized Owner device can prepare, reassign, revoke devices '
+          'or stage role-permission policy changes.',
+    'MANAGER_OR_OWNER_REQUIRED' =>
+      'An active locally verified Owner or Manager role is required for this operation.',
+    'DEVICE_INACTIVE' =>
+      'This device is not active in the locally synced branch roster.',
+    'UNACTIVATED' =>
+      'Activate this POS device before running administrative writes.',
+    _ => 'Access denied by effective branch policy ($reasonCode).',
+  };
+
+  static bool isPlanReason(String reasonCode) =>
+      reasonCode == 'PLAN_TIER_DENIED' ||
+      reasonCode == 'PLAN_ENTITLEMENT_REQUIRED';
+
+  AdminFeatureRecord? _findFeature(String canonicalKey) {
+    final direct = features[canonicalKey];
+    if (direct != null) return direct;
+    final targetToken = _token(canonicalKey);
+    for (final entry in features.entries) {
+      if (_token(entry.key) == targetToken) return entry.value;
+    }
+    return null;
+  }
+
+  /// Evaluates canonical `admin.<submodule>.<function>` against effective local
+  /// catalog. Returns null if allowed, or the denial reason code.
+  String? denialReasonCode(
+    String functionKey, {
+    bool write = false,
+    bool requireManagerOrOwner = false,
+    bool requireOwnerDevice = false,
+  }) {
+    if (!isActivated) {
+      return write || requireManagerOrOwner || requireOwnerDevice
+          ? 'UNACTIVATED'
+          : null;
+    }
+    if (!moduleEnabled) return 'MODULE_DISABLED';
+
+    final parts = functionKey.split('.');
+    if (parts.length == 3 && parts.first == 'admin') {
+      final submodule = parts[1];
+      if (enabledSubmodules.isNotEmpty &&
+          !enabledSubmodules.contains(submodule)) {
+        return 'PARENT_FEATURE_DENIED';
+      }
+      final exact = _findFeature(functionKey);
+      if (exact != null && !exact.enabled) {
+        return exact.reasonCode.isEmpty ? 'ROLE_DENIED' : exact.reasonCode;
+      }
+      // Also respect explicit two-part submodule denial if present.
+      final parent = _findFeature('admin.$submodule') ??
+          _findFeature('administration.$submodule');
+      if (parent != null && !parent.enabled) {
+        return parent.reasonCode.isEmpty
+            ? 'PARENT_FEATURE_DENIED'
+            : parent.reasonCode;
+      }
+    }
+
+    if (requireOwnerDevice && !actor.isOwnerDevice) {
+      return 'OWNER_DEVICE_REQUIRED';
+    }
+    if (requireManagerOrOwner && !actor.isManagerOrOwner) {
+      return 'MANAGER_OR_OWNER_REQUIRED';
+    }
+    return null;
+  }
+
+  bool canUse(
+    String functionKey, {
+    bool write = false,
+    bool requireManagerOrOwner = false,
+    bool requireOwnerDevice = false,
+  }) =>
+      denialReasonCode(
+        functionKey,
+        write: write,
+        requireManagerOrOwner: requireManagerOrOwner,
+        requireOwnerDevice: requireOwnerDevice,
+      ) ==
+      null;
+
+  void requireFunction(
+    String functionKey, {
+    bool write = false,
+    bool requireManagerOrOwner = false,
+    bool requireOwnerDevice = false,
+  }) {
+    final code = denialReasonCode(
+      functionKey,
+      write: write,
+      requireManagerOrOwner: requireManagerOrOwner,
+      requireOwnerDevice: requireOwnerDevice,
+    );
+    if (code != null) {
+      throw AdminAccessDeniedException(
+        functionKey: functionKey,
+        reasonCode: code,
+        message: explainReasonCode(code),
+        requiresPlanUpgrade: isPlanReason(code),
+      );
+    }
+  }
+}
+
+class AdminBusinessSettings {
+  const AdminBusinessSettings({
+    this.gstMode = 'GST_INCLUSIVE',
+    this.defaultGstPercent = 18.0,
+    this.currencyCode = 'INR',
+    this.currencySymbol = '₹',
+    this.priceDecimals = 2,
+    this.roundingMode = 'NEAREST_RUPEE',
+    this.fyStartMonth = 4,
+    this.activeFyLabel = 'FY 2026-27',
+    this.lockClosedPeriods = true,
+    this.invoicePrefix = 'INV',
+    this.invoiceSeparator = '-',
+    this.invoicePadWidth = 4,
+    this.invoiceResetYearly = true,
+    this.receiptLayout = 'THERMAL_80MM',
+    this.receiptShowLogo = true,
+    this.receiptShowGstin = true,
+    this.receiptShowTaxBreakup = true,
+    this.receiptHeaderNote = '',
+    this.receiptFooterNote = 'Thank you for shopping with us!',
+    this.billPrinterType = 'NONE',
+    this.billPrinterName = '',
+    this.billPaperWidth = '80mm',
+    this.billPrintCopies = 1,
+    this.billAutoPrint = false,
+    this.billOpenCashDrawer = false,
+    this.barcodePrinterType = 'NONE',
+    this.barcodePrinterName = '',
+    this.barcodeLabelSize = '50x25mm',
+    this.barcodeShowPrice = true,
+    this.barcodeShowShopName = true,
+    this.timezoneName = 'Asia/Kolkata',
+    this.dateFormat = 'DD/MM/YYYY',
+    this.numberFormat = 'INDIAN',
+  });
+
+  final String gstMode;
+  final double defaultGstPercent;
+  final String currencyCode;
+  final String currencySymbol;
+  final int priceDecimals;
+  final String roundingMode;
+  final int fyStartMonth;
+  final String activeFyLabel;
+  final bool lockClosedPeriods;
+  final String invoicePrefix;
+  final String invoiceSeparator;
+  final int invoicePadWidth;
+  final bool invoiceResetYearly;
+  final String receiptLayout;
+  final bool receiptShowLogo;
+  final bool receiptShowGstin;
+  final bool receiptShowTaxBreakup;
+  final String receiptHeaderNote;
+  final String receiptFooterNote;
+  final String billPrinterType;
+  final String billPrinterName;
+  final String billPaperWidth;
+  final int billPrintCopies;
+  final bool billAutoPrint;
+  final bool billOpenCashDrawer;
+  final String barcodePrinterType;
+  final String barcodePrinterName;
+  final String barcodeLabelSize;
+  final bool barcodeShowPrice;
+  final bool barcodeShowShopName;
+  final String timezoneName;
+  final String dateFormat;
+  final String numberFormat;
+
+  String get invoicePreview {
+    final fyShort = activeFyLabel.replaceAll(RegExp(r'[^0-9]'), '');
+    final suffix = '1'.padLeft(invoicePadWidth.clamp(1, 8), '0');
+    return invoiceResetYearly && fyShort.length >= 4
+        ? '$invoicePrefix$invoiceSeparator${fyShort.substring(fyShort.length - 4)}$invoiceSeparator$suffix'
+        : '$invoicePrefix$invoiceSeparator$suffix';
+  }
+
+  AdminBusinessSettings copyWith({
+    String? gstMode,
+    double? defaultGstPercent,
+    String? currencyCode,
+    String? currencySymbol,
+    int? priceDecimals,
+    String? roundingMode,
+    int? fyStartMonth,
+    String? activeFyLabel,
+    bool? lockClosedPeriods,
+    String? invoicePrefix,
+    String? invoiceSeparator,
+    int? invoicePadWidth,
+    bool? invoiceResetYearly,
+    String? receiptLayout,
+    bool? receiptShowLogo,
+    bool? receiptShowGstin,
+    bool? receiptShowTaxBreakup,
+    String? receiptHeaderNote,
+    String? receiptFooterNote,
+    String? billPrinterType,
+    String? billPrinterName,
+    String? billPaperWidth,
+    int? billPrintCopies,
+    bool? billAutoPrint,
+    bool? billOpenCashDrawer,
+    String? barcodePrinterType,
+    String? barcodePrinterName,
+    String? barcodeLabelSize,
+    bool? barcodeShowPrice,
+    bool? barcodeShowShopName,
+    String? timezoneName,
+    String? dateFormat,
+    String? numberFormat,
+  }) =>
+      AdminBusinessSettings(
+        gstMode: gstMode ?? this.gstMode,
+        defaultGstPercent: defaultGstPercent ?? this.defaultGstPercent,
+        currencyCode: currencyCode ?? this.currencyCode,
+        currencySymbol: currencySymbol ?? this.currencySymbol,
+        priceDecimals: priceDecimals ?? this.priceDecimals,
+        roundingMode: roundingMode ?? this.roundingMode,
+        fyStartMonth: fyStartMonth ?? this.fyStartMonth,
+        activeFyLabel: activeFyLabel ?? this.activeFyLabel,
+        lockClosedPeriods: lockClosedPeriods ?? this.lockClosedPeriods,
+        invoicePrefix: invoicePrefix ?? this.invoicePrefix,
+        invoiceSeparator: invoiceSeparator ?? this.invoiceSeparator,
+        invoicePadWidth: invoicePadWidth ?? this.invoicePadWidth,
+        invoiceResetYearly: invoiceResetYearly ?? this.invoiceResetYearly,
+        receiptLayout: receiptLayout ?? this.receiptLayout,
+        receiptShowLogo: receiptShowLogo ?? this.receiptShowLogo,
+        receiptShowGstin: receiptShowGstin ?? this.receiptShowGstin,
+        receiptShowTaxBreakup:
+            receiptShowTaxBreakup ?? this.receiptShowTaxBreakup,
+        receiptHeaderNote: receiptHeaderNote ?? this.receiptHeaderNote,
+        receiptFooterNote: receiptFooterNote ?? this.receiptFooterNote,
+        billPrinterType: billPrinterType ?? this.billPrinterType,
+        billPrinterName: billPrinterName ?? this.billPrinterName,
+        billPaperWidth: billPaperWidth ?? this.billPaperWidth,
+        billPrintCopies: billPrintCopies ?? this.billPrintCopies,
+        billAutoPrint: billAutoPrint ?? this.billAutoPrint,
+        billOpenCashDrawer: billOpenCashDrawer ?? this.billOpenCashDrawer,
+        barcodePrinterType: barcodePrinterType ?? this.barcodePrinterType,
+        barcodePrinterName: barcodePrinterName ?? this.barcodePrinterName,
+        barcodeLabelSize: barcodeLabelSize ?? this.barcodeLabelSize,
+        barcodeShowPrice: barcodeShowPrice ?? this.barcodeShowPrice,
+        barcodeShowShopName: barcodeShowShopName ?? this.barcodeShowShopName,
+        timezoneName: timezoneName ?? this.timezoneName,
+        dateFormat: dateFormat ?? this.dateFormat,
+        numberFormat: numberFormat ?? this.numberFormat,
+      );
+}
+
+class AdminSessionSecurityPolicy {
+  const AdminSessionSecurityPolicy({
+    this.inactivityMinutes = 15,
+    this.requireStepUpAuth = true,
+  });
+
+  final int inactivityMinutes;
+  final bool requireStepUpAuth;
+
+  AdminSessionSecurityPolicy copyWith({
+    int? inactivityMinutes,
+    bool? requireStepUpAuth,
+  }) =>
+      AdminSessionSecurityPolicy(
+        inactivityMinutes: inactivityMinutes ?? this.inactivityMinutes,
+        requireStepUpAuth: requireStepUpAuth ?? this.requireStepUpAuth,
+      );
+}
+
+class AdminBackupRecord {
+  const AdminBackupRecord({
+    required this.directoryPath,
+    required this.filePath,
+    required this.fileName,
+    required this.tenantUid,
+    required this.branchUid,
+    required this.deviceId,
+    required this.schemaVersion,
+    required this.byteSize,
+    required this.sha256,
+    required this.createdAtMs,
+    required this.integrity,
+  });
+
+  final String directoryPath;
+  final String filePath;
+  final String fileName;
+  final String tenantUid;
+  final String branchUid;
+  final int deviceId;
+  final int schemaVersion;
+  final int byteSize;
+  final String sha256;
+  final int createdAtMs;
+  final String integrity;
+}
+
+class AdminRestorePreviewResult {
+  const AdminRestorePreviewResult({
+    required this.eligible,
+    required this.issues,
+    required this.warnings,
+    required this.sha256Verified,
+    required this.bindingMatched,
+    required this.schemaCompatible,
+    required this.pendingLocalEvents,
+    required this.pendingLocalCommands,
+    this.backup,
+  });
+
+  final bool eligible;
+  final List<String> issues;
+  final List<String> warnings;
+  final bool sha256Verified;
+  final bool bindingMatched;
+  final bool schemaCompatible;
+  final int pendingLocalEvents;
+  final int pendingLocalCommands;
+  final AdminBackupRecord? backup;
+}
+
+class AdminDataQualityIssue {
+  const AdminDataQualityIssue({
+    required this.category,
+    required this.severity,
+    required this.title,
+    required this.detail,
+    required this.owningModule,
+  });
+
+  final String category;
+  final String severity;
+  final String title;
+  final String detail;
+  final String owningModule;
+}
+
+class AdminExportResult {
+  const AdminExportResult({
+    required this.fileName,
+    required this.bytes,
+    required this.rowCount,
+    required this.datasetTitle,
+  });
+
+  final String fileName;
+  final Uint8List bytes;
+  final int rowCount;
+  final String datasetTitle;
+}
+
+class AdminTempCachePreview {
+  const AdminTempCachePreview({
+    required this.filePaths,
+    required this.totalBytes,
+  });
+
+  final List<String> filePaths;
+  final int totalBytes;
+}
+
+class AdminIntegrityResult {
+  const AdminIntegrityResult({
+    required this.ok,
+    required this.integrityMessage,
+    required this.foreignKeyViolations,
+    required this.journalMode,
+    required this.schemaVersion,
+    required this.tableCount,
+    required this.checkedAtMs,
+  });
+
+  final bool ok;
+  final String integrityMessage;
+  final int foreignKeyViolations;
+  final String journalMode;
+  final int schemaVersion;
+  final int tableCount;
+  final int checkedAtMs;
+}
+
+/// Unified Administration service operating exclusively on the active branch's
+/// encrypted SQLCipher database and existing core engines.
+class AdministrationService {
+  AdministrationService(
+    this.database, {
+    Future<bool> Function(String reason)? stepUpAuthenticator,
+  }) : _stepUpAuthenticator = stepUpAuthenticator;
+
+  final AppDatabase database;
+  final Future<bool> Function(String reason)? _stepUpAuthenticator;
+  final Random _random = Random.secure();
+
+  // Setting keys in existing app_settings table (no new tables!).
+  static const _sessionPolicyKey = 'admin.security.session_policy';
+  static const _ownerDeviceKey = 'security.owner_device_id';
+  static const _taxDefaultsKey = 'admin.business.tax_defaults';
+  static const _financialPeriodKey = 'admin.business.financial_period';
+  static const _invoiceNumberingKey = 'admin.business.invoice_numbering';
+  static const _receiptTemplateKey = 'admin.business.receipt_template';
+  static const _localeDefaultsKey = 'admin.business.locale_defaults';
+  static const _billPrinterKey = 'device.printer.bill';
+  static const _barcodePrinterKey = 'device.printer.barcode';
+  static const _backupRetentionKey = 'device.backup.retention_count';
+
+  static const _sensitiveKeyPattern =
+      r'(password|passwd|secret|token|key|otp|pin|hash|envelope|credential)';
+
+  bool get isActivated =>
+      database.tenantUid != null &&
+      database.tenantUid!.trim().isNotEmpty &&
+      database.branchUid != null &&
+      database.branchUid!.trim().isNotEmpty &&
+      database.deviceId != null &&
+      database.deviceId! > 0;
+
+  String _uid() => List<int>.generate(16, (_) => _random.nextInt(256))
+      .map((v) => v.toRadixString(16).padLeft(2, '0'))
+      .join();
+
+  static Object? redactSecrets(Object? value) {
+    final secretRe = RegExp(_sensitiveKeyPattern, caseSensitive: false);
+    if (value is Map) {
+      return <String, Object?>{
+        for (final entry in value.entries)
+          entry.key.toString(): secretRe.hasMatch(entry.key.toString())
+              ? '***REDACTED***'
+              : redactSecrets(entry.value),
+      };
+    }
+    if (value is List) {
+      return value.map(redactSecrets).toList();
+    }
+    return value;
+  }
+
+  static String formatBytes(int bytes) {
+    if (bytes < 1024) return '$bytes B';
+    if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
+    return '${(bytes / (1024 * 1024)).toStringAsFixed(2)} MB';
+  }
+
+  Future<bool> authenticateStepUp(String reason) async {
+    final override = _stepUpAuthenticator;
+    if (override != null) return override(reason);
+    try {
+      final auth = LocalAuthentication();
+      final supported = await auth.isDeviceSupported();
+      final canCheck = await auth.canCheckBiometrics;
+      if (!supported && !canCheck) return true;
+      return await auth.authenticate(
+        localizedReason: reason,
+        biometricOnly: false,
+      );
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<int> _activeBranchId(DatabaseExecutor db) async {
+    final rows = await db.query(
+      'org_branches',
+      columns: ['branch_id'],
+      where: 'tenant_uid=? AND branch_uid=? AND is_active=1 '
+          'AND deleted_at_ms IS NULL',
+      whereArgs: [database.tenantUid, database.branchUid],
+      limit: 1,
+    );
+    if (rows.length != 1) {
+      throw StateError('Active branch record not found in local SQLite.');
+    }
+    return rows.single['branch_id'] as int;
+  }
+
+  Future<void> _insertAudit(
+    Transaction txn, {
+    required int branchId,
+    int? actorUserId,
+    required String entityType,
+    required String entityUid,
+    required String action,
+    required Map<String, Object?> details,
+  }) async {
+    int? safeActorId;
+    if (actorUserId != null && actorUserId > 0) {
+      final exists = await txn.query(
+        'org_users',
+        columns: ['user_id'],
+        where: 'user_id=?',
+        whereArgs: [actorUserId],
+        limit: 1,
+      );
+      if (exists.isNotEmpty) safeActorId = actorUserId;
+    }
+    await txn.insert('sys_audit_events', {
+      'audit_uid': 'admin:${_uid()}',
+      'branch_id': branchId,
+      'actor_user_id': safeActorId,
+      'device_id': database.deviceId,
+      'entity_type': entityType,
+      'entity_uid': entityUid,
+      'action': action,
+      'event_at_ms': DateTime.now().toUtc().millisecondsSinceEpoch,
+      'details_json': jsonEncode(redactSecrets(details)),
+      'sync_status': 'SYNCED',
+    });
+  }
+
+  Future<Map<String, dynamic>?> _readSettingJson(
+    DatabaseExecutor db, {
+    required String scopeType,
+    required String scopeUid,
+    required String key,
+    bool requireSynced = false,
+  }) async {
+    final where = requireSynced
+        ? "scope_type=? AND scope_uid=? AND setting_key=? AND sync_status='SYNCED' AND deleted_at_ms IS NULL"
+        : 'scope_type=? AND scope_uid=? AND setting_key=? AND deleted_at_ms IS NULL';
+    final rows = await db.query(
+      'app_settings',
+      columns: ['value_json'],
+      where: where,
+      whereArgs: [scopeType, scopeUid, key],
+      limit: 1,
+    );
+    if (rows.isEmpty) return null;
+    try {
+      final decoded = jsonDecode(rows.single['value_json'] as String);
+      return decoded is Map ? Map<String, dynamic>.from(decoded) : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _upsertSettingJson(
+    Transaction txn, {
+    required String scopeType,
+    required String scopeUid,
+    required String key,
+    required Map<String, Object?> value,
+    required bool suppressPush,
+  }) async {
+    String? markerUid;
+    if (suppressPush) {
+      markerUid = (await txn.rawQuery(
+        'SELECT lower(hex(randomblob(16))) AS uid',
+      )).single['uid'] as String;
+      await txn.insert('syn_queue', {
+        'event_uid': markerUid,
+        'direction': 'PULL',
+        'table_name': 'app_settings',
+        'record_uid': database.branchUid ?? scopeUid,
+        'changes_json': '{}',
+        'device_uid': (database.deviceId ?? 0).toString(),
+        'branch_uid': database.branchUid ?? '',
+        'created_at': DateTime.now().toUtc().millisecondsSinceEpoch,
+        'status': 'APPLYING',
+      });
+    }
+    final existing = await txn.query(
+      'app_settings',
+      columns: ['setting_id'],
+      where: 'scope_type=? AND scope_uid=? AND setting_key=?',
+      whereArgs: [scopeType, scopeUid, key],
+      limit: 1,
+    );
+    final settingUid = 'admin:$scopeType:$scopeUid:$key';
+    final payload = <String, Object?>{
+      'value_json': jsonEncode(value),
+      'deleted_at_ms': null,
+      if (suppressPush) 'sync_status': 'SYNCED',
+    };
+    if (existing.isEmpty) {
+      await txn.insert('app_settings', {
+        ...payload,
+        'setting_uid': settingUid,
+        'scope_type': scopeType,
+        'scope_uid': scopeUid,
+        'setting_key': key,
+      });
+    } else {
+      await txn.update(
+        'app_settings',
+        payload,
+        where: 'setting_id=?',
+        whereArgs: [existing.single['setting_id']],
+      );
+    }
+    if (markerUid != null) {
+      await txn.delete(
+        'syn_queue',
+        where: 'event_uid=?',
+        whereArgs: [markerUid],
+      );
+    }
+  }
+
+  Future<AdminPolicySnapshot> loadPolicy([DatabaseExecutor? executor]) async {
+    if (!isActivated) return AdminPolicySnapshot.unactivated;
+    final db = executor ?? await database.open();
+    final tenant = database.tenantUid!;
+    final branch = database.branchUid!;
+    final device = database.deviceId!;
+    final now = DateTime.now().toUtc().millisecondsSinceEpoch;
+
+    final branchRows = await db.query(
+      'org_branches',
+      columns: ['branch_id'],
+      where: 'tenant_uid=? AND branch_uid=? AND is_active=1 '
+          'AND deleted_at_ms IS NULL',
+      whereArgs: [tenant, branch],
+      limit: 1,
+    );
+    if (branchRows.length != 1) {
+      return const AdminPolicySnapshot(
+        isActivated: true,
+        moduleEnabled: false,
+        enabledSubmodules: <String>{},
+        features: <String, AdminFeatureRecord>{},
+        actor: AdminActorContext.unverified,
+      );
+    }
+    final branchId = branchRows.single['branch_id'] as int;
+
+    final deviceRows = await db.query(
+      'org_devices',
+      columns: ['device_id', 'assigned_user_id', 'status'],
+      where: 'device_id=? AND branch_id=?',
+      whereArgs: [device, branchId],
+      limit: 1,
+    );
+    final deviceActive =
+        deviceRows.length == 1 && deviceRows.single['status'] == 'active';
+
+    final moduleRows = await db.query(
+      'app_modules',
+      columns: ['enabled'],
+      where: 'module_key=? AND deleted_at_ms IS NULL',
+      whereArgs: ['administration'],
+      limit: 1,
+    );
+    final moduleEnabled =
+        moduleRows.isNotEmpty && moduleRows.single['enabled'] == 1;
+
+    final rawFeatures = await db.rawQuery(
+      'SELECT f.feature_key, f.enabled, f.config_json, m.module_key '
+      'FROM app_features f '
+      'JOIN app_modules m ON m.module_id=f.module_id '
+      'WHERE f.branch_id=? AND f.deleted_at_ms IS NULL '
+      'ORDER BY m.module_key ASC, f.feature_key ASC',
+      [branchId],
+    );
+    final features = <String, AdminFeatureRecord>{};
+    final enabledSubmodules = <String>{};
+    const subAliases = <String, List<String>>{
+      'overview': ['overview'],
+      'data_management': ['data_management', 'datamanagement'],
+      'access_security': ['access_security', 'accesssecurity'],
+      'license_devices': ['license_devices', 'licensedevices'],
+      'business_settings': ['business_settings', 'businesssettings'],
+      'backup_sync': ['backup_sync', 'backupsync'],
+      'system_maintenance': ['system_maintenance', 'systemmaintenance'],
+    };
+
+    for (final row in rawFeatures) {
+      final key = row['feature_key'] as String? ?? '';
+      final mod = row['module_key'] as String? ?? '';
+      final enabled = row['enabled'] == 1 || row['enabled'] == true;
+      var reasonCode = '';
+      var featureName = key;
+      var featureGroup = mod;
+      final cfg = row['config_json'];
+      if (cfg is String && cfg.isNotEmpty) {
+        try {
+          final parsed = jsonDecode(cfg);
+          if (parsed is Map) {
+            reasonCode = parsed['reason_code']?.toString() ?? '';
+            featureName = parsed['feature_name']?.toString() ?? key;
+            featureGroup = parsed['feature_group']?.toString() ?? mod;
+          }
+        } catch (_) {}
+      }
+      features[key] = AdminFeatureRecord(
+        moduleKey: mod,
+        featureKey: key,
+        enabled: enabled,
+        reasonCode: reasonCode,
+        featureName: featureName,
+        featureGroup: featureGroup,
+      );
+      if (enabled && (mod == 'administration' || mod == 'admin')) {
+        final parts = key.split('.');
+        if (parts.length == 2 &&
+            (parts.first.toLowerCase() == 'admin' ||
+                parts.first.toLowerCase() == 'administration')) {
+          final tok = AdminPolicySnapshot._token(parts.last);
+          for (final e in subAliases.entries) {
+            if (e.value.any((a) => AdminPolicySnapshot._token(a) == tok)) {
+              enabledSubmodules.add(e.key);
+            }
+          }
+        }
+      }
+    }
+
+    // Resolve signed offline write lease (if cached by SystemSync).
+    final leases = await db.query(
+      'sys_policy_leases',
+      where: 'branch_id=? AND purpose=? AND deleted_at_ms IS NULL',
+      whereArgs: [branchId, 'business_write'],
+      orderBy: 'verified_server_ms DESC',
+      limit: 1,
+    );
+    int? leaseActorId;
+    String? leaseKeyId;
+    String? leasePolicyRevision;
+    int? leaseExpiresMs;
+    int? leaseVerifiedServerMs;
+    var leaseValid = false;
+    if (leases.isNotEmpty) {
+      final l = leases.single;
+      leaseKeyId = l['key_id'] as String?;
+      leasePolicyRevision = l['policy_revision'] as String?;
+      leaseExpiresMs = l['expires_ms'] as int?;
+      leaseVerifiedServerMs = l['verified_server_ms'] as int?;
+      leaseActorId = int.tryParse(l['actor_uid']?.toString() ?? '');
+      leaseValid = leaseExpiresMs != null &&
+          leaseVerifiedServerMs != null &&
+          leaseExpiresMs > now &&
+          leaseVerifiedServerMs <= now;
+    }
+
+    // Resolve authoritative bound actor from verified Hosting-synced sources:
+    // 1. Valid signed write lease actor_uid
+    // 2. org_devices.assigned_user_id
+    // 3. Synced app_settings security.import_device_users
+    // 4. Activated database.userId (validated against Hosting system:user:% row)
+    int? candidateUserId;
+    String actorSource = 'none';
+    if (leaseValid && leaseActorId != null && leaseActorId > 0) {
+      candidateUserId = leaseActorId;
+      actorSource = 'signed_write_lease';
+    } else if (deviceActive && deviceRows.single['assigned_user_id'] is int) {
+      candidateUserId = deviceRows.single['assigned_user_id'] as int;
+      actorSource = 'device_roster_assignment';
+    } else {
+      final importPolicy = await _readSettingJson(
+        db,
+        scopeType: 'BRANCH',
+        scopeUid: branch,
+        key: DataImportService.devicePolicy,
+        requireSynced: true,
+      );
+      final map = importPolicy?['device_users'];
+      if (map is Map && map[device.toString()] is int) {
+        candidateUserId = map[device.toString()] as int;
+        actorSource = 'synced_device_policy';
+      } else if (database.userId != null && database.userId! > 0) {
+        candidateUserId = database.userId;
+        actorSource = 'authenticated_session';
+      }
+    }
+
+    AdminActorContext actor = AdminActorContext.unverified;
+    if (deviceActive && candidateUserId != null && candidateUserId > 0) {
+      final userRows = await db.rawQuery(
+        'SELECT u.user_id, u.user_uid, u.display_name, ub.role_code '
+        'FROM org_user_branches ub '
+        'JOIN org_users u ON u.user_id=ub.user_id '
+        'WHERE u.user_id=? AND u.tenant_uid=? AND u.status=? '
+        'AND u.user_uid LIKE ? AND u.deleted_at_ms IS NULL '
+        'AND ub.branch_id=? AND ub.deleted_at_ms IS NULL '
+        'AND (ub.valid_from_ms IS NULL OR ub.valid_from_ms<=?) '
+        'AND (ub.valid_to_ms IS NULL OR ub.valid_to_ms>=?) '
+        'LIMIT 1',
+        [
+          candidateUserId,
+          tenant,
+          'ACTIVE',
+          'system:user:%',
+          branchId,
+          now,
+          now,
+        ],
+      );
+      if (userRows.length == 1) {
+        final u = userRows.single;
+        final role = u['role_code'] as String;
+        // Designated Owner Device check:
+        // Never assume every Owner login is automatically the designated owner
+        // device when Hosting has designated a different primary owner device.
+        var isOwnerDevice = false;
+        var ownerDeviceReason =
+            'Role is $role; Owner role required for device management.';
+        if (role == 'OWNER') {
+          final ownerSetting = await _readSettingJson(
+            db,
+            scopeType: 'BRANCH',
+            scopeUid: branch,
+            key: _ownerDeviceKey,
+            requireSynced: true,
+          );
+          final designatedId = ownerSetting?['device_id'];
+          if (designatedId is int && designatedId > 0) {
+            isOwnerDevice = designatedId == device;
+            ownerDeviceReason = isOwnerDevice
+                ? 'Verified designated Owner device (Hosting policy).'
+                : 'Another device is designated as the primary Owner device '
+                    'for this branch.';
+          } else {
+            // If Hosting has not explicitly published security.owner_device_id,
+            // verify this device is active, bound via verified Owner roster/lease,
+            // and check whether another active device holds the earliest owner lock.
+            final ownerDevices = await db.rawQuery(
+              'SELECT d.device_id FROM org_devices d '
+              'JOIN org_user_branches ub ON ub.user_id=d.assigned_user_id '
+              'AND ub.branch_id=d.branch_id AND ub.deleted_at_ms IS NULL '
+              "WHERE d.branch_id=? AND d.status='active' AND ub.role_code='OWNER' "
+              'ORDER BY d.device_id ASC',
+              [branchId],
+            );
+            if (ownerDevices.isEmpty ||
+                ownerDevices.first['device_id'] == device) {
+              isOwnerDevice = true;
+              ownerDeviceReason =
+                  'Verified active Owner device ($actorSource; central '
+                  'designation sync pending).';
+            } else {
+              isOwnerDevice = false;
+              ownerDeviceReason =
+                  'Secondary Owner login detected; only the primary Owner '
+                  'device can manage branch devices.';
+            }
+          }
+        }
+        actor = AdminActorContext(
+          userId: u['user_id'] as int,
+          userUid: u['user_uid'] as String,
+          displayName: u['display_name'] as String,
+          roleCode: role,
+          verified: true,
+          isOwnerDevice: isOwnerDevice,
+          ownerDeviceReason: ownerDeviceReason,
+          leaseKeyId: leaseKeyId,
+          leasePolicyRevision: leasePolicyRevision,
+          leaseExpiresMs: leaseExpiresMs,
+          leaseVerifiedServerMs: leaseVerifiedServerMs,
+          leaseValid: leaseValid,
+        );
+      }
+    }
+
+    return AdminPolicySnapshot(
+      isActivated: true,
+      moduleEnabled: moduleEnabled,
+      enabledSubmodules: Set<String>.unmodifiable(enabledSubmodules),
+      features: Map<String, AdminFeatureRecord>.unmodifiable(features),
+      actor: actor,
+    );
+  }
+
+  // --------------------------------------------------------------------------
+  // 1. Overview Snapshot
+  // --------------------------------------------------------------------------
+
+  Future<Map<String, Object?>> loadOverviewSnapshot({
+    ControllingEngine? controller,
+    List<SystemNotice>? notices,
+    String? appVersion,
+  }) async {
+    final policy = await loadPolicy();
+    if (!isActivated) {
+      return {
+        'activated': false,
+        'policy': policy,
+        'app_version': appVersion ?? '1.0.0',
+        'schema_version': DatabaseTables.version,
+      };
+    }
+    final db = await database.open();
+    final branchId = await _activeBranchId(db);
+    final branchRow = (await db.query(
+      'org_branches',
+      where: 'branch_id=?',
+      whereArgs: [branchId],
+      limit: 1,
+    )).single;
+    final tenantName = await database.readSystemBusinessName();
+    final plan = await database.readSystemPlan('plan.current');
+    final limits = await database.readSystemPlan('plan.import_limits');
+    final devices = await db.query(
+      'org_devices',
+      where: "branch_id=? AND status='active'",
+      whereArgs: [branchId],
+    );
+    final thisDevice = devices
+        .where((d) => d['device_id'] == database.deviceId)
+        .firstOrNull;
+    final queueStats = await db.rawQuery(
+      "SELECT status, COUNT(*) AS n FROM syn_queue "
+      "WHERE branch_uid=? AND direction='PUSH' GROUP BY status",
+      [database.branchUid],
+    );
+    var pendingQueue = 0;
+    var failedQueue = 0;
+    for (final row in queueStats) {
+      final st = row['status']?.toString() ?? '';
+      final n = (row['n'] as int?) ?? 0;
+      if (st == 'PENDING') pendingQueue += n;
+      if (st == 'FAILED' || st == 'ERROR') failedQueue += n;
+    }
+    final cmdStats = await db.rawQuery(
+      'SELECT state, COUNT(*) AS n FROM syn_replica_commands '
+      'WHERE branch_id=? AND deleted_at_ms IS NULL GROUP BY state',
+      [branchId],
+    );
+    var pendingCommands = 0;
+    var conflictCommands = 0;
+    for (final row in cmdStats) {
+      final st = row['state']?.toString() ?? '';
+      final n = (row['n'] as int?) ?? 0;
+      if (st == 'PENDING') pendingCommands += n;
+      if (st == 'CONFLICT' || st == 'REJECTED') conflictCommands += n;
+    }
+    final pendingApprovals = (await db.rawQuery(
+      'SELECT COUNT(*) AS n FROM ops_work_items '
+      "WHERE branch_id=? AND state='PENDING_HOSTING_SYNC' AND deleted_at_ms IS NULL",
+      [branchId],
+    )).single['n'] as int;
+
+    return {
+      'activated': true,
+      'policy': policy,
+      'tenant_name': tenantName ?? branchRow['name'],
+      'branch_name': branchRow['name'],
+      'branch_code': branchRow['branch_code'],
+      'business_type': branchRow['business_type'],
+      'device_label': thisDevice?['device_label'] ?? 'POS Device',
+      'device_platform': thisDevice?['platform'] ?? Platform.operatingSystem,
+      'active_device_count': devices.length,
+      'device_limit': limits?['devices'],
+      'plan': plan,
+      'pending_queue': pendingQueue,
+      'failed_queue': failedQueue,
+      'pending_commands': pendingCommands,
+      'conflict_commands': conflictCommands,
+      'pending_approvals': pendingApprovals,
+      'readiness': controller?.infrastructure.readiness ?? ApiReadiness.unknown,
+      'last_system_sync': controller?.lastSystemSyncAt,
+      'catalog_revision': controller?.systemCatalogRevision,
+      'notices': notices ?? controller?.cachedNotices ?? const <SystemNotice>[],
+      'app_version': appVersion ?? controller?.installedVersion ?? '1.0.0',
+      'schema_version': DatabaseTables.version,
+    };
+  }
+
+  // --------------------------------------------------------------------------
+  // 2. Data Management (Export, Job History & Data Quality Review)
+  // --------------------------------------------------------------------------
+
+  Future<AdminExportResult> exportDataset(
+    ImportType type, {
+    required bool asExcel,
+  }) async {
+    return database.transaction((txn) async {
+      final policy = await loadPolicy(txn);
+      policy.requireFunction(
+        AdminFunctionKeys.dataManagementExportBusinessData,
+        write: false,
+        requireManagerOrOwner: true,
+      );
+      final tenant = database.tenantUid!;
+      final branchId = await _activeBranchId(txn);
+      late final List<String> headers;
+      final dataRows = <List<String>>[];
+
+      switch (type) {
+        case ImportType.units:
+          headers = const ['unit_code', 'unit_name', 'decimal_precision'];
+          final rows = await txn.query(
+            'mst_units',
+            where: 'is_active=1 AND deleted_at_ms IS NULL',
+            orderBy: 'unit_code ASC',
+          );
+          for (final r in rows) {
+            dataRows.add([
+              r['unit_code']?.toString() ?? '',
+              r['unit_name']?.toString() ?? '',
+              r['decimal_precision']?.toString() ?? '3',
+            ]);
+          }
+        case ImportType.categories:
+          headers = const ['category_code', 'category_name', 'sort_order'];
+          final rows = await txn.query(
+            'mst_categories',
+            where: 'tenant_uid=? AND is_active=1 AND deleted_at_ms IS NULL',
+            whereArgs: [tenant],
+            orderBy: 'sort_order ASC, category_code ASC',
+          );
+          for (final r in rows) {
+            dataRows.add([
+              r['category_code']?.toString() ?? '',
+              r['name']?.toString() ?? '',
+              r['sort_order']?.toString() ?? '0',
+            ]);
+          }
+        case ImportType.products:
+          headers = const [
+            'item_code',
+            'item_name',
+            'item_type',
+            'unit_code',
+            'category_code',
+            'barcode',
+          ];
+          final rows = await txn.rawQuery(
+            'SELECT i.item_code, i.item_name, i.item_type, i.barcode, '
+            'u.unit_code, c.category_code '
+            'FROM mst_items i '
+            'JOIN mst_units u ON u.unit_id=i.unit_id '
+            'LEFT JOIN mst_categories c ON c.category_id=i.category_id '
+            'WHERE i.tenant_uid=? AND i.is_active=1 AND i.deleted_at_ms IS NULL '
+            'ORDER BY i.item_code ASC',
+            [tenant],
+          );
+          for (final r in rows) {
+            dataRows.add([
+              r['item_code']?.toString() ?? '',
+              r['item_name']?.toString() ?? '',
+              r['item_type']?.toString() ?? 'PRODUCT',
+              r['unit_code']?.toString() ?? '',
+              r['category_code']?.toString() ?? '',
+              r['barcode']?.toString() ?? '',
+            ]);
+          }
+        case ImportType.prices:
+          headers = const [
+            'item_code',
+            'item_name',
+            'selling_price',
+            'cost_price',
+            'reorder_level',
+            'is_available',
+          ];
+          final rows = await txn.rawQuery(
+            'SELECT i.item_code, i.item_name, bi.selling_price_paise, '
+            'bi.cost_price_paise, bi.reorder_level_milli, bi.is_available '
+            'FROM mst_branch_items bi '
+            'JOIN mst_items i ON i.item_id=bi.item_id '
+            'WHERE bi.branch_id=? AND bi.deleted_at_ms IS NULL '
+            'AND i.deleted_at_ms IS NULL ORDER BY i.item_code ASC',
+            [branchId],
+          );
+          for (final r in rows) {
+            final sp = ((r['selling_price_paise'] as int?) ?? 0) / 100.0;
+            final cp = ((r['cost_price_paise'] as int?) ?? 0) / 100.0;
+            final rl = ((r['reorder_level_milli'] as int?) ?? 0) / 1000.0;
+            dataRows.add([
+              r['item_code']?.toString() ?? '',
+              r['item_name']?.toString() ?? '',
+              sp.toStringAsFixed(2),
+              cp.toStringAsFixed(2),
+              rl.toStringAsFixed(3),
+              r['is_available'] == 1 ? 'YES' : 'NO',
+            ]);
+          }
+        case ImportType.customers:
+        case ImportType.suppliers:
+          headers = const ['name', 'phone', 'tax_number', 'party_type'];
+          final kind = type == ImportType.customers ? 'CUSTOMER' : 'SUPPLIER';
+          final rows = await txn.query(
+            'mst_parties',
+            columns: ['party_name', 'phone', 'tax_number', 'party_type'],
+            where:
+                "tenant_uid=? AND (branch_id=? OR branch_id IS NULL) "
+                "AND is_active=1 AND deleted_at_ms IS NULL "
+                "AND party_type IN (?, 'BOTH')",
+            whereArgs: [tenant, branchId, kind],
+            orderBy: 'party_name ASC',
+          );
+          for (final r in rows) {
+            dataRows.add([
+              r['party_name']?.toString() ?? '',
+              r['phone']?.toString() ?? '',
+              r['tax_number']?.toString() ?? '',
+              r['party_type']?.toString() ?? kind,
+            ]);
+          }
+        case ImportType.employees:
+        case ImportType.staff:
+          // Strictly redacted: NEVER export credential_reference, passwords or keys.
+          headers = const ['display_name', 'role_code', 'status'];
+          final rows = await txn.rawQuery(
+            'SELECT u.display_name, ub.role_code, u.status '
+            'FROM org_user_branches ub '
+            'JOIN org_users u ON u.user_id=ub.user_id '
+            'WHERE ub.branch_id=? AND u.tenant_uid=? '
+            'AND ub.deleted_at_ms IS NULL AND u.deleted_at_ms IS NULL '
+            'ORDER BY u.display_name ASC',
+            [branchId, tenant],
+          );
+          for (final r in rows) {
+            dataRows.add([
+              r['display_name']?.toString() ?? '',
+              r['role_code']?.toString() ?? '',
+              r['status']?.toString() ?? '',
+            ]);
+          }
+      }
+
+      late final Uint8List bytes;
+      late final String fileName;
+      if (asExcel) {
+        final book = Excel.createExcel();
+        final sheet = book[type.title];
+        sheet.appendRow(headers.map(TextCellValue.new).toList());
+        for (final row in dataRows) {
+          sheet.appendRow(row.map(TextCellValue.new).toList());
+        }
+        if (book.tables.containsKey('Sheet1')) book.delete('Sheet1');
+        final saved = book.save();
+        if (saved == null || saved.isEmpty) {
+          throw StateError('Unable to generate Excel export.');
+        }
+        bytes = Uint8List.fromList(saved);
+        fileName = 'KALLAH_${type.name}_export.xlsx';
+      } else {
+        final csvText = const ListToCsvConverter().convert([
+          headers,
+          ...dataRows,
+        ]);
+        bytes = Uint8List.fromList([0xEF, 0xBB, 0xBF, ...utf8.encode(csvText)]);
+        fileName = 'KALLAH_${type.name}_export.csv';
+      }
+
+      await _insertAudit(
+        txn,
+        branchId: branchId,
+        actorUserId: policy.actor.userId,
+        entityType: 'data_export',
+        entityUid: fileName,
+        action: 'EXPORT',
+        details: {
+          'dataset': type.title,
+          'format': asExcel ? 'xlsx' : 'csv',
+          'row_count': dataRows.length,
+          'redacted': true,
+        },
+      );
+
+      return AdminExportResult(
+        fileName: fileName,
+        bytes: bytes,
+        rowCount: dataRows.length,
+        datasetTitle: type.title,
+      );
+    });
+  }
+
+  Future<List<Map<String, Object?>>> loadDataJobHistory() async {
+    if (!isActivated) return const [];
+    final db = await database.open();
+    final branchId = await _activeBranchId(db);
+    return db.query(
+      'sys_audit_events',
+      where:
+          "branch_id=? AND entity_type IN ('data_import','data_export') "
+          'AND deleted_at_ms IS NULL',
+      whereArgs: [branchId],
+      orderBy: 'event_at_ms DESC',
+      limit: 50,
+    );
+  }
+
+  Future<List<AdminDataQualityIssue>> scanDataQuality() async {
+    if (!isActivated) return const [];
+    final policy = await loadPolicy();
+    policy.requireFunction(AdminFunctionKeys.dataManagementDataQualityReview);
+    final db = await database.open();
+    final tenant = database.tenantUid!;
+    final branchId = await _activeBranchId(db);
+    final issues = <AdminDataQualityIssue>[];
+
+    // 1. Potential duplicate parties by phone within active tenant/branch.
+    final dupPhones = await db.rawQuery(
+      'SELECT phone, COUNT(*) AS cnt FROM mst_parties '
+      'WHERE tenant_uid=? AND (branch_id=? OR branch_id IS NULL) '
+      "AND phone IS NOT NULL AND TRIM(phone) != '' "
+      'AND is_active=1 AND deleted_at_ms IS NULL '
+      'GROUP BY LOWER(TRIM(phone)) HAVING COUNT(*) > 1 LIMIT 25',
+      [tenant, branchId],
+    );
+    for (final row in dupPhones) {
+      issues.add(
+        AdminDataQualityIssue(
+          category: 'Duplicate Phone',
+          severity: 'warning',
+          title: 'Phone ${row['phone']} appears ${row['cnt']} times',
+          detail:
+              'Review in Customers or Suppliers module before merging or archiving.',
+          owningModule: 'Customers / Suppliers',
+        ),
+      );
+    }
+
+    // 2. Duplicate barcodes across active products.
+    final dupBarcodes = await db.rawQuery(
+      'SELECT barcode, COUNT(*) AS cnt FROM mst_items '
+      'WHERE tenant_uid=? AND barcode IS NOT NULL '
+      "AND TRIM(barcode) != '' AND is_active=1 AND deleted_at_ms IS NULL "
+      'GROUP BY TRIM(barcode) HAVING COUNT(*) > 1 LIMIT 25',
+      [tenant],
+    );
+    for (final row in dupBarcodes) {
+      issues.add(
+        AdminDataQualityIssue(
+          category: 'Duplicate Barcode',
+          severity: 'error',
+          title: 'Barcode ${row['barcode']} used by ${row['cnt']} items',
+          detail:
+              'Resolve duplicate product barcodes in Inventory & Stock to avoid billing scans hitting the wrong item.',
+          owningModule: 'Inventory & Stock',
+        ),
+      );
+    }
+
+    // 3. Active products missing branch selling price.
+    final unpriced = await db.rawQuery(
+      'SELECT i.item_code, i.item_name FROM mst_items i '
+      'LEFT JOIN mst_branch_items bi ON bi.item_id=i.item_id '
+      'AND bi.branch_id=? AND bi.deleted_at_ms IS NULL '
+      'WHERE i.tenant_uid=? AND i.is_active=1 AND i.deleted_at_ms IS NULL '
+      'AND bi.branch_item_id IS NULL LIMIT 25',
+      [branchId, tenant],
+    );
+    for (final row in unpriced) {
+      issues.add(
+        AdminDataQualityIssue(
+          category: 'Missing Branch Price',
+          severity: 'info',
+          title: '${row['item_name']} (${row['item_code']}) has no branch price',
+          detail:
+              'Configure selling/cost price in Inventory & Stock or Stock & Prices CSV import.',
+          owningModule: 'Inventory & Stock',
+        ),
+      );
+    }
+    return issues;
+  }
+
+  // --------------------------------------------------------------------------
+  // 3. Access & Security
+  // --------------------------------------------------------------------------
+
+  Future<Map<String, Object?>> loadAccessSecuritySnapshot() async {
+    final policy = await loadPolicy();
+    if (!isActivated) {
+      return {
+        'activated': false,
+        'policy': policy,
+        'roster': const {'devices': <Object?>[], 'users': <Object?>[]},
+        'session_policy': const AdminSessionSecurityPolicy(),
+        'work_items': const <Map<String, Object?>>[],
+        'audit_logs': const <Map<String, Object?>>[],
+      };
+    }
+    policy.requireFunction(AdminFunctionKeys.accessSecurityOpen);
+    final db = await database.open();
+    final branchId = await _activeBranchId(db);
+    final roster = await database.readSystemRoster() ??
+        const {'devices': <Object?>[], 'users': <Object?>[]};
+    final sessionJson = await _readSettingJson(
+      db,
+      scopeType: 'BRANCH',
+      scopeUid: database.branchUid!,
+      key: _sessionPolicyKey,
+    );
+    final sessionPolicy = AdminSessionSecurityPolicy(
+      inactivityMinutes: (sessionJson?['inactivity_minutes'] as int?) ?? 15,
+      requireStepUpAuth: (sessionJson?['require_step_up_auth'] as bool?) ?? true,
+    );
+    final workItems = await db.query(
+      'ops_work_items',
+      where: 'branch_id=? AND deleted_at_ms IS NULL',
+      whereArgs: [branchId],
+      orderBy: 'modified_at_ms DESC',
+      limit: 50,
+    );
+    final auditLogs = await loadAuditLogs(limit: 50);
+    return {
+      'activated': true,
+      'policy': policy,
+      'roster': roster,
+      'session_policy': sessionPolicy,
+      'work_items': workItems,
+      'audit_logs': auditLogs,
+    };
+  }
+
+  Future<void> saveSessionSecurityPolicy(
+    AdminSessionSecurityPolicy next,
+  ) async {
+    const validMinutes = <int>{0, 5, 15, 30, 60};
+    if (!validMinutes.contains(next.inactivityMinutes)) {
+      throw ArgumentError('Inactivity timeout must be 0, 5, 15, 30 or 60 min.');
+    }
+    await database.transaction((txn) async {
+      final policy = await loadPolicy(txn);
+      policy.requireFunction(
+        AdminFunctionKeys.accessSecuritySessionTimeoutPolicy,
+        write: true,
+        requireManagerOrOwner: true,
+      );
+      final branchId = await _activeBranchId(txn);
+      final previous = await _readSettingJson(
+        txn,
+        scopeType: 'BRANCH',
+        scopeUid: database.branchUid!,
+        key: _sessionPolicyKey,
+      );
+      final nextMap = <String, Object?>{
+        'inactivity_minutes': next.inactivityMinutes,
+        'require_step_up_auth': next.requireStepUpAuth,
+      };
+      await _upsertSettingJson(
+        txn,
+        scopeType: 'BRANCH',
+        scopeUid: database.branchUid!,
+        key: _sessionPolicyKey,
+        value: nextMap,
+        suppressPush: false,
+      );
+      await _insertAudit(
+        txn,
+        branchId: branchId,
+        actorUserId: policy.actor.userId,
+        entityType: 'security_policy',
+        entityUid: _sessionPolicyKey,
+        action: 'UPDATE',
+        details: {'before': previous, 'after': nextMap},
+      );
+    });
+  }
+
+  Future<String> submitRolePermissionPolicyRequest({
+    required String targetRole,
+    int? targetUserId,
+    required Map<String, bool> requestedGrants,
+    required String reason,
+  }) async {
+    final normalizedRole = targetRole.trim().toUpperCase();
+    if (!const {'EMPLOYEE', 'SENIOR_EMPLOYEE', 'MANAGER'}
+        .contains(normalizedRole)) {
+      throw ArgumentError(
+        'Staff role must be EMPLOYEE, SENIOR_EMPLOYEE, or MANAGER.',
+      );
+    }
+    if (requestedGrants.isEmpty) {
+      throw ArgumentError('Select at least one module/function change.');
+    }
+    if (reason.trim().isEmpty || reason.trim().length > 240) {
+      throw ArgumentError('Provide a concise reason (1-240 characters).');
+    }
+    return database.transaction((txn) async {
+      final policy = await loadPolicy(txn);
+      policy.requireFunction(
+        AdminFunctionKeys.accessSecurityFunctionPermissionPolicy,
+        write: true,
+        requireOwnerDevice: true,
+      );
+      // Enforce plan/branch ceiling: cannot request enabling a feature that is
+      // blocked by plan tier, missing plan entitlement, or branch disable.
+      for (final entry in requestedGrants.entries) {
+        if (!entry.value) continue;
+        final existing = policy.features[entry.key];
+        if (existing != null &&
+            !existing.enabled &&
+            (AdminPolicySnapshot.isPlanReason(existing.reasonCode) ||
+                existing.reasonCode == 'BRANCH_DISABLED' ||
+                existing.reasonCode == 'MODULE_DISABLED')) {
+          throw AdminAccessDeniedException(
+            functionKey: entry.key,
+            reasonCode: existing.reasonCode,
+            message:
+                'Cannot grant ${entry.key}: ${AdminPolicySnapshot.explainReasonCode(existing.reasonCode)}',
+            requiresPlanUpgrade:
+                AdminPolicySnapshot.isPlanReason(existing.reasonCode),
+          );
+        }
+      }
+      final branchId = await _activeBranchId(txn);
+      final recordUid = 'polreq:${_uid()}';
+      final now = DateTime.now().toUtc().millisecondsSinceEpoch;
+      final sourceUid = targetUserId != null
+          ? 'user:$targetUserId'
+          : 'role:$normalizedRole';
+      final payload = jsonEncode({
+        'target_role': normalizedRole,
+        if (targetUserId != null) 'target_user_id': targetUserId,
+        'requested_grants': requestedGrants,
+        'reason': reason.trim(),
+      });
+      await txn.insert('ops_work_items', {
+        'branch_id': branchId,
+        'record_uid': recordUid,
+        'source_kind': 'POLICY_CHANGE',
+        'source_uid': sourceUid,
+        'action_code': 'UPDATE_ROLE_PERMISSIONS',
+        'state': 'PENDING_HOSTING_SYNC',
+        'requested_by': policy.actor.userUid ?? 'owner',
+        'assignee_uid': targetUserId != null
+            ? 'system:user:${database.tenantUid}:$targetUserId'
+            : null,
+        'reason': payload,
+        'request_key': 'policy:$sourceUid:$now:${_uid().substring(0, 8)}',
+        'record_version': 1,
+        'modified_at_ms': now,
+      });
+      await _insertAudit(
+        txn,
+        branchId: branchId,
+        actorUserId: policy.actor.userId,
+        entityType: 'role_permission_policy',
+        entityUid: recordUid,
+        action: 'REQUEST_POLICY_UPDATE',
+        details: {
+          'target_role': normalizedRole,
+          'target_user_id': targetUserId,
+          'change_count': requestedGrants.length,
+          'reason': reason.trim(),
+        },
+      );
+      return recordUid;
+    });
+  }
+
+  Future<void> cancelPendingWorkItem(String recordUid, String reason) async {
+    await database.transaction((txn) async {
+      final policy = await loadPolicy(txn);
+      policy.requireFunction(
+        AdminFunctionKeys.accessSecurityCriticalChangeApproval,
+        write: true,
+        requireOwnerDevice: true,
+      );
+      final branchId = await _activeBranchId(txn);
+      final existing = await txn.query(
+        'ops_work_items',
+        where: 'branch_id=? AND record_uid=? AND deleted_at_ms IS NULL',
+        whereArgs: [branchId, recordUid],
+        limit: 1,
+      );
+      if (existing.isEmpty) {
+        throw StateError('Pending request not found.');
+      }
+      if (existing.single['state'] != 'PENDING_HOSTING_SYNC') {
+        throw StateError('Only pending requests can be cancelled.');
+      }
+      final now = DateTime.now().toUtc().millisecondsSinceEpoch;
+      await txn.update(
+        'ops_work_items',
+        {
+          'state': 'CANCELLED',
+          'record_version': (existing.single['record_version'] as int) + 1,
+          'modified_at_ms': now,
+        },
+        where: 'branch_id=? AND record_uid=?',
+        whereArgs: [branchId, recordUid],
+      );
+      await _insertAudit(
+        txn,
+        branchId: branchId,
+        actorUserId: policy.actor.userId,
+        entityType: 'work_item',
+        entityUid: recordUid,
+        action: 'CANCEL_REQUEST',
+        details: {'reason': reason.trim()},
+      );
+    });
+  }
+
+  Future<List<Map<String, Object?>>> loadAuditLogs({
+    String? entityType,
+    String? search,
+    int limit = 100,
+  }) async {
+    if (!isActivated) return const [];
+    final policy = await loadPolicy();
+    policy.requireFunction(AdminFunctionKeys.accessSecurityAuditLogView);
+    final db = await database.open();
+    final branchId = await _activeBranchId(db);
+    final whereParts = <String>['a.branch_id=?', 'a.deleted_at_ms IS NULL'];
+    final args = <Object?>[branchId];
+    if (entityType != null && entityType.isNotEmpty && entityType != 'ALL') {
+      whereParts.add('a.entity_type=?');
+      args.add(entityType);
+    }
+    if (search != null && search.trim().isNotEmpty) {
+      whereParts.add(
+        '(LOWER(a.action) LIKE ? OR LOWER(a.entity_type) LIKE ? OR LOWER(a.entity_uid) LIKE ?)',
+      );
+      final like = '%${search.trim().toLowerCase()}%';
+      args.addAll([like, like, like]);
+    }
+    final rows = await db.rawQuery(
+      'SELECT a.audit_id, a.audit_uid, a.actor_user_id, u.display_name AS actor_name, '
+      'a.device_id, a.entity_type, a.entity_uid, a.action, a.event_at_ms, a.details_json '
+      'FROM sys_audit_events a '
+      'LEFT JOIN org_users u ON u.user_id=a.actor_user_id '
+      'WHERE ${whereParts.join(' AND ')} '
+      'ORDER BY a.event_at_ms DESC LIMIT ?',
+      [...args, limit],
+    );
+    return [
+      for (final row in rows)
+        <String, Object?>{
+          ...row,
+          'details_redacted': _redactDetailsJson(row['details_json'] as String?),
+        },
+    ];
+  }
+
+  String _redactDetailsJson(String? raw) {
+    if (raw == null || raw.trim().isEmpty) return '{}';
+    try {
+      return const JsonEncoder.withIndent('  ')
+          .convert(redactSecrets(jsonDecode(raw)));
+    } catch (_) {
+      return raw;
+    }
+  }
+
+  // --------------------------------------------------------------------------
+  // 4. License & Devices + Owner Device Management
+  // --------------------------------------------------------------------------
+
+  Future<Map<String, Object?>> loadLicenseDevicesSnapshot({
+    List<SystemNotice>? notices,
+  }) async {
+    final policy = await loadPolicy();
+    if (!isActivated) {
+      return {
+        'activated': false,
+        'policy': policy,
+        'plan': null,
+        'limits': null,
+        'devices': const <Map<String, Object?>>[],
+        'users': const <Map<String, Object?>>[],
+        'modules': const <Map<String, Object?>>[],
+        'pending_device_requests': const <Map<String, Object?>>[],
+        'notices': notices ?? const <SystemNotice>[],
+      };
+    }
+    policy.requireFunction(AdminFunctionKeys.licenseDevicesOpen);
+    final db = await database.open();
+    final branchId = await _activeBranchId(db);
+    final plan = await database.readSystemPlan('plan.current');
+    final limits = await database.readSystemPlan('plan.import_limits');
+    final roster = await database.readSystemRoster();
+    final modules = await database.readSystemModules();
+    final pendingRequests = await db.query(
+      'ops_work_items',
+      where:
+          "branch_id=? AND state='PENDING_HOSTING_SYNC' "
+          "AND source_kind IN ('DEVICE_ENROLLMENT','DEVICE_REASSIGNMENT','DEVICE_REVOCATION','LICENSE_ROTATION') "
+          'AND deleted_at_ms IS NULL',
+      whereArgs: [branchId],
+      orderBy: 'modified_at_ms DESC',
+    );
+    final rawDevices = (roster?['devices'] as List?) ?? const [];
+    final rawUsers = (roster?['users'] as List?) ?? const [];
+    final activeDevices = rawDevices
+        .whereType<Map>()
+        .where((d) => d['status'] == 'active')
+        .length;
+    final pendingEnrollments = pendingRequests
+        .where((r) => r['source_kind'] == 'DEVICE_ENROLLMENT')
+        .length;
+    final deviceLimit = limits?['devices'] as int?;
+
+    return {
+      'activated': true,
+      'policy': policy,
+      'plan': plan,
+      'limits': limits,
+      'active_device_count': activeDevices,
+      'pending_enrollment_count': pendingEnrollments,
+      'device_limit': deviceLimit,
+      'current_device_id': database.deviceId,
+      'devices': [
+        for (final d in rawDevices.whereType<Map>())
+          Map<String, Object?>.from(d),
+      ],
+      'users': [
+        for (final u in rawUsers.whereType<Map>()) Map<String, Object?>.from(u),
+      ],
+      'modules': modules,
+      'pending_device_requests': pendingRequests,
+      'notices': notices ?? const <SystemNotice>[],
+    };
+  }
+
+  /// Owner Device Management: Prepare an additional staff device within the
+  /// dynamic plan device quota (`plan.import_limits['devices']`).
+  /// Uses canonical key `admin.license_devices.device_reassignment_request`.
+  Future<String> requestPrepareStaffDevice({
+    required String deviceLabel,
+    required String platform,
+    required int staffUserId,
+    required String roleCode,
+    required List<String> allowedModules,
+    required String reason,
+  }) async {
+    final trimmedLabel = deviceLabel.trim();
+    final normalizedPlatform = platform.trim().toLowerCase();
+    final normalizedRole = roleCode.trim().toUpperCase();
+    if (trimmedLabel.isEmpty || trimmedLabel.length > 80) {
+      throw ArgumentError('Device label must be 1 to 80 characters.');
+    }
+    if (!const {'android', 'windows'}.contains(normalizedPlatform)) {
+      throw ArgumentError('Platform must be android or windows.');
+    }
+    if (!const {'EMPLOYEE', 'SENIOR_EMPLOYEE', 'MANAGER'}
+        .contains(normalizedRole)) {
+      throw ArgumentError(
+        'Staff device role must be EMPLOYEE, SENIOR_EMPLOYEE, or MANAGER.',
+      );
+    }
+    if (allowedModules.isEmpty) {
+      throw ArgumentError('Select at least one enabled module for the staff device.');
+    }
+    return database.transaction((txn) async {
+      final policy = await loadPolicy(txn);
+      policy.requireFunction(
+        AdminFunctionKeys.licenseDevicesDeviceReassignmentRequest,
+        write: true,
+        requireOwnerDevice: true,
+      );
+      final branchId = await _activeBranchId(txn);
+      final limits = await _readSettingJson(
+        txn,
+        scopeType: 'BRANCH',
+        scopeUid: database.branchUid!,
+        key: DataImportService.planPolicy,
+        requireSynced: true,
+      );
+      final deviceLimit = limits?['devices'];
+      if (deviceLimit is! int || deviceLimit <= 0) {
+        throw StateError(
+          'Plan device limit is not synced locally. Run System Sync before preparing a device.',
+        );
+      }
+      final activeCount = (await txn.rawQuery(
+        "SELECT COUNT(*) AS n FROM org_devices WHERE branch_id=? AND status='active'",
+        [branchId],
+      )).single['n'] as int;
+      final pendingCount = (await txn.rawQuery(
+        'SELECT COUNT(*) AS n FROM ops_work_items '
+        "WHERE branch_id=? AND source_kind='DEVICE_ENROLLMENT' "
+        "AND state='PENDING_HOSTING_SYNC' AND deleted_at_ms IS NULL",
+        [branchId],
+      )).single['n'] as int;
+      if (activeCount + pendingCount >= deviceLimit) {
+        throw AdminAccessDeniedException(
+          functionKey: AdminFunctionKeys.licenseDevicesDeviceQuota,
+          reasonCode: 'PLAN_TIER_DENIED',
+          message:
+              'Device quota reached ($activeCount active + $pendingCount pending '
+              'of $deviceLimit allowed by current plan). Upgrade plan or revoke an unused device.',
+          requiresPlanUpgrade: true,
+        );
+      }
+
+      // Verify staff user belongs to this active branch.
+      final staff = await txn.rawQuery(
+        'SELECT u.user_id, u.user_uid, u.display_name '
+        'FROM org_user_branches ub JOIN org_users u ON u.user_id=ub.user_id '
+        "WHERE u.user_id=? AND u.tenant_uid=? AND u.status='ACTIVE' "
+        'AND ub.branch_id=? AND ub.deleted_at_ms IS NULL AND u.deleted_at_ms IS NULL '
+        'LIMIT 1',
+        [staffUserId, database.tenantUid, branchId],
+      );
+      if (staff.isEmpty) {
+        throw StateError('Selected staff member is not active in this branch.');
+      }
+
+      // Enforce module ceiling: every requested module must be enabled in app_modules.
+      final enabledModules = (await txn.query(
+        'app_modules',
+        columns: ['module_key'],
+        where: 'enabled=1 AND deleted_at_ms IS NULL',
+      )).map((r) => r['module_key'] as String).toSet();
+      final disallowed =
+          allowedModules.where((m) => !enabledModules.contains(m)).toList();
+      if (disallowed.isNotEmpty) {
+        throw AdminAccessDeniedException(
+          functionKey: AdminFunctionKeys.accessSecurityFunctionPermissionPolicy,
+          reasonCode: 'PLAN_ENTITLEMENT_REQUIRED',
+          message:
+              'Cannot grant modules unavailable on this branch: ${disallowed.join(', ')}',
+          requiresPlanUpgrade: true,
+        );
+      }
+
+      final now = DateTime.now().toUtc().millisecondsSinceEpoch;
+      final recordUid = 'devenroll:${_uid()}';
+      final details = <String, Object?>{
+        'device_label': trimmedLabel,
+        'platform': normalizedPlatform,
+        'staff_user_id': staffUserId,
+        'staff_name': staff.single['display_name'],
+        'role_code': normalizedRole,
+        'allowed_modules': allowedModules,
+        'quota_snapshot': {
+          'active': activeCount,
+          'pending': pendingCount,
+          'limit': deviceLimit,
+        },
+        'reason': reason.trim().isEmpty
+            ? 'Owner prepared staff device'
+            : reason.trim(),
+      };
+      await txn.insert('ops_work_items', {
+        'branch_id': branchId,
+        'record_uid': recordUid,
+        'source_kind': 'DEVICE_ENROLLMENT',
+        'source_uid': 'device:new:$trimmedLabel',
+        'action_code': 'PREPARE_STAFF_DEVICE',
+        'state': 'PENDING_HOSTING_SYNC',
+        'requested_by': policy.actor.userUid ?? 'owner',
+        'assignee_uid': staff.single['user_uid'] as String,
+        'reason': jsonEncode(details),
+        'request_key': 'enroll:$branchId:$now:${_uid().substring(0, 8)}',
+        'record_version': 1,
+        'modified_at_ms': now,
+      });
+      await _insertAudit(
+        txn,
+        branchId: branchId,
+        actorUserId: policy.actor.userId,
+        entityType: 'device_enrollment',
+        entityUid: recordUid,
+        action: 'PREPARE_STAFF_DEVICE',
+        details: details,
+      );
+      return recordUid;
+    });
+  }
+
+  Future<String> requestDeviceReassignment({
+    required int targetDeviceId,
+    required int targetUserId,
+    required String targetRoleCode,
+    required String reason,
+  }) async {
+    final normalizedRole = targetRoleCode.trim().toUpperCase();
+    if (!const {'EMPLOYEE', 'SENIOR_EMPLOYEE', 'MANAGER'}
+        .contains(normalizedRole)) {
+      throw ArgumentError('Role must be EMPLOYEE, SENIOR_EMPLOYEE, or MANAGER.');
+    }
+    return database.transaction((txn) async {
+      final policy = await loadPolicy(txn);
+      policy.requireFunction(
+        AdminFunctionKeys.licenseDevicesDeviceReassignmentRequest,
+        write: true,
+        requireOwnerDevice: true,
+      );
+      if (targetDeviceId == database.deviceId) {
+        throw StateError(
+          'Cannot reassign the primary Owner device locally. Use central recovery.',
+        );
+      }
+      final branchId = await _activeBranchId(txn);
+      final target = await txn.query(
+        'org_devices',
+        where: 'device_id=? AND branch_id=?',
+        whereArgs: [targetDeviceId, branchId],
+        limit: 1,
+      );
+      if (target.isEmpty) {
+        throw StateError('Target device not found in this branch.');
+      }
+      final staff = await txn.rawQuery(
+        'SELECT u.user_uid, u.display_name FROM org_user_branches ub '
+        'JOIN org_users u ON u.user_id=ub.user_id '
+        "WHERE u.user_id=? AND u.tenant_uid=? AND u.status='ACTIVE' "
+        'AND ub.branch_id=? AND ub.deleted_at_ms IS NULL AND u.deleted_at_ms IS NULL '
+        'LIMIT 1',
+        [targetUserId, database.tenantUid, branchId],
+      );
+      if (staff.isEmpty) {
+        throw StateError('Selected employee is not active in this branch.');
+      }
+      final now = DateTime.now().toUtc().millisecondsSinceEpoch;
+      final recordUid = 'devreassign:${_uid()}';
+      final details = <String, Object?>{
+        'device_id': targetDeviceId,
+        'device_label': target.single['device_label'],
+        'target_user_id': targetUserId,
+        'target_user_name': staff.single['display_name'],
+        'target_role_code': normalizedRole,
+        'reason': reason.trim().isEmpty ? 'Owner device reassignment' : reason.trim(),
+      };
+      await txn.insert('ops_work_items', {
+        'branch_id': branchId,
+        'record_uid': recordUid,
+        'source_kind': 'DEVICE_REASSIGNMENT',
+        'source_uid': 'device:$targetDeviceId',
+        'action_code': 'REASSIGN_DEVICE',
+        'state': 'PENDING_HOSTING_SYNC',
+        'requested_by': policy.actor.userUid ?? 'owner',
+        'assignee_uid': staff.single['user_uid'] as String,
+        'reason': jsonEncode(details),
+        'request_key': 'reassign:$targetDeviceId:$now:${_uid().substring(0, 8)}',
+        'record_version': 1,
+        'modified_at_ms': now,
+      });
+      await _insertAudit(
+        txn,
+        branchId: branchId,
+        actorUserId: policy.actor.userId,
+        entityType: 'device_reassignment',
+        entityUid: recordUid,
+        action: 'REASSIGN_DEVICE',
+        details: details,
+      );
+      return recordUid;
+    });
+  }
+
+  Future<String> requestDeviceRevocation({
+    required int targetDeviceId,
+    required String reason,
+  }) async {
+    if (reason.trim().isEmpty) {
+      throw ArgumentError('Please provide a reason for revoking device access.');
+    }
+    return database.transaction((txn) async {
+      final policy = await loadPolicy(txn);
+      policy.requireFunction(
+        AdminFunctionKeys.licenseDevicesDeviceReassignmentRequest,
+        write: true,
+        requireOwnerDevice: true,
+      );
+      if (targetDeviceId == database.deviceId) {
+        throw StateError(
+          'Cannot revoke the primary Owner device from itself. Use central Admin recovery.',
+        );
+      }
+      final branchId = await _activeBranchId(txn);
+      final target = await txn.query(
+        'org_devices',
+        where: 'device_id=? AND branch_id=?',
+        whereArgs: [targetDeviceId, branchId],
+        limit: 1,
+      );
+      if (target.isEmpty) {
+        throw StateError('Target device not found in this branch.');
+      }
+      final now = DateTime.now().toUtc().millisecondsSinceEpoch;
+      final recordUid = 'devrevoke:${_uid()}';
+      final details = <String, Object?>{
+        'device_id': targetDeviceId,
+        'device_label': target.single['device_label'],
+        'reason': reason.trim(),
+      };
+      await txn.insert('ops_work_items', {
+        'branch_id': branchId,
+        'record_uid': recordUid,
+        'source_kind': 'DEVICE_REVOCATION',
+        'source_uid': 'device:$targetDeviceId',
+        'action_code': 'REVOKE_DEVICE',
+        'state': 'PENDING_HOSTING_SYNC',
+        'requested_by': policy.actor.userUid ?? 'owner',
+        'reason': jsonEncode(details),
+        'request_key': 'revoke:$targetDeviceId:$now:${_uid().substring(0, 8)}',
+        'record_version': 1,
+        'modified_at_ms': now,
+      });
+      await _insertAudit(
+        txn,
+        branchId: branchId,
+        actorUserId: policy.actor.userId,
+        entityType: 'device_revocation',
+        entityUid: recordUid,
+        action: 'REVOKE_DEVICE',
+        details: details,
+      );
+      return recordUid;
+    });
+  }
+
+  Future<String> requestLicenseRotation({required String reason}) async {
+    if (reason.trim().isEmpty) {
+      throw ArgumentError('Provide a reason for license rotation.');
+    }
+    return database.transaction((txn) async {
+      final policy = await loadPolicy(txn);
+      policy.requireFunction(
+        AdminFunctionKeys.licenseDevicesDeviceReassignmentRequest,
+        write: true,
+        requireOwnerDevice: true,
+      );
+      final branchId = await _activeBranchId(txn);
+      final now = DateTime.now().toUtc().millisecondsSinceEpoch;
+      final recordUid = 'licrot:${_uid()}';
+      await txn.insert('ops_work_items', {
+        'branch_id': branchId,
+        'record_uid': recordUid,
+        'source_kind': 'LICENSE_ROTATION',
+        'source_uid': 'branch:${database.branchUid}',
+        'action_code': 'ROTATE_LICENSE_KEY',
+        'state': 'PENDING_HOSTING_SYNC',
+        'requested_by': policy.actor.userUid ?? 'owner',
+        'reason': jsonEncode({'reason': reason.trim()}),
+        'request_key': 'licrot:$branchId:$now:${_uid().substring(0, 8)}',
+        'record_version': 1,
+        'modified_at_ms': now,
+      });
+      await _insertAudit(
+        txn,
+        branchId: branchId,
+        actorUserId: policy.actor.userId,
+        entityType: 'license_rotation',
+        entityUid: recordUid,
+        action: 'REQUEST_LICENSE_ROTATION',
+        details: {'reason': reason.trim()},
+      );
+      return recordUid;
+    });
+  }
+
+  // --------------------------------------------------------------------------
+  // 5. Business Settings
+  // --------------------------------------------------------------------------
+
+  Future<Map<String, Object?>> loadBusinessSettingsSnapshot() async {
+    final policy = await loadPolicy();
+    if (!isActivated) {
+      return {
+        'activated': false,
+        'policy': policy,
+        'tenant_name': 'Preview Business',
+        'branch_name': 'Preview Branch',
+        'branch_code': 'BR-01',
+        'business_type': 'retail',
+        'settings': const AdminBusinessSettings(),
+      };
+    }
+    policy.requireFunction(AdminFunctionKeys.businessSettingsOpen);
+    final db = await database.open();
+    final branchId = await _activeBranchId(db);
+    final branchRow = (await db.query(
+      'org_branches',
+      where: 'branch_id=?',
+      whereArgs: [branchId],
+      limit: 1,
+    )).single;
+    final tenantName = await database.readSystemBusinessName();
+    final bUid = database.branchUid!;
+
+    final tax = await _readSettingJson(
+      db,
+      scopeType: 'BRANCH',
+      scopeUid: bUid,
+      key: _taxDefaultsKey,
+    );
+    final fy = await _readSettingJson(
+      db,
+      scopeType: 'BRANCH',
+      scopeUid: bUid,
+      key: _financialPeriodKey,
+    );
+    final inv = await _readSettingJson(
+      db,
+      scopeType: 'BRANCH',
+      scopeUid: bUid,
+      key: _invoiceNumberingKey,
+    );
+    final rcpt = await _readSettingJson(
+      db,
+      scopeType: 'BRANCH',
+      scopeUid: bUid,
+      key: _receiptTemplateKey,
+    );
+    final loc = await _readSettingJson(
+      db,
+      scopeType: 'BRANCH',
+      scopeUid: bUid,
+      key: _localeDefaultsKey,
+    );
+    final billP = await _readSettingJson(
+      db,
+      scopeType: 'APP',
+      scopeUid: 'device:${database.deviceId}',
+      key: _billPrinterKey,
+    );
+    final barP = await _readSettingJson(
+      db,
+      scopeType: 'APP',
+      scopeUid: 'device:${database.deviceId}',
+      key: _barcodePrinterKey,
+    );
+
+    final settings = AdminBusinessSettings(
+      gstMode: (tax?['gst_mode'] as String?) ?? 'GST_INCLUSIVE',
+      defaultGstPercent: ((tax?['default_gst_percent'] as num?) ?? 18).toDouble(),
+      currencyCode: (tax?['currency_code'] as String?) ?? 'INR',
+      currencySymbol: (tax?['currency_symbol'] as String?) ?? '₹',
+      priceDecimals: (tax?['price_decimals'] as int?) ?? 2,
+      roundingMode: (tax?['rounding_mode'] as String?) ?? 'NEAREST_RUPEE',
+      fyStartMonth: (fy?['fy_start_month'] as int?) ?? 4,
+      activeFyLabel: (fy?['active_fy_label'] as String?) ?? 'FY 2026-27',
+      lockClosedPeriods: (fy?['lock_closed_periods'] as bool?) ?? true,
+      invoicePrefix: (inv?['prefix'] as String?) ?? 'INV',
+      invoiceSeparator: (inv?['separator'] as String?) ?? '-',
+      invoicePadWidth: (inv?['pad_width'] as int?) ?? 4,
+      invoiceResetYearly: (inv?['reset_yearly'] as bool?) ?? true,
+      receiptLayout: (rcpt?['layout'] as String?) ?? 'THERMAL_80MM',
+      receiptShowLogo: (rcpt?['show_logo'] as bool?) ?? true,
+      receiptShowGstin: (rcpt?['show_gstin'] as bool?) ?? true,
+      receiptShowTaxBreakup: (rcpt?['show_tax_breakup'] as bool?) ?? true,
+      receiptHeaderNote: (rcpt?['header_note'] as String?) ?? '',
+      receiptFooterNote: (rcpt?['footer_note'] as String?) ??
+          'Thank you for shopping with us!',
+      billPrinterType: (billP?['type'] as String?) ?? 'NONE',
+      billPrinterName: (billP?['name'] as String?) ?? '',
+      billPaperWidth: (billP?['paper_width'] as String?) ?? '80mm',
+      billPrintCopies: (billP?['copies'] as int?) ?? 1,
+      billAutoPrint: (billP?['auto_print'] as bool?) ?? false,
+      billOpenCashDrawer: (billP?['open_cash_drawer'] as bool?) ?? false,
+      barcodePrinterType: (barP?['type'] as String?) ?? 'NONE',
+      barcodePrinterName: (barP?['name'] as String?) ?? '',
+      barcodeLabelSize: (barP?['label_size'] as String?) ?? '50x25mm',
+      barcodeShowPrice: (barP?['show_price'] as bool?) ?? true,
+      barcodeShowShopName: (barP?['show_shop_name'] as bool?) ?? true,
+      timezoneName: (loc?['timezone_name'] as String?) ?? 'Asia/Kolkata',
+      dateFormat: (loc?['date_format'] as String?) ?? 'DD/MM/YYYY',
+      numberFormat: (loc?['number_format'] as String?) ?? 'INDIAN',
+    );
+
+    return {
+      'activated': true,
+      'policy': policy,
+      'tenant_name': tenantName ?? branchRow['name'],
+      'branch_name': branchRow['name'],
+      'branch_code': branchRow['branch_code'],
+      'business_type': branchRow['business_type'],
+      'settings': settings,
+    };
+  }
+
+  List<String> validateBusinessSettings(AdminBusinessSettings s) {
+    final errors = <String>[];
+    if (!const {'GST_INCLUSIVE', 'GST_EXCLUSIVE', 'NO_TAX'}
+        .contains(s.gstMode)) {
+      errors.add('Unsupported GST calculation mode.');
+    }
+    if (s.defaultGstPercent < 0 || s.defaultGstPercent > 28) {
+      errors.add('Default GST percentage must be between 0% and 28%.');
+    }
+    if (s.currencySymbol.trim().isEmpty || s.currencySymbol.trim().length > 4) {
+      errors.add('Currency symbol must be 1 to 4 characters.');
+    }
+    if (s.priceDecimals < 0 || s.priceDecimals > 2) {
+      errors.add('Price decimal places must be 0, 1, or 2.');
+    }
+    if (s.fyStartMonth < 1 || s.fyStartMonth > 12) {
+      errors.add('Financial year start month must be 1 to 12.');
+    }
+    if (s.activeFyLabel.trim().isEmpty || s.activeFyLabel.trim().length > 24) {
+      errors.add('Financial year label is required (max 24 chars).');
+    }
+    if (!RegExp(r'^[A-Za-z0-9]{1,12}$').hasMatch(s.invoicePrefix.trim())) {
+      errors.add('Invoice prefix must be 1 to 12 alphanumeric characters.');
+    }
+    if (!const {'-', '/', ''}.contains(s.invoiceSeparator)) {
+      errors.add('Invoice separator must be "-", "/", or empty.');
+    }
+    if (s.invoicePadWidth < 4 || s.invoicePadWidth > 8) {
+      errors.add('Invoice sequence width must be between 4 and 8 digits.');
+    }
+    if (s.receiptHeaderNote.length > 160) {
+      errors.add('Receipt header note must be at most 160 characters.');
+    }
+    if (s.receiptFooterNote.length > 240) {
+      errors.add('Receipt footer note must be at most 240 characters.');
+    }
+    if (s.billPrintCopies < 1 || s.billPrintCopies > 3) {
+      errors.add('Bill print copies must be between 1 and 3.');
+    }
+    return errors;
+  }
+
+  Future<void> saveBusinessSettings(
+    AdminBusinessSettings next, {
+    required String functionKey,
+  }) async {
+    final validationErrors = validateBusinessSettings(next);
+    if (validationErrors.isNotEmpty) {
+      throw FormatException(validationErrors.first);
+    }
+    await database.transaction((txn) async {
+      final policy = await loadPolicy(txn);
+      final isDeviceLocal =
+          functionKey == AdminFunctionKeys.businessSettingsPrinterSetup ||
+              functionKey ==
+                  AdminFunctionKeys.businessSettingsBarcodePrinterSetup;
+      policy.requireFunction(
+        functionKey,
+        write: true,
+        requireManagerOrOwner: !isDeviceLocal,
+      );
+      final branchId = await _activeBranchId(txn);
+      final bUid = database.branchUid!;
+      final dUid = 'device:${database.deviceId}';
+
+      if (functionKey == AdminFunctionKeys.businessSettingsTaxDefaults) {
+        await _upsertSettingJson(
+          txn,
+          scopeType: 'BRANCH',
+          scopeUid: bUid,
+          key: _taxDefaultsKey,
+          value: {
+            'gst_mode': next.gstMode,
+            'default_gst_percent': next.defaultGstPercent,
+            'currency_code': next.currencyCode.trim().toUpperCase(),
+            'currency_symbol': next.currencySymbol.trim(),
+            'price_decimals': next.priceDecimals,
+            'rounding_mode': next.roundingMode,
+          },
+          suppressPush: false,
+        );
+      } else if (functionKey ==
+          AdminFunctionKeys.businessSettingsFinancialPeriod) {
+        await _upsertSettingJson(
+          txn,
+          scopeType: 'BRANCH',
+          scopeUid: bUid,
+          key: _financialPeriodKey,
+          value: {
+            'fy_start_month': next.fyStartMonth,
+            'active_fy_label': next.activeFyLabel.trim(),
+            'lock_closed_periods': next.lockClosedPeriods,
+          },
+          suppressPush: false,
+        );
+      } else if (functionKey ==
+          AdminFunctionKeys.businessSettingsInvoiceNumbering) {
+        await _upsertSettingJson(
+          txn,
+          scopeType: 'BRANCH',
+          scopeUid: bUid,
+          key: _invoiceNumberingKey,
+          value: {
+            'prefix': next.invoicePrefix.trim().toUpperCase(),
+            'separator': next.invoiceSeparator,
+            'pad_width': next.invoicePadWidth,
+            'reset_yearly': next.invoiceResetYearly,
+          },
+          suppressPush: false,
+        );
+      } else if (functionKey ==
+          AdminFunctionKeys.businessSettingsReceiptTemplate) {
+        await _upsertSettingJson(
+          txn,
+          scopeType: 'BRANCH',
+          scopeUid: bUid,
+          key: _receiptTemplateKey,
+          value: {
+            'layout': next.receiptLayout,
+            'show_logo': next.receiptShowLogo,
+            'show_gstin': next.receiptShowGstin,
+            'show_tax_breakup': next.receiptShowTaxBreakup,
+            'header_note': next.receiptHeaderNote.trim(),
+            'footer_note': next.receiptFooterNote.trim(),
+          },
+          suppressPush: false,
+        );
+      } else if (functionKey ==
+          AdminFunctionKeys.businessSettingsPrinterSetup) {
+        // Device-local only (never pushed across devices).
+        await _upsertSettingJson(
+          txn,
+          scopeType: 'APP',
+          scopeUid: dUid,
+          key: _billPrinterKey,
+          value: {
+            'type': next.billPrinterType,
+            'name': next.billPrinterName.trim(),
+            'paper_width': next.billPaperWidth,
+            'copies': next.billPrintCopies,
+            'auto_print': next.billAutoPrint,
+            'open_cash_drawer': next.billOpenCashDrawer,
+          },
+          suppressPush: true,
+        );
+      } else if (functionKey ==
+          AdminFunctionKeys.businessSettingsBarcodePrinterSetup) {
+        // Device-local only (never pushed across devices).
+        await _upsertSettingJson(
+          txn,
+          scopeType: 'APP',
+          scopeUid: dUid,
+          key: _barcodePrinterKey,
+          value: {
+            'type': next.barcodePrinterType,
+            'name': next.barcodePrinterName.trim(),
+            'label_size': next.barcodeLabelSize,
+            'show_price': next.barcodeShowPrice,
+            'show_shop_name': next.barcodeShowShopName,
+          },
+          suppressPush: true,
+        );
+      } else if (functionKey == AdminFunctionKeys.businessSettingsValidation) {
+        await _upsertSettingJson(
+          txn,
+          scopeType: 'BRANCH',
+          scopeUid: bUid,
+          key: _localeDefaultsKey,
+          value: {
+            'timezone_name': next.timezoneName,
+            'date_format': next.dateFormat,
+            'number_format': next.numberFormat,
+          },
+          suppressPush: false,
+        );
+      }
+
+      await _insertAudit(
+        txn,
+        branchId: branchId,
+        actorUserId: policy.actor.userId,
+        entityType: 'business_settings',
+        entityUid: functionKey,
+        action: 'UPDATE',
+        details: {'function_key': functionKey, 'device_local': isDeviceLocal},
+      );
+    });
+  }
+
+  Future<void> restoreBusinessSettingsDefaults() async {
+    const defaults = AdminBusinessSettings();
+    await database.transaction((txn) async {
+      final policy = await loadPolicy(txn);
+      policy.requireFunction(
+        AdminFunctionKeys.businessSettingsValidation,
+        write: true,
+        requireManagerOrOwner: true,
+      );
+      final branchId = await _activeBranchId(txn);
+      final bUid = database.branchUid!;
+      await _upsertSettingJson(
+        txn,
+        scopeType: 'BRANCH',
+        scopeUid: bUid,
+        key: _taxDefaultsKey,
+        value: {
+          'gst_mode': defaults.gstMode,
+          'default_gst_percent': defaults.defaultGstPercent,
+          'currency_code': defaults.currencyCode,
+          'currency_symbol': defaults.currencySymbol,
+          'price_decimals': defaults.priceDecimals,
+          'rounding_mode': defaults.roundingMode,
+        },
+        suppressPush: false,
+      );
+      await _upsertSettingJson(
+        txn,
+        scopeType: 'BRANCH',
+        scopeUid: bUid,
+        key: _financialPeriodKey,
+        value: {
+          'fy_start_month': defaults.fyStartMonth,
+          'active_fy_label': defaults.activeFyLabel,
+          'lock_closed_periods': defaults.lockClosedPeriods,
+        },
+        suppressPush: false,
+      );
+      await _upsertSettingJson(
+        txn,
+        scopeType: 'BRANCH',
+        scopeUid: bUid,
+        key: _invoiceNumberingKey,
+        value: {
+          'prefix': defaults.invoicePrefix,
+          'separator': defaults.invoiceSeparator,
+          'pad_width': defaults.invoicePadWidth,
+          'reset_yearly': defaults.invoiceResetYearly,
+        },
+        suppressPush: false,
+      );
+      await _upsertSettingJson(
+        txn,
+        scopeType: 'BRANCH',
+        scopeUid: bUid,
+        key: _receiptTemplateKey,
+        value: {
+          'layout': defaults.receiptLayout,
+          'show_logo': defaults.receiptShowLogo,
+          'show_gstin': defaults.receiptShowGstin,
+          'show_tax_breakup': defaults.receiptShowTaxBreakup,
+          'header_note': defaults.receiptHeaderNote,
+          'footer_note': defaults.receiptFooterNote,
+        },
+        suppressPush: false,
+      );
+      await _upsertSettingJson(
+        txn,
+        scopeType: 'BRANCH',
+        scopeUid: bUid,
+        key: _localeDefaultsKey,
+        value: {
+          'timezone_name': defaults.timezoneName,
+          'date_format': defaults.dateFormat,
+          'number_format': defaults.numberFormat,
+        },
+        suppressPush: false,
+      );
+      await _insertAudit(
+        txn,
+        branchId: branchId,
+        actorUserId: policy.actor.userId,
+        entityType: 'business_settings',
+        entityUid: 'branch:$bUid',
+        action: 'RESTORE_DEFAULTS',
+        details: {'scope': 'BRANCH'},
+      );
+    });
+  }
+
+  // --------------------------------------------------------------------------
+  // 6. Backup & Sync
+  // --------------------------------------------------------------------------
+
+  Future<Directory> _resolveBackupDir({Directory? override}) async {
+    if (override != null) {
+      if (!await override.exists()) await override.create(recursive: true);
+      return override;
+    }
+    final dbPath = database.databasePath;
+    final parent = dbPath == inMemoryDatabasePath
+        ? await getTemporaryDirectory()
+        : Directory(path.dirname(dbPath));
+    final dir = Directory(path.join(parent.path, 'kallah_backups'));
+    if (!await dir.exists()) await dir.create(recursive: true);
+    return dir;
+  }
+
+  Future<List<AdminBackupRecord>> listLocalBackups({
+    Directory? backupDirOverride,
+  }) async {
+    final dir = await _resolveBackupDir(override: backupDirOverride);
+    if (!await dir.exists()) return const [];
+    final records = <AdminBackupRecord>[];
+    await for (final entity in dir.list()) {
+      if (entity is! Directory) continue;
+      final manifestFile = File(path.join(entity.path, 'manifest.json'));
+      if (!await manifestFile.exists()) continue;
+      try {
+        final decoded = jsonDecode(await manifestFile.readAsString());
+        if (decoded is! Map) continue;
+        final fileName = decoded['file_name']?.toString() ?? '';
+        final file = File(path.join(entity.path, fileName));
+        if (fileName.isEmpty || !await file.exists()) continue;
+        records.add(
+          AdminBackupRecord(
+            directoryPath: entity.path,
+            filePath: file.path,
+            fileName: fileName,
+            tenantUid: decoded['tenant_uid']?.toString() ?? '',
+            branchUid: decoded['branch_uid']?.toString() ?? '',
+            deviceId: (decoded['device_id'] as int?) ?? 0,
+            schemaVersion: (decoded['schema_version'] as int?) ?? 0,
+            byteSize: (decoded['byte_size'] as int?) ?? await file.length(),
+            sha256: decoded['sha256']?.toString() ?? '',
+            createdAtMs: (decoded['created_at_ms'] as int?) ?? 0,
+            integrity: decoded['integrity']?.toString() ?? 'unknown',
+          ),
+        );
+      } catch (_) {}
+    }
+    records.sort((a, b) => b.createdAtMs.compareTo(a.createdAtMs));
+    return records;
+  }
+
+  Future<AdminIntegrityResult> runDatabaseIntegrityCheck() async {
+    final db = await database.open();
+    final integrity = await db.rawQuery('PRAGMA integrity_check(1)');
+    final msg = integrity.isNotEmpty
+        ? integrity.first.values.first?.toString() ?? 'unknown'
+        : 'unknown';
+    final fks = await db.rawQuery('PRAGMA foreign_key_check');
+    final jm = await db.rawQuery('PRAGMA journal_mode');
+    final journalMode = jm.isNotEmpty
+        ? jm.first.values.first?.toString() ?? 'unknown'
+        : 'unknown';
+    final uv = await db.rawQuery('PRAGMA user_version');
+    final schemaVersion = uv.isNotEmpty
+        ? (uv.first.values.first as int? ?? DatabaseTables.version)
+        : DatabaseTables.version;
+    final tables = await db.rawQuery(
+      "SELECT COUNT(*) AS n FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'",
+    );
+    return AdminIntegrityResult(
+      ok: msg == 'ok' && fks.isEmpty,
+      integrityMessage: msg,
+      foreignKeyViolations: fks.length,
+      journalMode: journalMode,
+      schemaVersion: schemaVersion,
+      tableCount: (tables.single['n'] as int?) ?? 0,
+      checkedAtMs: DateTime.now().toUtc().millisecondsSinceEpoch,
+    );
+  }
+
+  /// Creates an encrypted SQLCipher backup snapshot directly from the encrypted
+  /// database file (no plaintext intermediate, no key exported!).
+  Future<AdminBackupRecord> createEncryptedBackup({
+    Directory? backupDirOverride,
+  }) async {
+    final policy = await loadPolicy();
+    policy.requireFunction(
+      AdminFunctionKeys.backupSyncCreateEncryptedBackup,
+      write: true,
+      requireManagerOrOwner: true,
+    );
+    final dbPath = database.databasePath;
+    if (dbPath == inMemoryDatabasePath) {
+      throw StateError('In-memory database cannot be backed up to disk.');
+    }
+    final db = await database.open();
+    await db.rawQuery('PRAGMA wal_checkpoint(TRUNCATE)');
+    final check = await runDatabaseIntegrityCheck();
+    if (!check.ok) {
+      throw StateError(
+        'Database integrity check failed (${check.integrityMessage}, '
+        'FK issues: ${check.foreignKeyViolations}). Backup aborted.',
+      );
+    }
+
+    final sourceFile = File(dbPath);
+    if (!await sourceFile.exists()) {
+      throw StateError('Encrypted database file is missing.');
+    }
+    final rootDir = await _resolveBackupDir(override: backupDirOverride);
+    final now = DateTime.now().toUtc().millisecondsSinceEpoch;
+    final snapDir = Directory(path.join(rootDir.path, 'kallah_backup_$now'));
+    await snapDir.create(recursive: true);
+
+    try {
+      final fileName = path.basename(dbPath);
+      final destFile = await sourceFile.copy(path.join(snapDir.path, fileName));
+      final bytes = await destFile.readAsBytes();
+      final digest = KallahCrypto.sha256Hex(bytes);
+      final record = AdminBackupRecord(
+        directoryPath: snapDir.path,
+        filePath: destFile.path,
+        fileName: fileName,
+        tenantUid: database.tenantUid!,
+        branchUid: database.branchUid!,
+        deviceId: database.deviceId!,
+        schemaVersion: check.schemaVersion,
+        byteSize: bytes.length,
+        sha256: digest,
+        createdAtMs: now,
+        integrity: 'ok',
+      );
+      await File(path.join(snapDir.path, 'manifest.json')).writeAsString(
+        jsonEncode({
+          'tenant_uid': record.tenantUid,
+          'branch_uid': record.branchUid,
+          'device_id': record.deviceId,
+          'schema_version': record.schemaVersion,
+          'file_name': record.fileName,
+          'byte_size': record.byteSize,
+          'sha256': record.sha256,
+          'created_at_ms': record.createdAtMs,
+          'integrity': record.integrity,
+          'encrypted': true,
+        }),
+        flush: true,
+      );
+
+      await database.transaction((txn) async {
+        final branchId = await _activeBranchId(txn);
+        await _insertAudit(
+          txn,
+          branchId: branchId,
+          actorUserId: policy.actor.userId,
+          entityType: 'backup',
+          entityUid: 'kallah_backup_$now',
+          action: 'CREATE_ENCRYPTED_BACKUP',
+          details: {
+            'file_name': record.fileName,
+            'byte_size': record.byteSize,
+            'sha256_prefix': digest.substring(0, 12),
+            'schema_version': record.schemaVersion,
+          },
+        );
+      });
+
+      final retentionSetting = await _readSettingJson(
+        db,
+        scopeType: 'APP',
+        scopeUid: 'device:${database.deviceId}',
+        key: _backupRetentionKey,
+      );
+      final keepCount = (retentionSetting?['keep_count'] as int?) ?? 5;
+      await _pruneExcessBackups(keepCount, backupDirOverride: backupDirOverride);
+
+      return record;
+    } catch (_) {
+      if (await snapDir.exists()) {
+        await snapDir.delete(recursive: true);
+      }
+      rethrow;
+    }
+  }
+
+  Future<int> _pruneExcessBackups(
+    int keepCount, {
+    Directory? backupDirOverride,
+  }) async {
+    final all = await listLocalBackups(backupDirOverride: backupDirOverride);
+    if (all.length <= keepCount) return 0;
+    var removed = 0;
+    for (final old in all.skip(keepCount)) {
+      final dir = Directory(old.directoryPath);
+      if (await dir.exists()) {
+        await dir.delete(recursive: true);
+        removed++;
+      }
+    }
+    return removed;
+  }
+
+  Future<int> saveBackupRetentionAndPrune(
+    int keepCount, {
+    Directory? backupDirOverride,
+  }) async {
+    if (!const {3, 5, 10, 20}.contains(keepCount)) {
+      throw ArgumentError('Retention count must be 3, 5, 10, or 20.');
+    }
+    await database.transaction((txn) async {
+      final policy = await loadPolicy(txn);
+      policy.requireFunction(
+        AdminFunctionKeys.backupSyncRestorePreview,
+        write: true,
+        requireManagerOrOwner: true,
+      );
+      final branchId = await _activeBranchId(txn);
+      await _upsertSettingJson(
+        txn,
+        scopeType: 'APP',
+        scopeUid: 'device:${database.deviceId}',
+        key: _backupRetentionKey,
+        value: {'keep_count': keepCount},
+        suppressPush: true,
+      );
+      await _insertAudit(
+        txn,
+        branchId: branchId,
+        actorUserId: policy.actor.userId,
+        entityType: 'backup_retention',
+        entityUid: 'device:${database.deviceId}',
+        action: 'UPDATE_RETENTION',
+        details: {'keep_count': keepCount},
+      );
+    });
+    return _pruneExcessBackups(keepCount, backupDirOverride: backupDirOverride);
+  }
+
+  Future<AdminRestorePreviewResult> previewBackupRestore(
+    AdminBackupRecord candidate,
+  ) async {
+    final policy = await loadPolicy();
+    policy.requireFunction(AdminFunctionKeys.backupSyncRestorePreview);
+    final issues = <String>[];
+    final warnings = <String>[];
+
+    final file = File(candidate.filePath);
+    var shaOk = false;
+    if (!await file.exists()) {
+      issues.add('Backup file does not exist on disk.');
+    } else {
+      final bytes = await file.readAsBytes();
+      if (bytes.isEmpty) {
+        issues.add('Backup file is empty.');
+      } else {
+        final actualSha = KallahCrypto.sha256Hex(bytes);
+        shaOk = actualSha == candidate.sha256;
+        if (!shaOk) {
+          issues.add('SHA-256 integrity mismatch — backup file may be corrupted.');
+        }
+      }
+    }
+
+    final bindingMatched = candidate.tenantUid == database.tenantUid &&
+        candidate.branchUid == database.branchUid &&
+        candidate.deviceId == database.deviceId;
+    if (!bindingMatched) {
+      issues.add(
+        'Scope mismatch: backup belongs to another tenant, branch, or device '
+        'and cannot be restored here.',
+      );
+    }
+
+    final schemaCompatible = candidate.schemaVersion > 0 &&
+        candidate.schemaVersion <= DatabaseTables.version;
+    if (!schemaCompatible) {
+      issues.add(
+        'Incompatible schema version v${candidate.schemaVersion} '
+        '(supported up to v${DatabaseTables.version}).',
+      );
+    }
+
+    final db = await database.open();
+    final branchId = await _activeBranchId(db);
+    final pendingQueue = (await db.rawQuery(
+      "SELECT COUNT(*) AS n FROM syn_queue "
+      "WHERE branch_uid=? AND direction='PUSH' AND status='PENDING'",
+      [database.branchUid],
+    )).single['n'] as int;
+    final pendingCommands = (await db.rawQuery(
+      'SELECT COUNT(*) AS n FROM syn_replica_commands '
+      "WHERE branch_id=? AND state='PENDING' AND deleted_at_ms IS NULL",
+      [branchId],
+    )).single['n'] as int;
+
+    if (pendingQueue > 0 || pendingCommands > 0) {
+      warnings.add(
+        'You have $pendingQueue pending queue event(s) and $pendingCommands '
+        'pending replica command(s). Sync or export pending work before restoring.',
+      );
+    }
+
+    return AdminRestorePreviewResult(
+      eligible: issues.isEmpty,
+      issues: issues,
+      warnings: warnings,
+      sha256Verified: shaOk,
+      bindingMatched: bindingMatched,
+      schemaCompatible: schemaCompatible,
+      pendingLocalEvents: pendingQueue,
+      pendingLocalCommands: pendingCommands,
+      backup: candidate,
+    );
+  }
+
+  Future<Map<String, Object?>> loadBackupSyncSnapshot({
+    ControllingEngine? controller,
+    Directory? backupDirOverride,
+  }) async {
+    final policy = await loadPolicy();
+    if (!isActivated) {
+      return {
+        'activated': false,
+        'policy': policy,
+        'backups': const <AdminBackupRecord>[],
+        'retention_count': 5,
+        'queue_by_status': const <String, int>{},
+        'queue_by_table': const <Map<String, Object?>>[],
+        'commands_by_state': const <String, int>{},
+        'conflicts': const <Map<String, Object?>>[],
+        'checkpoints': const <Map<String, Object?>>[],
+      };
+    }
+    policy.requireFunction(AdminFunctionKeys.backupSyncOpen);
+    final db = await database.open();
+    final branchId = await _activeBranchId(db);
+    final queueStatusRows = await db.rawQuery(
+      "SELECT status, COUNT(*) AS n, MIN(created_at) AS oldest_ms "
+      "FROM syn_queue WHERE branch_uid=? AND direction='PUSH' GROUP BY status",
+      [database.branchUid],
+    );
+    final queueByStatus = <String, int>{};
+    int? oldestPendingMs;
+    for (final row in queueStatusRows) {
+      final st = row['status']?.toString() ?? 'UNKNOWN';
+      queueByStatus[st] = (row['n'] as int?) ?? 0;
+      if (st == 'PENDING' && row['oldest_ms'] is int) {
+        oldestPendingMs = row['oldest_ms'] as int;
+      }
+    }
+    final queueByTable = await db.rawQuery(
+      "SELECT table_name, COUNT(*) AS n FROM syn_queue "
+      "WHERE branch_uid=? AND direction='PUSH' AND status='PENDING' "
+      'GROUP BY table_name ORDER BY n DESC LIMIT 20',
+      [database.branchUid],
+    );
+    final cmdStateRows = await db.rawQuery(
+      'SELECT state, COUNT(*) AS n FROM syn_replica_commands '
+      'WHERE branch_id=? AND deleted_at_ms IS NULL GROUP BY state',
+      [branchId],
+    );
+    final commandsByState = <String, int>{
+      for (final r in cmdStateRows)
+        r['state']?.toString() ?? 'UNKNOWN': (r['n'] as int?) ?? 0,
+    };
+    final conflicts = await db.query(
+      'syn_replica_commands',
+      columns: [
+        'record_uid',
+        'aggregate_kind',
+        'aggregate_uid',
+        'base_revision',
+        'function_key',
+        'state',
+        'modified_at_ms',
+      ],
+      where:
+          "branch_id=? AND state IN ('CONFLICT','REJECTED') AND deleted_at_ms IS NULL",
+      whereArgs: [branchId],
+      orderBy: 'modified_at_ms DESC',
+      limit: 50,
+    );
+    final checkpoints = await db.query(
+      'syn_replica_checkpoints',
+      where: 'branch_id=? AND deleted_at_ms IS NULL',
+      whereArgs: [branchId],
+      orderBy: 'stream_key ASC',
+    );
+    final backups = await listLocalBackups(backupDirOverride: backupDirOverride);
+    final retSetting = await _readSettingJson(
+      db,
+      scopeType: 'APP',
+      scopeUid: 'device:${database.deviceId}',
+      key: _backupRetentionKey,
+    );
+    return {
+      'activated': true,
+      'policy': policy,
+      'backups': backups,
+      'retention_count': (retSetting?['keep_count'] as int?) ?? 5,
+      'queue_by_status': queueByStatus,
+      'oldest_pending_ms': oldestPendingMs,
+      'queue_by_table': queueByTable,
+      'commands_by_state': commandsByState,
+      'conflicts': conflicts,
+      'checkpoints': checkpoints,
+      'readiness': controller?.infrastructure.readiness ?? ApiReadiness.unknown,
+      'last_heartbeat': controller?.infrastructure.lastHeartbeat,
+      'last_system_sync': controller?.lastSystemSyncAt,
+      'last_general_recovery': controller?.infrastructure.lastGeneralRecovery,
+      'last_page_sync': controller?.infrastructure.lastPageSync,
+      'capability_status': controller?.infrastructure.capabilityStatus,
+      'server_contract': controller?.infrastructure.serverContract,
+      'server_domains': controller?.infrastructure.serverDomains ?? const <String>{},
+      'business_writes': controller?.infrastructure.businessWrites ?? false,
+      'device_commands': controller?.infrastructure.deviceCommands ?? false,
+      'last_hold': controller?.infrastructure.lastHold,
+    };
+  }
+
+  // --------------------------------------------------------------------------
+  // 7. System & Maintenance
+  // --------------------------------------------------------------------------
+
+  Future<AdminTempCachePreview> previewTempCacheCleanup({
+    Directory? tempDirOverride,
+  }) async {
+    final policy = await loadPolicy();
+    policy.requireFunction(AdminFunctionKeys.systemMaintenanceSafeCacheCleanup);
+    final dir = tempDirOverride ?? await getTemporaryDirectory();
+    if (!await dir.exists()) {
+      return const AdminTempCachePreview(filePaths: [], totalBytes: 0);
+    }
+    final files = <String>[];
+    var total = 0;
+    await for (final entity in dir.list()) {
+      if (entity is! File) continue;
+      final base = path.basename(entity.path).toLowerCase();
+      // Only approve KALLAH-owned temp/APK/export scratch files.
+      if (base.startsWith('kallah') ||
+          base.endsWith('.apk') ||
+          base.endsWith('.tmp')) {
+        files.add(entity.path);
+        total += await entity.length();
+      }
+    }
+    return AdminTempCachePreview(filePaths: files, totalBytes: total);
+  }
+
+  Future<int> executeTempCacheCleanup({Directory? tempDirOverride}) async {
+    final policy = await loadPolicy();
+    policy.requireFunction(
+      AdminFunctionKeys.systemMaintenanceSafeCacheCleanup,
+      write: true,
+      requireManagerOrOwner: true,
+    );
+    final preview =
+        await previewTempCacheCleanup(tempDirOverride: tempDirOverride);
+    var deletedBytes = 0;
+    var deletedCount = 0;
+    for (final filePath in preview.filePaths) {
+      final file = File(filePath);
+      if (await file.exists()) {
+        final len = await file.length();
+        await file.delete();
+        deletedBytes += len;
+        deletedCount++;
+      }
+    }
+    await database.transaction((txn) async {
+      final branchId = await _activeBranchId(txn);
+      await _insertAudit(
+        txn,
+        branchId: branchId,
+        actorUserId: policy.actor.userId,
+        entityType: 'system_maintenance',
+        entityUid: 'temp_cache',
+        action: 'CLEAN_TEMP_CACHE',
+        details: {'deleted_files': deletedCount, 'freed_bytes': deletedBytes},
+      );
+    });
+    return deletedBytes;
+  }
+
+  Future<String> requestCatalogChange({
+    required String moduleKey,
+    String? featureKey,
+    required bool desiredEnabled,
+    required String reason,
+  }) async {
+    if (reason.trim().isEmpty) {
+      throw ArgumentError('Provide a reason for requesting this catalog change.');
+    }
+    return database.transaction((txn) async {
+      final policy = await loadPolicy(txn);
+      policy.requireFunction(
+        AdminFunctionKeys.systemMaintenanceSafeCacheCleanup,
+        write: true,
+        requireOwnerDevice: true,
+      );
+      final branchId = await _activeBranchId(txn);
+      final now = DateTime.now().toUtc().millisecondsSinceEpoch;
+      final recordUid = 'catreq:${_uid()}';
+      final details = <String, Object?>{
+        'module_key': moduleKey,
+        if (featureKey != null) 'feature_key': featureKey,
+        'desired_enabled': desiredEnabled,
+        'reason': reason.trim(),
+      };
+      await txn.insert('ops_work_items', {
+        'branch_id': branchId,
+        'record_uid': recordUid,
+        'source_kind': 'CATALOG_CHANGE',
+        'source_uid': featureKey ?? moduleKey,
+        'action_code': 'REQUEST_CATALOG_CHANGE',
+        'state': 'PENDING_HOSTING_SYNC',
+        'requested_by': policy.actor.userUid ?? 'owner',
+        'reason': jsonEncode(details),
+        'request_key': 'cat:$moduleKey:$now:${_uid().substring(0, 8)}',
+        'record_version': 1,
+        'modified_at_ms': now,
+      });
+      await _insertAudit(
+        txn,
+        branchId: branchId,
+        actorUserId: policy.actor.userId,
+        entityType: 'catalog_change_request',
+        entityUid: recordUid,
+        action: 'REQUEST_CATALOG_CHANGE',
+        details: details,
+      );
+      return recordUid;
+    });
+  }
+
+  Future<Map<String, Object?>> loadSystemMaintenanceSnapshot({
+    ControllingEngine? controller,
+    List<SystemNotice>? notices,
+    String? appVersion,
+    Directory? backupDirOverride,
+    Directory? tempDirOverride,
+  }) async {
+    final policy = await loadPolicy();
+    if (!isActivated) {
+      return {
+        'activated': false,
+        'policy': policy,
+        'modules': const <Map<String, Object?>>[],
+        'features': const <AdminFeatureRecord>[],
+        'app_version': appVersion ?? '1.0.0',
+        'notices': notices ?? const <SystemNotice>[],
+      };
+    }
+    policy.requireFunction(AdminFunctionKeys.systemMaintenanceOpen);
+    final modules = await database.readSystemModules();
+    final integrity = await runDatabaseIntegrityCheck();
+    var dbBytes = 0;
+    final dbPath = database.databasePath;
+    if (dbPath != inMemoryDatabasePath) {
+      for (final suffix in const ['', '-wal', '-shm', '-journal']) {
+        final f = File('$dbPath$suffix');
+        if (await f.exists()) dbBytes += await f.length();
+      }
+    }
+    final backups = await listLocalBackups(backupDirOverride: backupDirOverride);
+    final backupBytes = backups.fold<int>(0, (sum, b) => sum + b.byteSize);
+    final tempPreview =
+        await previewTempCacheCleanup(tempDirOverride: tempDirOverride);
+    final db = await database.open();
+    final failedQueue = await db.query(
+      'syn_queue',
+      columns: ['id', 'table_name', 'record_uid', 'status', 'created_at'],
+      where: "branch_uid=? AND status IN ('FAILED','ERROR')",
+      whereArgs: [database.branchUid],
+      orderBy: 'created_at DESC',
+      limit: 20,
+    );
+    return {
+      'activated': true,
+      'policy': policy,
+      'modules': modules,
+      'features': policy.features.values.toList(growable: false),
+      'integrity': integrity,
+      'db_bytes': dbBytes,
+      'backup_bytes': backupBytes,
+      'backup_count': backups.length,
+      'temp_cache_bytes': tempPreview.totalBytes,
+      'temp_cache_count': tempPreview.filePaths.length,
+      'failed_queue': failedQueue,
+      'app_version': appVersion ?? controller?.installedVersion ?? '1.0.0',
+      'build_number': controller?.installedBuildNumber ?? 0,
+      'platform': Platform.operatingSystem,
+      'notices': notices ?? controller?.cachedNotices ?? const <SystemNotice>[],
+      'readiness': controller?.infrastructure.readiness ?? ApiReadiness.unknown,
+      'last_system_sync': controller?.lastSystemSyncAt,
+      'catalog_revision': controller?.systemCatalogRevision,
+    };
   }
 }

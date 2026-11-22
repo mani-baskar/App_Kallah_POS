@@ -124,6 +124,12 @@ class SystemSyncEngine {
   double? get updateProgress => _updateProgress;
   String? get updateStatus => _updateStatus;
   String? get updateError => _updateError;
+  DateTime? get lastCheckedAt => _lastCheckedAt;
+  String? get catalogRevision => _catalogRevision;
+  String? get noticesRevision => _noticesRevision;
+  String get installedVersion => _installedVersion;
+  int get installedBuildNumber => _installedBuildNumber;
+  List<SystemNotice> get cachedNotices => List.unmodifiable(_cached);
 
   static Future<void> _defaultInstallApk(
     String apkPath,

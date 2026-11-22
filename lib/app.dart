@@ -2334,7 +2334,24 @@ class _KallahAppState extends State<KallahApp>
                   onPrivacyToggle: _toggleDashboardPrivacy,
                 )
               : _selectedId == 'administration' && _database != null
-                  ? AdministrationPage(database: _database!)
+                  ? AdministrationPage(
+                      database: _database!,
+                      controller: _controller,
+                      notices: _systemNotices,
+                      appVersion: _appVersion,
+                      onRequestRecovery: _requestSecretAccess,
+                      onInstallUpdate: (notice) async {
+                        final worker = _controller;
+                        if (worker == null) return;
+                        final messenger = ScaffoldMessenger.of(context);
+                        final ok = await worker.installUpdate(notice);
+                        if (!ok && mounted && worker.updateError != null) {
+                          messenger.showSnackBar(
+                            SnackBar(content: Text(worker.updateError!)),
+                          );
+                        }
+                      },
+                    )
               : _selectedId == 'inventory' && _database != null
                   ? InventoryPage(database: _database!)
               : _selectedId == 'sales' && _database != null

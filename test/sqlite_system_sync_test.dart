@@ -8,6 +8,12 @@ import 'package:app_kallah_pos/core/common/app_data_provider.dart';
 import 'package:app_kallah_pos/core/database/app_database.dart';
 import 'package:app_kallah_pos/core/database/database_tables.dart';
 import 'package:app_kallah_pos/core/common/sync/system_sync/system_sync_engine.dart';
+import 'package:app_kallah_pos/features/administration/access_security_page.dart';
+import 'package:app_kallah_pos/features/administration/administration_page.dart';
+import 'package:app_kallah_pos/features/administration/data_import_service.dart';
+import 'package:app_kallah_pos/features/administration/data_management_page.dart';
+import 'package:app_kallah_pos/features/administration/license_devices_page.dart';
+import 'package:app_kallah_pos/ui_kit/ui_kit.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -1168,6 +1174,351 @@ void main() {
     } finally {
       await database.close();
       await folder.delete(recursive: true);
+    }
+  });
+
+  test(
+      'AdministrationService enforces all 49 keys, Owner Device Management, '
+      'dynamic quota, settings, exports, encrypted backups, and cache cleanup',
+      () async {
+    expect(AdminFunctionKeys.all.length, 49);
+    expect(AdminFunctionKeys.all.toSet().length, 49);
+
+    final folder = await Directory.systemTemp.createTemp('kallah_admin_full_');
+    final database = await _createDatabase(folder, userId: 101);
+    try {
+      await database.applySystemRoster(devices: _devices, users: _users);
+      await database.applySystemPlan(
+        plan: const {'code': 'gold', 'name': 'Gold', 'status': 'ACTIVE'},
+        limits: const {
+          'devices': 3,
+          'products': 100,
+          'customers': 100,
+          'suppliers': 50,
+          'employees': 10,
+          'staff': 10,
+          'categories': 50,
+          'units': 50,
+        },
+      );
+      await database.applySystemCatalog(
+        modules: const [
+          {'module_key': 'dashboard', 'title': 'Dashboard', 'enabled': true},
+          {'module_key': 'sales', 'title': 'Sales', 'enabled': true},
+          {'module_key': 'inventory', 'title': 'Inventory', 'enabled': true},
+          {
+            'module_key': 'administration',
+            'title': 'Administration',
+            'enabled': true,
+          },
+          {'module_key': 'reports', 'title': 'Reports', 'enabled': false},
+        ],
+        features: [
+          for (final key in AdminFunctionKeys.all)
+            {
+              'module_key': 'administration',
+              'feature_key': key,
+              'feature_name': key,
+              'feature_group': 'Administration',
+              'enabled': true,
+              'reason_code': 'ROLE_GRANTED',
+            },
+          {
+            'module_key': 'reports',
+            'feature_key': 'reports.export_profit',
+            'feature_name': 'Export Profit',
+            'feature_group': 'Reports',
+            'enabled': false,
+            'reason_code': 'PLAN_TIER_DENIED',
+          },
+        ],
+        assetModules: _seed,
+      );
+
+      final service = AdministrationService(database);
+
+      // 1. Designated Owner Device verified on device #42 (assigned to OWNER #101)
+      final policy = await service.loadPolicy();
+      expect(policy.isActivated, isTrue);
+      expect(policy.actor.verified, isTrue);
+      expect(policy.actor.roleCode, 'OWNER');
+      expect(policy.actor.isOwnerDevice, isTrue);
+
+      // 2. Owner Device Management: Prepare Staff Device within dynamic quota (2 active / 3 max)
+      final enrollUid = await service.requestPrepareStaffDevice(
+        deviceLabel: 'Counter 3 Billing',
+        platform: 'android',
+        staffUserId: 102,
+        roleCode: 'MANAGER',
+        allowedModules: const ['dashboard', 'sales'],
+        reason: 'Festival rush counter',
+      );
+      expect(enrollUid, startsWith('devenroll:'));
+
+      // Dynamic quota now full (2 active + 1 pending == 3): next attempt MUST fail!
+      await expectLater(
+        () => service.requestPrepareStaffDevice(
+          deviceLabel: 'Counter 4 Overflow',
+          platform: 'android',
+          staffUserId: 102,
+          roleCode: 'EMPLOYEE',
+          allowedModules: const ['sales'],
+          reason: 'Should fail quota',
+        ),
+        throwsA(isA<AdminAccessDeniedException>()
+            .having((e) => e.requiresPlanUpgrade, 'requiresPlanUpgrade', true)),
+      );
+
+      // Cancel pending enrollment -> frees quota slot
+      await service.cancelPendingWorkItem(enrollUid, 'Test cleanup');
+
+      // Disallowed module (reports is disabled) MUST be blocked
+      await expectLater(
+        () => service.requestPrepareStaffDevice(
+          deviceLabel: 'Counter X',
+          platform: 'windows',
+          staffUserId: 102,
+          roleCode: 'EMPLOYEE',
+          allowedModules: const ['reports'],
+          reason: 'Should fail module ceiling',
+        ),
+        throwsA(isA<AdminAccessDeniedException>()),
+      );
+
+      // Reassignment & revocation of secondary device #43 succeed; self (#42) blocked
+      final reassignUid = await service.requestDeviceReassignment(
+        targetDeviceId: 43,
+        targetUserId: 102,
+        targetRoleCode: 'SENIOR_EMPLOYEE',
+        reason: 'Shift handoff',
+      );
+      expect(reassignUid, startsWith('devreassign:'));
+
+      final revokeUid = await service.requestDeviceRevocation(
+        targetDeviceId: 43,
+        reason: 'Device replaced',
+      );
+      expect(revokeUid, startsWith('devrevoke:'));
+
+      await expectLater(
+        () => service.requestDeviceRevocation(
+          targetDeviceId: 42,
+          reason: 'Cannot revoke self',
+        ),
+        throwsA(isA<StateError>()),
+      );
+
+      // Role/Function Policy change within plan ceiling works; plan-blocked feature denied
+      final polUid = await service.submitRolePermissionPolicyRequest(
+        targetRole: 'MANAGER',
+        targetUserId: 102,
+        requestedGrants: const {
+          AdminFunctionKeys.backupSyncCreateEncryptedBackup: true,
+        },
+        reason: 'Allow manager to take nightly backups',
+      );
+      expect(polUid, startsWith('polreq:'));
+
+      await expectLater(
+        () => service.submitRolePermissionPolicyRequest(
+          targetRole: 'MANAGER',
+          requestedGrants: const {'reports.export_profit': true},
+          reason: 'Should fail plan ceiling',
+        ),
+        throwsA(isA<AdminAccessDeniedException>()
+            .having((e) => e.requiresPlanUpgrade, 'requiresPlanUpgrade', true)),
+      );
+
+      // 3. Business Settings: BRANCH settings sync; APP printer settings stay device-local!
+      final settingsSnap = await service.loadBusinessSettingsSnapshot();
+      final currentSettings = settingsSnap['settings'] as AdminBusinessSettings;
+      await service.saveBusinessSettings(
+        currentSettings.copyWith(
+          invoicePrefix: 'KLP',
+          invoicePadWidth: 5,
+        ),
+        functionKey: AdminFunctionKeys.businessSettingsInvoiceNumbering,
+      );
+      final pendingBeforePrinter = (await database.pendingPush()).length;
+      await service.saveBusinessSettings(
+        currentSettings.copyWith(
+          billPrinterType: 'USB',
+          billPrinterName: 'Epson TM-T82',
+        ),
+        functionKey: AdminFunctionKeys.businessSettingsPrinterSetup,
+      );
+      // Device-local printer MUST NOT create a PUSH queue row
+      expect((await database.pendingPush()).length, pendingBeforePrinter);
+
+      final reloaded = (await service.loadBusinessSettingsSnapshot())['settings']
+          as AdminBusinessSettings;
+      expect(reloaded.invoicePrefix, 'KLP');
+      expect(reloaded.invoicePreview, 'KLP-2627-00001');
+      expect(reloaded.billPrinterName, 'Epson TM-T82');
+
+      await service.restoreBusinessSettingsDefaults();
+      final afterReset =
+          (await service.loadBusinessSettingsSnapshot())['settings']
+              as AdminBusinessSettings;
+      expect(afterReset.invoicePrefix, 'INV');
+      // Device-local printer is preserved when restoring branch defaults
+      expect(afterReset.billPrinterName, 'Epson TM-T82');
+
+      // 4. Redacted export & audit log redaction
+      final exportRes = await service.exportDataset(
+        ImportType.staff,
+        asExcel: false,
+      );
+      final csv = utf8.decode(exportRes.bytes);
+      expect(csv, contains('Shop Owner'));
+      expect(csv, isNot(contains('credential')));
+
+      final redacted = AdministrationService.redactSecrets({
+        'password': 'secret',
+        'access_token': 'tok-123',
+        'safe_field': 'ok',
+      }) as Map;
+      expect(redacted['password'], '***REDACTED***');
+      expect(redacted['access_token'], '***REDACTED***');
+      expect(redacted['safe_field'], 'ok');
+
+      // 5. Encrypted local backup, restore preview (match & mismatch), retention pruning
+      final backupDir = Directory(path.join(folder.path, 'backups'));
+      final backup = await service.createEncryptedBackup(
+        backupDirOverride: backupDir,
+      );
+      expect(File(backup.filePath).existsSync(), isTrue);
+      expect(backup.sha256.length, 64);
+
+      final previewOk = await service.previewBackupRestore(backup);
+      expect(previewOk.eligible, isTrue);
+      expect(previewOk.sha256Verified, isTrue);
+      expect(previewOk.bindingMatched, isTrue);
+
+      final foreignPreview = await service.previewBackupRestore(
+        AdminBackupRecord(
+          directoryPath: backup.directoryPath,
+          filePath: backup.filePath,
+          fileName: backup.fileName,
+          tenantUid: 'other-tenant',
+          branchUid: backup.branchUid,
+          deviceId: backup.deviceId,
+          schemaVersion: backup.schemaVersion,
+          byteSize: backup.byteSize,
+          sha256: backup.sha256,
+          createdAtMs: backup.createdAtMs,
+          integrity: 'ok',
+        ),
+      );
+      expect(foreignPreview.eligible, isFalse);
+      expect(foreignPreview.bindingMatched, isFalse);
+
+      // 6. Safe temp cache cleanup only deletes KALLAH/tmp/apk scratch files
+      final tempDir = Directory(path.join(folder.path, 'scratch_temp'));
+      await tempDir.create(recursive: true);
+      final kallahTemp = File(path.join(tempDir.path, 'kallah_export.tmp'))
+        ..writeAsStringSync('temp');
+      final unrelated = File(path.join(tempDir.path, 'keep_me.txt'))
+        ..writeAsStringSync('keep');
+      final previewCache =
+          await service.previewTempCacheCleanup(tempDirOverride: tempDir);
+      expect(previewCache.filePaths, [kallahTemp.path]);
+      final freed =
+          await service.executeTempCacheCleanup(tempDirOverride: tempDir);
+      expect(freed, greaterThan(0));
+      expect(kallahTemp.existsSync(), isFalse);
+      expect(unrelated.existsSync(), isTrue);
+
+      // 7. Non-owner / secondary device (device #43, MANAGER #102) MUST be blocked from Owner device actions
+      final managerDb = AppDatabase(
+        databaseFactory: databaseFactoryFfiNoIsolate,
+        databasePath: database.databasePath,
+        databaseKey: base64UrlEncode(List<int>.generate(32, (i) => i + 1)),
+        tenantUid: 'test-tenant',
+        branchUid: 'test-branch',
+        deviceId: 43,
+        userId: 102,
+      );
+      try {
+        final mgrService = AdministrationService(managerDb);
+        final mgrPolicy = await mgrService.loadPolicy();
+        expect(mgrPolicy.actor.roleCode, 'MANAGER');
+        expect(mgrPolicy.actor.isOwnerDevice, isFalse);
+        await expectLater(
+          () => mgrService.requestPrepareStaffDevice(
+            deviceLabel: 'Unauthorized Device',
+            platform: 'android',
+            staffUserId: 102,
+            roleCode: 'EMPLOYEE',
+            allowedModules: const ['sales'],
+            reason: 'Manager cannot prepare devices',
+          ),
+          throwsA(isA<AdminAccessDeniedException>()),
+        );
+      } finally {
+        await managerDb.close();
+      }
+    } finally {
+      await database.close();
+      await folder.delete(recursive: true);
+    }
+  });
+
+  testWidgets(
+      'AdministrationPage preserves Template 04 with 7 fixed tabs and navigates cleanly',
+      (WidgetTester tester) async {
+    final folder = Directory.systemTemp.createTempSync('kallah_admin_ui_');
+    final database = AppDatabase(
+      databaseFactory: databaseFactoryFfiNoIsolate,
+      databasePath: path.join(folder.path, 'admin_ui.db'),
+      databaseKey: base64UrlEncode(List<int>.filled(32, 7)),
+    );
+    try {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(body: AdministrationPage(database: database)),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final nav = tester.widget<UiSubModuleNavigation<void>>(
+        find.byKey(const ValueKey('admin-submodule-navigation')),
+      );
+      expect(nav.style, UiSubModuleStyle.underlinedTabs);
+      expect(nav.reorderable, isFalse);
+      expect(nav.items.map((s) => s.id).toList(), [
+        'overview',
+        'data_management',
+        'access_security',
+        'license_devices',
+        'business_settings',
+        'backup_sync',
+        'system_maintenance',
+      ]);
+      expect(find.byKey(const ValueKey('admin-overview-page')), findsOneWidget);
+      expect(
+        nav.pageBuilder(
+          tester.element(find.byKey(const ValueKey('admin-submodule-navigation'))),
+          nav.items[1],
+        ),
+        isA<DataManagementPage>(),
+      );
+
+      final shortcut =
+          find.byKey(const ValueKey('admin-overview-open-access_security'));
+      await tester.ensureVisible(shortcut);
+      await tester.tap(shortcut);
+      await tester.pumpAndSettle();
+      expect(find.byType(AccessSecurityPage), findsOneWidget);
+
+      await tester.drag(find.byType(PageView), const Offset(-650, 0));
+      await tester.pumpAndSettle();
+      expect(find.byType(LicenseDevicesPage), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    } finally {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.runAsync(() => database.close());
+      folder.deleteSync(recursive: true);
     }
   });
 

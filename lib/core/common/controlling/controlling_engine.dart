@@ -73,6 +73,11 @@ class ControllingEngine {
   double? get updateProgress => _system.updateProgress;
   String? get updateStatus => _system.updateStatus;
   String? get updateError => _system.updateError;
+  DateTime? get lastSystemSyncAt => _system.lastCheckedAt;
+  String? get systemCatalogRevision => _system.catalogRevision;
+  String get installedVersion => _system.installedVersion;
+  int get installedBuildNumber => _system.installedBuildNumber;
+  List<SystemNotice> get cachedNotices => _system.cachedNotices;
   Future<bool> installUpdate(SystemNotice notice) =>
       _system.installUpdate(notice);
   Future<void> dismiss(SystemNotice notice) => _system.dismiss(notice);

@@ -1,34 +1,617 @@
+import 'dart:io';
+
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
-/// Backup and sync UI only; existing synchronization engine is untouched.
-class BackupSyncPage extends StatelessWidget {
-  const BackupSyncPage({super.key});
+import '../../core/common/controlling/controlling_engine.dart';
+import '../../core/common/sync/infrastructure/infrastructure_engine.dart';
+import '../../core/database/app_database.dart';
+import 'data_import_service.dart';
+
+/// Administration Backup & Sync submodule:
+/// - Encrypted SQLCipher local backup creation, verification, retention & export
+/// - Safe Restore Eligibility Preview (SHA-256, scope binding, schema, pending sync)
+/// - Business Sync Queue & Checkpoints diagnostics + Retry via ControllingEngine
+/// - SystemSync Status & Sync Conflict Review
+class BackupSyncPage extends StatefulWidget {
+  const BackupSyncPage({super.key, this.database, this.controller});
+
+  final AppDatabase? database;
+  final ControllingEngine? controller;
 
   @override
-  Widget build(BuildContext context) => ListView(
-    key: const ValueKey('admin-backup-sync-page'),
-    padding: const EdgeInsets.all(18),
-    children: [
-      Text('Backup & Sync', style: Theme.of(context).textTheme.titleLarge),
-      const SizedBox(height: 8),
-      const Text('Backup, restore and sync monitoring controls are planned. '
-          'No database backups or sync retries are executed here yet.'),
-      const SizedBox(height: 14),
-      const Card(child: ListTile(
-        leading: Icon(Icons.backup_outlined),
-        title: Text('Encrypted backup'),
-        subtitle: Text('Create and verify backup files — planned'),
-      )),
-      const Card(child: ListTile(
-        leading: Icon(Icons.restore_outlined),
-        title: Text('Safe restore'),
-        subtitle: Text('Restore and integrity verification — planned'),
-      )),
-      const Card(child: ListTile(
-        leading: Icon(Icons.sync_outlined),
-        title: Text('Sync status & retry'),
-        subtitle: Text('Pending/failed records and retries — planned'),
-      )),
-    ],
-  );
+  State<BackupSyncPage> createState() => _BackupSyncPageState();
+}
+
+class _BackupSyncPageState extends State<BackupSyncPage> {
+  Map<String, Object?>? _snapshot;
+  AdminIntegrityResult? _integrity;
+  bool _loading = false;
+  bool _busy = false;
+  String? _error;
+  String? _message;
+
+  AdministrationService? get _service =>
+      widget.database == null ? null : AdministrationService(widget.database!);
+
+  @override
+  void initState() {
+    super.initState();
+    if (_service?.isActivated == true) _load();
+  }
+
+  Future<void> _load() async {
+    final service = _service;
+    if (service == null || !service.isActivated) {
+      if (mounted) setState(() => _snapshot = null);
+      return;
+    }
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final snap = await service.loadBackupSyncSnapshot(
+        controller: widget.controller,
+      );
+      if (!mounted) return;
+      setState(() {
+        _snapshot = snap;
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = e.toString();
+        _loading = false;
+      });
+    }
+  }
+
+  Future<void> _createBackup() async {
+    setState(() {
+      _busy = true;
+      _error = null;
+      _message = null;
+    });
+    try {
+      final rec = await _service!.createEncryptedBackup();
+      await _load();
+      if (mounted) {
+        setState(
+          () => _message =
+              'Encrypted backup created (${_formatBytes(rec.byteSize)}, SHA-256 ${rec.sha256.substring(0, 12)}...).',
+        );
+      }
+    } catch (e) {
+      if (mounted) setState(() => _error = e.toString());
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _runIntegrityCheck() async {
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final res = await _service!.runDatabaseIntegrityCheck();
+      if (mounted) setState(() => _integrity = res);
+    } catch (e) {
+      if (mounted) setState(() => _error = e.toString());
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _previewRestore(AdminBackupRecord backup) async {
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final preview = await _service!.previewBackupRestore(backup);
+      if (!mounted) return;
+      setState(() => _busy = false);
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text(
+            preview.eligible
+                ? 'Backup Eligible for Restore'
+                : 'Restore Blocked',
+          ),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('File: ${backup.fileName}'),
+                Text(
+                  'SHA-256 Verified: ${preview.sha256Verified ? 'YES' : 'NO'}',
+                ),
+                Text(
+                  'Scope Binding Match: ${preview.bindingMatched ? 'YES' : 'NO'}',
+                ),
+                Text(
+                  'Schema Compatible: ${preview.schemaCompatible ? 'YES' : 'NO'}',
+                ),
+                Text(
+                  'Unsynced Queue: ${preview.pendingLocalEvents} · '
+                  'Pending Commands: ${preview.pendingLocalCommands}',
+                ),
+                if (preview.issues.isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  const Text(
+                    'Blocking Issues:',
+                    style: TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                  for (final i in preview.issues) Text('• $i'),
+                ],
+                if (preview.warnings.isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  const Text(
+                    'Warnings:',
+                    style: TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                  for (final w in preview.warnings) Text('• $w'),
+                ],
+                const SizedBox(height: 10),
+                const Text(
+                  'Safety note: Live in-place database replacement while the POS '
+                  'session is active is guarded to avoid SQLCipher lock corruption. '
+                  'Sync pending changes first or export the verified encrypted copy.',
+                  style: TextStyle(fontSize: 12),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('Close'),
+            ),
+          ],
+        ),
+      );
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _error = e.toString();
+          _busy = false;
+        });
+      }
+    }
+  }
+
+  Future<void> _exportBackupCopy(AdminBackupRecord backup) async {
+    try {
+      final file = File(backup.filePath);
+      final bytes = await file.readAsBytes();
+      final saved = await FilePicker.saveFile(
+        dialogTitle: 'Export encrypted backup copy',
+        fileName: 'kallah_backup_${backup.createdAtMs}_${backup.fileName}',
+        bytes: bytes,
+      );
+      if (saved != null && mounted) {
+        setState(
+          () => _message = 'Encrypted backup copy exported (encryption key is NOT included).',
+        );
+      }
+    } catch (e) {
+      if (mounted) setState(() => _error = e.toString());
+    }
+  }
+
+  Future<void> _retrySync() async {
+    final ctrl = widget.controller;
+    if (ctrl == null) {
+      setState(
+        () => _error = 'Controlling engine is not attached in this view. Use the top bar sync action.',
+      );
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
+      _message = null;
+    });
+    try {
+      ctrl.request({SyncChannel.outbox, SyncChannel.recovery});
+      final ok = await ctrl.refreshAll();
+      await _load();
+      if (mounted) {
+        setState(
+          () => _message = ok ? 'Sync retry completed.' : 'Sync retry queued; automatic backoff will retry if Hosting is unreachable.',
+        );
+      }
+    } catch (e) {
+      if (mounted) setState(() => _error = e.toString());
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  String _formatBytes(int bytes) {
+    if (bytes < 1024) return '$bytes B';
+    if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
+    return '${(bytes / (1024 * 1024)).toStringAsFixed(2)} MB';
+  }
+
+  String _formatDt(DateTime? dt) {
+    if (dt == null) return 'Not recorded';
+    final l = dt.toLocal();
+    return '${l.year}-${l.month.toString().padLeft(2, '0')}-${l.day.toString().padLeft(2, '0')} '
+        '${l.hour.toString().padLeft(2, '0')}:${l.minute.toString().padLeft(2, '0')}';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final snap = _snapshot;
+    final activated = snap?['activated'] == true;
+    final policy = snap?['policy'] as AdminPolicySnapshot?;
+
+    if (!activated || snap == null || policy == null) {
+      return ListView(
+        key: const ValueKey('admin-backup-sync-page'),
+        padding: const EdgeInsets.all(18),
+        children: [
+          Text('Backup & Sync', style: theme.textTheme.titleLarge),
+          const SizedBox(height: 8),
+          const Text(
+            'Activate this POS device to create encrypted SQLCipher backups, '
+            'verify restore eligibility, and monitor BusinessSync & SystemSync.',
+          ),
+          const SizedBox(height: 14),
+          const Card(
+            child: ListTile(
+              leading: Icon(Icons.backup_outlined),
+              title: Text('Encrypted backup'),
+              subtitle: Text(
+                'Create and verify SHA-256 encrypted local snapshots',
+              ),
+            ),
+          ),
+          const Card(
+            child: ListTile(
+              leading: Icon(Icons.restore_outlined),
+              title: Text('Safe restore preview'),
+              subtitle: Text('Scope binding, schema, and pending sync checks'),
+            ),
+          ),
+          const Card(
+            child: ListTile(
+              leading: Icon(Icons.sync_outlined),
+              title: Text('Sync status & retry'),
+              subtitle: Text(
+                'Monitor syn_queue, replica commands, and conflicts',
+              ),
+            ),
+          ),
+        ],
+      );
+    }
+
+    final actor = policy.actor;
+    final backups = (snap['backups'] as List<AdminBackupRecord>?) ?? const [];
+    final retention = (snap['retention_count'] as int?) ?? 5;
+    final queueByStatus =
+        (snap['queue_by_status'] as Map<String, int>?) ?? const {};
+    final queueByTable =
+        (snap['queue_by_table'] as List<Map<String, Object?>>?) ?? const [];
+    final commandsByState =
+        (snap['commands_by_state'] as Map<String, int>?) ?? const {};
+    final conflicts =
+        (snap['conflicts'] as List<Map<String, Object?>>?) ?? const [];
+    final checkpoints =
+        (snap['checkpoints'] as List<Map<String, Object?>>?) ?? const [];
+    final readiness =
+        (snap['readiness'] as ApiReadiness?) ?? ApiReadiness.unknown;
+    final domains = (snap['server_domains'] as Set<String>?) ?? const {};
+
+    return ListView(
+      key: const ValueKey('admin-backup-sync-page'),
+      padding: const EdgeInsets.all(16),
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text('Backup & Sync', style: theme.textTheme.titleLarge),
+            ),
+            IconButton(
+              tooltip: 'Refresh',
+              onPressed: (_loading || _busy) ? null : _load,
+              icon: const Icon(Icons.refresh),
+            ),
+          ],
+        ),
+        if (_loading || _busy) const LinearProgressIndicator(),
+        if (_message != null) ...[
+          const SizedBox(height: 8),
+          Card(
+            color: theme.colorScheme.primaryContainer,
+            child: ListTile(
+              leading: const Icon(Icons.check_circle_outline),
+              title: Text(_message!),
+            ),
+          ),
+        ],
+        if (_error != null) ...[
+          const SizedBox(height: 8),
+          Card(
+            color: theme.colorScheme.errorContainer,
+            child: ListTile(
+              leading: Icon(
+                Icons.error_outline,
+                color: theme.colorScheme.onErrorContainer,
+              ),
+              title: Text(
+                _error!,
+                style: TextStyle(color: theme.colorScheme.onErrorContainer),
+              ),
+            ),
+          ),
+        ],
+        const SizedBox(height: 12),
+
+        // 1. Encrypted Local Backup & Integrity
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Encrypted Local Backups',
+                  style: theme.textTheme.titleMedium,
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  'Copies the WAL-checkpointed SQLCipher database directly without '
+                  'creating plaintext intermediates or exporting encryption keys.',
+                  style: theme.textTheme.bodySmall,
+                ),
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 8,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    FilledButton.icon(
+                      onPressed: (_busy || !actor.isManagerOrOwner)
+                          ? null
+                          : _createBackup,
+                      icon: const Icon(Icons.backup_outlined),
+                      label: const Text('Create Encrypted Backup'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: _busy ? null : _runIntegrityCheck,
+                      icon: const Icon(Icons.verified_outlined),
+                      label: const Text('Verify DB Integrity'),
+                    ),
+                    SizedBox(
+                      width: 170,
+                      child: DropdownButtonFormField<int>(
+                        initialValue: const {3, 5, 10, 20}.contains(retention)
+                            ? retention
+                            : 5,
+                        decoration: const InputDecoration(
+                          labelText: 'Keep Copies',
+                          border: OutlineInputBorder(),
+                          isDense: true,
+                        ),
+                        items: const [
+                          DropdownMenuItem(
+                            value: 3,
+                            child: Text('Keep last 3'),
+                          ),
+                          DropdownMenuItem(
+                            value: 5,
+                            child: Text('Keep last 5'),
+                          ),
+                          DropdownMenuItem(
+                            value: 10,
+                            child: Text('Keep last 10'),
+                          ),
+                          DropdownMenuItem(
+                            value: 20,
+                            child: Text('Keep last 20'),
+                          ),
+                        ],
+                        onChanged: (!actor.isManagerOrOwner || _busy)
+                            ? null
+                            : (v) async {
+                                if (v == null) return;
+                                try {
+                                  final pruned = await _service!
+                                      .saveBackupRetentionAndPrune(v);
+                                  await _load();
+                                  if (mounted) {
+                                    setState(
+                                      () => _message =
+                                          'Retention set to $v copies (pruned $pruned old backup(s)).',
+                                    );
+                                  }
+                                } catch (e) {
+                                  if (mounted) {
+                                    setState(() => _error = e.toString());
+                                  }
+                                }
+                              },
+                      ),
+                    ),
+                  ],
+                ),
+                if (_integrity != null) ...[
+                  const SizedBox(height: 10),
+                  Text(
+                    'Integrity: ${_integrity!.integrityMessage} · '
+                    'FK issues: ${_integrity!.foreignKeyViolations} · '
+                    'Journal: ${_integrity!.journalMode} · '
+                    'Schema v${_integrity!.schemaVersion} (${_integrity!.tableCount} tables)',
+                    style: TextStyle(
+                      color: _integrity!.ok
+                          ? Colors.green[700]
+                          : theme.colorScheme.error,
+                      fontSize: 12,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 8),
+        if (backups.isEmpty)
+          const Card(
+            child: ListTile(
+              leading: Icon(Icons.folder_outlined),
+              title: Text('No local encrypted backups yet'),
+              subtitle: Text(
+                'Create a backup above to generate a verified snapshot.',
+              ),
+            ),
+          )
+        else
+          for (final b in backups)
+            Card(
+              child: ListTile(
+                leading: const Icon(Icons.lock_outline),
+                title: Text('${b.fileName} (${_formatBytes(b.byteSize)})'),
+                subtitle: Text(
+                  '${DateTime.fromMillisecondsSinceEpoch(b.createdAtMs).toLocal()}\n'
+                  'Schema v${b.schemaVersion} · SHA-256: ${b.sha256.length >= 12 ? b.sha256.substring(0, 12) : b.sha256}...',
+                ),
+                isThreeLine: true,
+                trailing: Wrap(
+                  spacing: 4,
+                  children: [
+                    TextButton(
+                      onPressed: _busy ? null : () => _previewRestore(b),
+                      child: const Text('Preview Restore'),
+                    ),
+                    TextButton(
+                      onPressed: _busy ? null : () => _exportBackupCopy(b),
+                      child: const Text('Export'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+
+        const SizedBox(height: 16),
+        // 2. Business Sync Queue & Retry
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                'Business Sync Queue & Checkpoints',
+                style: theme.textTheme.titleMedium,
+              ),
+            ),
+            FilledButton.icon(
+              onPressed: _busy ? null : _retrySync,
+              icon: const Icon(Icons.sync_outlined),
+              label: const Text('Retry Sync'),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Hosting Readiness: ${readiness.name.toUpperCase()} · '
+                  'Contract: ${snap['server_contract'] ?? 'n/a'} · '
+                  'v2 Business Writes: ${snap['business_writes'] == true ? 'Enabled' : 'Disabled'}',
+                  style: const TextStyle(fontWeight: FontWeight.w600),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  'Enabled v2 Domains: ${domains.isEmpty ? 'None reported' : domains.join(', ')}\n'
+                  'syn_queue (PUSH): $queueByStatus\n'
+                  'syn_replica_commands: $commandsByState\n'
+                  'Last SystemSync: ${_formatDt(snap['last_system_sync'] as DateTime?)} · '
+                  'Last Heartbeat: ${_formatDt(snap['last_heartbeat'] as DateTime?)}',
+                  style: theme.textTheme.bodySmall,
+                ),
+                if (snap['last_hold'] != null) ...[
+                  const SizedBox(height: 6),
+                  Text(
+                    'Active Sync Hold: ${snap['last_hold']}',
+                    style: TextStyle(
+                      color: theme.colorScheme.error,
+                      fontSize: 12,
+                    ),
+                  ),
+                ],
+                if (queueByTable.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      for (final t in queueByTable)
+                        Chip(
+                          label: Text(
+                            '${t['table_name']}: ${t['n']}',
+                            style: const TextStyle(fontSize: 11),
+                          ),
+                          visualDensity: VisualDensity.compact,
+                        ),
+                    ],
+                  ),
+                ],
+                if (checkpoints.isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  const Text(
+                    'Replica Checkpoints:',
+                    style: TextStyle(fontWeight: FontWeight.w600, fontSize: 12),
+                  ),
+                  for (final cp in checkpoints)
+                    Text(
+                      '• ${cp['stream_key']}: seq ${cp['last_server_seq']} (${cp['status']})',
+                      style: theme.textTheme.bodySmall,
+                    ),
+                ],
+              ],
+            ),
+          ),
+        ),
+
+        const SizedBox(height: 16),
+        // 3. Sync Conflict Review
+        Text('Sync Conflict Review', style: theme.textTheme.titleMedium),
+        const SizedBox(height: 8),
+        if (conflicts.isEmpty)
+          const Card(
+            child: ListTile(
+              leading: Icon(Icons.check_circle_outline),
+              title: Text('No sync conflicts or rejected replica commands'),
+            ),
+          )
+        else
+          for (final c in conflicts)
+            Card(
+              child: ListTile(
+                leading: Icon(
+                  Icons.warning_amber_rounded,
+                  color: theme.colorScheme.error,
+                ),
+                title: Text(
+                  '${c['aggregate_kind']} · ${c['aggregate_uid']} (${c['state']})',
+                ),
+                subtitle: Text(
+                  'Function: ${c['function_key']} · Base Rev: ${c['base_revision']}',
+                ),
+              ),
+            ),
+      ],
+    );
+  }
 }
