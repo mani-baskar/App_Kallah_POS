@@ -1946,10 +1946,7 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
                 IconButton(
                   tooltip: 'Sync',
                   icon: Icon(Icons.sync, color: p.onPrimary),
-                  onPressed: () => _controller?.request({
-                    SyncChannel.system, SyncChannel.health, SyncChannel.outbox,
-                    SyncChannel.page, SyncChannel.recovery,
-                  }),
+                  onPressed: () => _controller?.refreshAll(),
                 ),
               IconButton(
                 key: const ValueKey('notifications-button'),
