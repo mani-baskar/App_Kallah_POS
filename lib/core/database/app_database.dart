@@ -200,6 +200,26 @@ class AppDatabase {
 
   Future<bool> hasSystemRoster() async => (await readSystemRoster()) != null;
 
+  // The current device's role is derived from its existing Admin assignment.
+  // Reuse the normalized branch roster; do not introduce a second role source.
+  Future<String?> readCurrentDeviceRole() async {
+    final currentDeviceId = deviceId;
+    if (currentDeviceId == null || currentDeviceId <= 0) return null;
+    final roster = await readSystemRoster();
+    final devices = roster?['devices'];
+    if (devices is! List) return null;
+    for (final item in devices) {
+      if (item is! Map || item['device_id'] != currentDeviceId) continue;
+      final role = item['assigned_role_code'];
+      if (role is String && role.trim().isNotEmpty) {
+        return role.trim().toUpperCase();
+      }
+      return null;
+    }
+    return null;
+  }
+
+
   // One atomic SQLite transaction updates three REAL relational tables:
   // org_devices, org_users and org_user_branches. Existing branch FK is kept.
   // The PULL/APPLYING marker stops all local business PUSH/dirty triggers.
