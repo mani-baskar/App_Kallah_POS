@@ -1935,7 +1935,9 @@ class _KallahAppState extends State<KallahApp>
     final hasMandatory = notices.any((notice) => notice.isForceUpdate);
     return Drawer(
       key: const ValueKey('notifications-drawer'),
-      width: width < 600 ? width * 0.88 : 360,
+      width: width < 600
+          ? (width - 24).clamp(260.0, 300.0).toDouble()
+          : 360,
       backgroundColor: p.sidebar,
       elevation: 16,
       shadowColor: p.primary.withValues(alpha: 0.22),
@@ -2076,7 +2078,10 @@ class _KallahAppState extends State<KallahApp>
                 width: double.infinity,
                 child: OutlinedButton.icon(
                   key: const ValueKey('notifications-clear-all'),
-                  onPressed: notices.isEmpty ? null : _clearAllNotifications,
+                  onPressed: notices.isEmpty ||
+                          notices.every((notice) => notice.isForceUpdate)
+                      ? null
+                      : _clearAllNotifications,
                   icon: const Icon(Icons.delete_sweep_outlined),
                   label: const Text('Clear All'),
                   style: OutlinedButton.styleFrom(
