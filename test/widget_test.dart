@@ -112,7 +112,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('menu-layout')), findsOneWidget);
     expect(find.byKey(const ValueKey('menu-exit')), findsOneWidget);
-    expect(find.byKey(const ValueKey('kallah-app-version')), findsOneWidget);
+    expect(find.byKey(const ValueKey('kallah-app-version')), findsNothing);
     expect(find.byKey(const ValueKey('menu-test')), findsNothing);
     expect(find.text('Device Role'), findsNothing);
     expect(find.text('Not assigned'), findsOneWidget);
@@ -210,6 +210,23 @@ void main() {
         notificationShape.borderRadius as BorderRadius;
     expect(notificationRadius.topLeft, const Radius.circular(26));
     expect(notificationRadius.bottomLeft, const Radius.circular(26));
+    // The themed header starts at the drawer top, not below a white SafeArea.
+    final notificationSafeArea = tester.widget<SafeArea>(
+      find.descendant(
+        of: find.byKey(const ValueKey('notifications-drawer')),
+        matching: find.byType(SafeArea),
+      ).first,
+    );
+    expect(notificationSafeArea.top, isFalse);
+    expect(
+      tester.getTopLeft(find.byKey(const ValueKey('notifications-header'))).dy,
+      tester.getTopLeft(find.byKey(const ValueKey('notifications-drawer'))).dy,
+    );
+    final notificationHeader = tester.widget<Container>(
+      find.byKey(const ValueKey('notifications-header')),
+    );
+    expect((notificationHeader.decoration! as BoxDecoration).gradient,
+        isA<LinearGradient>());
     await tester.tap(find.byKey(const ValueKey('notifications-close')));
     await tester.pumpAndSettle();
 
@@ -1297,7 +1314,6 @@ void main() {
               selectedId: 'dashboard',
               businessName: 'Demo Shop',
               currentUserRole: 'Manager',
-              appVersion: '1.0',
               logoAsset: 'assets/Kallah Logo.png',
               topInset: 0,
               onNavigate: (_) {},
