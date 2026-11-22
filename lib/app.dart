@@ -408,10 +408,10 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
   _ThemePreset _theme = _ThemePreset.coral;
   KallahMenuStyle _menuStyle = KallahMenuStyle.premiumCurve;
   String _businessName = 'Your business';
-  String? _deviceRoleCode;
+  String? _currentUserRoleCode;
   String _appVersion = 'Unavailable';
 
-  String get _deviceRoleLabel => switch (_deviceRoleCode?.toUpperCase()) {
+  String get _currentUserRoleLabel => switch (_currentUserRoleCode?.toUpperCase()) {
     'OWNER' => 'Owner',
     'MANAGER' => 'Manager',
     'SENIOR_EMPLOYEE' => 'Senior Employee',
@@ -588,8 +588,8 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
   Future<void> _reloadSystemModules() async {
     final loaded = await _readModuleAssets(_provider);
     String? refreshedBusinessName;
-    String? refreshedDeviceRole;
-    var deviceRoleRead = false;
+    String? refreshedUserRole;
+    var userRoleRead = false;
     try {
       final business = await _provider.read('business');
       final name = business is Map ? business['name'] : null;
@@ -602,8 +602,8 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
     try {
       final database = _database;
       if (database != null) {
-        refreshedDeviceRole = await database.readCurrentDeviceRole();
-        deviceRoleRead = true;
+        refreshedUserRole = await database.readCurrentUserRole();
+        userRoleRead = true;
       }
     } catch (_) {
       // Keep the last verified device role if the roster is temporarily unreadable.
@@ -615,7 +615,7 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
       if (refreshedBusinessName != null) {
         _businessName = refreshedBusinessName;
       }
-      if (deviceRoleRead) _deviceRoleCode = refreshedDeviceRole;
+      if (userRoleRead) _currentUserRoleCode = refreshedUserRole;
       if ((_selectedId == 'people' && !_peopleEnabled) ||
           (_selectedId != 'people' &&
               !_enabledModules.any((m) => m.id == _selectedId))) {
@@ -760,7 +760,7 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
     setState(() {
       _activationSession = verifiedSession;
       _database = database;
-      _deviceRoleCode = null;
+      _currentUserRoleCode = null;
       _checkingActivation = false;
       _activationError = null;
       _loading = true;
@@ -811,7 +811,7 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
       if (!mounted) return;
       setState(() {
         _activationSession = null;
-        _deviceRoleCode = null;
+        _currentUserRoleCode = null;
         _activationError = error.toString();
         _checkingActivation = false;
         _loading = true;
@@ -859,9 +859,9 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
         // Preferences-ஐ படிக்க முடியாவிட்டாலும் app navigation ஓடட்டும்.
       }
 
-      String? deviceRoleCode;
+      String? currentUserRoleCode;
       try {
-        deviceRoleCode = await _database?.readCurrentDeviceRole();
+        currentUserRoleCode = await _database?.readCurrentUserRole();
       } catch (_) {
         // Role is optional until the first complete branch roster sync.
       }
@@ -887,7 +887,7 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
         _menuStyle = KallahMenuStyle.fromStorage(storedMenuStyle);
         _shortcuts = shortcuts;
         _businessName = name.trim();
-        _deviceRoleCode = deviceRoleCode;
+        _currentUserRoleCode = currentUserRoleCode;
         _selectedId = _enabledModules.any((m) => m.id == 'dashboard')
             ? 'dashboard'
             : (_enabledModules.isEmpty ? '' : _enabledModules.first.id);
@@ -1276,7 +1276,7 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
     ],
     selectedId: _selectedId,
     businessName: _businessName,
-    deviceRole: _deviceRoleLabel,
+    currentUserRole: _currentUserRoleLabel,
     appVersion: _appVersion,
     logoAsset: _logo,
     topInset: topInset,
