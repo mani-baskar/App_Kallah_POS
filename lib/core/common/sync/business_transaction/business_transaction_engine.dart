@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:sqflite_common/sqlite_api.dart';
 
 import '../../../../activation/secure_device_store.dart';
@@ -66,13 +68,54 @@ class HttpBusinessReplica implements BusinessReplica, SnapshotRecovery {
     required this.transport,
     required this.proof,
     required this.installation,
-    required this.epoch,
+    required String epoch,
     required this.filterVersion,
     required this.appliers,
     required this.pages,
     required this.byteLimit,
     required this.verifySnapshot,
-  });
+  }) : _epoch = epoch;
+
+  /// Pilot v2 replica for validated `customer` domain only. Unsupported
+  /// business domains remain unregistered and disabled.
+  factory HttpBusinessReplica.customerPilot({
+    required BackendTransport transport,
+    required String installation,
+    String initialEpoch = '',
+    SignedEnvelopeVerifier? verifier,
+  }) {
+    final envVerifier = verifier ?? SignedEnvelopeVerifier();
+    return HttpBusinessReplica(
+      transport: transport,
+      proof: installationProof(installation),
+      installation: installation,
+      epoch: initialEpoch,
+      filterVersion: 1,
+      appliers: const {'customer': CustomerDomainAdapter.applyChange},
+      pages: const {
+        'customers': {'customer'},
+        'people': {'customer'},
+        'sales': {'customer'},
+      },
+      byteLimit: 512 * 1024,
+      verifySnapshot: (manifest, session, stream, _, _) =>
+          CustomerDomainAdapter.verifySnapshot(
+            manifest,
+            session,
+            stream,
+            envVerifier,
+          ),
+    );
+  }
+
+  static InstallationProof installationProof(String installation) =>
+      (method, uri, body) async => {
+        'X-Kallah-Installation': installation,
+        'X-Kallah-Timestamp':
+            DateTime.now().toUtc().millisecondsSinceEpoch.toString(),
+        'X-Kallah-Body-Sha256': KallahCrypto.sha256Hex(body),
+      };
+
   // The verifier authenticates the manifest, lengths and digests of every
   // bounded part before returning a local apply callback. Only domain-owned
   // projections and explicit tombstones may be applied inside that callback.
@@ -84,6 +127,11 @@ class HttpBusinessReplica implements BusinessReplica, SnapshotRecovery {
     InstallationProof proof,
   )
   verifySnapshot;
+
+  String _epoch;
+  void adoptEpoch(String serverEpoch) {
+    if (serverEpoch.isNotEmpty) _epoch = serverEpoch;
+  }
 
   @override
   Future<VerifiedSnapshot> loadSnapshot(
@@ -112,7 +160,9 @@ class HttpBusinessReplica implements BusinessReplica, SnapshotRecovery {
   final Map<String, Set<String>> pages;
   final int byteLimit;
   @override
-  final String installation, epoch;
+  final String installation;
+  @override
+  String get epoch => _epoch;
   @override
   final int filterVersion;
   @override
@@ -711,5 +761,291 @@ class BusinessTransactionEngine {
       return page.more || pushed;
     }
     return false;
+  }
+}
+
+/// Validated `customer` domain adapter (`mst_parties` with `party_type='CUSTOMER'`).
+/// All other business domains remain disabled until their adapters are approved.
+abstract final class CustomerDomainAdapter {
+  static Future<void> applyChange(
+    Transaction txn,
+    int branch,
+    ReplicaChange change,
+  ) async {
+    await _upsertParty(
+      txn,
+      branch: branch,
+      tenantUid: change.tenantUid,
+      partyUid: change.aggregateUid,
+      aggregate: change.aggregate,
+    );
+  }
+
+  static Future<void> _upsertParty(
+    Transaction txn, {
+    required int branch,
+    required String tenantUid,
+    required String partyUid,
+    required Map<String, Object?> aggregate,
+  }) async {
+    final name = aggregate['customer_name']?.toString().trim() ?? '';
+    if (name.isEmpty) {
+      throw const FormatException('Customer aggregate missing customer_name');
+    }
+    final status = aggregate['status']?.toString() ?? 'active';
+    final deleted = aggregate['deleted'] == true || status == 'deleted';
+    final nowMs = DateTime.now().toUtc().millisecondsSinceEpoch;
+    final addressPayload = <String, Object?>{
+      if (aggregate['customer_code'] != null)
+        'customer_code': aggregate['customer_code'],
+      if (aggregate['contact_name'] != null)
+        'contact_name': aggregate['contact_name'],
+      if (aggregate['email'] != null) 'email': aggregate['email'],
+      if (aggregate['address_line'] != null)
+        'address_line': aggregate['address_line'],
+    };
+    final values = <String, Object?>{
+      'tenant_uid': tenantUid,
+      'branch_id': branch,
+      'party_type': 'CUSTOMER',
+      'party_name': name,
+      'phone': aggregate['phone_e164']?.toString(),
+      'tax_number': aggregate['gstin']?.toString(),
+      'address_json': addressPayload.isEmpty ? null : jsonEncode(addressPayload),
+      'is_active': !deleted && status == 'active' ? 1 : 0,
+      'deleted_at_ms': deleted ? nowMs : null,
+      'sync_status': 'SYNCED',
+    };
+    final existing = await txn.query(
+      'mst_parties',
+      columns: ['party_id', 'branch_id'],
+      where: 'party_uid=?',
+      whereArgs: [partyUid],
+      limit: 1,
+    );
+    if (existing.isEmpty) {
+      await txn.insert('mst_parties', {'party_uid': partyUid, ...values});
+    } else {
+      if (existing.single['branch_id'] != null &&
+          existing.single['branch_id'] != branch) {
+        throw StateError('Customer party belongs to another branch');
+      }
+      await txn.update(
+        'mst_parties',
+        values,
+        where: 'party_id=?',
+        whereArgs: [existing.single['party_id']],
+      );
+    }
+  }
+
+  static Future<VerifiedSnapshot> verifySnapshot(
+    Map<String, Object?> manifest,
+    ActivationSession session,
+    String stream,
+    SignedEnvelopeVerifier verifier,
+  ) async {
+    final token = manifest['signed_manifest'];
+    if (token is! String || token.isEmpty) {
+      throw const FormatException('Snapshot missing signed_manifest');
+    }
+    final claims = verifier.verify(token, expectedPrefix: 'snap1');
+    final itemsRaw = manifest['items'];
+    if (itemsRaw is! List) {
+      throw const FormatException('Snapshot missing items array');
+    }
+    final items = itemsRaw
+        .map((e) => Map<String, Object?>.from(e as Map))
+        .toList();
+    if (claims['snapshot_uid'] != manifest['snapshot_uid'] ||
+        claims['installation_uid'] != manifest['installation_uid'] ||
+        claims['tenant_uid'] != session.tenantUid ||
+        claims['branch_uid'] != session.branchUid ||
+        claims['device_uid'] != session.deviceUid ||
+        claims['stream'] != stream ||
+        claims['item_count'] != items.length ||
+        claims['digest_sha256'] != manifest['digest_sha256']) {
+      throw const FormatException('Signed snapshot manifest mismatch');
+    }
+    final domains =
+        (claims['domains'] as List?)?.whereType<String>().toSet() ?? const {};
+    return (
+      uid: claims['snapshot_uid'] as String,
+      installation: claims['installation_uid'] as String,
+      tenant: claims['tenant_uid'] as String,
+      branch: claims['branch_uid'] as String,
+      epoch: claims['epoch'] as String,
+      stream: claims['stream'] as String,
+      filterVersion: claims['filter_version'] as int,
+      sequence: claims['sequence'] as int,
+      domains: domains,
+      apply: (txn, branch) async {
+        final nowMs = DateTime.now().toUtc().millisecondsSinceEpoch;
+        for (final item in items) {
+          if (item['aggregate_kind'] != 'customer') {
+            throw const FormatException('Unsupported aggregate in snapshot');
+          }
+          final uid = item['aggregate_uid'] as String;
+          final rev = item['revision'] as int;
+          final agg = Map<String, Object?>.from(item['aggregate'] as Map);
+          await _upsertParty(
+            txn,
+            branch: branch,
+            tenantUid: session.tenantUid!,
+            partyUid: uid,
+            aggregate: agg,
+          );
+          await txn.rawInsert(
+            'INSERT INTO syn_replica_identity '
+            '(branch_id,record_uid,entity_kind,entity_uid,server_revision,modified_at_ms) '
+            'VALUES (?,lower(hex(randomblob(16))),?,?,?,?) '
+            'ON CONFLICT(branch_id,entity_kind,entity_uid) '
+            'DO UPDATE SET server_revision=excluded.server_revision,modified_at_ms=excluded.modified_at_ms',
+            [branch, 'customer', uid, rev, nowMs],
+          );
+        }
+      },
+    );
+  }
+}
+
+/// Domain-owned local writer for a `customer` upsert/archive command.
+class CustomerUpsertCommand implements LocalBusinessCommand {
+  CustomerUpsertCommand({
+    required this.operation,
+    required this.aggregate,
+    required this.installation,
+    required this.actor,
+    required this.policyRevision,
+    required this.tenantUid,
+    required this.deviceId,
+    required this.baseRevision,
+    required this.customerCode,
+    required this.customerName,
+    this.contactName,
+    this.phoneE164,
+    this.email,
+    this.addressLine,
+    this.gstin,
+    this.status = 'active',
+    this.archive = false,
+  }) : canonicalBody = _buildCanonicalBody(
+         archive: archive,
+         customerCode: customerCode,
+         customerName: customerName,
+         contactName: contactName,
+         phoneE164: phoneE164,
+         email: email,
+         addressLine: addressLine,
+         gstin: gstin,
+         status: status,
+       );
+
+  @override
+  final String operation;
+  @override
+  String get domain => 'customer';
+  @override
+  final String aggregate;
+  @override
+  final String installation;
+  @override
+  final String actor;
+  @override
+  final String policyRevision;
+  @override
+  String get function => 'customer.manage';
+  @override
+  final String canonicalBody;
+  @override
+  String get sha256 => KallahCrypto.sha256Hex(utf8.encode(canonicalBody));
+  @override
+  final int baseRevision;
+
+  final String tenantUid;
+  final int deviceId;
+  final String customerCode;
+  final String customerName;
+  final String? contactName;
+  final String? phoneE164;
+  final String? email;
+  final String? addressLine;
+  final String? gstin;
+  final String status;
+  final bool archive;
+
+  static String _buildCanonicalBody({
+    required bool archive,
+    required String customerCode,
+    required String customerName,
+    String? contactName,
+    String? phoneE164,
+    String? email,
+    String? addressLine,
+    String? gstin,
+    required String status,
+  }) {
+    if (archive) return jsonEncode({'action': 'archive'});
+    return jsonEncode({
+      'action': 'upsert',
+      'fields': {
+        'address_line': addressLine,
+        'contact_name': contactName,
+        'customer_code': customerCode,
+        'customer_name': customerName,
+        'email': email,
+        'gstin': gstin,
+        'phone_e164': phoneE164,
+        'status': status,
+      },
+    });
+  }
+
+  @override
+  Future<void> requirePermission(Transaction txn, int branch) async {
+    final rows = await txn.query(
+      'app_features',
+      columns: ['enabled'],
+      where: 'branch_id=? AND feature_key=?',
+      whereArgs: [branch, function],
+      limit: 1,
+    );
+    if (rows.isEmpty || rows.single['enabled'] != 1) {
+      throw StateError('Feature $function is not enabled in local branch policy');
+    }
+  }
+
+  @override
+  Future<void> writeAggregateAndAudit(Transaction txn, int branch) async {
+    final nowMs = DateTime.now().toUtc().millisecondsSinceEpoch;
+    await CustomerDomainAdapter._upsertParty(
+      txn,
+      branch: branch,
+      tenantUid: tenantUid,
+      partyUid: aggregate,
+      aggregate: {
+        'customer_code': customerCode,
+        'customer_name': customerName,
+        'contact_name': contactName,
+        'phone_e164': phoneE164,
+        'email': email,
+        'address_line': addressLine,
+        'gstin': gstin,
+        'status': archive ? 'deleted' : status,
+        'deleted': archive,
+      },
+    );
+    await txn.insert('sys_audit_events', {
+      'audit_uid': 'cmd:$operation',
+      'branch_id': branch,
+      'actor_user_id': int.tryParse(actor),
+      'device_id': deviceId,
+      'entity_type': 'customer',
+      'entity_uid': aggregate,
+      'action': archive ? 'ARCHIVE' : 'UPSERT',
+      'event_at_ms': nowMs,
+      'details_json': jsonEncode({'operation_uid': operation}),
+      'sync_status': 'SYNCED',
+    });
   }
 }

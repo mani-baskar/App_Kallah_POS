@@ -172,6 +172,15 @@ class ControllingEngine {
           await infrastructure.checkCompatibility(
             negotiation: _business.compatible || _requests.channel != null,
           );
+          final negotiatedEpoch = infrastructure.serverEpoch;
+          if (infrastructure.capabilityStatus == 'compatible' &&
+              negotiatedEpoch != null &&
+              negotiatedEpoch.isNotEmpty &&
+              _business.replica is HttpBusinessReplica) {
+            (_business.replica as HttpBusinessReplica).adoptEpoch(
+              negotiatedEpoch,
+            );
+          }
         }
         final replica = _business.replica;
         if (infrastructure.businessWrites &&

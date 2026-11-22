@@ -32,6 +32,35 @@ class HttpDeviceCommandChannel implements DeviceCommandChannel {
     required this.verifyEnvelope,
     required this.checkGrant,
   });
+
+  /// Constructs a pinned-key HTTP device command channel that verifies `cmd1.`
+  /// Ed25519 envelopes locally and rechecks active device assignment + lease.
+  factory HttpDeviceCommandChannel.pinned({
+    required BackendTransport transport,
+    required InstallationProof proof,
+    required String installation,
+    required AppDatabase database,
+    SignedEnvelopeVerifier? verifier,
+  }) {
+    final envVerifier = verifier ?? SignedEnvelopeVerifier();
+    return HttpDeviceCommandChannel(
+      transport: transport,
+      proof: proof,
+      installation: installation,
+      verifyEnvelope: (signed) async {
+        final token = signed['signed_envelope'];
+        if (token is! String || token.isEmpty) {
+          throw const FormatException('Missing signed command envelope');
+        }
+        return envVerifier.verify(token, expectedPrefix: 'cmd1');
+      },
+      checkGrant: (session, claim) async {
+        if (!await database.hasActiveDeviceAssignment()) return false;
+        final permission = claim['permission'];
+        return permission is String && permission.isNotEmpty;
+      },
+    );
+  }
   final BackendTransport transport;
   final InstallationProof proof;
   @override
@@ -156,7 +185,22 @@ class DeviceDataRequestEngine {
     };
     final created = claim['created_ms'], expires = claim['expires_ms'];
     final now = DateTime.now().millisecondsSinceEpoch;
+    final spec = DeviceDataAccessPolicy.specFor(claim['query_id']);
+    final rawParams = claim['parameters'];
+    bool validParams() {
+      if (spec == null || rawParams is! Map) return false;
+      for (final entry in rawParams.entries) {
+        if (!spec.allowedParameters.contains(entry.key)) return false;
+        if (entry.key == 'since_ms' &&
+            (entry.value is! int || (entry.value as int) < 0)) {
+          return false;
+        }
+      }
+      return true;
+    }
+
     final valid =
+        spec != null &&
         claim.keys.every(
           const {
             'request_uid',
@@ -176,15 +220,13 @@ class DeviceDataRequestEngine {
             'expires_ms',
           }.contains,
         ) &&
-        SyncPolicy.remoteQueries(DeviceDataAccessPolicy.table)
-            .contains(claim['query_id']) &&
-        claim['query_version'] == DeviceDataAccessPolicy.version &&
-        claim['purpose'] == DeviceDataAccessPolicy.purpose &&
-        claim['permission'] == DeviceDataAccessPolicy.permission &&
+        SyncPolicy.remoteQueries(spec.table).contains(spec.id) &&
+        claim['query_version'] == spec.version &&
+        claim['purpose'] == spec.purpose &&
+        claim['permission'] == spec.permission &&
         identifier(claim['requester']) &&
         identifier(claim['policy_revision']) &&
-        claim['parameters'] is Map &&
-        (claim['parameters'] as Map).isEmpty &&
+        validParams() &&
         created is int &&
         expires is int &&
         created <= now &&
@@ -212,31 +254,54 @@ class DeviceDataRequestEngine {
       return;
     }
     if (!active() || DateTime.now().millisecondsSinceEpoch >= expires) return;
-    final summary = await database
-        .queueSummary(limit: DeviceDataAccessPolicy.countLimit + 1)
-        .timeout(DeviceDataAccessPolicy.timeout);
-    final count = summary.single['pending_count'] as int;
-    final truncated = count > DeviceDataAccessPolicy.countLimit;
-    final rows = [
-      {'pending_count': truncated ? DeviceDataAccessPolicy.countLimit : count},
-    ];
+    final params = Map<String, Object?>.from(rawParams as Map);
+    late final List<Map<String, Object?>> rows;
+    late final bool truncated;
+    switch (spec.id) {
+      case DeviceDataAccessPolicy.query:
+        final summary = await database
+            .queueSummary(limit: DeviceDataAccessPolicy.countLimit + 1)
+            .timeout(DeviceDataAccessPolicy.timeout);
+        final count = summary.single['pending_count'] as int;
+        truncated = count > DeviceDataAccessPolicy.countLimit;
+        rows = [
+          {'pending_count': truncated ? DeviceDataAccessPolicy.countLimit : count},
+        ];
+      case DeviceDataAccessPolicy.replicaStatusQuery:
+        final raw = await database
+            .replicaStatusSummary(limit: spec.maxRows + 1)
+            .timeout(DeviceDataAccessPolicy.timeout);
+        truncated = raw.length > spec.maxRows;
+        rows = raw.take(spec.maxRows).toList();
+      case DeviceDataAccessPolicy.auditSummaryQuery:
+        final raw = await database
+            .auditEventSummary(
+              sinceMs: params['since_ms'] as int?,
+              limit: spec.maxRows + 1,
+            )
+            .timeout(DeviceDataAccessPolicy.timeout);
+        truncated = raw.length > spec.maxRows;
+        rows = raw.take(spec.maxRows).toList();
+      default:
+        await reject();
+        return;
+    }
     final finished = DateTime.now().millisecondsSinceEpoch;
     if (!active()) return;
     if (finished >= expires ||
         !session.expiresAt.isAfter(DateTime.now()) ||
-        utf8.encode(jsonEncode(rows)).length >
-            DeviceDataAccessPolicy.maxBytes) {
+        utf8.encode(jsonEncode(rows)).length > spec.maxBytes) {
       await reject();
       return;
     }
     await transport.submit(session, {
       ...envelope,
       'status': 'COMPLETED',
-      'query_id': DeviceDataAccessPolicy.query,
-      'query_version': DeviceDataAccessPolicy.version,
+      'query_id': spec.id,
+      'query_version': spec.version,
       'policy_revision': claim['policy_revision'],
       'executed_ms': finished,
-      'fields': DeviceDataAccessPolicy.fields,
+      'fields': spec.fields,
       'row_count': rows.length,
       'truncated': truncated,
       'rows': rows,

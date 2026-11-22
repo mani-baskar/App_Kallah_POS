@@ -80,6 +80,17 @@ class AppDatabase {
             }
             // Existing encrypted files with a wrong key must never be treated as new databases.
             await db.rawQuery('SELECT count(*) FROM sqlite_master');
+            // Checkpoint WAL before an upcoming schema upgrade so MigrationManager
+            // backs up a self-contained encrypted database file before DDL begins.
+            if (_path != inMemoryDatabasePath) {
+              final uv = await db.rawQuery('PRAGMA user_version');
+              final currentVersion = uv.isNotEmpty
+                  ? (uv.first.values.first as int? ?? 0)
+                  : 0;
+              if (currentVersion > 0 && currentVersion < DatabaseTables.version) {
+                await db.rawQuery('PRAGMA wal_checkpoint(TRUNCATE)');
+              }
+            }
             await db.execute('PRAGMA foreign_keys = ON');
           },
           onCreate: MigrationManager.create,
@@ -1061,6 +1072,73 @@ class AppDatabase {
       "WHERE q.direction='PUSH' AND q.status='PENDING' AND q.device_uid=? "
       "AND b.tenant_uid=? AND b.branch_uid=? AND b.is_active=1 LIMIT ?)",
       [deviceId?.toString(), tenantUid, branchUid, limit],
+    );
+  }
+
+  // Read-only bounded replica checkpoint status for the active branch.
+  Future<List<Map<String, Object?>>> replicaStatusSummary({
+    required int limit,
+  }) async {
+    if (limit < 1 || limit > 64) throw RangeError.range(limit, 1, 64);
+    final db = await open();
+    final pendingRow = (await db.rawQuery(
+      'SELECT COUNT(*) AS pending_commands FROM syn_replica_commands c '
+      'JOIN org_branches b USING(branch_id) '
+      "WHERE b.tenant_uid=? AND b.branch_uid=? AND b.is_active=1 "
+      "AND c.state='PENDING' AND c.deleted_at_ms IS NULL",
+      [tenantUid, branchUid],
+    )).single;
+    final pendingCommands = pendingRow['pending_commands'] as int? ?? 0;
+    final checkpoints = await db.rawQuery(
+      'SELECT cp.stream_key, cp.epoch, cp.applied_seq, cp.confirmed_ms '
+      'FROM syn_replica_checkpoints cp '
+      'JOIN org_branches b USING(branch_id) '
+      'WHERE b.tenant_uid=? AND b.branch_uid=? AND b.is_active=1 '
+      'AND cp.deleted_at_ms IS NULL '
+      'ORDER BY cp.stream_key ASC LIMIT ?',
+      [tenantUid, branchUid, limit],
+    );
+    if (checkpoints.isEmpty) {
+      return [
+        {
+          'stream_key': 'general',
+          'epoch': '',
+          'applied_seq': 0,
+          'confirmed_ms': null,
+          'pending_commands': pendingCommands,
+        },
+      ];
+    }
+    return [
+      for (final row in checkpoints)
+        {
+          'stream_key': row['stream_key'],
+          'epoch': row['epoch'],
+          'applied_seq': row['applied_seq'],
+          'confirmed_ms': row['confirmed_ms'],
+          'pending_commands': pendingCommands,
+        },
+    ];
+  }
+
+  // Read-only grouped local audit counts (no raw details_json / PII).
+  Future<List<Map<String, Object?>>> auditEventSummary({
+    int? sinceMs,
+    required int limit,
+  }) async {
+    if (limit < 1 || limit > 100) throw RangeError.range(limit, 1, 100);
+    final db = await open();
+    final whereSince = sinceMs != null ? ' AND a.event_at_ms >= ?' : '';
+    return db.rawQuery(
+      'SELECT a.entity_type, a.action, COUNT(*) AS event_count '
+      'FROM sys_audit_events a '
+      'JOIN org_branches b USING(branch_id) '
+      'WHERE b.tenant_uid=? AND b.branch_uid=? AND b.is_active=1'
+      '$whereSince '
+      'GROUP BY a.entity_type, a.action '
+      'ORDER BY event_count DESC, a.entity_type ASC, a.action ASC '
+      'LIMIT ?',
+      [tenantUid, branchUid, ?sinceMs, limit],
     );
   }
 

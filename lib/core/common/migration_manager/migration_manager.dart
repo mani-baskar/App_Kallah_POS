@@ -20,25 +20,59 @@ abstract final class MigrationManager {
     }
   }
 
-  // sqflite holds its upgrade transaction before this callback. Preserve the
-  // encrypted main file and any committed WAL frames before the first DDL.
+  // sqflite holds its upgrade transaction before this callback. AppDatabase
+  // checkpoints WAL in onConfigure before onUpgrade starts; preserve the
+  // encrypted main file and any journal/WAL sidecars before the first DDL.
   static Future<void> _backup(Database db, int version) async {
     if (db.path == inMemoryDatabasePath) return;
+    final journalRows = await db.rawQuery('PRAGMA journal_mode');
+    final journalMode = journalRows.isNotEmpty
+        ? journalRows.first.values.first?.toString() ?? 'unknown'
+        : 'unknown';
     final directory = await Directory(path.dirname(db.path))
         .createTemp('kallah-before-v$version-');
     final filename = path.basename(db.path);
     final files = <String>[];
-    for (final suffix in ['', '-wal']) {
-      final source = File('${db.path}$suffix');
-      if (suffix.isNotEmpty && !await source.exists()) continue;
-      await source.copy(path.join(directory.path, '$filename$suffix'));
-      files.add('$filename$suffix');
+    final sizes = <String, int>{};
+    try {
+      for (final suffix in const ['', '-wal', '-shm', '-journal']) {
+        final source = File('${db.path}$suffix');
+        if (!await source.exists()) {
+          if (suffix.isEmpty) {
+            throw StateError('Primary database file missing before migration');
+          }
+          continue;
+        }
+        final expectedLength = await source.length();
+        final copied = await source.copy(
+          path.join(directory.path, '$filename$suffix'),
+        );
+        final actualLength = await copied.length();
+        if (actualLength != expectedLength) {
+          throw StateError('Incomplete migration backup for $filename$suffix');
+        }
+        files.add('$filename$suffix');
+        sizes['$filename$suffix'] = actualLength;
+      }
+      // A backup is complete only when its manifest exists and is flushed.
+      await File(path.join(directory.path, 'manifest.json')).writeAsString(
+        jsonEncode({
+          'schema': version,
+          'journal_mode': journalMode,
+          'files': files,
+          'sizes': sizes,
+          'created_at_ms': DateTime.now().toUtc().millisecondsSinceEpoch,
+        }),
+        flush: true,
+      );
+    } catch (_) {
+      try {
+        if (await directory.exists()) await directory.delete(recursive: true);
+      } catch (_) {
+        // Best-effort cleanup of incomplete backup directory.
+      }
+      rethrow;
     }
-    // A backup is complete only when its manifest exists.
-    await File(path.join(directory.path, 'manifest.json')).writeAsString(
-      jsonEncode({'schema': version, 'files': files}),
-      flush: true,
-    );
   }
 
   static Future<void> _integrity(Database db) async {

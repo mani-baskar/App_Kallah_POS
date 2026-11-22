@@ -68,6 +68,9 @@ class ActivationService {
   // Null means the session was restored offline; use the existing local row.
   HostedBranchDetails? get verifiedBranchDetails => _verifiedBranchDetails;
 
+  Future<String> installationInstanceId() =>
+      _secureStore.getOrCreateInstallationInstanceId();
+
   Future<ActivationSession?> restoreSession() async {
     final session = await _secureStore.readActivation();
     if (session == null) return null;

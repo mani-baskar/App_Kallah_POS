@@ -24,6 +24,10 @@ import 'core/common/test_page.dart';
 import 'core/common/whatsapp_share.dart';
 import 'core/common/instagram_share.dart';
 import 'core/common/controlling/controlling_engine.dart';
+import 'core/common/device_data_access/device_data_request_engine.dart';
+import 'core/common/sync/business_transaction/business_transaction_engine.dart';
+import 'core/common/sync/infrastructure/infrastructure_engine.dart';
+import 'core/common/sync/sync_policy.dart';
 import 'core/common/sync/system_sync/system_sync_engine.dart';
 import 'core/database/app_database.dart';
 import 'core/database/database_tables.dart';
@@ -586,8 +590,39 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
     _controller?.selectPage(_selectedId);
   }
 
-  void _startController(AppDatabase database, ActivationSession session) {
+  BackendTransport? _v2Transport;
+
+  void _startController(
+    AppDatabase database,
+    ActivationSession session, {
+    required String installationUid,
+  }) {
     _provider.bindDatabase(database);
+    final verifier = SignedEnvelopeVerifier();
+    final transport = verifier.configured ? BackendTransport() : null;
+    _v2Transport = transport;
+    final writeLeases = verifier.configured
+        ? WriteLeaseAuthority.pinned(
+            installation: installationUid,
+            verifier: verifier,
+          )
+        : null;
+    final replica = transport != null
+        ? HttpBusinessReplica.customerPilot(
+            transport: transport,
+            installation: installationUid,
+            verifier: verifier,
+          )
+        : null;
+    final commandChannel = transport != null
+        ? HttpDeviceCommandChannel.pinned(
+            transport: transport,
+            proof: HttpBusinessReplica.installationProof(installationUid),
+            installation: installationUid,
+            database: database,
+            verifier: verifier,
+          )
+        : null;
     final worker = ControllingEngine(
       database: database,
       initialSession: session,
@@ -604,6 +639,9 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
       onSessionRejected: () {
         if (mounted) unawaited(_checkActivationExpiry());
       },
+      replica: replica,
+      writeLeases: writeLeases,
+      commandChannel: commandChannel,
     );
     _controller = worker;
     worker.selectPage(_selectedId);
@@ -614,10 +652,13 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
   Future<void> _stopController() async {
     final worker = _controller;
     _controller = null;
+    final transport = _v2Transport;
+    _v2Transport = null;
     _provider.bindDatabase(null);
     _systemSyncLoading = false;
     _systemNotices = [];
     await worker?.dispose();
+    transport?.close();
   }
 
   Future<void> _restoreActivation() async {
@@ -625,8 +666,10 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
     try {
       final storedSession = await _activationService.restoreSession();
       ActivationSession? session;
+      String? installationUid;
       if (storedSession != null) {
         session = await _activationService.validateDeviceSession(storedSession);
+        installationUid = await _activationService.installationInstanceId();
         database = await _openEncryptedDatabase(session);
         await _ensureHostedBranch(database, session);
         await _activationService.persistSession(session);
@@ -641,8 +684,8 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
         _checkingActivation = false;
         _activationError = null;
       });
-      if (session != null && database != null) {
-        _startController(database, session);
+      if (session != null && database != null && installationUid != null) {
+        _startController(database, session, installationUid: installationUid);
         _scheduleActivationExpiryCheck();
         _initialize();
       }
@@ -663,6 +706,7 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
       session,
       preferStoredSession: false,
     );
+    final installationUid = await _activationService.installationInstanceId();
     final database = await _openEncryptedDatabase(verifiedSession);
     try {
       await _ensureHostedBranch(database, verifiedSession);
@@ -684,7 +728,11 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
       _loading = true;
       _error = null;
     });
-    _startController(database, verifiedSession);
+    _startController(
+      database,
+      verifiedSession,
+      installationUid: installationUid,
+    );
     _scheduleActivationExpiryCheck();
     _initialize();
   }

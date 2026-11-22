@@ -1085,3 +1085,34 @@ The 16 feature specifications now have an owner-by-owner database and API mappin
 - Hosting CREATE DDL uses the approved prefixes for its 16 corresponding new physical tables. Existing canonical Hosting destinations (for example `fin_cash_entries`, `ops_asset_maintenance`, `org_staff_attendance`, `ops_replica_log`, and `ops_sync_operations`) remain mapped as documented; local and hosted names need not be identical.
 - Hosting SQL remains a manual deployment artifact only. No live Hosting SQL was executed, and API `Publish` / Admin `Dev_v01` were not changed.
 - Basic migration coverage is added to the existing SQLite system-sync test. Native Android/Windows SQLCipher and Flutter test execution must be reported separately; do not mark them passed unless actually run.
+
+## 2026-11-22 — V2 business replication pilot, pinned Ed25519 leases, expanded device diagnostics & WAL-safe migration backup
+
+**Problem / Remaining gaps from `58e96e1`:**
+- `lib/app.dart` did not inject a real `BusinessReplica`, `WriteLeaseAuthority`, or `DeviceCommandChannel` into `ControllingEngine`.
+- Business v2 had interfaces and HTTP transport, but lacked a real domain adapter, aggregate command/applier, signed snapshot verifier, and server-negotiated epoch adoption.
+- Remote device-data reads supported only `device.queue_summary`.
+- `MigrationManager._backup` copied the main DB and `-wal` during `onUpgrade` without a pre-upgrade WAL checkpoint, `-shm`/`-journal` sidecar checks, length verification, or failed-backup cleanup.
+
+**What changed (existing files only; zero new folders/packages):**
+- `lib/core/common/sync/sync_policy.dart`: Added zero-dependency pure-Dart SHA-256, SHA-512, RFC 8032 Ed25519 signature verifier (`KallahCrypto`), `SignedEnvelopeVerifier` (pinned to compile-time `KALLAH_LEASE_PUBLIC_KEY_HEX`; fails closed when absent), and `WriteLeaseAuthority.pinned(...)` verifying `write1.` signed write leases offline. Updated `SyncPolicy.remoteQueries` to use `DeviceDataAccessPolicy.queriesForTable`.
+- `lib/core/common/sync/business_transaction/business_transaction_engine.dart`: Added `HttpBusinessReplica.adoptEpoch(...)`, `HttpBusinessReplica.installationProof(...)`, `HttpBusinessReplica.customerPilot(...)`, `CustomerDomainAdapter` (inbound `mst_parties` upsert/soft-delete + `snap1.` signed snapshot verification/apply), and `CustomerUpsertCommand` (`LocalBusinessCommand` writing `mst_parties` + `sys_audit_events`). All unsupported business domains remain disabled.
+- `lib/core/common/controlling/controlling_engine.dart`: Adopts the verified `serverEpoch` from `/api/v1/sync/v2/capabilities` on `HttpBusinessReplica` when `capabilityStatus == 'compatible'`.
+- `lib/core/common/device_data_access/device_data_access_policy.dart` & `device_data_request_engine.dart`: Added `DeviceQuerySpec` registry with 3 read-only allowlisted queries (`device.queue_summary`, `device.replica_status`, `device.audit_summary` with validated optional `since_ms`), zero-write enforcement, and `HttpDeviceCommandChannel.pinned(...)` verifying `cmd1.` Ed25519 envelopes.
+- `lib/core/database/app_database.dart`: Added read-only `replicaStatusSummary` and `auditEventSummary`; added pre-upgrade `PRAGMA wal_checkpoint(TRUNCATE)` in `onConfigure` before `onUpgrade` begins.
+- `lib/core/common/migration_manager/migration_manager.dart`: Hardened `_backup` to record `journal_mode`, copy `''`, `'-wal'`, `'-shm'`, `'-journal'` sidecars, verify copied byte lengths, and clean up incomplete temp directories on error.
+- `lib/activation/activation_service.dart` & `lib/app.dart`: Exposed `installationInstanceId()` and wired real `WriteLeaseAuthority.pinned`, `HttpBusinessReplica.customerPilot`, and `HttpDeviceCommandChannel.pinned` in `_startController` when `KALLAH_LEASE_PUBLIC_KEY_HEX` is configured (fails closed with `null` otherwise; local-first and System Sync unaffected).
+- `test/device_data_request_engine_test.dart`: Added tests for `device.replica_status`, `device.audit_summary`, cross-language Python-signed Ed25519 `write1.` verification + tamper rejection, and `CustomerUpsertCommand` + `BusinessTransactionEngine.commit`.
+
+**Cross-project dependency (API `Publish`):**
+- Companion API changes in `dnatechy/App_api.kallah.in` (`Publish`) implement `GET /api/v1/sync/v2/capabilities`, `POST /api/v1/sync/v2/commands`, `GET /api/v1/sync/v2/changes`, `POST /api/v1/sync/v2/checkpoints`, `GET /api/v1/sync/v2/snapshot`, `signed_write_lease` in `GET /api/v1/devices/system-sync`, and device command inbox routes (`/api/v1/device-data/requests*`, `/api/v1/devices/commands*`).
+- Build-time `KALLAH_LEASE_PUBLIC_KEY_HEX` (matching API `KALLAH_LEASE_PRIVATE_KEY_HEX`) is required to enable v2 writes and remote device commands at runtime.
+- Admin `Dev_v01` was not modified.
+
+**Checks run:**
+- `flutter analyze` on all 9 modified Dart files: 0 errors, 0 warnings.
+- `flutter test test/device_data_request_engine_test.dart test/sqlite_system_sync_test.dart`: all passed (2/2 in `device_data_request_engine_test.dart`, 9/9 in `sqlite_system_sync_test.dart`).
+
+**Remaining work / limitations:**
+- Only the `customer` domain adapter is enabled in v2; all other business domains remain disabled until their validated adapters are built.
+- Live Hosting SQL (`ops_device_commands` additive table), Hosting API deployment, release builds with `KALLAH_LEASE_PUBLIC_KEY_HEX`, and native Android/Windows SQLCipher device UAT remain separate steps.
