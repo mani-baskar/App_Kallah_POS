@@ -9,7 +9,8 @@ The POS commits business actions to the activated branch's encrypted SQLite data
 | Source examined | Scope and observed behavior |
 | --- | --- |
 | POS commit `39bb99386a5fb178e5509f40ef5e48a64fc9bd48` | All 16 functional specifications, the central schema/open lifecycle, activation, SystemSync, SyncEngine, Administration import and the Sales, Orders and Inventory services. The mapping reconciles 622 Section B rows, 624 key occurrences and 460 distinct owners. |
-| `.ai/dnatechy_kallah_hosting_database.sql` | phpMyAdmin export for MariaDB 10.11.19. There are 49 base tables and one view. Its temporary CREATE TABLE declaration for `vw_tenant_branch_plans` is a dump placeholder. |
+| `.ai/dnatechy_kallah_hosting_database.sql` | Original pre-additive phpMyAdmin baseline export for MariaDB 10.11.19: 49 physical tables and one view. Its temporary CREATE TABLE declaration for `vw_tenant_branch_plans` is a dump placeholder. |
+| User-supplied `dnatechy_kallah (3).sql` | Post-CREATE/ALTER schema-only export: 81 physical tables plus one view (82 objects), 1,039 columns, 81 primary keys, 287 secondary indexes and 123 foreign-key constraints. All 32 CREATE targets and all 20 nullable ALTER columns across 9 existing tables are present. Every physical table has a primary key and follows the three-letter prefix rule; all 123 foreign keys resolve to existing target tables and columns. Zero INSERT statements. The view's temporary CREATE TABLE is a phpMyAdmin placeholder. |
 | `dnatechy/App_api.kallah.in` · Publish · `cba98244b0b9fc7c7b74ef767675544241d5571c` | Reviewed sync routes, service, operational lease, feature policy, device routes and system snapshot implementation. Source inspection establishes the contract in Git. Live deployment/version was outside the check. |
 | `dnatechy/App_Kallah_Admin` · Dev_v01 · `7424cab0d12d41dcc4a1a6a049799a39ac1fdf90` | Reviewed API client, branch permission editor and branch license page. Preserve the approval path and central entitlement ownership. The supplied Windows reference paths were inaccessible; both branches were inspected read-only at the indicated commits. |
 
@@ -100,6 +101,46 @@ All timestamps with suffix `_ms` are UTC epoch milliseconds; show local dates in
 Legacy SQLite uses integer PKs, stable UIDs, last_updated, sync_status, row_version and deleted_at_ms on its 25 TableSpec tables. The local dirty counter can advance several times before upload and is distinct from the hosting aggregate revision. System-only org_devices and the v1 syn_queue have their existing specialized shapes. New branch tables use PRIMARY KEY(branch_id,record_uid), positive record_version, modified_at_ms and optional deleted_at_ms. Use canonical ASCII identifiers, at most 128 bytes with no surrounding whitespace, in new writers on both platforms. Preserve older identifiers by reversible identity mapping if they do not fit an adapter field. Each hosted extension references org_tenants(branch_id,tenant_id). Cross-extension FKs include the branch. Domain services additionally validate the tenant and active branch of legacy/global catalog, parties and actors in the same transaction. Legacy per-domain scopes and available field lengths must be checked before committing a negotiated command.
 
 Use syn_replica_identity for legacy mappings, including composite hosted keys encoded canonically and the exact server revision. A branch-scoped mapping is never proof of permission. New-to-new references generally carry stable business UIDs directly. On hosting, resolve legacy UID references through the branch registry and then check the parent and configured source domain transactionally. Unavailable or ambiguous parents require staging or rejection. On SQLite, use the declared FKs where possible. Multi-owner source references (source_kind, source_uid) require an allowlisted source table and same-branch resolution at write time. Do not construct SQL identifiers from wire input.
+
+### SQLite 60-table ownership and sync classification
+
+The v7 SQLite source resolves to exactly 60 application tables: 25 registered legacy `TableSpec` tables, 33 v6 foundation tables, and the two specialized support tables `org_devices` and `syn_queue`. The following groups are mutually exclusive and reconcile to 60. Views and SQLite engine-owned objects are not included.
+
+| Classification | Count | Ownership and intended sync boundary |
+| --- | ---: | --- |
+| System / control | 8 | Hosting-authoritative identity, roster, feature catalog, plan/configuration and policy state. Delivered through activation or the System/Control channel, never treated as ordinary business edits. |
+| Business / domain | 47 | Local-first operational records. These are the only domain records eligible for business replication, through owner-approved aggregate commands and branch-scoped dependencies. |
+| Replication infrastructure | 4 | Device-side queue, identity map, checkpoints and command outbox. These are transport state, not business records and must never sync themselves as business data. |
+| Local audit | 1 | Append-only local audit evidence. Not an ordinary row-sync table; future v2 commands project the required business audit to the hosted audit owner. |
+
+**System / control (8):** `org_branches`, `org_users`, `org_user_branches`, `org_devices`, `app_modules`, `app_features`, `app_settings`, `sys_policy_leases`.
+
+**Legacy business tables (18):** `mst_categories`, `mst_units`, `mst_items`, `mst_branch_items`, `mst_parties`, `biz_resources`, `pos_sales`, `pos_sale_lines`, `pos_purchases`, `pos_purchase_lines`, `pos_returns`, `pos_return_lines`, `fin_expenses`, `fin_cash_sessions`, `fin_payments`, `inv_stock_movements`, `med_assets`, `med_links`.
+
+**v6 business extensions (29):** `ops_work_items`, `ops_schedules`, `ops_document_steps`, `ops_step_lines`, `ops_bookings`, `sup_catalog_lines`, `mst_party_terms`, `mst_party_contacts`, `crm_groups`, `crm_group_members`, `crm_interactions`, `crm_reward_entries`, `crd_obligations`, `crd_allocations`, `fin_cash_entries`, `hrm_staff_shifts`, `hrm_staff_punches`, `hrm_staff_leave_entries`, `hrm_staff_pay_lines`, `ops_asset_jobs`, `ops_asset_agreements`, `ops_asset_events`, `fin_budgets`, `inv_stock_reservations`, `mst_unit_conversions`, `inv_stock_cost_entries`, `rpt_definitions`, `hrm_staff_profiles`, `fin_standalone_settlements`.
+
+**Replication infrastructure (4):** `syn_queue` (existing v1 outbox/PULL cursor), `syn_replica_identity` (stable local-to-host identity map), `syn_replica_checkpoints` (v2 stream cursors), `syn_replica_commands` (device-only immutable v2 command outbox).
+
+**Local audit (1):** `sys_audit_events`.
+
+System/control ownership is deliberately separate from employee business data: `org_users` and `org_user_branches` are the hosting-authoritative login/branch roster; `hrm_staff_profiles`, shifts, punches, leave and pay lines are branch-scoped HR business records. `org_branches` is populated by activation/bootstrap. The current hourly SystemSync applies six SQLite tables: `org_devices`, `org_users`, `org_user_branches`, `app_modules`, `app_features` and plan/limit snapshots in `app_settings`. Notices remain in the existing notice cache. `sys_policy_leases` is a schema foundation for a separately verified signed write lease; the current SystemSync does not yet populate it.
+
+**Current sync implementation boundary:**
+
+- `SystemSync` runs immediately on start and then hourly (also catches up on a sufficiently overdue resume). It retrieves the system catalog, branch roster, plan/limits and notices. It does not replicate Sales, Purchase, Inventory, Credit, HR, Cash or other business rows.
+- The existing `SyncEngine` is a foreground two-second **global** row poll (`pendingPush` batches up to 10; pull batches up to 50). It has no active-page subscription and is not the target one-hour general-business recovery worker. The active-page two-second channel and general hourly business channel described above remain integration work.
+- The legacy capture layer is based on the 25 `TableSpec` tables. Capture triggers are installed for those tables except `sys_audit_events`; `org_branches` is filtered from `pendingPush`, and SystemSync's PULL/APPLYING guard suppresses its own roster/catalog/plan echoes. This is not yet a complete explicit system-versus-business capture allowlist: direct local edits to other hosting-authoritative catalog/roster rows must remain blocked, and the future table policy must exclude them at capture time.
+- The 18 legacy business tables have existing generic capture declarations. The 29 v6 business extensions are outside that legacy `TableSpec` capture list and have no generic v1 row-capture triggers. They require the domain-aware v2 command path; do not add every extension table to the old row queue as a shortcut.
+- The current POS v1 push/pull envelope is incompatible with the inspected API Publish v1 generic contract, as detailed under **Existing routes and proposed API**. Therefore the presence of a local outbox or a successful HTTP response is not proof of end-to-end business replication.
+
+**SQLite-to-hosting count reconciliation:** the 33 local v6 extension tables are intentionally not a one-to-one copy of the 32 new hosting CREATE targets:
+
+- 27 extension tables have the same local and hosted table name.
+- Four local extensions reuse existing hosting base tables: `fin_cash_entries` → existing `fin_cash_entries`; `hrm_staff_punches` → `org_staff_attendance`; `ops_asset_jobs` → `ops_asset_maintenance`; `hrm_staff_profiles` → `org_staff_profiles`.
+- Two tables are device-only: `syn_replica_commands` and `sys_policy_leases`.
+- Five tables are hosting-only: `ops_branch_settings`, `ops_branch_resources`, `ops_evidence_links`, `ops_revision_audit` and `ops_replica_log`.
+
+This classification is documentation and ownership metadata only. No sync rule, API contract, runtime trigger, worker cadence or table migration was changed during the export review.
 
 ### Existing local-to-host mappings
 
@@ -292,6 +333,8 @@ The list below is derived from DDL only. All exported tables and the vw_tenant_b
 1. Source delivery includes manual scripts only. Capture an encrypted backup plus schema fingerprint and prove restore on a disposable MariaDB 10.11 copy. Compare SHOW CREATE TABLE, reference key order, engines, charset, collation, column widths, available disk and schema version to the reviewed export. Inventory installed client protocol versions. DDL can implicitly commit and may acquire metadata locks.
 2. Run **create table.sql** on that authorized copy first, in file order. Parent branch and referenced tables must exist first. New tables use InnoDB with compatible signedness and indexed FK targets. IF NOT EXISTS permits resuming after an interruption but cannot repair a mismatched pre-existing table. Inspect information_schema rather than accepting a warning.
 3. Run **alter table.sql**, verifying each nullable addition. A NULL v2 head/epoch represents a branch not enrolled; publish its initial snapshot, epoch, head and floor transactionally before serving v2 readers. The scripts do no data backfill or capability activation.
+
+   **Post-run review (22 November 2026):** The user reports that the CREATE and ALTER scripts ran on hosting without errors. The supplied schema-only export independently confirms the expected 81 physical tables and one view, all 32 CREATE targets, and all 20 nullable additions across the nine ALTER targets. It contains no business-row INSERT data. Do not rerun either script merely for verification. The agent did not execute SQL. The export omits explicit ENGINE clauses for some definitions; the approved CREATE script explicitly specifies InnoDB for all 32 new tables.
 4. Compare counts, unique keys, FKs and affected current API query projections. After separate hosting deployment authorization repeat the reviewed order in a maintenance window. Implement and validate the server adapters and command authorization next. Pilot one tenant/branch/domain after reconciliation, establish replay-safe legacy identity mappings, then enable clients and general recoverability. Never advertise support before compatible clients can exchange complete aggregate data.
 5. **drop table.sql** is comment-only. It has no execution step. Roll back capability rollout by disabling the new domain and preserving all journals, snapshots and receipts. Keep additive tables. Downgrading the Flutter binary below the stored SQLite version requires a separately designed compatible reader or a tested restore. Never reset the DB to downgrade.
 
@@ -390,7 +433,7 @@ The mapping document identifies individual keys and read/write modes. The submod
 | Check | Result and boundary |
 | --- | --- |
 | SQLite fresh and v5→v6 schema smoke | SQLite 3.54.1 in memory, using SQL.js and DDL extracted from the shipped Dart source. Fresh initialization produced 60 base tables. A v5 fixture with a sale and pending PUSH upgraded to 60 tables and preserved both. Integrity returned ok with zero FK violations. Confirmed the declared fields and workload indexes on all 33 extensions. This exercised SQLite SQL rather than the Dart/SQLCipher native entry point. |
-| Hosting scripts | Static review against the export checked 32 creates in dependency order, reference and key columns, nine existing ALTER targets, 20 nullable additions and zero executable DROP statements. SQL was never sent to MariaDB. Staging execution is still needed. |
+| Hosting scripts / user-supplied post-DDL export | User reports that `create table.sql` and `alter table.sql` completed on hosting without errors. The attached schema-only export confirms 81 physical tables + 1 view, 1,039 columns, all 32 CREATE targets, all 20 nullable additions on 9 existing tables, 81 primary keys, 287 secondary indexes and 123 valid foreign-key references. It contains zero INSERT statements. `drop table.sql` remains comment-only. The agent did not execute hosting SQL. The export omits explicit ENGINE clauses on some table definitions; the reviewed CREATE script specifies InnoDB for all 32 new tables. |
 | Coverage | Exact-set audit found 460 unique mapped owners, 622 documented rows, 624 function occurrences, 162 consumer placements and zero missing or extra owners. |
 | Dart static analysis | Unavailable after the Windows execution environment disconnected. The changed Dart files still require a focused analyzer pass and a native encrypted open/migration smoke on Android and Windows. |
 
