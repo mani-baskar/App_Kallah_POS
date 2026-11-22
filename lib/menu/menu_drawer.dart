@@ -400,7 +400,7 @@ class MenuDrawer extends StatelessWidget {
                     'Device Role',
                     style: TextStyle(
                       color: p.muted,
-                      fontSize: 8.5,
+                      fontSize: 9.5,
                       fontWeight: FontWeight.w600,
                       letterSpacing: 0.25,
                     ),
@@ -412,7 +412,7 @@ class MenuDrawer extends StatelessWidget {
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       color: p.primary,
-                      fontSize: 10.5,
+                      fontSize: 11.5,
                       fontWeight: FontWeight.w700,
                     ),
                   ),
