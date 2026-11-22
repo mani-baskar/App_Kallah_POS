@@ -392,31 +392,16 @@ class MenuDrawer extends StatelessWidget {
           children: [
             SizedBox(
               width: 132,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    'Device Role',
-                    style: TextStyle(
-                      color: p.muted,
-                      fontSize: 9.5,
-                      fontWeight: FontWeight.w600,
-                      letterSpacing: 0.25,
-                    ),
-                  ),
-                  Text(
-                    deviceRole,
-                    key: const ValueKey('drawer-device-role'),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: p.primary,
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ],
+              child: Text(
+                deviceRole,
+                key: const ValueKey('drawer-device-role'),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: p.primary,
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w700,
+                ),
               ),
             ),
             const Expanded(child: SizedBox.shrink()),
