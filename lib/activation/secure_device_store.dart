@@ -20,6 +20,8 @@ class ActivationSession {
     this.accessTokenExpiresAt,
     this.offlineLease,
     this.offlineLeaseExpiresAt,
+    this.userId,
+    this.roleCode,
   });
 
   final String username;
@@ -35,6 +37,8 @@ class ActivationSession {
   final DateTime? accessTokenExpiresAt;
   final String? offlineLease;
   final DateTime? offlineLeaseExpiresAt;
+  final int? userId;
+  final String? roleCode;
 
   ActivationSession copyWith({
     String? accessToken,
@@ -45,6 +49,8 @@ class ActivationSession {
     DateTime? accessTokenExpiresAt,
     String? offlineLease,
     DateTime? offlineLeaseExpiresAt,
+    int? userId,
+    String? roleCode,
     DateTime? expiresAt,
   }) =>
       ActivationSession(
@@ -63,6 +69,8 @@ class ActivationSession {
         offlineLease: offlineLease ?? this.offlineLease,
         offlineLeaseExpiresAt:
             offlineLeaseExpiresAt ?? this.offlineLeaseExpiresAt,
+        userId: userId ?? this.userId,
+        roleCode: roleCode ?? this.roleCode,
       );
 
   Map<String, Object?> toJson() => {
@@ -81,6 +89,8 @@ class ActivationSession {
         'offline_lease': offlineLease,
         'offline_lease_expires_at':
             offlineLeaseExpiresAt?.toUtc().toIso8601String(),
+        'user_id': userId,
+        'role_code': roleCode,
       };
 
   static ActivationSession? fromJson(Map<String, dynamic> json) {
@@ -97,6 +107,11 @@ class ActivationSession {
     final expiryText = readString('expires_at');
     final expiresAt =
         expiryText == null ? null : DateTime.tryParse(expiryText)?.toUtc();
+    final rawUserId = json['user_id'];
+    final userId = rawUserId is int
+        ? rawUserId
+        : int.tryParse(rawUserId?.toString() ?? '');
+    final roleCode = readString('role_code')?.trim().toLowerCase();
     final accessExpiryText = readString('access_token_expires_at');
     final accessTokenExpiresAt = accessExpiryText == null
         ? null
@@ -124,6 +139,8 @@ class ActivationSession {
       accessTokenExpiresAt: accessTokenExpiresAt,
       offlineLease: readString('offline_lease'),
       offlineLeaseExpiresAt: _readStoredDate(json, 'offline_lease_expires_at'),
+      userId: userId != null && userId > 0 ? userId : null,
+      roleCode: roleCode,
     );
   }
   static DateTime? _readStoredDate(Map<String, dynamic> json, String key) {

@@ -60,6 +60,9 @@ class ActivationService {
       '/api/v1/devices/secret-access/recovery/request';
   static const String _secretRecoveryVerifyPath =
       '/api/v1/devices/secret-access/recovery/verify';
+  static const Set<String> _roleCodes = {
+    'owner', 'manager', 'senior_employee', 'employee',
+  };
 
   final SecureDeviceStore _secureStore;
   final http.Client _client;
@@ -165,6 +168,14 @@ class ActivationService {
     final tenantUid = _readId(data, const ['tenant_uid', 'tenant_id']);
     final branchUid = _readId(data, const ['branch_uid', 'branch_id']);
     final deviceUid = _readId(data, const ['device_id']);
+    final currentUser = _currentUser(data);
+    final userId = _readPositiveInt(currentUser['user_id']);
+    final roleCode = _readString(currentUser, const ['role_code'])?.toLowerCase();
+    if (userId == null || roleCode == null || !_roleCodes.contains(roleCode)) {
+      throw const ActivationException(
+        'Hosting current user ID / role தகவல் வழங்கவில்லை. Activation நிறுத்தப்பட்டது.',
+      );
+    }
 
     final sameInstallation = existingSession != null &&
         (existingSession.tenantUid == null ||
@@ -236,6 +247,8 @@ class ActivationService {
       tenantUid: tenantUid,
       branchUid: branchUid,
       deviceUid: deviceUid,
+      userId: userId,
+      roleCode: roleCode,
       accessTokenExpiresAt: _readTokenExpiry(data['expires_in']),
       offlineLease: _readString(data, const ['offline_lease']),
       offlineLeaseExpiresAt: _readExpiry(data['offline_lease_expires_at']),
@@ -287,6 +300,31 @@ class ActivationService {
         current = await _refreshAccessToken(current);
         response = await _getDeviceStatus(current);
         data = _responseData(response, 'Device status');
+      }
+
+      final currentUser = _currentUser(data);
+      final rawUserId = currentUser['user_id'];
+      final serverUserId = _readPositiveInt(rawUserId);
+      if (rawUserId != null && serverUserId == null) {
+        throw const ActivationException('Hosting current user ID தவறாக உள்ளது.');
+      }
+      if (current.userId != null &&
+          serverUserId != null &&
+          current.userId != serverUserId) {
+        throw const ActivationException('Authenticated user identity mismatch.');
+      }
+      final userId = serverUserId ?? current.userId;
+      final rawRoleCode = currentUser['role_code'];
+      final serverRoleCode = rawRoleCode is String
+          ? rawRoleCode.trim().toLowerCase()
+          : null;
+      if (rawRoleCode != null &&
+          (serverRoleCode == null || !_roleCodes.contains(serverRoleCode))) {
+        throw const ActivationException('Hosting current user role தவறாக உள்ளது.');
+      }
+      final roleCode = serverRoleCode ?? current.roleCode;
+      if (roleCode != null && !_roleCodes.contains(roleCode)) {
+        throw const ActivationException('Stored current user role தவறாக உள்ளது.');
       }
 
       final serverDeviceId = _readId(data, const ['device_id']);
@@ -370,6 +408,8 @@ class ActivationService {
         tenantUid: tenantId,
         branchUid: branchId,
         deviceUid: serverDeviceId,
+        userId: userId,
+        roleCode: roleCode,
         offlineLease: lease,
         offlineLeaseExpiresAt: leaseExpiry,
       );
@@ -719,6 +759,26 @@ class ActivationService {
         ]);
     return message ??
         'Activation தோல்வியடைந்தது. Keys மற்றும் license status சரிபார்க்கவும்.';
+  }
+
+  Map<String, dynamic> _currentUser(Map<String, dynamic> data) {
+    final nested = data['current_user'];
+    final current = nested is Map
+        ? Map<String, dynamic>.from(nested)
+        : <String, dynamic>{};
+    return {
+      'user_id': data['user_id'] ?? current['user_id'],
+      'role_code': data['role_code'] ?? current['role_code'],
+    };
+  }
+
+  int? _readPositiveInt(Object? value) {
+    final parsed = value is int
+        ? value
+        : value is num
+            ? (value == value.toInt() ? value.toInt() : null)
+            : int.tryParse(value?.toString().trim() ?? '');
+    return parsed != null && parsed > 0 ? parsed : null;
   }
 
   String? _readId(Map<String, dynamic> data, List<String> keys) {

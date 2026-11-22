@@ -23,6 +23,7 @@ class AppDatabase {
     required String databasePath,
     required String databaseKey,
     this.deviceId,
+    this.userId,
     this.branchUid,
     this.tenantUid,
   })  : _factory = databaseFactory,
@@ -33,6 +34,7 @@ class AppDatabase {
   final String _path;
   final String _key;
   final int? deviceId;
+  final int? userId;
   final String? branchUid;
   final String? tenantUid;
 
@@ -200,8 +202,43 @@ class AppDatabase {
 
   Future<bool> hasSystemRoster() async => (await readSystemRoster()) != null;
 
-  // The current device's role is derived from its existing Admin assignment.
-  // Reuse the normalized branch roster; do not introduce a second role source.
+  // The logged-in actor is the authenticated user_id from ActivationSession.
+  // This is deliberately separate from org_devices.assigned_user_id.
+  Future<Map<String, Object?>?> readCurrentUser() async {
+    final activeTenant = tenantUid;
+    final activeBranch = branchUid;
+    final currentUserId = userId;
+    if (activeTenant == null || activeBranch == null ||
+        currentUserId == null || currentUserId <= 0) {
+      return null;
+    }
+    final db = await open();
+    final rows = await db.rawQuery(
+      'SELECT u.user_id, u.display_name, u.status, ub.role_code '
+      'FROM org_user_branches ub '
+      'JOIN org_branches b ON b.branch_id=ub.branch_id '
+      'JOIN org_users u ON u.user_id=ub.user_id '
+      'WHERE b.tenant_uid=? AND b.branch_uid=? AND b.is_active=1 '
+      "AND u.tenant_uid=? AND u.user_id=? AND u.status='ACTIVE' "
+      'AND u.deleted_at_ms IS NULL AND ub.deleted_at_ms IS NULL LIMIT 2',
+      [activeTenant, activeBranch, activeTenant, currentUserId],
+    );
+    if (rows.length != 1) return null;
+    final row = rows.single;
+    return <String, Object?>{
+      'user_id': row['user_id'],
+      'display_name': row['display_name'],
+      'status': (row['status'] as String).toLowerCase(),
+      'role_code': (row['role_code'] as String).toUpperCase(),
+    };
+  }
+
+  Future<String?> readCurrentUserRole() async {
+    final current = await readCurrentUser();
+    return current?['role_code'] as String?;
+  }
+
+  // Device assignment role only; this is not the logged-in user's role.
   Future<String?> readCurrentDeviceRole() async {
     final currentDeviceId = deviceId;
     if (currentDeviceId == null || currentDeviceId <= 0) return null;

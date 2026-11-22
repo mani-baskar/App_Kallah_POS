@@ -506,6 +506,27 @@ class SystemSyncEngine {
           data['device_id'].toString() != session.deviceUid) {
         throw StateError('System Sync scope mismatch');
       }
+      final currentUserPayload = data['current_user'];
+      if (currentUserPayload is! Map) {
+        throw const FormatException('System Sync current user is missing');
+      }
+      final currentUser = Map<String, dynamic>.from(currentUserPayload);
+      final rawCurrentUserId = currentUser['user_id'];
+      final currentUserId = rawCurrentUserId is int
+          ? rawCurrentUserId
+          : int.tryParse(rawCurrentUserId?.toString() ?? '');
+      final currentRole = currentUser['role_code'];
+      if (currentUserId == null || currentUserId <= 0 ||
+          currentRole is! String ||
+          !const {'owner', 'manager', 'senior_employee', 'employee'}
+              .contains(currentRole.trim().toLowerCase())) {
+        throw const FormatException('System Sync current user is invalid');
+      }
+      if ((session.userId != null && session.userId != currentUserId) ||
+          (database.userId != null && database.userId != currentUserId)) {
+        throw StateError('System Sync authenticated user mismatch');
+      }
+      final normalizedCurrentRole = currentRole.trim().toUpperCase();
       if (!active()) return false;
       final current = DateTime.tryParse(
         data['license_expires_at']?.toString() ?? '',
@@ -622,6 +643,14 @@ class SystemSyncEngine {
         });
       }
       if (!active()) return false;
+      if (database.userId != null) {
+        final localUser = await database.readCurrentUser();
+        if (localUser == null ||
+            localUser['user_id'] != currentUserId ||
+            localUser['role_code'] != normalizedCurrentRole) {
+          throw StateError('System Sync current user role does not match local branch roster');
+        }
+      }
       if (catalogChanged) {
         _catalogRevision = catalogRevision;
         await _prefs.setString('$_key.catalog', catalogRevision);

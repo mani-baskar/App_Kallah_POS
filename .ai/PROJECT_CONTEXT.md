@@ -1138,3 +1138,13 @@ After POS activation, only `app_settings` (`tenant.name` from `/api/v1/devices/s
 **Remaining work / limitations:**
 - Deploy API `Publish` fix to Hosting first, then rebuild/install POS on device/emulator and verify live activation and System Sync acceptance.
 
+
+
+## 2026-11-22 — Authenticated current-user identity separated from device assignment
+
+- Activation already authenticated a branch user and Hosting returned `user_id` / `role_code`, but Flutter did not retain those fields. The local roster also exposed the device's Admin-assigned user role through `readCurrentDeviceRole()`, which is not necessarily the employee currently authenticated on that POS.
+- API activation already returns the authenticated user ID and role; authenticated device status now returns a compact `current_user` projection when session actor fields are available. System Sync returns the authenticated `current_user.user_id` and current branch `role_code` on every response, even when the catalog revision is unchanged. The role is checked against the same active branch roster and API session; no client-selected identity or new SQL table is introduced.
+- POS `ActivationSession` securely retains `userId` and `roleCode`. Session status refresh updates the role from Hosting while rejecting a different authenticated user. Existing encrypted SQLite manager receives the session user ID; `AppDatabase.readCurrentUser()` / `readCurrentUserRole()` read that user's active `org_user_branches` row. Device assignment remains separately available through `readCurrentDeviceRole()`.
+- System Sync validates the response actor against the activation session and local DB scope, applies the existing branch roster atomically, then checks the current user's local role. Module/feature decisions remain the Hosting policy result for the authenticated user; device assignment does not grant that user's permissions.
+- Regression coverage distinguishes an Owner assigned to the tablet from a Manager logged in to the same tablet, checks secure-session persistence, current-user API snapshots/status, and the end-to-end senior-employee roster mapping.
+- No new files/folders, physical tables, SQLite schema version change, live Hosting SQL, Admin changes, or deployment. Existing API tests and POS focused Flutter tests are the required verification; CI/device execution must be reported separately.

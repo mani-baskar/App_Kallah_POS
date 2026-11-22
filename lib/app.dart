@@ -547,6 +547,7 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
       ),
       databaseKey: session.databaseKey,
       deviceId: int.tryParse(session.deviceUid ?? ''),
+      userId: session.userId,
       branchUid: session.branchUid,
       tenantUid: session.tenantUid,
     );

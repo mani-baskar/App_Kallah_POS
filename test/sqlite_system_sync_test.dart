@@ -61,7 +61,7 @@ const _seed = <Map<String, dynamic>>[
   },
 ];
 
-Future<AppDatabase> _createDatabase(Directory folder) async {
+Future<AppDatabase> _createDatabase(Directory folder, {int? userId}) async {
   final db = AppDatabase(
     databaseFactory: databaseFactoryFfiNoIsolate,
     databasePath: path.join(folder.path, 'kallah.db'),
@@ -69,6 +69,7 @@ Future<AppDatabase> _createDatabase(Directory folder) async {
     tenantUid: 'test-tenant',
     branchUid: 'test-branch',
     deviceId: 42,
+    userId: userId,
   );
   await db.open();
   await db.upsertHostedBranch(
@@ -171,6 +172,21 @@ class _TestReplica implements BusinessReplica {
 
 void main() {
   setUpAll(sqfliteFfiInit);
+
+  test('ActivationSession retains the authenticated user identity', () {
+    final session = ActivationSession(
+      username: 'employee@example.test',
+      licenseKey: 'LIC-1',
+      deviceKey: 'DEV-1',
+      databaseKey: base64UrlEncode(List<int>.generate(32, (i) => i + 1)),
+      expiresAt: DateTime.utc(2027, 11, 20),
+      userId: 102,
+      roleCode: 'manager',
+    );
+    final restored = ActivationSession.fromJson(session.toJson());
+    expect(restored?.userId, 102);
+    expect(restored?.roleCode, 'manager');
+  });
 
   test(
     'Policy inventory, durable replay and independent scoped checkpoints',
@@ -420,13 +436,15 @@ void main() {
     TestWidgetsFlutterBinding.ensureInitialized();
     SharedPreferencesAsyncPlatform.instance=InMemorySharedPreferencesAsync.empty();
     final folder=await Directory.systemTemp.createTemp('kallah_control_');
-    final db=await _createDatabase(folder);
+    final db=await _createDatabase(folder, userId: 101);
     addTearDown(() async { await db.close(); await folder.delete(recursive:true); });
     final session=ActivationSession(username:'owner',licenseKey:'fixture',deviceKey:'fixture',
       databaseKey:'fixture',expiresAt:DateTime.now().add(const Duration(days:1)),
-      accessToken:'fixture',deviceUid:'42',tenantUid:db.tenantUid,branchUid:db.branchUid);
+      accessToken:'fixture',deviceUid:'42',tenantUid:db.tenantUid,branchUid:db.branchUid,
+      userId:101,roleCode:'owner');
     final data=<String,Object?>{
       'contract':1,'activated':true,'tenant_id':db.tenantUid,'branch_id':db.branchUid,'device_id':'42',
+      'current_user':{'user_id':101,'role_code':'owner'},
       'license_expires_at':session.expiresAt.toUtc().toIso8601String(),'catalog_revision':'one',
       'notices_revision':'one','catalog_changed':true,'notices_changed':false,
       'modules':_modules,'features':[],'branch_devices':_devices,'branch_users':_users,
@@ -452,7 +470,7 @@ void main() {
   test('Device-to-user assignment and plan limits stay in scoped local SQLite',
       () async {
     final folder = await Directory.systemTemp.createTemp('kallah_system_local_');
-    final db = await _createDatabase(folder);
+    final db = await _createDatabase(folder, userId: 102);
     try {
       await db.applySystemRoster(devices: _devices, users: _users);
       final roster = await db.readSystemRoster();
@@ -462,6 +480,8 @@ void main() {
       expect(devices[0]['assigned_user_name'], 'Shop Owner');
       expect(devices[0]['assigned_role_code'], 'OWNER');
       expect(await db.readCurrentDeviceRole(), 'OWNER');
+      expect(await db.readCurrentUserRole(), 'MANAGER');
+      expect((await db.readCurrentUser())?['user_id'], 102);
       expect(devices[1]['assigned_user_name'], 'Shop Manager');
       expect(users[0]['assigned_devices'], contains('Cash Counter Tablet'));
 
@@ -769,6 +789,7 @@ void main() {
             'tenant_id': 'test-tenant',
             'branch_id': 'test-branch',
             'device_id': '42',
+            'current_user': {'user_id': 42, 'role_code': 'owner'},
             'license_expires_at': '2027-11-20T00:00:00Z',
             'catalog_revision': 'c' * 64,
             'catalog_changed': false,
@@ -790,6 +811,8 @@ void main() {
       tenantUid: 'test-tenant',
       branchUid: 'test-branch',
       deviceUid: '42',
+      userId: 42,
+      roleCode: 'owner',
       accessToken: 'test-token',
     );
     List<SystemNotice> currentNotices = const [];
@@ -956,7 +979,7 @@ void main() {
     SharedPreferencesAsyncPlatform.instance =
         InMemorySharedPreferencesAsync.empty();
     final folder = await Directory.systemTemp.createTemp('kallah_full_sync_');
-    final database = await _createDatabase(folder);
+    final database = await _createDatabase(folder, userId: 77);
     try {
       final provider = AppDataProvider()..bindDatabase(database);
       final session = ActivationSession(
@@ -969,6 +992,8 @@ void main() {
         tenantUid: 'test-tenant',
         branchUid: 'test-branch',
         deviceUid: '42',
+        userId: 77,
+        roleCode: 'senior_employee',
       );
       final expiry = DateTime.now().toUtc().add(const Duration(days: 60));
       final payload = {
@@ -979,6 +1004,7 @@ void main() {
           'tenant_id': 'test-tenant',
           'branch_id': 'test-branch',
           'device_id': 42,
+          'current_user': {'user_id': 77, 'role_code': 'senior_employee'},
           'license_expires_at': expiry.toIso8601String(),
           'catalog_revision': List.filled(64, 'a').join(),
           'catalog_changed': true,
@@ -1113,6 +1139,8 @@ void main() {
       final roles = await sql.query('org_user_branches');
       expect(roles, hasLength(1));
       expect(roles.single['role_code'], 'SENIOR_EMPLOYEE');
+      expect(await database.readCurrentUserRole(), 'SENIOR_EMPLOYEE');
+      expect((await database.readCurrentUser())?['user_id'], 77);
       // 5. app_modules (Hosting metadata + enabled flags)
       final modules = await provider.read('modules') as List<Map<String, dynamic>>;
       expect(modules.map((m) => m['id']), ['dashboard', 'sales', 'administration']);
