@@ -180,7 +180,7 @@ void main() {
   });
 
 
-  testWidgets('Header notifications and Help open the existing Test Page',
+  testWidgets('Header notifications open the animated right drawer and Help opens Test Page',
       (WidgetTester tester) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1.0;
@@ -195,6 +195,23 @@ void main() {
     expect(find.byIcon(Icons.notifications_none_rounded), findsOneWidget);
     expect(find.byIcon(Icons.warning_amber_outlined), findsNothing);
     expect(find.byKey(const ValueKey('help-button')), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('notifications-button')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('notifications-drawer')), findsOneWidget);
+    expect(find.text('No notifications'), findsOneWidget);
+    expect(find.byKey(const ValueKey('notifications-clear-all')), findsOneWidget);
+    final notificationDrawer = tester.widget<Drawer>(
+      find.byKey(const ValueKey('notifications-drawer')),
+    );
+    final notificationShape =
+        notificationDrawer.shape! as RoundedRectangleBorder;
+    final notificationRadius =
+        notificationShape.borderRadius as BorderRadius;
+    expect(notificationRadius.topLeft, const Radius.circular(26));
+    expect(notificationRadius.bottomLeft, const Radius.circular(26));
+    await tester.tap(find.byKey(const ValueKey('notifications-close')));
+    await tester.pumpAndSettle();
 
     final subtitle = tester.widget<Text>(
       find.byKey(const ValueKey('kallah-header-subtitle')),
