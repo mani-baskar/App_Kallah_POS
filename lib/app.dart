@@ -2121,6 +2121,7 @@ class _KallahAppState extends State<KallahApp>
           drawerScrimColor: Colors.black.withValues(alpha: 0.58),
           drawer: mobile
               ? Drawer(
+                  key: const ValueKey('menu-drawer'),
                   width: 300,
                   backgroundColor: p.sidebar,
                   elevation: 16,
