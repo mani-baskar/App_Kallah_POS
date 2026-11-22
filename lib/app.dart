@@ -377,7 +377,8 @@ class KallahApp extends StatefulWidget {
   State<KallahApp> createState() => _KallahAppState();
 }
 
-class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
+class _KallahAppState extends State<KallahApp>
+    with WidgetsBindingObserver, SingleTickerProviderStateMixin {
   final _scaffoldKey = GlobalKey<ScaffoldState>();
   DateTime? _lastBackPressedAt;
   final _navigatorKey = GlobalKey<NavigatorState>();
@@ -393,6 +394,8 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
   AppDatabase? _database;
   ControllingEngine? _controller;
   bool _systemSyncLoading = false;
+  bool _manualSyncInProgress = false;
+  late final AnimationController _syncRotationController;
   bool _stockShareBusy = false;
   final TextEditingController _stockWhatsappNumber = TextEditingController();
   final TextEditingController _instagramMetaAppId = TextEditingController();
@@ -425,6 +428,10 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
+    _syncRotationController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 800),
+    );
     WidgetsBinding.instance.addObserver(this);
     unawaited(_syncWindowsTitleBar());
     unawaited(_loadAppVersion());
@@ -827,6 +834,7 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
     _dashboardPrivacyIdleTimer?.cancel();
     _activationExpiryTimer?.cancel();
     _secretAccessTapResetTimer?.cancel();
+    _syncRotationController.dispose();
     final database = _database;
     unawaited(_stopController().then((_) => database?.close()));
     _activationService.dispose();
@@ -1784,6 +1792,312 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
         ),
       );
 
+  Future<void> _runManualSync() async {
+    final worker = _controller;
+    if (worker == null || _manualSyncInProgress) return;
+    setState(() => _manualSyncInProgress = true);
+    _syncRotationController.repeat();
+    var completed = false;
+    try {
+      completed = await worker.refreshAll();
+    } catch (_) {
+      completed = false;
+    } finally {
+      if (mounted) {
+        _syncRotationController.stop();
+        _syncRotationController.reset();
+        setState(() => _manualSyncInProgress = false);
+      }
+    }
+    if (!completed && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Sync could not finish. Automatic retry is scheduled.'),
+        ),
+      );
+    }
+  }
+
+  Future<void> _clearAllNotifications() async {
+    final worker = _controller;
+    if (worker == null) {
+      if (mounted) setState(() => _systemNotices = []);
+      return;
+    }
+    await worker.dismissAll();
+  }
+
+  Widget _notificationTile(SystemNotice notice, _Colors p) {
+    final mandatory = notice.isForceUpdate;
+    final icon = switch (notice.kind) {
+      'app_update' => Icons.system_update_alt_rounded,
+      'license_renewal' => Icons.workspace_premium_outlined,
+      'license_extended' => Icons.verified_outlined,
+      _ => Icons.notifications_none_rounded,
+    };
+    final category = switch (notice.kind) {
+      'app_update' => 'APP UPDATE',
+      'license_renewal' => 'LICENSE RENEWAL',
+      'license_extended' => 'LICENSE EXTENDED',
+      _ => 'NOTIFICATION',
+    };
+    return Container(
+      key: ValueKey('notification-${notice.id}'),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: p.card ?? p.sidebar,
+        borderRadius: BorderRadius.circular(17),
+        border: Border.all(color: p.primary.withValues(alpha: 0.13)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            width: 42,
+            height: 42,
+            decoration: BoxDecoration(
+              color: p.selected,
+              borderRadius: BorderRadius.circular(13),
+            ),
+            child: Icon(icon, color: p.primary, size: 21),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  category,
+                  style: TextStyle(
+                    color: p.primary,
+                    fontSize: 9,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 0.8,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: Text(
+                        notice.title,
+                        style: TextStyle(
+                          color: p.ink,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                    if (mandatory) ...[
+                      const SizedBox(width: 6),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 7,
+                          vertical: 3,
+                        ),
+                        decoration: BoxDecoration(
+                          color: p.primary.withValues(alpha: 0.12),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Text(
+                          'REQUIRED',
+                          style: TextStyle(
+                            color: p.primary,
+                            fontSize: 8,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  notice.message,
+                  style: TextStyle(
+                    color: p.muted,
+                    fontSize: 11.5,
+                    height: 1.4,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _notificationsDrawer(_Colors p) {
+    final notices = _systemNotices;
+    final width = MediaQuery.sizeOf(context).width;
+    final hasMandatory = notices.any((notice) => notice.isForceUpdate);
+    return Drawer(
+      key: const ValueKey('notifications-drawer'),
+      width: width < 600 ? width * 0.88 : 360,
+      backgroundColor: p.sidebar,
+      elevation: 16,
+      shadowColor: p.primary.withValues(alpha: 0.22),
+      clipBehavior: Clip.antiAlias,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.only(
+          topLeft: Radius.circular(26),
+          bottomLeft: Radius.circular(26),
+        ),
+      ),
+      child: SafeArea(
+        child: Column(
+          children: [
+            Container(
+              padding: const EdgeInsets.fromLTRB(18, 15, 12, 15),
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [
+                    p.primary,
+                    Color.lerp(p.primary, p.secondary, 0.65)!,
+                  ],
+                ),
+                borderRadius: const BorderRadius.only(
+                  topLeft: Radius.circular(26),
+                ),
+              ),
+              child: Row(
+                children: [
+                  Container(
+                    width: 42,
+                    height: 42,
+                    decoration: BoxDecoration(
+                      color: p.onPrimary.withValues(alpha: 0.16),
+                      borderRadius: BorderRadius.circular(13),
+                    ),
+                    child: Icon(
+                      Icons.notifications_none_rounded,
+                      color: p.onPrimary,
+                      size: 23,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Notifications',
+                          style: TextStyle(
+                            color: p.onPrimary,
+                            fontSize: 18,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          '${notices.length} ${notices.length == 1 ? 'notification' : 'notifications'}',
+                          style: TextStyle(
+                            color: p.onPrimary.withValues(alpha: 0.88),
+                            fontSize: 11,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    key: const ValueKey('notifications-close'),
+                    tooltip: 'Close notifications',
+                    onPressed: () =>
+                        _scaffoldKey.currentState?.closeEndDrawer(),
+                    icon: Icon(Icons.close_rounded, color: p.onPrimary),
+                  ),
+                ],
+              ),
+            ),
+            Expanded(
+              child: notices.isEmpty
+                  ? Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(28),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.notifications_off_outlined,
+                              size: 42,
+                              color: p.muted,
+                            ),
+                            const SizedBox(height: 12),
+                            Text(
+                              'No notifications',
+                              style: TextStyle(
+                                color: p.ink,
+                                fontSize: 15,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                            const SizedBox(height: 5),
+                            Text(
+                              "You're all caught up.",
+                              textAlign: TextAlign.center,
+                              style: TextStyle(color: p.muted, fontSize: 12),
+                            ),
+                          ],
+                        ),
+                      ),
+                    )
+                  : ListView.separated(
+                      key: const ValueKey('notifications-list'),
+                      padding: const EdgeInsets.all(14),
+                      itemCount: notices.length,
+                      separatorBuilder: (_, _) => const SizedBox(height: 10),
+                      itemBuilder: (context, index) =>
+                          _notificationTile(notices[index], p),
+                    ),
+            ),
+            if (hasMandatory)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                child: Text(
+                  'Required updates cannot be cleared until installed.',
+                  style: TextStyle(
+                    color: p.muted,
+                    fontSize: 10,
+                    height: 1.3,
+                  ),
+                ),
+              ),
+            Divider(
+              height: 1,
+              color: p.primary.withValues(alpha: 0.12),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
+              child: SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  key: const ValueKey('notifications-clear-all'),
+                  onPressed: notices.isEmpty ? null : _clearAllNotifications,
+                  icon: const Icon(Icons.delete_sweep_outlined),
+                  label: const Text('Clear All'),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: p.primary,
+                    side: BorderSide(
+                      color: p.primary.withValues(alpha: 0.35),
+                    ),
+                    minimumSize: const Size.fromHeight(46),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(13),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _workspace() {
     final current = _module(_selectedId);
     final title = _selectedId == 'people' ? 'People' : current?.title ?? 'KALLAH';
@@ -1867,6 +2181,7 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
                   ),
                 )
               : null,
+          endDrawer: _notificationsDrawer(p),
           appBar: AppBar(
             // The AppBar paints behind its top system/status-bar inset.
             // Use the same palette gradient as the Overall Sales hero.
@@ -1945,18 +2260,20 @@ class _KallahAppState extends State<KallahApp> with WidgetsBindingObserver {
             actions: [
               if (_controller != null)
                 IconButton(
+                  key: const ValueKey('sync-button'),
                   tooltip: 'Sync',
-                  icon: Icon(Icons.sync, color: p.onPrimary),
-                  onPressed: () => _controller?.refreshAll(),
+                  icon: RotationTransition(
+                    turns: _syncRotationController,
+                    child: Icon(Icons.sync, color: p.onPrimary),
+                  ),
+                  onPressed: _manualSyncInProgress ? null : _runManualSync,
                 ),
               IconButton(
                 key: const ValueKey('notifications-button'),
                 tooltip: 'Notifications',
                 icon: Icon(Icons.notifications_none_rounded, color: p.onPrimary),
-                onPressed: () => _showInfo(
-                  'Notifications',
-                  'Notifications will be connected later.',
-                ),
+                onPressed: () =>
+                    _scaffoldKey.currentState?.openEndDrawer(),
               ),
               IconButton(
                 key: const ValueKey('help-button'),
