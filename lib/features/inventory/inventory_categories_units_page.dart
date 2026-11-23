@@ -98,6 +98,7 @@ class _InventoryCategoriesUnitsPageState
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final colors = theme.colorScheme;
     final policy = widget.snapshot.policy;
     final canCat = policy.can(InventoryFunctionKeys.categoriesList);
     final canUnit = policy.can(InventoryFunctionKeys.unitsList);
@@ -123,17 +124,28 @@ class _InventoryCategoriesUnitsPageState
         .toList();
 
     return ListView(
-      padding: const EdgeInsets.all(14),
+      padding: const EdgeInsets.fromLTRB(15, 16, 15, 30),
       children: [
         if (canLookup) ...[
           TextField(
             onChanged: (v) => setState(() => _lookupQuery = v),
-            decoration: const InputDecoration(
-              prefixIcon: Icon(Icons.search),
-              hintText: 'Master lookup (categories & units)',
-              isDense: true,
-              border: OutlineInputBorder(),
-            ),
+            decoration: InputDecoration(
+               prefixIcon: Icon(Icons.search, color: colors.primary),
+               hintText: 'Master lookup (categories & units)',
+               isDense: true,
+               filled: true,
+               fillColor: colors.surfaceContainerLow,
+               contentPadding: const EdgeInsets.symmetric(
+                 horizontal: 15, vertical: 17,
+               ),
+               enabledBorder: OutlineInputBorder(
+                 borderRadius: BorderRadius.circular(19),
+                 borderSide: BorderSide(color: colors.outlineVariant),
+               ),
+               border: OutlineInputBorder(
+                 borderRadius: BorderRadius.circular(19),
+               ),
+             ),
           ),
           const SizedBox(height: 12),
         ],
@@ -143,13 +155,17 @@ class _InventoryCategoriesUnitsPageState
               Expanded(
                 child: Text(
                   'Categories (${categories.length})',
-                  style: theme.textTheme.titleMedium,
+                  style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800),
                 ),
               ),
-              FilledButton.tonalIcon(
+              FilledButton.icon(
                 onPressed: () => _editCategory(),
                 icon: const Icon(Icons.add),
                 label: const Text('Category'),
+                 style: FilledButton.styleFrom(
+                   shape: const StadiumBorder(),
+                   minimumSize: const Size(110, 46),
+                 ),
               ),
             ],
           ),
@@ -159,11 +175,31 @@ class _InventoryCategoriesUnitsPageState
           else
             for (final category in categories)
               Card(
+                margin: const EdgeInsets.only(bottom: 11),
+                elevation: 1.2,
+                shadowColor: colors.primary.withValues(alpha: 0.12),
+                color: colors.primaryContainer.withValues(alpha: 0.25),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(21),
+                  side: BorderSide(color: colors.outlineVariant),
+                ),
                 child: ListTile(
-                  leading: Icon(
-                    category['parent_category_id'] != null
-                        ? Icons.subdirectory_arrow_right
-                        : Icons.category_outlined,
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: 14, vertical: 9,
+                  ),
+                  leading: Container(
+                    width: 49,
+                    height: 49,
+                    decoration: BoxDecoration(
+                      color: colors.primaryContainer.withValues(alpha: 0.7),
+                      borderRadius: BorderRadius.circular(15),
+                    ),
+                    child: Icon(
+                      category['parent_category_id'] != null
+                          ? Icons.subdirectory_arrow_right
+                          : Icons.category_outlined,
+                      color: colors.primary,
+                    ),
                   ),
                   title: Text(
                     '${category['name']}'
@@ -176,6 +212,10 @@ class _InventoryCategoriesUnitsPageState
                   trailing: IconButton(
                     icon: const Icon(Icons.edit_outlined),
                     tooltip: 'Edit category',
+                     style: IconButton.styleFrom(
+                       backgroundColor: colors.surfaceContainerLow,
+                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(13)),
+                     ),
                     onPressed: () => _editCategory(category),
                   ),
                 ),
@@ -188,13 +228,17 @@ class _InventoryCategoriesUnitsPageState
               Expanded(
                 child: Text(
                   'Units (${units.length})',
-                  style: theme.textTheme.titleMedium,
+                  style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800),
                 ),
               ),
-              FilledButton.tonalIcon(
+              FilledButton.icon(
                 onPressed: () => _editUnit(),
                 icon: const Icon(Icons.add),
                 label: const Text('Unit'),
+                 style: FilledButton.styleFrom(
+                   shape: const StadiumBorder(),
+                   minimumSize: const Size(90, 46),
+                 ),
               ),
             ],
           ),
@@ -204,8 +248,28 @@ class _InventoryCategoriesUnitsPageState
           else
             for (final unit in units)
               Card(
+                margin: const EdgeInsets.only(bottom: 11),
+                elevation: 1.2,
+                shadowColor: colors.primary.withValues(alpha: 0.12),
+                color: colors.tertiaryContainer.withValues(alpha: 0.24),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(21),
+                  side: BorderSide(color: colors.outlineVariant),
+                ),
                 child: ListTile(
-                  leading: const Icon(Icons.straighten_outlined),
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: 14, vertical: 9,
+                  ),
+                  leading: Container(
+                    width: 49,
+                    height: 49,
+                    decoration: BoxDecoration(
+                      color: colors.tertiaryContainer,
+                      borderRadius: BorderRadius.circular(15),
+                    ),
+                    child: Icon(Icons.straighten_outlined,
+                        color: colors.tertiary),
+                  ),
                   title: Text(
                     '${unit['unit_name']}'
                     '${InventoryService.number(unit['is_active'] ?? 1) == 1 ? '' : ' (Inactive)'}',
@@ -215,6 +279,10 @@ class _InventoryCategoriesUnitsPageState
                   ),
                   trailing: IconButton(
                     tooltip: 'Edit unit',
+                     style: IconButton.styleFrom(
+                       backgroundColor: colors.surfaceContainerLow,
+                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(13)),
+                     ),
                     icon: const Icon(Icons.edit_outlined),
                     onPressed: () => _editUnit(unit),
                   ),
@@ -228,13 +296,17 @@ class _InventoryCategoriesUnitsPageState
               Expanded(
                 child: Text(
                   'Unit Conversions (${widget.snapshot.unitConversions.length})',
-                  style: theme.textTheme.titleMedium,
+                  style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800),
                 ),
               ),
-              FilledButton.tonalIcon(
+              FilledButton.icon(
                 onPressed: _addConversion,
                 icon: const Icon(Icons.swap_horiz),
                 label: const Text('Conversion'),
+                 style: FilledButton.styleFrom(
+                   shape: const StadiumBorder(),
+                   minimumSize: const Size(124, 46),
+                 ),
               ),
             ],
           ),
@@ -246,8 +318,28 @@ class _InventoryCategoriesUnitsPageState
           else
             for (final conv in widget.snapshot.unitConversions)
               Card(
+                margin: const EdgeInsets.only(bottom: 11),
+                elevation: 1.2,
+                shadowColor: colors.primary.withValues(alpha: 0.12),
+                color: colors.secondaryContainer.withValues(alpha: 0.24),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(21),
+                  side: BorderSide(color: colors.outlineVariant),
+                ),
                 child: ListTile(
-                  leading: const Icon(Icons.compare_arrows_outlined),
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: 14, vertical: 9,
+                  ),
+                  leading: Container(
+                    width: 49,
+                    height: 49,
+                    decoration: BoxDecoration(
+                      color: colors.secondaryContainer,
+                      borderRadius: BorderRadius.circular(15),
+                    ),
+                    child: Icon(Icons.compare_arrows_outlined,
+                        color: colors.secondary),
+                  ),
                   title: Text(
                     '${conv['item_name']} (${conv['item_code']})',
                   ),
@@ -258,6 +350,10 @@ class _InventoryCategoriesUnitsPageState
                   ),
                   trailing: IconButton(
                     tooltip: 'Archive conversion rule',
+                     style: IconButton.styleFrom(
+                       backgroundColor: colors.surfaceContainerLow,
+                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(13)),
+                     ),
                     icon: const Icon(Icons.delete_outline),
                     onPressed: () => _archiveConversion(conv),
                   ),
