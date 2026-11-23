@@ -1185,3 +1185,36 @@ After POS activation, only `app_settings` (`tenant.name` from `/api/v1/devices/s
 - `flutter test test/sqlite_system_sync_test.dart`: **15/15 passed** (including the 2 new Administration service & Template 04 UI tests).
 - Note on pre-existing environment test behavior: `test/widget_test.dart` tests that call async `Directory.systemTemp.createTemp(...)` directly inside `testWidgets` (including untouched `SQLite menu label and disable state are reflected in the drawer` and `Administration uses Template 04 with seven fixed pages`) stall in FakeAsync on Windows; equivalent Template 04 navigation verification passed in `test/sqlite_system_sync_test.dart` using `createTempSync`/`deleteSync`.
 - Physical Android/Windows device acceptance and Hosting deployment were not executed in this task.
+
+## 2026-11-23 — Administration Phase 1: Live Hosting Integration, Business Sync v2 Adapters & Safe Encrypted Restore
+
+**Problem / Goal:**
+- Replace local-only staging in the POS Administration module with live Hosting API integration across all 7 submodules, add Business Sync v2 adapters for `branch_settings` and `work_items`, persist Hosting `owner_device_id` and `branch_settings` through SystemSync, and complete actual safe encrypted SQLCipher backup restore (with pre-restore safety backup, WAL checkpoint, integrity + FK verification, and automatic rollback).
+- Strictly reuse existing files, tables, and canonical function keys (zero new files, zero new folders, zero new tables, zero new feature keys).
+
+**What changed (existing POS files only):**
+- `lib/core/database/app_database.dart`: Added `applySystemAdminSync({ownerDeviceId, branchSettings, transaction})` writing `security.owner_device_id` and allowlisted `admin.business.*` / `admin.security.session_policy` into `app_settings` (`BRANCH`, `SYNCED`) with outgoing PUSH suppressed.
+- `lib/core/common/sync/system_sync/system_sync_engine.dart`: Parsed `owner_device_id` and `branch_settings` from `GET /api/v1/devices/system-sync` and persisted them atomically via `applySystemAdminSync`.
+- `lib/core/common/controlling/controlling_engine.dart`: Enabled Business Sync v2 whenever `infrastructure.serverDomains.intersection(replica.domains).isNotEmpty`.
+- `lib/core/common/sync/business_transaction/business_transaction_engine.dart`: Added `BranchSettingsDomainAdapter` and `WorkItemsDomainAdapter` and registered `branch_settings` + `work_items` in `HttpBusinessReplica.customerPilot` and `verifySnapshot`.
+- `lib/activation/activation_service.dart`: Added reusable `authenticatedJson(method, path, {query, body, operation})` with bearer auth and 1x automatic refresh on HTTP 401.
+- `lib/features/administration/data_import_service.dart`:
+  - Wired optional `ActivationService? api` and `ControllingEngine? controller` into `AdministrationService`.
+  - Connected live Hosting calls for `saveSessionSecurityPolicy`, `fetchHostingRolePermissions`, `submitRolePermissionPolicyRequest`, `requestPrepareStaffDevice`, `requestDeviceReassignment`, `requestDeviceRevocation`, `requestLicenseRotation`, `saveBusinessSettings`, `restoreBusinessSettingsDefaults`, `requestCatalogChange`, and `consumeLastOwnerApiResult()`.
+  - Implemented `restoreEncryptedBackup(candidate, {allowWithPendingSync, backupDirOverride})` with SHA-256/scope/schema verification, automatic pre-restore safety backup, `PRAGMA wal_checkpoint(TRUNCATE)`, `database.close()`, WAL/SHM/journal cleanup, `.prerestore.bak` rollback protection, reopen + `PRAGMA integrity_check(1)` + `foreign_key_check`, and `RESTORE_ENCRYPTED_BACKUP` audit logging.
+- `lib/app.dart`, `lib/features/administration/administration_page.dart`, `access_security_page.dart`, `license_devices_page.dart`, `business_settings_page.dart`, `backup_sync_page.dart`, `system_maintenance_page.dart`:
+  - Passed `_activationService` (`api`) and `_controller` through `AdministrationPage` into all live Administration submodules.
+  - Updated `AccessSecurityPage` permission dialog to fetch live Hosting role/feature permissions via `fetchHostingRolePermissions` (with offline local fallback) and refresh sync after apply.
+  - Updated `LicenseDevicesPage` to display copyable one-time enrollment / rotated license key dialogs from `consumeLastOwnerApiResult()` (never persisted in plaintext) and refresh sync after Owner device actions.
+  - Updated `BackupSyncPage` restore preview dialog with OS step-up auth (`authenticateStepUp`), explicit unsynced-work confirmation checkbox when pending local changes exist, and live `restoreEncryptedBackup(...)` execution.
+- `test/sqlite_system_sync_test.dart`: Added tests verifying `SystemSyncEngine` persistence of `owner_device_id` + `branch_settings`, full round-trip `restoreEncryptedBackup(...)`, and `BranchSettingsDomainAdapter` + `WorkItemsDomainAdapter`.
+
+**Cross-project dependency (API `Publish` — completed & pushed):**
+- Companion API changes are committed and pushed in `dnatechy/App_api.kallah.in` (`Publish`) at commit `6337d6402c5a6706a1c2af99493877a63e133f11` (zero new SQL migrations; all tables already exist in Hosting schema).
+- Admin `Dev_v01` was not modified.
+
+**Phase 1 verification status:**
+- `dart format` on modified Administration UI files: clean.
+- `flutter analyze --no-fatal-infos` on all modified POS files: **0 errors, 0 warnings**.
+- `flutter test test/sqlite_system_sync_test.dart`: **18/18 passed** (including `SystemSyncEngine` `owner_device_id` + `branch_settings` persistence, `AdministrationService.restoreEncryptedBackup` round-trip restore + safety backup + audit logging, and Business Sync v2 `BranchSettingsDomainAdapter` + `WorkItemsDomainAdapter`).
+- Hosting deployment and Phase 2 two-emulator live end-to-end verification (`emulator-5556` Owner + `emulator-5554` Senior Employee) remain pending user Hosting deployment confirmation (`"API DEPLOYED"`).

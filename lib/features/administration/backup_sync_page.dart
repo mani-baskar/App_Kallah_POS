@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
+import '../../activation/activation_service.dart';
 import '../../core/common/controlling/controlling_engine.dart';
 import '../../core/common/sync/infrastructure/infrastructure_engine.dart';
 import '../../core/database/app_database.dart';
@@ -10,13 +11,14 @@ import 'data_import_service.dart';
 
 /// Administration Backup & Sync submodule:
 /// - Encrypted SQLCipher local backup creation, verification, retention & export
-/// - Safe Restore Eligibility Preview (SHA-256, scope binding, schema, pending sync)
+/// - Safe Restore Eligibility Preview & Controlled Encrypted Restore
 /// - Business Sync Queue & Checkpoints diagnostics + Retry via ControllingEngine
 /// - SystemSync Status & Sync Conflict Review
 class BackupSyncPage extends StatefulWidget {
-  const BackupSyncPage({super.key, this.database, this.controller});
+  const BackupSyncPage({super.key, this.database, this.api, this.controller});
 
   final AppDatabase? database;
+  final ActivationService? api;
   final ControllingEngine? controller;
 
   @override
@@ -31,8 +33,13 @@ class _BackupSyncPageState extends State<BackupSyncPage> {
   String? _error;
   String? _message;
 
-  AdministrationService? get _service =>
-      widget.database == null ? null : AdministrationService(widget.database!);
+  AdministrationService? get _service => widget.database == null
+      ? null
+      : AdministrationService(
+          widget.database!,
+          api: widget.api,
+          controller: widget.controller,
+        );
 
   @override
   void initState() {
@@ -106,81 +113,150 @@ class _BackupSyncPageState extends State<BackupSyncPage> {
   }
 
   Future<void> _previewRestore(AdminBackupRecord backup) async {
+    final service = _service;
+    if (service == null) return;
     setState(() {
       _busy = true;
       _error = null;
+      _message = null;
     });
     try {
-      final preview = await _service!.previewBackupRestore(backup);
+      final preview = await service.previewBackupRestore(backup);
       if (!mounted) return;
       setState(() => _busy = false);
-      await showDialog<void>(
+      final policy = _snapshot?['policy'] as AdminPolicySnapshot?;
+      final canRestore =
+          preview.eligible && (policy?.actor.isManagerOrOwner ?? false);
+      final hasPending =
+          preview.pendingLocalEvents > 0 || preview.pendingLocalCommands > 0;
+      var confirmPendingOverride = !hasPending;
+
+      final decision = await showDialog<bool>(
         context: context,
-        builder: (ctx) => AlertDialog(
-          title: Text(
-            preview.eligible
-                ? 'Backup Eligible for Restore'
-                : 'Restore Blocked',
-          ),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('File: ${backup.fileName}'),
-                Text(
-                  'SHA-256 Verified: ${preview.sha256Verified ? 'YES' : 'NO'}',
-                ),
-                Text(
-                  'Scope Binding Match: ${preview.bindingMatched ? 'YES' : 'NO'}',
-                ),
-                Text(
-                  'Schema Compatible: ${preview.schemaCompatible ? 'YES' : 'NO'}',
-                ),
-                Text(
-                  'Unsynced Queue: ${preview.pendingLocalEvents} · '
-                  'Pending Commands: ${preview.pendingLocalCommands}',
-                ),
-                if (preview.issues.isNotEmpty) ...[
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, setDialogState) => AlertDialog(
+            title: Text(
+              preview.eligible
+                  ? 'Backup Eligible for Restore'
+                  : 'Restore Blocked',
+            ),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('File: ${backup.fileName}'),
+                  Text(
+                    'SHA-256 Verified: ${preview.sha256Verified ? 'YES' : 'NO'}',
+                  ),
+                  Text(
+                    'Scope Binding Match: ${preview.bindingMatched ? 'YES' : 'NO'}',
+                  ),
+                  Text(
+                    'Schema Compatible: ${preview.schemaCompatible ? 'YES' : 'NO'}',
+                  ),
+                  Text(
+                    'Unsynced Queue: ${preview.pendingLocalEvents} · '
+                    'Pending Commands: ${preview.pendingLocalCommands}',
+                  ),
+                  if (preview.issues.isNotEmpty) ...[
+                    const SizedBox(height: 10),
+                    const Text(
+                      'Blocking Issues:',
+                      style: TextStyle(fontWeight: FontWeight.bold),
+                    ),
+                    for (final i in preview.issues) Text('• $i'),
+                  ],
+                  if (preview.warnings.isNotEmpty) ...[
+                    const SizedBox(height: 10),
+                    const Text(
+                      'Warnings:',
+                      style: TextStyle(fontWeight: FontWeight.bold),
+                    ),
+                    for (final w in preview.warnings) Text('• $w'),
+                  ],
                   const SizedBox(height: 10),
                   const Text(
-                    'Blocking Issues:',
-                    style: TextStyle(fontWeight: FontWeight.bold),
+                    'Safe restore creates an automatic pre-restore safety backup, '
+                    'pauses sync, checkpoints & swaps the encrypted SQLCipher file, '
+                    'verifies PRAGMA integrity_check and foreign_key_check, and '
+                    'automatically rolls back if verification fails.',
+                    style: TextStyle(fontSize: 12),
                   ),
-                  for (final i in preview.issues) Text('• $i'),
+                  if (canRestore && hasPending) ...[
+                    const SizedBox(height: 10),
+                    CheckboxListTile(
+                      contentPadding: EdgeInsets.zero,
+                      dense: true,
+                      value: confirmPendingOverride,
+                      onChanged: (v) => setDialogState(
+                        () => confirmPendingOverride = v == true,
+                      ),
+                      title: const Text(
+                        'Confirm restore despite unsynced local changes',
+                        style: TextStyle(fontSize: 12),
+                      ),
+                    ),
+                  ],
                 ],
-                if (preview.warnings.isNotEmpty) ...[
-                  const SizedBox(height: 10),
-                  const Text(
-                    'Warnings:',
-                    style: TextStyle(fontWeight: FontWeight.bold),
-                  ),
-                  for (final w in preview.warnings) Text('• $w'),
-                ],
-                const SizedBox(height: 10),
-                const Text(
-                  'Safety note: Live in-place database replacement while the POS '
-                  'session is active is guarded to avoid SQLCipher lock corruption. '
-                  'Sync pending changes first or export the verified encrypted copy.',
-                  style: TextStyle(fontSize: 12),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(false),
+                child: const Text('Close'),
+              ),
+              if (canRestore)
+                FilledButton.icon(
+                  onPressed: confirmPendingOverride
+                      ? () => Navigator.of(ctx).pop(true)
+                      : null,
+                  icon: const Icon(Icons.restore_outlined),
+                  label: const Text('Restore This Backup'),
                 ),
-              ],
-            ),
+            ],
           ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(),
-              child: const Text('Close'),
-            ),
-          ],
         ),
       );
+      if (decision != true || !mounted) return;
+      final verified = await service.authenticateStepUp(
+        'Confirm restoring encrypted POS database backup',
+      );
+      if (!verified) {
+        if (mounted) {
+          setState(() => _error = 'Step-up authentication cancelled.');
+        }
+        return;
+      }
+      setState(() {
+        _busy = true;
+        _error = null;
+        _message = null;
+      });
+      final integrity = await service.restoreEncryptedBackup(
+        backup,
+        allowWithPendingSync: hasPending,
+      );
+      await widget.controller?.refreshAll();
+      await _load();
+      if (mounted) {
+        setState(() {
+          _integrity = integrity;
+          _message =
+              'Restored ${backup.fileName} cleanly (integrity: ${integrity.integrityMessage}, '
+              'FK violations: ${integrity.foreignKeyViolations}). '
+              'Pre-restore safety backup created.';
+        });
+      }
     } catch (e) {
       if (mounted) {
         setState(() {
           _error = e.toString();
-          _busy = false;
         });
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _busy = false);
       }
     }
   }

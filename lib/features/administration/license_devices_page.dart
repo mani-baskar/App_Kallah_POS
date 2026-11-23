@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
+import '../../activation/activation_service.dart';
+import '../../core/common/controlling/controlling_engine.dart';
 import '../../core/common/sync/system_sync/system_sync_engine.dart';
 import '../../core/database/app_database.dart';
 import 'data_import_service.dart';
@@ -11,11 +14,15 @@ class LicenseDevicesPage extends StatefulWidget {
   const LicenseDevicesPage({
     super.key,
     this.database,
+    this.api,
+    this.controller,
     this.notices = const <SystemNotice>[],
     this.onRequestRecovery,
   });
 
   final AppDatabase? database;
+  final ActivationService? api;
+  final ControllingEngine? controller;
   final List<SystemNotice> notices;
   final VoidCallback? onRequestRecovery;
 
@@ -29,8 +36,83 @@ class _LicenseDevicesPageState extends State<LicenseDevicesPage> {
   String? _error;
   String? _message;
 
-  AdministrationService? get _service =>
-      widget.database == null ? null : AdministrationService(widget.database!);
+  AdministrationService? get _service => widget.database == null
+      ? null
+      : AdministrationService(
+          widget.database!,
+          api: widget.api,
+          controller: widget.controller,
+        );
+
+  Future<void> _showOneTimeKeyDialog({
+    required String title,
+    required String keyLabel,
+    required String secretKey,
+    required String subtitle,
+  }) async {
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => AlertDialog(
+        title: Text(title),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(subtitle, style: const TextStyle(fontSize: 12)),
+            const SizedBox(height: 12),
+            Text(
+              keyLabel,
+              style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12),
+            ),
+            const SizedBox(height: 6),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                border: Border.all(color: Theme.of(ctx).colorScheme.primary),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: SelectableText(
+                secretKey,
+                style: const TextStyle(
+                  fontFamily: 'monospace',
+                  fontSize: 16,
+                  fontWeight: FontWeight.bold,
+                  letterSpacing: 1.2,
+                ),
+              ),
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              'Security notice: This one-time key is shown only once and is NOT '
+              'stored in plaintext on this device.',
+              style: TextStyle(fontSize: 11),
+            ),
+          ],
+        ),
+        actions: [
+          OutlinedButton.icon(
+            onPressed: () {
+              Clipboard.setData(ClipboardData(text: secretKey));
+              ScaffoldMessenger.of(ctx).showSnackBar(
+                const SnackBar(
+                  content: Text('One-time key copied to clipboard.'),
+                ),
+              );
+            },
+            icon: const Icon(Icons.copy_outlined),
+            label: const Text('Copy Key'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Done'),
+          ),
+        ],
+      ),
+    );
+  }
 
   @override
   void initState() {
@@ -241,8 +323,10 @@ class _LicenseDevicesPageState extends State<LicenseDevicesPage> {
     );
 
     if (ok != true || !mounted) return;
+    final service = _service;
+    if (service == null) return;
     try {
-      final uid = await _service!.requestPrepareStaffDevice(
+      final uid = await service.requestPrepareStaffDevice(
         deviceLabel: labelCtrl.text,
         platform: platform,
         staffUserId: staffUserId,
@@ -250,12 +334,27 @@ class _LicenseDevicesPageState extends State<LicenseDevicesPage> {
         allowedModules: selectedModules.toList()..sort(),
         reason: reasonCtrl.text,
       );
+      final liveResp = service.consumeLastOwnerApiResult();
+      await widget.controller?.refreshAll();
       await _load();
       if (mounted) {
+        final oneTimeKey = liveResp?['one_time_install_key']?.toString();
         setState(
-          () => _message =
-              'Staff device enrollment $uid staged (PENDING_HOSTING_SYNC).',
+          () => _message = widget.api != null
+              ? 'Staff device enrolled on Hosting ($uid).'
+              : 'Staff device enrollment $uid staged (PENDING_HOSTING_SYNC).',
         );
+        if (oneTimeKey != null && oneTimeKey.isNotEmpty) {
+          await _showOneTimeKeyDialog(
+            title: 'Staff Device Enrollment Key',
+            keyLabel: 'One-Time Device Install Key',
+            secretKey: oneTimeKey,
+            subtitle:
+                'Use this one-time Device Key on "${labelCtrl.text.trim()}" '
+                '(Device #${liveResp?['device_id'] ?? ''}) together with the '
+                'branch License Key and assigned staff credentials.',
+          );
+        }
       }
     } catch (e) {
       if (mounted) setState(() => _error = e.toString());
@@ -347,18 +446,22 @@ class _LicenseDevicesPageState extends State<LicenseDevicesPage> {
       ),
     );
     if (ok != true || !mounted) return;
+    final service = _service;
+    if (service == null) return;
     try {
-      final uid = await _service!.requestDeviceReassignment(
+      final uid = await service.requestDeviceReassignment(
         targetDeviceId: device['device_id'] as int,
         targetUserId: targetUserId,
         targetRoleCode: targetRole,
         reason: reasonCtrl.text,
       );
+      await widget.controller?.refreshAll();
       await _load();
       if (mounted) {
         setState(
-          () => _message =
-              'Device reassignment $uid staged (PENDING_HOSTING_SYNC).',
+          () => _message = widget.api != null
+              ? 'Device reassigned on Hosting ($uid) and synced.'
+              : 'Device reassignment $uid staged (PENDING_HOSTING_SYNC).',
         );
       }
     } catch (e) {
@@ -377,7 +480,7 @@ class _LicenseDevicesPageState extends State<LicenseDevicesPage> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             const Text(
-              'Revoking a staff device queues a Hosting revocation request so '
+              'Revoking a staff device invalidates its Hosting sessions so '
               'the target device loses access on its next validation.',
             ),
             const SizedBox(height: 10),
@@ -398,14 +501,18 @@ class _LicenseDevicesPageState extends State<LicenseDevicesPage> {
           ),
           FilledButton(
             onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('Stage Revocation'),
+            child: Text(
+              widget.api != null ? 'Revoke Device' : 'Stage Revocation',
+            ),
           ),
         ],
       ),
     );
     if (ok != true || !mounted) return;
+    final service = _service;
+    if (service == null) return;
     try {
-      final verified = await _service!.authenticateStepUp(
+      final verified = await service.authenticateStepUp(
         'Confirm staff device revocation',
       );
       if (!verified) {
@@ -414,15 +521,17 @@ class _LicenseDevicesPageState extends State<LicenseDevicesPage> {
         }
         return;
       }
-      final uid = await _service!.requestDeviceRevocation(
+      final uid = await service.requestDeviceRevocation(
         targetDeviceId: device['device_id'] as int,
         reason: reasonCtrl.text,
       );
+      await widget.controller?.refreshAll();
       await _load();
       if (mounted) {
         setState(
-          () => _message =
-              'Device revocation $uid staged (PENDING_HOSTING_SYNC).',
+          () => _message = widget.api != null
+              ? 'Device revoked on Hosting ($uid).'
+              : 'Device revocation $uid staged (PENDING_HOSTING_SYNC).',
         );
       }
     } catch (e) {
@@ -435,7 +544,7 @@ class _LicenseDevicesPageState extends State<LicenseDevicesPage> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Request License Key Rotation'),
+        title: const Text('Rotate Branch License Key'),
         content: TextField(
           controller: reasonCtrl,
           decoration: const InputDecoration(
@@ -451,22 +560,40 @@ class _LicenseDevicesPageState extends State<LicenseDevicesPage> {
           ),
           FilledButton(
             onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('Stage Rotation Request'),
+            child: Text(
+              widget.api != null
+                  ? 'Rotate License Key'
+                  : 'Stage Rotation Request',
+            ),
           ),
         ],
       ),
     );
     if (ok != true || !mounted) return;
+    final service = _service;
+    if (service == null) return;
     try {
-      final uid = await _service!.requestLicenseRotation(
-        reason: reasonCtrl.text,
-      );
+      final uid = await service.requestLicenseRotation(reason: reasonCtrl.text);
+      final liveResp = service.consumeLastOwnerApiResult();
+      await widget.controller?.refreshAll();
       await _load();
       if (mounted) {
+        final rotatedKey = liveResp?['one_time_activation_key']?.toString();
         setState(
-          () => _message =
-              'License key rotation request $uid staged (PENDING_HOSTING_SYNC).',
+          () => _message = widget.api != null
+              ? 'License key rotated on Hosting ($uid).'
+              : 'License key rotation request $uid staged (PENDING_HOSTING_SYNC).',
         );
+        if (rotatedKey != null && rotatedKey.isNotEmpty) {
+          await _showOneTimeKeyDialog(
+            title: 'New Branch License Key',
+            keyLabel: 'One-Time Rotated License Activation Key',
+            secretKey: rotatedKey,
+            subtitle:
+                'Store this new License Key securely. Previously issued keys '
+                'will no longer activate new devices.',
+          );
+        }
       }
     } catch (e) {
       if (mounted) setState(() => _error = e.toString());

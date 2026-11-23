@@ -10,6 +10,7 @@ import 'package:path/path.dart' as path;
 import 'package:path_provider/path_provider.dart';
 import 'package:sqflite_common/sqlite_api.dart';
 
+import '../../activation/activation_service.dart';
 import '../../core/common/controlling/controlling_engine.dart';
 import '../../core/common/sync/infrastructure/infrastructure_engine.dart';
 import '../../core/common/sync/sync_policy.dart';
@@ -1458,12 +1459,49 @@ class AdminIntegrityResult {
 class AdministrationService {
   AdministrationService(
     this.database, {
+    this.api,
+    this.controller,
     Future<bool> Function(String reason)? stepUpAuthenticator,
   }) : _stepUpAuthenticator = stepUpAuthenticator;
 
   final AppDatabase database;
+  final ActivationService? api;
+  final ControllingEngine? controller;
   final Future<bool> Function(String reason)? _stepUpAuthenticator;
   final Random _random = Random.secure();
+
+  Future<Map<String, dynamic>?> _syncBranchSettingToHosting(
+    String settingCode,
+    Map<String, Object?> value,
+  ) async {
+    final client = api;
+    if (client == null) return null;
+    return client.authenticatedJson(
+      'PUT',
+      '/api/v1/devices/branch-settings',
+      body: {'setting_code': settingCode, 'value': value},
+      operation: 'Sync branch setting $settingCode',
+    );
+  }
+
+  Future<Map<String, dynamic>> fetchHostingRolePermissions({
+    required String roleCode,
+    int userId = 0,
+  }) async {
+    final client = api;
+    if (client == null) {
+      throw StateError('Live Hosting API client is not connected.');
+    }
+    return client.authenticatedJson(
+      'GET',
+      '/api/v1/devices/owner/permissions',
+      query: {
+        'role_code': roleCode.trim().toLowerCase(),
+        'user_id': userId.toString(),
+      },
+      operation: 'Load branch role permissions',
+    );
+  }
 
   // Setting keys in existing app_settings table (no new tables!).
   static const _sessionPolicyKey = 'admin.security.session_policy';
@@ -2414,6 +2452,13 @@ class AdministrationService {
         details: {'before': previous, 'after': nextMap},
       );
     });
+    if (api != null) {
+      await _syncBranchSettingToHosting(_sessionPolicyKey, {
+        'inactivity_minutes': next.inactivityMinutes,
+        'require_step_up_auth': next.requireStepUpAuth,
+      });
+      await controller?.refreshAll();
+    }
   }
 
   Future<String> submitRolePermissionPolicyRequest({
@@ -2474,13 +2519,27 @@ class AdministrationService {
         'requested_grants': requestedGrants,
         'reason': reason.trim(),
       });
+      final syncedLive = api != null;
+      if (syncedLive) {
+        await api!.authenticatedJson(
+          'POST',
+          '/api/v1/devices/owner/permissions',
+          body: {
+            'target_role': normalizedRole.toLowerCase(),
+            'target_user_id': targetUserId ?? 0,
+            'grants': requestedGrants,
+            'reason': reason.trim(),
+          },
+          operation: 'Update branch role permissions',
+        );
+      }
       await txn.insert('ops_work_items', {
         'branch_id': branchId,
         'record_uid': recordUid,
         'source_kind': 'POLICY_CHANGE',
         'source_uid': sourceUid,
         'action_code': 'UPDATE_ROLE_PERMISSIONS',
-        'state': 'PENDING_HOSTING_SYNC',
+        'state': syncedLive ? 'COMPLETED' : 'PENDING_HOSTING_SYNC',
         'requested_by': policy.actor.userUid ?? 'owner',
         'assignee_uid': targetUserId != null
             ? 'system:user:${database.tenantUid}:$targetUserId'
@@ -2496,12 +2555,13 @@ class AdministrationService {
         actorUserId: policy.actor.userId,
         entityType: 'role_permission_policy',
         entityUid: recordUid,
-        action: 'REQUEST_POLICY_UPDATE',
+        action: syncedLive ? 'APPLIED_POLICY_UPDATE' : 'REQUEST_POLICY_UPDATE',
         details: {
           'target_role': normalizedRole,
           'target_user_id': targetUserId,
           'change_count': requestedGrants.length,
           'reason': reason.trim(),
+          'synced_to_hosting': syncedLive,
         },
       );
       return recordUid;
@@ -2793,13 +2853,33 @@ class AdministrationService {
             ? 'Owner prepared staff device'
             : reason.trim(),
       };
+      final syncedLive = api != null;
+      Map<String, dynamic>? liveResp;
+      if (syncedLive) {
+        liveResp = await api!.authenticatedJson(
+          'POST',
+          '/api/v1/devices/owner/enroll',
+          body: {
+            'device_label': trimmedLabel,
+            'platform': normalizedPlatform,
+            'staff_user_id': staffUserId,
+            'role_code': normalizedRole.toLowerCase(),
+            'allowed_modules': allowedModules,
+            'reason': details['reason'],
+          },
+          operation: 'Enroll staff device',
+        );
+        _lastOwnerApiResult = liveResp;
+      }
       await txn.insert('ops_work_items', {
         'branch_id': branchId,
         'record_uid': recordUid,
         'source_kind': 'DEVICE_ENROLLMENT',
-        'source_uid': 'device:new:$trimmedLabel',
+        'source_uid': liveResp != null
+            ? 'device:${liveResp['device_id']}'
+            : 'device:new:$trimmedLabel',
         'action_code': 'PREPARE_STAFF_DEVICE',
-        'state': 'PENDING_HOSTING_SYNC',
+        'state': syncedLive ? 'COMPLETED' : 'PENDING_HOSTING_SYNC',
         'requested_by': policy.actor.userUid ?? 'owner',
         'assignee_uid': staff.single['user_uid'] as String,
         'reason': jsonEncode(details),
@@ -2814,10 +2894,25 @@ class AdministrationService {
         entityType: 'device_enrollment',
         entityUid: recordUid,
         action: 'PREPARE_STAFF_DEVICE',
-        details: details,
+        details: {
+          ...details,
+          'synced_to_hosting': syncedLive,
+          if (liveResp?['device_id'] != null)
+            'enrolled_device_id': liveResp!['device_id'],
+        },
       );
       return recordUid;
     });
+  }
+
+  Map<String, dynamic>? _lastOwnerApiResult;
+
+  /// Returns and clears the most recent live Hosting API response (e.g. containing
+  /// one-time enrollment or rotated license key for single display to the Owner).
+  Map<String, dynamic>? consumeLastOwnerApiResult() {
+    final res = _lastOwnerApiResult;
+    _lastOwnerApiResult = null;
+    return res;
   }
 
   Future<String> requestDeviceReassignment({
@@ -2874,13 +2969,26 @@ class AdministrationService {
         'target_role_code': normalizedRole,
         'reason': reason.trim().isEmpty ? 'Owner device reassignment' : reason.trim(),
       };
+      final syncedLive = api != null;
+      if (syncedLive) {
+        await api!.authenticatedJson(
+          'POST',
+          '/api/v1/devices/owner/$targetDeviceId/assign',
+          body: {
+            'staff_user_id': targetUserId,
+            'role_code': normalizedRole.toLowerCase(),
+            'reason': details['reason'],
+          },
+          operation: 'Reassign staff device',
+        );
+      }
       await txn.insert('ops_work_items', {
         'branch_id': branchId,
         'record_uid': recordUid,
         'source_kind': 'DEVICE_REASSIGNMENT',
         'source_uid': 'device:$targetDeviceId',
         'action_code': 'REASSIGN_DEVICE',
-        'state': 'PENDING_HOSTING_SYNC',
+        'state': syncedLive ? 'COMPLETED' : 'PENDING_HOSTING_SYNC',
         'requested_by': policy.actor.userUid ?? 'owner',
         'assignee_uid': staff.single['user_uid'] as String,
         'reason': jsonEncode(details),
@@ -2895,7 +3003,7 @@ class AdministrationService {
         entityType: 'device_reassignment',
         entityUid: recordUid,
         action: 'REASSIGN_DEVICE',
-        details: details,
+        details: {...details, 'synced_to_hosting': syncedLive},
       );
       return recordUid;
     });
@@ -2937,13 +3045,22 @@ class AdministrationService {
         'device_label': target.single['device_label'],
         'reason': reason.trim(),
       };
+      final syncedLive = api != null;
+      if (syncedLive) {
+        await api!.authenticatedJson(
+          'POST',
+          '/api/v1/devices/owner/$targetDeviceId/revoke',
+          body: {'reason': reason.trim()},
+          operation: 'Revoke staff device',
+        );
+      }
       await txn.insert('ops_work_items', {
         'branch_id': branchId,
         'record_uid': recordUid,
         'source_kind': 'DEVICE_REVOCATION',
         'source_uid': 'device:$targetDeviceId',
         'action_code': 'REVOKE_DEVICE',
-        'state': 'PENDING_HOSTING_SYNC',
+        'state': syncedLive ? 'COMPLETED' : 'PENDING_HOSTING_SYNC',
         'requested_by': policy.actor.userUid ?? 'owner',
         'reason': jsonEncode(details),
         'request_key': 'revoke:$targetDeviceId:$now:${_uid().substring(0, 8)}',
@@ -2957,7 +3074,7 @@ class AdministrationService {
         entityType: 'device_revocation',
         entityUid: recordUid,
         action: 'REVOKE_DEVICE',
-        details: details,
+        details: {...details, 'synced_to_hosting': syncedLive},
       );
       return recordUid;
     });
@@ -2977,13 +3094,22 @@ class AdministrationService {
       final branchId = await _activeBranchId(txn);
       final now = DateTime.now().toUtc().millisecondsSinceEpoch;
       final recordUid = 'licrot:${_uid()}';
+      final syncedLive = api != null;
+      if (syncedLive) {
+        _lastOwnerApiResult = await api!.authenticatedJson(
+          'POST',
+          '/api/v1/devices/owner/license-rotate',
+          body: {'reason': reason.trim()},
+          operation: 'Rotate branch license key',
+        );
+      }
       await txn.insert('ops_work_items', {
         'branch_id': branchId,
         'record_uid': recordUid,
         'source_kind': 'LICENSE_ROTATION',
         'source_uid': 'branch:${database.branchUid}',
         'action_code': 'ROTATE_LICENSE_KEY',
-        'state': 'PENDING_HOSTING_SYNC',
+        'state': syncedLive ? 'COMPLETED' : 'PENDING_HOSTING_SYNC',
         'requested_by': policy.actor.userUid ?? 'owner',
         'reason': jsonEncode({'reason': reason.trim()}),
         'request_key': 'licrot:$branchId:$now:${_uid().substring(0, 8)}',
@@ -2997,7 +3123,7 @@ class AdministrationService {
         entityType: 'license_rotation',
         entityUid: recordUid,
         action: 'REQUEST_LICENSE_ROTATION',
-        details: {'reason': reason.trim()},
+        details: {'reason': reason.trim(), 'synced_to_hosting': syncedLive},
       );
       return recordUid;
     });
@@ -3310,6 +3436,60 @@ class AdministrationService {
         details: {'function_key': functionKey, 'device_local': isDeviceLocal},
       );
     });
+    if (api != null) {
+      String? syncKey;
+      Map<String, Object?>? syncVal;
+      if (functionKey == AdminFunctionKeys.businessSettingsTaxDefaults) {
+        syncKey = _taxDefaultsKey;
+        syncVal = {
+          'gst_mode': next.gstMode,
+          'default_gst_percent': next.defaultGstPercent,
+          'currency_code': next.currencyCode.trim().toUpperCase(),
+          'currency_symbol': next.currencySymbol.trim(),
+          'price_decimals': next.priceDecimals,
+          'rounding_mode': next.roundingMode,
+        };
+      } else if (functionKey ==
+          AdminFunctionKeys.businessSettingsFinancialPeriod) {
+        syncKey = _financialPeriodKey;
+        syncVal = {
+          'fy_start_month': next.fyStartMonth,
+          'active_fy_label': next.activeFyLabel.trim(),
+          'lock_closed_periods': next.lockClosedPeriods,
+        };
+      } else if (functionKey ==
+          AdminFunctionKeys.businessSettingsInvoiceNumbering) {
+        syncKey = _invoiceNumberingKey;
+        syncVal = {
+          'prefix': next.invoicePrefix.trim().toUpperCase(),
+          'separator': next.invoiceSeparator,
+          'pad_width': next.invoicePadWidth,
+          'reset_yearly': next.invoiceResetYearly,
+        };
+      } else if (functionKey ==
+          AdminFunctionKeys.businessSettingsReceiptTemplate) {
+        syncKey = _receiptTemplateKey;
+        syncVal = {
+          'layout': next.receiptLayout,
+          'show_logo': next.receiptShowLogo,
+          'show_gstin': next.receiptShowGstin,
+          'show_tax_breakup': next.receiptShowTaxBreakup,
+          'header_note': next.receiptHeaderNote.trim(),
+          'footer_note': next.receiptFooterNote.trim(),
+        };
+      } else if (functionKey == AdminFunctionKeys.businessSettingsValidation) {
+        syncKey = _localeDefaultsKey;
+        syncVal = {
+          'timezone_name': next.timezoneName,
+          'date_format': next.dateFormat,
+          'number_format': next.numberFormat,
+        };
+      }
+      if (syncKey != null && syncVal != null) {
+        await _syncBranchSettingToHosting(syncKey, syncVal);
+        await controller?.refreshAll();
+      }
+    }
   }
 
   Future<void> restoreBusinessSettingsDefaults() async {
@@ -3400,6 +3580,41 @@ class AdministrationService {
         details: {'scope': 'BRANCH'},
       );
     });
+    if (api != null) {
+      await _syncBranchSettingToHosting(_taxDefaultsKey, {
+        'gst_mode': defaults.gstMode,
+        'default_gst_percent': defaults.defaultGstPercent,
+        'currency_code': defaults.currencyCode,
+        'currency_symbol': defaults.currencySymbol,
+        'price_decimals': defaults.priceDecimals,
+        'rounding_mode': defaults.roundingMode,
+      });
+      await _syncBranchSettingToHosting(_financialPeriodKey, {
+        'fy_start_month': defaults.fyStartMonth,
+        'active_fy_label': defaults.activeFyLabel,
+        'lock_closed_periods': defaults.lockClosedPeriods,
+      });
+      await _syncBranchSettingToHosting(_invoiceNumberingKey, {
+        'prefix': defaults.invoicePrefix,
+        'separator': defaults.invoiceSeparator,
+        'pad_width': defaults.invoicePadWidth,
+        'reset_yearly': defaults.invoiceResetYearly,
+      });
+      await _syncBranchSettingToHosting(_receiptTemplateKey, {
+        'layout': defaults.receiptLayout,
+        'show_logo': defaults.receiptShowLogo,
+        'show_gstin': defaults.receiptShowGstin,
+        'show_tax_breakup': defaults.receiptShowTaxBreakup,
+        'header_note': defaults.receiptHeaderNote,
+        'footer_note': defaults.receiptFooterNote,
+      });
+      await _syncBranchSettingToHosting(_localeDefaultsKey, {
+        'timezone_name': defaults.timezoneName,
+        'date_format': defaults.dateFormat,
+        'number_format': defaults.numberFormat,
+      });
+      await controller?.refreshAll();
+    }
   }
 
   // --------------------------------------------------------------------------
@@ -3720,6 +3935,107 @@ class AdministrationService {
     );
   }
 
+  /// Safely restores a verified encrypted SQLCipher backup snapshot:
+  /// 1. Verifies SHA-256, tenant/branch/device scope binding, and schema.
+  /// 2. Creates an automatic pre-restore safety snapshot for rollback.
+  /// 3. Pauses sync, closes SQLCipher DB, removes WAL/SHM/journal sidecars,
+  ///    atomically swaps the encrypted DB file, reopens, and runs integrity + FK checks.
+  /// 4. Automatically rolls back to the pre-restore file if reopen/integrity fails.
+  Future<AdminIntegrityResult> restoreEncryptedBackup(
+    AdminBackupRecord candidate, {
+    bool allowWithPendingSync = false,
+    Directory? backupDirOverride,
+  }) async {
+    final policy = await loadPolicy();
+    policy.requireFunction(
+      AdminFunctionKeys.backupSyncRestorePreview,
+      write: true,
+      requireManagerOrOwner: true,
+    );
+    final dbPath = database.databasePath;
+    if (dbPath == inMemoryDatabasePath) {
+      throw StateError('In-memory database cannot be restored from disk.');
+    }
+    final preview = await previewBackupRestore(candidate);
+    if (!preview.eligible) {
+      throw StateError(
+        'Backup failed restore verification: ${preview.issues.join(' ')}',
+      );
+    }
+    if (!allowWithPendingSync &&
+        (preview.pendingLocalEvents > 0 || preview.pendingLocalCommands > 0)) {
+      throw StateError(
+        'Pending unsynced local work detected (${preview.pendingLocalEvents} queue, '
+        '${preview.pendingLocalCommands} commands). Sync first or explicitly confirm.',
+      );
+    }
+
+    // Create an automatic pre-restore safety backup first.
+    final safetyBackup = await createEncryptedBackup(
+      backupDirOverride: backupDirOverride,
+    );
+
+    final liveFile = File(dbPath);
+    final rollbackFile = File('$dbPath.prerestore.bak');
+    controller?.pause();
+    try {
+      final opened = await database.open();
+      await opened.rawQuery('PRAGMA wal_checkpoint(TRUNCATE)');
+      await database.close();
+
+      if (await liveFile.exists()) {
+        await liveFile.copy(rollbackFile.path);
+      }
+      for (final suffix in const ['-wal', '-shm', '-journal']) {
+        final sidecar = File('$dbPath$suffix');
+        if (await sidecar.exists()) await sidecar.delete();
+      }
+
+      await File(candidate.filePath).copy(dbPath);
+
+      final check = await runDatabaseIntegrityCheck();
+      if (!check.ok) {
+        throw StateError(
+          'Restored database failed integrity check (${check.integrityMessage}, '
+          'FK violations: ${check.foreignKeyViolations}).',
+        );
+      }
+
+      await database.transaction((txn) async {
+        final branchId = await _activeBranchId(txn);
+        await _insertAudit(
+          txn,
+          branchId: branchId,
+          actorUserId: policy.actor.userId,
+          entityType: 'backup',
+          entityUid: path.basename(candidate.directoryPath),
+          action: 'RESTORE_ENCRYPTED_BACKUP',
+          details: {
+            'restored_file': candidate.fileName,
+            'sha256_prefix': candidate.sha256.substring(0, 12),
+            'safety_backup_dir': path.basename(safetyBackup.directoryPath),
+          },
+        );
+      });
+      if (await rollbackFile.exists()) await rollbackFile.delete();
+      controller?.resume();
+      return check;
+    } catch (_) {
+      await database.close();
+      for (final suffix in const ['-wal', '-shm', '-journal']) {
+        final sidecar = File('$dbPath$suffix');
+        if (await sidecar.exists()) await sidecar.delete();
+      }
+      if (await rollbackFile.exists()) {
+        await rollbackFile.copy(dbPath);
+        await rollbackFile.delete();
+      }
+      await database.open();
+      controller?.resume();
+      rethrow;
+    }
+  }
+
   Future<Map<String, Object?>> loadBackupSyncSnapshot({
     ControllingEngine? controller,
     Directory? backupDirOverride,
@@ -3914,13 +4230,27 @@ class AdministrationService {
         'desired_enabled': desiredEnabled,
         'reason': reason.trim(),
       };
+      final syncedLive = api != null;
+      if (syncedLive) {
+        await api!.authenticatedJson(
+          'POST',
+          '/api/v1/devices/owner/work-items',
+          body: {
+            'source_kind': 'CATALOG_CHANGE',
+            'source_uid': featureKey ?? moduleKey,
+            'action_code': 'REQUEST_CATALOG_CHANGE',
+            'reason': reason.trim(),
+          },
+          operation: 'Submit catalog change request',
+        );
+      }
       await txn.insert('ops_work_items', {
         'branch_id': branchId,
         'record_uid': recordUid,
         'source_kind': 'CATALOG_CHANGE',
         'source_uid': featureKey ?? moduleKey,
         'action_code': 'REQUEST_CATALOG_CHANGE',
-        'state': 'PENDING_HOSTING_SYNC',
+        'state': syncedLive ? 'PENDING_REVIEW' : 'PENDING_HOSTING_SYNC',
         'requested_by': policy.actor.userUid ?? 'owner',
         'reason': jsonEncode(details),
         'request_key': 'cat:$moduleKey:$now:${_uid().substring(0, 8)}',

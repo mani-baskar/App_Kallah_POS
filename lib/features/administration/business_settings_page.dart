@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../../activation/activation_service.dart';
+import '../../core/common/controlling/controlling_engine.dart';
 import '../../core/database/app_database.dart';
 import 'data_import_service.dart';
 
@@ -10,9 +12,16 @@ import 'data_import_service.dart';
 ///   to app_settings APP scope with suppressPush: true)
 /// - Validation and Restore Safe Defaults
 class BusinessSettingsPage extends StatefulWidget {
-  const BusinessSettingsPage({super.key, this.database});
+  const BusinessSettingsPage({
+    super.key,
+    this.database,
+    this.api,
+    this.controller,
+  });
 
   final AppDatabase? database;
+  final ActivationService? api;
+  final ControllingEngine? controller;
 
   @override
   State<BusinessSettingsPage> createState() => _BusinessSettingsPageState();
@@ -36,8 +45,13 @@ class _BusinessSettingsPageState extends State<BusinessSettingsPage> {
   final _billPrinterNameCtrl = TextEditingController();
   final _barcodePrinterNameCtrl = TextEditingController();
 
-  AdministrationService? get _service =>
-      widget.database == null ? null : AdministrationService(widget.database!);
+  AdministrationService? get _service => widget.database == null
+      ? null
+      : AdministrationService(
+          widget.database!,
+          api: widget.api,
+          controller: widget.controller,
+        );
 
   @override
   void initState() {

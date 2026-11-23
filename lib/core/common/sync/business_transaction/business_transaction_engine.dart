@@ -76,8 +76,8 @@ class HttpBusinessReplica implements BusinessReplica, SnapshotRecovery {
     required this.verifySnapshot,
   }) : _epoch = epoch;
 
-  /// Pilot v2 replica for validated `customer` domain only. Unsupported
-  /// business domains remain unregistered and disabled.
+  /// Validated v2 replica for `customer`, `branch_settings`, and `work_items`.
+  /// Unsupported business domains remain unregistered and disabled.
   factory HttpBusinessReplica.customerPilot({
     required BackendTransport transport,
     required String installation,
@@ -91,11 +91,16 @@ class HttpBusinessReplica implements BusinessReplica, SnapshotRecovery {
       installation: installation,
       epoch: initialEpoch,
       filterVersion: 1,
-      appliers: const {'customer': CustomerDomainAdapter.applyChange},
+      appliers: const {
+        'customer': CustomerDomainAdapter.applyChange,
+        'branch_settings': BranchSettingsDomainAdapter.applyChange,
+        'work_items': WorkItemsDomainAdapter.applyChange,
+      },
       pages: const {
         'customers': {'customer'},
         'people': {'customer'},
-        'sales': {'customer'},
+        'sales': {'customer', 'branch_settings'},
+        'administration': {'branch_settings', 'work_items'},
       },
       byteLimit: 512 * 1024,
       verifySnapshot: (manifest, session, stream, _, _) =>
@@ -882,30 +887,200 @@ abstract final class CustomerDomainAdapter {
       apply: (txn, branch) async {
         final nowMs = DateTime.now().toUtc().millisecondsSinceEpoch;
         for (final item in items) {
-          if (item['aggregate_kind'] != 'customer') {
-            throw const FormatException('Unsupported aggregate in snapshot');
-          }
+          final kind = item['aggregate_kind']?.toString() ?? '';
           final uid = item['aggregate_uid'] as String;
           final rev = item['revision'] as int;
           final agg = Map<String, Object?>.from(item['aggregate'] as Map);
-          await _upsertParty(
-            txn,
-            branch: branch,
-            tenantUid: session.tenantUid!,
-            partyUid: uid,
-            aggregate: agg,
-          );
+          if (kind == 'customer') {
+            await _upsertParty(
+              txn,
+              branch: branch,
+              tenantUid: session.tenantUid!,
+              partyUid: uid,
+              aggregate: agg,
+            );
+          } else if (kind == 'branch_settings') {
+            await BranchSettingsDomainAdapter.applyAggregate(
+              txn,
+              branchUid: session.branchUid!,
+              deviceUid: session.deviceUid ?? '0',
+              aggregate: agg,
+            );
+          } else if (kind == 'work_items') {
+            await WorkItemsDomainAdapter.applyAggregate(
+              txn,
+              branch: branch,
+              recordUid: uid,
+              aggregate: agg,
+            );
+          } else {
+            throw const FormatException('Unsupported aggregate in snapshot');
+          }
           await txn.rawInsert(
             'INSERT INTO syn_replica_identity '
             '(branch_id,record_uid,entity_kind,entity_uid,server_revision,modified_at_ms) '
             'VALUES (?,lower(hex(randomblob(16))),?,?,?,?) '
             'ON CONFLICT(branch_id,entity_kind,entity_uid) '
             'DO UPDATE SET server_revision=excluded.server_revision,modified_at_ms=excluded.modified_at_ms',
-            [branch, 'customer', uid, rev, nowMs],
+            [branch, kind, uid, rev, nowMs],
           );
         }
       },
     );
+  }
+}
+
+/// Validated `branch_settings` domain adapter (`app_settings` `BRANCH` scope).
+abstract final class BranchSettingsDomainAdapter {
+  static const allowedKeys = <String>{
+    'admin.business.tax_defaults',
+    'admin.business.financial_period',
+    'admin.business.invoice_numbering',
+    'admin.business.receipt_template',
+    'admin.business.locale_defaults',
+    'admin.security.session_policy',
+  };
+
+  static Future<void> applyChange(
+    Transaction txn,
+    int branch,
+    ReplicaChange change,
+  ) => applyAggregate(
+    txn,
+    branchUid: change.branchUid,
+    deviceUid: '0',
+    aggregate: change.aggregate,
+  );
+
+  static Future<void> applyAggregate(
+    Transaction txn, {
+    required String branchUid,
+    required String deviceUid,
+    required Map<String, Object?> aggregate,
+  }) async {
+    final code = aggregate['setting_code']?.toString().trim() ?? '';
+    final value = aggregate['value'];
+    if (!allowedKeys.contains(code) || value is! Map) {
+      throw const FormatException('Invalid branch_settings aggregate');
+    }
+    final markerUid = (await txn.rawQuery(
+      'SELECT lower(hex(randomblob(16))) AS uid',
+    )).single['uid'] as String;
+    await txn.insert('syn_queue', {
+      'event_uid': markerUid,
+      'direction': 'PULL',
+      'table_name': 'app_settings',
+      'record_uid': branchUid,
+      'changes_json': '{}',
+      'device_uid': deviceUid,
+      'branch_uid': branchUid,
+      'created_at': DateTime.now().toUtc().millisecondsSinceEpoch,
+      'status': 'APPLYING',
+    });
+    final existing = await txn.query(
+      'app_settings',
+      columns: ['setting_id'],
+      where: 'scope_type=? AND scope_uid=? AND setting_key=?',
+      whereArgs: ['BRANCH', branchUid, code],
+      limit: 1,
+    );
+    final payload = <String, Object?>{
+      'value_json': jsonEncode(value),
+      'sync_status': 'SYNCED',
+      'deleted_at_ms': aggregate['deleted'] == true
+          ? DateTime.now().toUtc().millisecondsSinceEpoch
+          : null,
+    };
+    if (existing.isEmpty) {
+      await txn.insert('app_settings', {
+        ...payload,
+        'setting_uid': 'system:branch:$branchUid:$code',
+        'scope_type': 'BRANCH',
+        'scope_uid': branchUid,
+        'setting_key': code,
+      });
+    } else {
+      await txn.update(
+        'app_settings',
+        payload,
+        where: 'setting_id=?',
+        whereArgs: [existing.single['setting_id']],
+      );
+    }
+    await txn.delete('syn_queue', where: 'event_uid=?', whereArgs: [markerUid]);
+  }
+}
+
+/// Validated `work_items` domain adapter (`ops_work_items`).
+abstract final class WorkItemsDomainAdapter {
+  static Future<void> applyChange(
+    Transaction txn,
+    int branch,
+    ReplicaChange change,
+  ) => applyAggregate(
+    txn,
+    branch: branch,
+    recordUid: change.aggregateUid,
+    aggregate: change.aggregate,
+  );
+
+  static Future<void> applyAggregate(
+    Transaction txn, {
+    required int branch,
+    required String recordUid,
+    required Map<String, Object?> aggregate,
+  }) async {
+    final nowMs = DateTime.now().toUtc().millisecondsSinceEpoch;
+    final sourceKind = aggregate['source_kind']?.toString().trim() ?? '';
+    final sourceUid = aggregate['source_uid']?.toString().trim() ?? '';
+    final actionCode = aggregate['action_code']?.toString().trim() ?? '';
+    final state = aggregate['state']?.toString().trim() ?? 'PENDING_REVIEW';
+    final requestedBy = aggregate['requested_by']?.toString().trim() ?? 'system';
+    final requestKey =
+        aggregate['request_key']?.toString().trim() ?? 'wi:$recordUid';
+    if (sourceKind.isEmpty || sourceUid.isEmpty || actionCode.isEmpty) {
+      throw const FormatException('Invalid work_items aggregate');
+    }
+    final existing = await txn.query(
+      'ops_work_items',
+      columns: ['record_uid', 'record_version'],
+      where: 'branch_id=? AND record_uid=?',
+      whereArgs: [branch, recordUid],
+      limit: 1,
+    );
+    if (existing.isEmpty) {
+      await txn.insert('ops_work_items', {
+        'branch_id': branch,
+        'record_uid': recordUid,
+        'source_kind': sourceKind,
+        'source_uid': sourceUid,
+        'action_code': actionCode,
+        'state': state,
+        'requested_by': requestedBy,
+        'assignee_uid': aggregate['assignee_uid']?.toString(),
+        'decided_by': aggregate['decided_by']?.toString(),
+        'reason': aggregate['reason']?.toString(),
+        'request_key': requestKey,
+        'record_version': 1,
+        'modified_at_ms': nowMs,
+        'deleted_at_ms': aggregate['deleted'] == true ? nowMs : null,
+      });
+    } else {
+      await txn.update(
+        'ops_work_items',
+        {
+          'state': state,
+          'assignee_uid': aggregate['assignee_uid']?.toString(),
+          'decided_by': aggregate['decided_by']?.toString(),
+          'reason': aggregate['reason']?.toString(),
+          'record_version': ((existing.single['record_version'] as int?) ?? 1) + 1,
+          'modified_at_ms': nowMs,
+          'deleted_at_ms': aggregate['deleted'] == true ? nowMs : null,
+        },
+        where: 'branch_id=? AND record_uid=?',
+        whereArgs: [branch, recordUid],
+      );
+    }
   }
 }
 

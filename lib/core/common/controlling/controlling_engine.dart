@@ -224,7 +224,7 @@ class ControllingEngine {
             replica.installation == infrastructure.serverInstallation &&
             replica.epoch == infrastructure.serverEpoch &&
             replica.filterVersion == infrastructure.serverFilter &&
-            infrastructure.serverDomains.containsAll(replica.domains)) {
+            infrastructure.serverDomains.intersection(replica.domains).isNotEmpty) {
           if (work.contains(SyncChannel.outbox) ||
               work.contains(SyncChannel.recovery)) {
             final more = await _business.run(

@@ -1,17 +1,27 @@
 import 'package:flutter/material.dart';
 
+import '../../activation/activation_service.dart';
+import '../../core/common/controlling/controlling_engine.dart';
 import '../../core/database/app_database.dart';
 import 'data_import_service.dart';
 
 /// Administration Access & Security submodule:
-/// - Role & Function Permission Matrix (read + Owner-governed change requests)
+/// - Role & Function Permission Matrix (read + Owner-governed live updates)
 /// - Session Timeout & Step-Up Authentication Policy
 /// - Pending Critical Change Approvals & Recovery handoff
 /// - Redacted Audit & Activity Log Viewer
 class AccessSecurityPage extends StatefulWidget {
-  const AccessSecurityPage({super.key, this.database, this.onRequestRecovery});
+  const AccessSecurityPage({
+    super.key,
+    this.database,
+    this.api,
+    this.controller,
+    this.onRequestRecovery,
+  });
 
   final AppDatabase? database;
+  final ActivationService? api;
+  final ControllingEngine? controller;
   final VoidCallback? onRequestRecovery;
 
   @override
@@ -32,8 +42,13 @@ class _AccessSecurityPageState extends State<AccessSecurityPage> {
   String _auditSearch = '';
   String _featureSearch = '';
 
-  AdministrationService? get _service =>
-      widget.database == null ? null : AdministrationService(widget.database!);
+  AdministrationService? get _service => widget.database == null
+      ? null
+      : AdministrationService(
+          widget.database!,
+          api: widget.api,
+          controller: widget.controller,
+        );
 
   @override
   void initState() {
@@ -111,165 +126,307 @@ class _AccessSecurityPageState extends State<AccessSecurityPage> {
     AdminPolicySnapshot policy,
     List<Map<String, Object?>> users,
   ) async {
-    String targetRole = 'EMPLOYEE';
+    final service = _service;
+    if (service == null) return;
+    String targetRole = 'SENIOR_EMPLOYEE';
     int? targetUserId;
     final reasonCtrl = TextEditingController();
-    final grants = <String, bool>{};
-    final candidateFeatures =
-        policy.features.values
-            .where((f) => f.featureKey.startsWith('admin.'))
-            .toList()
-          ..sort((a, b) => a.featureKey.compareTo(b.featureKey));
+    final changes = <String, bool>{};
+    String dialogFilter = '';
+    bool loadingMatrix = false;
+    String? matrixNote;
 
+    List<Map<String, Object?>> buildLocalItems() {
+      final list = policy.features.values.toList()
+        ..sort((a, b) => a.featureKey.compareTo(b.featureKey));
+      return [
+        for (final f in list)
+          {
+            'feature_key': f.featureKey,
+            'feature_name': f.featureName,
+            'module_key': f.moduleKey,
+            'enabled': f.enabled,
+            'ceiling_allowed':
+                f.enabled ||
+                (!AdminPolicySnapshot.isPlanReason(f.reasonCode) &&
+                    f.reasonCode != 'BRANCH_DISABLED' &&
+                    f.reasonCode != 'MODULE_DISABLED'),
+            'reason_code': f.reasonCode,
+          },
+      ];
+    }
+
+    var matrixItems = buildLocalItems();
+
+    Future<void> loadRemoteMatrix(
+      void Function(void Function()) setDialogState,
+    ) async {
+      if (widget.api == null) {
+        matrixNote = 'Offline mode: staging policy request locally.';
+        return;
+      }
+      setDialogState(() {
+        loadingMatrix = true;
+        matrixNote = null;
+      });
+      try {
+        final data = await service.fetchHostingRolePermissions(
+          roleCode: targetRole,
+          userId: targetUserId ?? 0,
+        );
+        final raw = (data['features'] as List?) ?? const [];
+        final parsed =
+            raw
+                .whereType<Map>()
+                .map((m) => Map<String, Object?>.from(m))
+                .toList()
+              ..sort(
+                (a, b) => (a['feature_key']?.toString() ?? '').compareTo(
+                  b['feature_key']?.toString() ?? '',
+                ),
+              );
+        setDialogState(() {
+          if (parsed.isNotEmpty) {
+            matrixItems = parsed;
+          }
+          changes.clear();
+          loadingMatrix = false;
+          matrixNote = 'Loaded live Hosting permissions for $targetRole.';
+        });
+      } catch (e) {
+        setDialogState(() {
+          loadingMatrix = false;
+          matrixItems = buildLocalItems();
+          matrixNote = 'Using local catalog ($e)';
+        });
+      }
+    }
+
+    var initialized = false;
     final submitted = await showDialog<bool>(
       context: context,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialogState) => AlertDialog(
-          title: const Text('Request Role / Function Permission Policy'),
-          content: SizedBox(
-            width: 520,
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text(
-                    'Designated Owner Device can stage staff role/function grants '
-                    'within the active branch plan ceiling. Changes sync to '
-                    'staff devices after Hosting Owner API approval.',
-                    style: TextStyle(fontSize: 12),
-                  ),
-                  const SizedBox(height: 12),
-                  DropdownButtonFormField<String>(
-                    initialValue: targetRole,
-                    decoration: const InputDecoration(
-                      labelText: 'Target Role',
-                      border: OutlineInputBorder(),
+        builder: (ctx, setDialogState) {
+          if (!initialized) {
+            initialized = true;
+            if (widget.api != null) {
+              Future.microtask(() => loadRemoteMatrix(setDialogState));
+            }
+          }
+          final visibleItems = matrixItems.where((item) {
+            if (dialogFilter.trim().isEmpty) return true;
+            final q = dialogFilter.trim().toLowerCase();
+            return (item['feature_key']?.toString().toLowerCase() ?? '')
+                    .contains(q) ||
+                (item['feature_name']?.toString().toLowerCase() ?? '').contains(
+                  q,
+                ) ||
+                (item['module_key']?.toString().toLowerCase() ?? '').contains(
+                  q,
+                );
+          }).toList();
+
+          return AlertDialog(
+            title: Text(
+              widget.api != null
+                  ? 'Manage Staff Role / Function Permissions'
+                  : 'Request Role / Function Permission Policy',
+            ),
+            content: SizedBox(
+              width: 540,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      widget.api != null
+                          ? 'Designated Owner Device updates staff role permissions '
+                                'directly on Hosting within your branch plan ceiling. '
+                                'Staff devices enforce changes on their next System Sync.'
+                          : 'Designated Owner Device can stage staff role/function grants '
+                                'within the active branch plan ceiling.',
+                      style: const TextStyle(fontSize: 12),
                     ),
-                    items: const [
-                      DropdownMenuItem(
-                        value: 'EMPLOYEE',
-                        child: Text('Employee'),
+                    const SizedBox(height: 12),
+                    DropdownButtonFormField<String>(
+                      initialValue: targetRole,
+                      decoration: const InputDecoration(
+                        labelText: 'Target Role',
+                        border: OutlineInputBorder(),
                       ),
-                      DropdownMenuItem(
-                        value: 'SENIOR_EMPLOYEE',
-                        child: Text('Senior Employee'),
-                      ),
-                      DropdownMenuItem(
-                        value: 'MANAGER',
-                        child: Text('Manager'),
-                      ),
-                    ],
-                    onChanged: (v) {
-                      if (v != null) setDialogState(() => targetRole = v);
-                    },
-                  ),
-                  const SizedBox(height: 10),
-                  DropdownButtonFormField<int?>(
-                    initialValue: targetUserId,
-                    decoration: const InputDecoration(
-                      labelText: 'Specific Staff Member (optional)',
-                      border: OutlineInputBorder(),
-                    ),
-                    items: [
-                      const DropdownMenuItem<int?>(
-                        value: null,
-                        child: Text('All users with selected role'),
-                      ),
-                      for (final u in users)
-                        if (u['user_id'] is int)
-                          DropdownMenuItem<int?>(
-                            value: u['user_id'] as int,
-                            child: Text(
-                              '${u['display_name'] ?? 'User'} (${u['role_code'] ?? ''})',
-                            ),
-                          ),
-                    ],
-                    onChanged: (v) => setDialogState(() => targetUserId = v),
-                  ),
-                  const SizedBox(height: 10),
-                  TextField(
-                    controller: reasonCtrl,
-                    decoration: const InputDecoration(
-                      labelText: 'Reason (required)',
-                      hintText:
-                          'e.g. Grant stock import & backup access to manager',
-                      border: OutlineInputBorder(),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  const Text(
-                    'Select Functions to Grant / Revoke (plan-blocked items locked):',
-                    style: TextStyle(fontWeight: FontWeight.w600, fontSize: 12),
-                  ),
-                  const SizedBox(height: 6),
-                  SizedBox(
-                    height: 210,
-                    child: ListView.builder(
-                      itemCount: candidateFeatures.length,
-                      itemBuilder: (_, idx) {
-                        final f = candidateFeatures[idx];
-                        final planBlocked =
-                            !f.enabled &&
-                            AdminPolicySnapshot.isPlanReason(f.reasonCode);
-                        final checked = grants[f.featureKey] ?? false;
-                        return CheckboxListTile(
-                          dense: true,
-                          value: checked,
-                          onChanged: planBlocked
-                              ? null
-                              : (v) => setDialogState(() {
-                                  if (v == true) {
-                                    grants[f.featureKey] = true;
-                                  } else {
-                                    grants.remove(f.featureKey);
-                                  }
-                                }),
-                          title: Text(
-                            f.featureKey,
-                            style: const TextStyle(fontSize: 12),
-                          ),
-                          subtitle: Text(
-                            planBlocked
-                                ? 'Blocked by plan (${f.reasonCode})'
-                                : f.featureName,
-                            style: const TextStyle(fontSize: 11),
-                          ),
-                        );
+                      items: const [
+                        DropdownMenuItem(
+                          value: 'EMPLOYEE',
+                          child: Text('Employee'),
+                        ),
+                        DropdownMenuItem(
+                          value: 'SENIOR_EMPLOYEE',
+                          child: Text('Senior Employee'),
+                        ),
+                        DropdownMenuItem(
+                          value: 'MANAGER',
+                          child: Text('Manager'),
+                        ),
+                      ],
+                      onChanged: (v) {
+                        if (v != null && v != targetRole) {
+                          setDialogState(() {
+                            targetRole = v;
+                            changes.clear();
+                          });
+                          loadRemoteMatrix(setDialogState);
+                        }
                       },
                     ),
-                  ),
-                ],
+                    const SizedBox(height: 10),
+                    DropdownButtonFormField<int?>(
+                      initialValue: targetUserId,
+                      decoration: const InputDecoration(
+                        labelText: 'Specific Staff Member (optional)',
+                        border: OutlineInputBorder(),
+                      ),
+                      items: [
+                        const DropdownMenuItem<int?>(
+                          value: null,
+                          child: Text('All users with selected role'),
+                        ),
+                        for (final u in users)
+                          if (u['user_id'] is int)
+                            DropdownMenuItem<int?>(
+                              value: u['user_id'] as int,
+                              child: Text(
+                                '${u['display_name'] ?? 'User'} (${u['role_code'] ?? ''})',
+                              ),
+                            ),
+                      ],
+                      onChanged: (v) {
+                        setDialogState(() {
+                          targetUserId = v;
+                          changes.clear();
+                        });
+                        loadRemoteMatrix(setDialogState);
+                      },
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: reasonCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Reason (required)',
+                        hintText: 'e.g. Grant stock import & backup access to senior staff',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      decoration: const InputDecoration(
+                        prefixIcon: Icon(Icons.search),
+                        labelText: 'Filter functions by key or module',
+                        border: OutlineInputBorder(),
+                        isDense: true,
+                      ),
+                      onChanged: (v) => setDialogState(() => dialogFilter = v),
+                    ),
+                    const SizedBox(height: 6),
+                    if (loadingMatrix) const LinearProgressIndicator(),
+                    if (matrixNote != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 4, bottom: 4),
+                        child: Text(
+                          matrixNote!,
+                          style: const TextStyle(fontSize: 11),
+                        ),
+                      ),
+                    Text(
+                      'Toggle Functions (${changes.length} pending change(s), plan-blocked locked):',
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w600,
+                        fontSize: 12,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    SizedBox(
+                      height: 220,
+                      child: ListView.builder(
+                        itemCount: visibleItems.length,
+                        itemBuilder: (_, idx) {
+                          final item = visibleItems[idx];
+                          final key = item['feature_key']?.toString() ?? '';
+                          final name = item['feature_name']?.toString() ?? key;
+                          final mod = item['module_key']?.toString() ?? '';
+                          final baseEnabled = item['enabled'] == true;
+                          final ceilingAllowed =
+                              item['ceiling_allowed'] != false;
+                          final reasonCode =
+                              item['reason_code']?.toString() ?? '';
+                          final effective = changes[key] ?? baseEnabled;
+                          return CheckboxListTile(
+                            dense: true,
+                            value: effective,
+                            onChanged: !ceilingAllowed
+                                ? null
+                                : (v) => setDialogState(() {
+                                    final next = v == true;
+                                    if (next == baseEnabled) {
+                                      changes.remove(key);
+                                    } else {
+                                      changes[key] = next;
+                                    }
+                                  }),
+                            title: Text(
+                              key,
+                              style: const TextStyle(fontSize: 12),
+                            ),
+                            subtitle: Text(
+                              !ceilingAllowed
+                                  ? 'Blocked by plan/branch ($reasonCode)'
+                                  : '$mod · $name',
+                              style: const TextStyle(fontSize: 11),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(false),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.of(ctx).pop(true),
-              child: const Text('Stage Policy Request'),
-            ),
-          ],
-        ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(false),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                onPressed: changes.isEmpty
+                    ? null
+                    : () => Navigator.of(ctx).pop(true),
+                child: Text(
+                  widget.api != null
+                      ? 'Apply to Hosting (${changes.length})'
+                      : 'Stage Policy Request',
+                ),
+              ),
+            ],
+          );
+        },
       ),
     );
 
     if (submitted != true || !mounted) return;
     try {
-      final uid = await _service!.submitRolePermissionPolicyRequest(
+      final uid = await service.submitRolePermissionPolicyRequest(
         targetRole: targetRole,
         targetUserId: targetUserId,
-        requestedGrants: grants,
+        requestedGrants: changes,
         reason: reasonCtrl.text,
       );
+      await widget.controller?.refreshAll();
       await _load();
       if (mounted) {
         setState(
-          () => _message =
-              'Permission policy request $uid staged (PENDING_HOSTING_SYNC).',
+          () => _message = widget.api != null
+              ? 'Role permissions updated on Hosting ($uid) and synced.'
+              : 'Permission policy request $uid staged (PENDING_HOSTING_SYNC).',
         );
       }
     } catch (e) {

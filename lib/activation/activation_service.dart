@@ -633,6 +633,45 @@ class ActivationService {
     }
   }
 
+  /// Authenticated JSON API helper for live POS Administration operations
+  /// (Owner Device Management, Role/Function Permissions, Branch Settings).
+  /// Reuses the verified bearer token and auto-refreshes once on HTTP 401.
+  Future<Map<String, dynamic>> authenticatedJson(
+    String method,
+    String path, {
+    Map<String, String>? query,
+    Map<String, Object?>? body,
+    String operation = 'Hosting API request',
+  }) async {
+    var session = await _sessionWithFreshAccessToken();
+
+    Future<http.Response> send(ActivationSession current) {
+      final resolved = _baseUri.resolve(path);
+      final uri = query == null || query.isEmpty
+          ? resolved
+          : resolved.replace(queryParameters: query);
+      final headers = <String, String>{
+        'Accept': 'application/json',
+        'Authorization': 'Bearer ${current.accessToken}',
+        if (body != null) 'Content-Type': 'application/json',
+      };
+      final encoded = body == null ? null : jsonEncode(body);
+      return switch (method.toUpperCase()) {
+        'GET' => _client.get(uri, headers: headers),
+        'POST' => _client.post(uri, headers: headers, body: encoded),
+        'PUT' => _client.put(uri, headers: headers, body: encoded),
+        _ => throw ArgumentError('Unsupported HTTP method: $method'),
+      }.timeout(const Duration(seconds: 20));
+    }
+
+    var response = await send(session);
+    if (response.statusCode == 401) {
+      session = await _refreshAccessToken(session);
+      response = await send(session);
+    }
+    return _responseData(response, operation);
+  }
+
   Future<ActivationSession> _sessionWithFreshAccessToken({
     ActivationSession? startingSession,
   }) async {

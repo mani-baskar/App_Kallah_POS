@@ -1522,4 +1522,277 @@ void main() {
     }
   });
 
+  test(
+      'SystemSyncEngine persists owner_device_id and branch_settings without generating PUSH events',
+      () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    SharedPreferencesAsyncPlatform.instance =
+        InMemorySharedPreferencesAsync.empty();
+    final folder = Directory.systemTemp.createTempSync('kallah_admin_sync_');
+    final database = await _createDatabase(folder, userId: 101);
+    try {
+      final provider = AppDataProvider()..bindDatabase(database);
+      final session = ActivationSession(
+        username: 'owner@kallah.test',
+        licenseKey: 'LIC-1',
+        deviceKey: 'DEV-1',
+        databaseKey: base64UrlEncode(List<int>.generate(32, (i) => i + 1)),
+        expiresAt: DateTime.now().toUtc().add(const Duration(days: 60)),
+        accessToken: 'test-access-token',
+        tenantUid: 'test-tenant',
+        branchUid: 'test-branch',
+        deviceUid: '42',
+        userId: 101,
+        roleCode: 'owner',
+      );
+      final payload = {
+        'success': true,
+        'data': {
+          'contract': 1,
+          'activated': true,
+          'tenant_id': 'test-tenant',
+          'branch_id': 'test-branch',
+          'device_id': 42,
+          'owner_device_id': 42,
+          'is_owner_device': true,
+          'current_user': {'user_id': 101, 'role_code': 'owner'},
+          'license_expires_at': DateTime.now()
+              .toUtc()
+              .add(const Duration(days: 60))
+              .toIso8601String(),
+          'catalog_revision': List.filled(64, 'e').join(),
+          'catalog_changed': true,
+          'business': {'tenant_name': 'KALLAH Live Mart'},
+          'modules': [
+            {
+              'module_key': 'administration',
+              'title': 'Administration',
+              'group_key': 'BUSINESS MANAGEMENT',
+              'icon_key': 'admin_panel_settings',
+              'display_order': 14,
+              'enabled': true,
+            },
+          ],
+          'features': [
+            for (final key in AdminFunctionKeys.all)
+              {
+                'module_key': 'administration',
+                'feature_key': key,
+                'feature_name': key,
+                'feature_group': 'Administration',
+                'enabled': true,
+                'reason_code': 'ROLE_GRANTED',
+              },
+          ],
+          'branch_devices': _devices,
+          'branch_users': _users,
+          'branch_settings': {
+            'admin.business.invoice_numbering': {
+              'prefix': 'LIVE',
+              'separator': '/',
+              'pad_width': 5,
+            },
+            'admin.security.session_policy': {
+              'inactivity_minutes': 30,
+              'require_step_up_auth': true,
+            },
+          },
+          'plan': {'code': 'gold', 'name': 'Gold', 'status': 'ACTIVE'},
+          'plan_limits': {'devices': 5},
+          'notices_revision': List.filled(64, 'f').join(),
+          'notices_changed': true,
+          'notices': const [],
+        },
+      };
+      final engine = SystemSyncEngine(
+        database: database,
+        initialSession: session,
+        sessionProvider: () async => session,
+        provider: provider,
+        onState: (_, _) {},
+        onCatalogChanged: () async {},
+        onSessionRejected: () => fail('Valid session must not be rejected'),
+        client: MockClient(
+          (_) async => http.Response(jsonEncode(payload), 200),
+        ),
+        installedVersionOverride: '1.0.0',
+        installedBuildNumberOverride: 1,
+      );
+      engine.activate();
+      expect(await engine.syncNow(), isTrue);
+
+      final service = AdministrationService(database);
+      final policy = await service.loadPolicy();
+      expect(policy.actor.isOwnerDevice, isTrue);
+      expect(policy.actor.ownerDeviceReason, contains('Hosting policy'));
+
+      final settingsSnap = await service.loadBusinessSettingsSnapshot();
+      final settings = settingsSnap['settings'] as AdminBusinessSettings;
+      expect(settings.invoicePrefix, 'LIVE');
+      expect(settings.invoiceSeparator, '/');
+      expect(settings.invoicePadWidth, 5);
+
+      final secSnap = await service.loadAccessSecuritySnapshot();
+      final secPolicy = secSnap['session_policy'] as AdminSessionSecurityPolicy;
+      expect(secPolicy.inactivityMinutes, 30);
+
+      // SystemSync writes must never enqueue outgoing PUSH events.
+      expect(await database.pendingPush(), isEmpty);
+      engine.dispose();
+    } finally {
+      await database.close();
+      folder.deleteSync(recursive: true);
+    }
+  });
+
+  test(
+      'AdministrationService.restoreEncryptedBackup safely restores SQLCipher snapshot and logs audit',
+      () async {
+    final folder = Directory.systemTemp.createTempSync('kallah_restore_test_');
+    final database = await _createDatabase(folder, userId: 101);
+    try {
+      await database.applySystemRoster(devices: _devices, users: _users);
+      await database.applySystemCatalog(
+        modules: const [
+          {
+            'module_key': 'administration',
+            'title': 'Administration',
+            'enabled': true,
+          },
+        ],
+        features: [
+          for (final key in AdminFunctionKeys.all)
+            {
+              'module_key': 'administration',
+              'feature_key': key,
+              'feature_name': key,
+              'feature_group': 'Administration',
+              'enabled': true,
+              'reason_code': 'ROLE_GRANTED',
+            },
+        ],
+        assetModules: _seed,
+      );
+
+      final service = AdministrationService(database);
+      final backupDir = Directory(path.join(folder.path, 'backups'));
+
+      // 1. Save initial setting ('BEFORE') and create encrypted backup.
+      final initial =
+          (await service.loadBusinessSettingsSnapshot())['settings']
+              as AdminBusinessSettings;
+      await service.saveBusinessSettings(
+        initial.copyWith(invoicePrefix: 'BEFORE', invoicePadWidth: 5),
+        functionKey: AdminFunctionKeys.businessSettingsInvoiceNumbering,
+      );
+      final snapshot = await service.createEncryptedBackup(
+        backupDirOverride: backupDir,
+      );
+
+      // 2. Mutate database after backup ('MUTATED').
+      await service.saveBusinessSettings(
+        initial.copyWith(invoicePrefix: 'MUTATED', invoicePadWidth: 6),
+        functionKey: AdminFunctionKeys.businessSettingsInvoiceNumbering,
+      );
+      final mutated =
+          (await service.loadBusinessSettingsSnapshot())['settings']
+              as AdminBusinessSettings;
+      expect(mutated.invoicePrefix, 'MUTATED');
+
+      // 3. Execute actual safe restore (confirming pending local push queue).
+      final integrity = await service.restoreEncryptedBackup(
+        snapshot,
+        allowWithPendingSync: true,
+        backupDirOverride: backupDir,
+      );
+      expect(integrity.ok, isTrue);
+      expect(integrity.foreignKeyViolations, 0);
+
+      // 4. Verify live DB reverted to 'BEFORE', safety backup exists, and audit logged.
+      final restored =
+          (await service.loadBusinessSettingsSnapshot())['settings']
+              as AdminBusinessSettings;
+      expect(restored.invoicePrefix, 'BEFORE');
+      expect(restored.invoicePadWidth, 5);
+
+      final allBackups = await service.listLocalBackups(
+        backupDirOverride: backupDir,
+      );
+      expect(allBackups.length, greaterThanOrEqualTo(2));
+
+      final audits = await service.loadAuditLogs(entityType: 'backup');
+      expect(
+        audits.any((a) => a['action'] == 'RESTORE_ENCRYPTED_BACKUP'),
+        isTrue,
+      );
+    } finally {
+      await database.close();
+      folder.deleteSync(recursive: true);
+    }
+  });
+
+  test(
+      'Business Sync v2 BranchSettingsDomainAdapter and WorkItemsDomainAdapter apply changes cleanly',
+      () async {
+    final folder = Directory.systemTemp.createTempSync('kallah_v2_adapters_');
+    final database = await _createDatabase(folder, userId: 101);
+    try {
+      final branchId = (await (await database.open()).query(
+        'org_branches',
+        columns: ['branch_id'],
+        limit: 1,
+      )).single['branch_id'] as int;
+
+      await database.transaction((txn) async {
+        await BranchSettingsDomainAdapter.applyAggregate(
+          txn,
+          branchUid: 'test-branch',
+          deviceUid: '42',
+          aggregate: const {
+            'setting_code': 'admin.business.tax_defaults',
+            'value': {'gst_enabled': true, 'default_tax_rate_bps': 1200},
+          },
+        );
+        await WorkItemsDomainAdapter.applyAggregate(
+          txn,
+          branch: branchId,
+          recordUid: 'wi-test-1',
+          aggregate: const {
+            'source_kind': 'CATALOG_CHANGE',
+            'source_uid': 'reports.export_profit',
+            'action_code': 'REQUEST_CATALOG_CHANGE',
+            'state': 'PENDING_REVIEW',
+            'requested_by': 'owner',
+            'reason': 'Need export feature',
+            'request_key': 'req-wi-test-1',
+          },
+        );
+      });
+
+      final sql = await database.open();
+      final settingRows = await sql.query(
+        'app_settings',
+        where:
+            "scope_type='BRANCH' AND scope_uid='test-branch' AND setting_key='admin.business.tax_defaults'",
+      );
+      expect(settingRows, hasLength(1));
+      expect(settingRows.single['sync_status'], 'SYNCED');
+      expect(
+        jsonDecode(settingRows.single['value_json'] as String),
+        {'gst_enabled': true, 'default_tax_rate_bps': 1200},
+      );
+
+      final workRows = await sql.query(
+        'ops_work_items',
+        where: 'branch_id=? AND record_uid=?',
+        whereArgs: [branchId, 'wi-test-1'],
+      );
+      expect(workRows, hasLength(1));
+      expect(workRows.single['state'], 'PENDING_REVIEW');
+      expect(await database.pendingPush(), isEmpty);
+    } finally {
+      await database.close();
+      folder.deleteSync(recursive: true);
+    }
+  });
 }

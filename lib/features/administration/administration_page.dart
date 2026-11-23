@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../activation/activation_service.dart';
 import '../../core/common/app_data_provider.dart';
 import '../../core/common/controlling/controlling_engine.dart';
 import '../../core/common/sync/system_sync/system_sync_engine.dart';
@@ -21,6 +22,7 @@ class AdministrationPage extends StatefulWidget {
   const AdministrationPage({
     super.key,
     required this.database,
+    this.api,
     this.controller,
     this.notices = const <SystemNotice>[],
     this.appVersion,
@@ -29,6 +31,7 @@ class AdministrationPage extends StatefulWidget {
   });
 
   final AppDatabase database;
+  final ActivationService? api;
   final ControllingEngine? controller;
   final List<SystemNotice> notices;
   final String? appVersion;
@@ -166,20 +169,30 @@ class _AdministrationPageState extends State<AdministrationPage> {
         'data_management' => DataManagementPage(database: widget.database),
         'access_security' => AccessSecurityPage(
           database: widget.database,
+          api: widget.api,
+          controller: widget.controller,
           onRequestRecovery: widget.onRequestRecovery,
         ),
         'license_devices' => LicenseDevicesPage(
           database: widget.database,
+          api: widget.api,
+          controller: widget.controller,
           notices: widget.notices,
           onRequestRecovery: widget.onRequestRecovery,
         ),
-        'business_settings' => BusinessSettingsPage(database: widget.database),
+        'business_settings' => BusinessSettingsPage(
+          database: widget.database,
+          api: widget.api,
+          controller: widget.controller,
+        ),
         'backup_sync' => BackupSyncPage(
           database: widget.database,
+          api: widget.api,
           controller: widget.controller,
         ),
         'system_maintenance' => SystemMaintenancePage(
           database: widget.database,
+          api: widget.api,
           controller: widget.controller,
           notices: widget.notices,
           appVersion: widget.appVersion,

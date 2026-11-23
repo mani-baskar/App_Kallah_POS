@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../activation/activation_service.dart';
 import '../../core/common/controlling/controlling_engine.dart';
 import '../../core/common/sync/system_sync/system_sync_engine.dart';
 import '../../core/database/app_database.dart';
@@ -13,6 +14,7 @@ class SystemMaintenancePage extends StatefulWidget {
   const SystemMaintenancePage({
     super.key,
     this.database,
+    this.api,
     this.controller,
     this.notices = const <SystemNotice>[],
     this.appVersion,
@@ -20,6 +22,7 @@ class SystemMaintenancePage extends StatefulWidget {
   });
 
   final AppDatabase? database;
+  final ActivationService? api;
   final ControllingEngine? controller;
   final List<SystemNotice> notices;
   final String? appVersion;
@@ -37,8 +40,13 @@ class _SystemMaintenancePageState extends State<SystemMaintenancePage> {
   String? _message;
   String _featureFilter = '';
 
-  AdministrationService? get _service =>
-      widget.database == null ? null : AdministrationService(widget.database!);
+  AdministrationService? get _service => widget.database == null
+      ? null
+      : AdministrationService(
+          widget.database!,
+          api: widget.api,
+          controller: widget.controller,
+        );
 
   @override
   void initState() {

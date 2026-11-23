@@ -776,6 +776,97 @@ class AppDatabase {
     await (await open()).transaction(apply);
   }
 
+  /// Applies Hosting-authoritative Owner device designation (`security.owner_device_id`)
+  /// and replicable branch settings (`admin.business.*`, `admin.security.session_policy`)
+  /// received via System Sync without generating outgoing PUSH events.
+  Future<void> applySystemAdminSync({
+    int? ownerDeviceId,
+    Map<String, Map<String, dynamic>>? branchSettings,
+    Transaction? transaction,
+  }) async {
+    final activeBranch = branchUid;
+    final currentDevice = deviceId;
+    if (activeBranch == null ||
+        activeBranch.isEmpty ||
+        currentDevice == null ||
+        currentDevice <= 0) {
+      return;
+    }
+    const allowedSettings = <String>{
+      'admin.business.tax_defaults',
+      'admin.business.financial_period',
+      'admin.business.invoice_numbering',
+      'admin.business.receipt_template',
+      'admin.business.locale_defaults',
+      'admin.security.session_policy',
+    };
+    final toWrite = <String, Map<String, dynamic>>{};
+    if (ownerDeviceId != null && ownerDeviceId > 0) {
+      toWrite['security.owner_device_id'] = <String, dynamic>{
+        'device_id': ownerDeviceId,
+      };
+    }
+    if (branchSettings != null) {
+      for (final entry in branchSettings.entries) {
+        if (allowedSettings.contains(entry.key)) {
+          toWrite[entry.key] = entry.value;
+        }
+      }
+    }
+    if (toWrite.isEmpty) return;
+
+    Future<void> apply(Transaction txn) async {
+      final markerUid = (await txn.rawQuery(
+        'SELECT lower(hex(randomblob(16))) AS uid',
+      )).single['uid'] as String;
+      await txn.insert('syn_queue', {
+        'event_uid': markerUid,
+        'direction': 'PULL',
+        'table_name': 'app_settings',
+        'record_uid': activeBranch,
+        'changes_json': '{}',
+        'device_uid': currentDevice.toString(),
+        'branch_uid': activeBranch,
+        'created_at': DateTime.now().toUtc().millisecondsSinceEpoch,
+        'status': 'APPLYING',
+      });
+      for (final entry in toWrite.entries) {
+        final existing = await txn.query(
+          'app_settings',
+          columns: ['setting_id'],
+          where: 'scope_type=? AND scope_uid=? AND setting_key=?',
+          whereArgs: ['BRANCH', activeBranch, entry.key],
+          limit: 1,
+        );
+        final payload = <String, Object?>{
+          'value_json': jsonEncode(entry.value),
+          'sync_status': 'SYNCED',
+          'deleted_at_ms': null,
+        };
+        if (existing.isEmpty) {
+          await txn.insert('app_settings', {
+            ...payload,
+            'setting_uid': 'system:branch:$activeBranch:${entry.key}',
+            'scope_type': 'BRANCH',
+            'scope_uid': activeBranch,
+            'setting_key': entry.key,
+          });
+        } else {
+          await txn.update(
+            'app_settings',
+            payload,
+            where: 'setting_id=?',
+            whereArgs: [existing.single['setting_id']],
+          );
+        }
+      }
+      await txn.delete('syn_queue', where: 'event_uid=?', whereArgs: [markerUid]);
+    }
+
+    if (transaction != null) return apply(transaction);
+    await (await open()).transaction(apply);
+  }
+
   Future<void> applySystemCatalog({
     required List<Map<String, dynamic>> modules,
     required List<Map<String, dynamic>> features,

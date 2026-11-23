@@ -602,6 +602,22 @@ class SystemSyncEngine {
           : null;
       final plan = data['plan'] as Map<String, dynamic>?;
       final limits = data['plan_limits'] as Map<String, dynamic>?;
+      final rawOwnerDev = data['owner_device_id'];
+      final ownerDeviceId = rawOwnerDev is int
+          ? rawOwnerDev
+          : int.tryParse(rawOwnerDev?.toString() ?? '');
+      Map<String, Map<String, dynamic>>? branchSettings;
+      final rawBranchSettings = data['branch_settings'];
+      if (catalogChanged && rawBranchSettings is Map) {
+        branchSettings = <String, Map<String, dynamic>>{};
+        for (final entry in rawBranchSettings.entries) {
+          if (entry.key is String && entry.value is Map) {
+            branchSettings[entry.key as String] = Map<String, dynamic>.from(
+              entry.value as Map,
+            );
+          }
+        }
+      }
       if (!active()) return false;
       final envelope = data['signed_write_lease'];
       final lease = await () async {
@@ -623,7 +639,11 @@ class SystemSyncEngine {
           return null;
         }
       }();
-      if (catalogChanged || plan != null || limits != null || lease != null) {
+      if (catalogChanged ||
+          plan != null ||
+          limits != null ||
+          lease != null ||
+          ownerDeviceId != null) {
         final db = await database.open();
         await db.transaction((txn) async {
           if (lease != null) {
@@ -659,6 +679,11 @@ class SystemSyncEngine {
               transaction: txn,
             );
           }
+          await database.applySystemAdminSync(
+            ownerDeviceId: ownerDeviceId,
+            branchSettings: branchSettings,
+            transaction: txn,
+          );
           await database.applySystemPlan(
             plan: plan,
             limits: limits,

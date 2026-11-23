@@ -2336,6 +2336,7 @@ class _KallahAppState extends State<KallahApp>
               : _selectedId == 'administration' && _database != null
                   ? AdministrationPage(
                       database: _database!,
+                      api: _activationService,
                       controller: _controller,
                       notices: _systemNotices,
                       appVersion: _appVersion,
