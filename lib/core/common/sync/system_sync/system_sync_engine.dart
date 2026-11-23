@@ -811,7 +811,7 @@ class _SystemSyncLoadingLineState extends State<SystemSyncLoadingLine>
   }
   @override
   Widget build(BuildContext context) {
-    if (!widget.active) return const SizedBox.shrink();
+    if (!widget.active) return const SizedBox(height: 3);
     final scheme = Theme.of(context).colorScheme;
     return SizedBox(
       height: 3,
