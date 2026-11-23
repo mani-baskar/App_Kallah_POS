@@ -482,13 +482,11 @@ class _OverviewPageState extends State<OverviewPage> {
                     children: [
                       Icon(Icons.check_circle, size: 14, color: goodColor),
                       const SizedBox(width: 5),
-                      Flexible(
-                        child: Text(
-                          value,
-                          style: theme.textTheme.labelMedium?.copyWith(
-                            fontWeight: FontWeight.w800,
-                            color: goodColor,
-                          ),
+                      Text(
+                        value,
+                        style: theme.textTheme.labelMedium?.copyWith(
+                          fontWeight: FontWeight.w800,
+                          color: goodColor,
                         ),
                       ),
                     ],
