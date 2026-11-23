@@ -199,22 +199,28 @@ class _InventoryStockLedgerPageState extends State<InventoryStockLedgerPage> {
           }).toList();
 
     final totalCount = _paged?.totalCount ?? widget.snapshot.totalMovementCount;
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
 
     return Column(
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(12, 10, 12, 5),
+          padding: const EdgeInsets.fromLTRB(15, 17, 15, 11),
           child: Wrap(
-            spacing: 8,
-            runSpacing: 6,
+            spacing: 11,
+            runSpacing: 11,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               Text(
                 'Stock Ledger ($totalCount)',
-                style: Theme.of(context).textTheme.titleMedium,
+                 style: theme.textTheme.headlineSmall?.copyWith(
+                   fontWeight: FontWeight.w800,
+                 ),
               ),
               DropdownButton<String>(
                 value: _reason,
+                 borderRadius: BorderRadius.circular(18),
+                 icon: const Icon(Icons.keyboard_arrow_down_rounded),
                 isDense: true,
                 items: const [
                   DropdownMenuItem(value: 'ALL', child: Text('All types')),
@@ -255,6 +261,8 @@ class _InventoryStockLedgerPageState extends State<InventoryStockLedgerPage> {
               if (widget.snapshot.stocked.isNotEmpty)
                 DropdownButton<int?>(
                   value: _itemIdFilter,
+                   borderRadius: BorderRadius.circular(18),
+                   icon: const Icon(Icons.keyboard_arrow_down_rounded),
                   isDense: true,
                   items: [
                     const DropdownMenuItem<int?>(
@@ -282,6 +290,10 @@ class _InventoryStockLedgerPageState extends State<InventoryStockLedgerPage> {
                       : _showPostMovementDialog,
                   icon: const Icon(Icons.add, size: 18),
                   label: const Text('Post Movement'),
+                   style: FilledButton.styleFrom(
+                     minimumSize: const Size(0, 49),
+                     shape: const StadiumBorder(),
+                   ),
                 ),
             ],
           ),
@@ -289,7 +301,43 @@ class _InventoryStockLedgerPageState extends State<InventoryStockLedgerPage> {
         if (_loadingPage) const LinearProgressIndicator(minHeight: 2),
         Expanded(
           child: records.isEmpty
-              ? const Center(child: Text('No stock movements for this filter.'))
+              ? Center(
+                   child: Container(
+                     constraints: const BoxConstraints(
+                       maxWidth: 560,
+                       minHeight: 280,
+                     ),
+                     width: double.infinity,
+                     margin: const EdgeInsets.all(15),
+                     padding: const EdgeInsets.all(22),
+                     decoration: BoxDecoration(
+                       gradient: LinearGradient(
+                         colors: [
+                           colors.surfaceContainerLow,
+                           colors.primaryContainer.withValues(alpha: 0.42),
+                         ],
+                       ),
+                       border: Border.all(color: colors.outlineVariant),
+                       borderRadius: BorderRadius.circular(24),
+                     ),
+                     child: Column(
+                       mainAxisSize: MainAxisSize.min,
+                       mainAxisAlignment: MainAxisAlignment.center,
+                       children: [
+                         Icon(Icons.inventory_2_outlined,
+                             size: 60, color: colors.primary),
+                         const SizedBox(height: 20),
+                         Text(
+                           'No stock movements for this filter.',
+                           textAlign: TextAlign.center,
+                           style: theme.textTheme.titleMedium?.copyWith(
+                             fontWeight: FontWeight.w800,
+                           ),
+                         ),
+                       ],
+                     ),
+                   ),
+                 )
               : ListView.builder(
                   itemCount: records.length,
                   itemBuilder: (context, index) {
@@ -305,22 +353,43 @@ class _InventoryStockLedgerPageState extends State<InventoryStockLedgerPage> {
                         '${two(date.day)}/${two(date.month)}/${date.year}'
                         ' ${two(date.hour)}:${two(date.minute)}';
                     return Card(
-                      margin: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 4,
-                      ),
-                      child: ListTile(
+                       margin: const EdgeInsets.symmetric(
+                         horizontal: 14, vertical: 6,
+                       ),
+                       elevation: 1.2,
+                       shadowColor: colors.primary.withValues(alpha: 0.1),
+                       color: delta >= 0
+                           ? colors.primaryContainer.withValues(alpha: 0.24)
+                           : colors.errorContainer.withValues(alpha: 0.2),
+                       shape: RoundedRectangleBorder(
+                         borderRadius: BorderRadius.circular(20),
+                         side: BorderSide(color: colors.outlineVariant),
+                       ),
+                       child: ListTile(
+                         contentPadding: const EdgeInsets.symmetric(
+                           horizontal: 15, vertical: 9,
+                         ),
                         onTap: (canOpenSource && widget.service != null)
                             ? () => _openSourceDetail('${row['movement_uid']}')
                             : null,
-                        leading: Icon(
-                          delta > 0
-                              ? Icons.add_circle_outline
-                              : Icons.remove_circle_outline,
-                          color: delta > 0
-                              ? Theme.of(context).colorScheme.primary
-                              : Theme.of(context).colorScheme.error,
-                        ),
+                        leading: Container(
+                           width: 45,
+                           height: 45,
+                           decoration: BoxDecoration(
+                             color: delta >= 0
+                                 ? colors.primaryContainer
+                                 : colors.errorContainer,
+                             borderRadius: BorderRadius.circular(14),
+                           ),
+                           child: Icon(
+                             delta > 0
+                                 ? Icons.add_circle_outline
+                                 : Icons.remove_circle_outline,
+                             color: delta > 0
+                                 ? colors.primary
+                                 : colors.error,
+                           ),
+                         ),
                         title: Text('${row['item_name']}'),
                         subtitle: Text(
                           '${row['reason']} · $dateText'
