@@ -101,18 +101,23 @@ class _OverviewPageState extends State<OverviewPage> {
     return '${l.year}-${l.month.toString().padLeft(2, '0')}-${l.day.toString().padLeft(2, '0')} $hh:$mm';
   }
 
+
+  // Overview presentation only. Live data, permissions, refresh, and
+  // navigation callbacks are supplied by the unchanged state above.
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final snap = _snapshot;
     final activated = snap?['activated'] == true;
     final policy = snap?['policy'] as AdminPolicySnapshot?;
+    final primary = theme.colorScheme.primary;
 
     return ListView(
       key: const ValueKey('admin-overview-page'),
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.fromLTRB(16, 18, 16, 28),
       children: [
         Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Expanded(
               child: Column(
@@ -120,32 +125,45 @@ class _OverviewPageState extends State<OverviewPage> {
                 children: [
                   Text(
                     'Administration Overview',
-                    style: theme.textTheme.titleLarge,
+                    style: theme.textTheme.headlineSmall?.copyWith(
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: -0.5,
+                    ),
                   ),
-                  const SizedBox(height: 4),
+                  const SizedBox(height: 7),
                   Text(
                     activated
                         ? 'Live branch posture, sync alerts, license status, and quick access.'
                         : 'Open an administration area below. Live local metrics appear after device activation.',
-                    style: theme.textTheme.bodySmall,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                      height: 1.35,
+                    ),
                   ),
                 ],
               ),
             ),
-            if (activated)
-              IconButton(
-                tooltip: 'Refresh overview',
-                onPressed: _loading ? null : _load,
-                icon: const Icon(Icons.refresh),
+            if (activated) ...[
+              const SizedBox(width: 10),
+              Material(
+                color: primary.withValues(alpha: 0.08),
+                borderRadius: BorderRadius.circular(14),
+                child: IconButton(
+                  tooltip: 'Refresh overview',
+                  onPressed: _loading ? null : _load,
+                  icon: const Icon(Icons.refresh_rounded),
+                  color: primary,
+                ),
               ),
+            ],
           ],
         ),
         if (_loading) ...[
-          const SizedBox(height: 12),
+          const SizedBox(height: 14),
           const LinearProgressIndicator(),
         ],
         if (_error != null) ...[
-          const SizedBox(height: 12),
+          const SizedBox(height: 14),
           Card(
             color: theme.colorScheme.errorContainer,
             child: ListTile(
@@ -165,75 +183,90 @@ class _OverviewPageState extends State<OverviewPage> {
           ),
         ],
         if (activated && snap != null && policy != null) ...[
-          const SizedBox(height: 14),
+          const SizedBox(height: 20),
           if (policy.canUse(AdminFunctionKeys.overviewSystemStatusSummary))
             _buildSystemStatusCard(theme, snap, policy),
-          const SizedBox(height: 10),
+          const SizedBox(height: 14),
           _buildAttentionCards(theme, snap, policy),
         ],
-        const SizedBox(height: 18),
-        Text('Administration Areas', style: theme.textTheme.titleMedium),
-        const SizedBox(height: 10),
+        const SizedBox(height: 28),
+        Row(
+          children: [
+            Icon(Icons.grid_view_rounded, color: primary, size: 23),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                'Administration Areas',
+                style: theme.textTheme.titleLarge?.copyWith(
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: -0.3,
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 14),
         LayoutBuilder(
           builder: (context, constraints) {
-            final columns = constraints.maxWidth >= 800
+            final columns = constraints.maxWidth >= 900
                 ? 3
-                : constraints.maxWidth >= 520
-                ? 2
-                : 1;
-            final cardWidth =
-                (constraints.maxWidth - (columns - 1) * 10) / columns;
+                : constraints.maxWidth >= 360
+                    ? 2
+                    : 1;
+            const gap = 12.0;
+            final width =
+                (constraints.maxWidth - (columns - 1) * gap) / columns;
             return Wrap(
-              spacing: 10,
-              runSpacing: 10,
+              spacing: gap,
+              runSpacing: gap,
               children: [
                 for (final section in widget.sections)
                   SizedBox(
-                    width: cardWidth,
-                    child: Card(
-                      margin: EdgeInsets.zero,
-                      clipBehavior: Clip.antiAlias,
-                      child: InkWell(
-                        key: ValueKey('admin-overview-open-${section.id}'),
-                        onTap: () => widget.onOpenSection(section.id),
-                        child: Padding(
-                          padding: const EdgeInsets.all(13),
-                          child: Row(
-                            children: [
-                              Icon(
-                                section.icon,
-                                color: theme.colorScheme.primary,
-                              ),
-                              const SizedBox(width: 11),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      section.title,
-                                      style: theme.textTheme.titleSmall,
-                                    ),
-                                    const SizedBox(height: 3),
-                                    Text(
-                                      section.subtitle ?? '',
-                                      style: theme.textTheme.bodySmall,
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              const SizedBox(width: 4),
-                              const Icon(Icons.chevron_right, size: 18),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
+                    width: width,
+                    child: _buildAreaCard(theme, section),
                   ),
               ],
             );
           },
         ),
       ],
+    );
+  }
+
+  // A surface tint follows the selected app theme, including dark themes.
+  Widget _softPanel(
+    ThemeData theme, {
+    required Widget child,
+    Color? accent,
+    EdgeInsetsGeometry padding = const EdgeInsets.all(16),
+    double radius = 22,
+  }) {
+    final surface = theme.colorScheme.surface;
+    final tint = accent ?? theme.colorScheme.primary;
+    return Container(
+      padding: padding,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(radius),
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            Color.lerp(surface, tint, 0.085)!,
+            Color.lerp(surface, tint, 0.035)!,
+          ],
+        ),
+        border: Border.all(
+          color: tint.withValues(alpha: 0.13),
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: theme.colorScheme.shadow.withValues(alpha: 0.065),
+            blurRadius: 15,
+            offset: const Offset(0, 5),
+          ),
+        ],
+      ),
+      child: child,
     );
   }
 
@@ -247,68 +280,232 @@ class _OverviewPageState extends State<OverviewPage> {
     final actor = policy.actor;
     final roleLabel = (actor.verified ? actor.roleCode : null) ?? 'Unverified';
     final syncTime = _formatTime(snap['last_system_sync'] as DateTime?);
-    return Card(
-      margin: EdgeInsets.zero,
-      child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Icon(
-                  Icons.storefront_outlined,
-                  color: theme.colorScheme.primary,
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    '${snap['tenant_name'] ?? 'Business'} — ${snap['branch_name'] ?? 'Branch'} (${snap['branch_code'] ?? '-'})',
-                    style: theme.textTheme.titleMedium,
-                  ),
-                ),
-                Chip(
-                  label: Text(
-                    actor.isOwnerDevice ? 'OWNER DEVICE' : roleLabel,
-                    style: const TextStyle(fontSize: 11),
-                  ),
-                  visualDensity: VisualDensity.compact,
-                ),
-              ],
+    final primary = theme.colorScheme.primary;
+    final branchName =
+        '${snap['tenant_name'] ?? 'Business'} — ${snap['branch_name'] ?? 'Branch'} (${snap['branch_code'] ?? '-'})';
+
+    return _softPanel(
+      theme,
+      padding: const EdgeInsets.all(18),
+      radius: 24,
+      child: Stack(
+        children: [
+          Positioned(
+            right: -25,
+            top: -28,
+            child: IgnorePointer(
+              child: Icon(
+                Icons.storefront_outlined,
+                size: 150,
+                color: primary.withValues(alpha: 0.07),
+              ),
             ),
-            const SizedBox(height: 10),
-            Wrap(
-              spacing: 16,
-              runSpacing: 8,
-              children: [
-                _metric(
-                  theme,
-                  'Device',
-                  '${snap['device_label']} (${snap['device_platform']})',
-                ),
-                _metric(
-                  theme,
-                  'Signed-in Actor',
-                  actor.verified
-                      ? '${actor.displayName} ($roleLabel)'
-                      : 'Pending sync',
-                ),
-                _metric(
-                  theme,
-                  'Hosting Readiness',
-                  readiness.name.toUpperCase(),
-                ),
-                _metric(theme, 'Last System Sync', syncTime),
-                _metric(
-                  theme,
-                  'App / Schema',
-                  'v${snap['app_version']} · DB v${snap['schema_version']}',
-                ),
-              ],
-            ),
-          ],
-        ),
+          ),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Container(
+                    width: 48,
+                    height: 48,
+                    decoration: BoxDecoration(
+                      color: primary.withValues(alpha: 0.10),
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: Icon(Icons.storefront_outlined,
+                        color: primary, size: 27),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      branchName,
+                      style: theme.textTheme.titleLarge?.copyWith(
+                        fontWeight: FontWeight.w800,
+                        height: 1.25,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Container(
+                    constraints: const BoxConstraints(maxWidth: 120),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
+                    decoration: BoxDecoration(
+                      color: primary.withValues(alpha: 0.065),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: primary.withValues(alpha: 0.34),
+                      ),
+                    ),
+                    child: Text(
+                      actor.isOwnerDevice ? 'OWNER DEVICE' : roleLabel,
+                      textAlign: TextAlign.center,
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        fontWeight: FontWeight.w800,
+                        color: primary,
+                        letterSpacing: 0.2,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 17),
+              Divider(color: primary.withValues(alpha: 0.14), height: 1),
+              const SizedBox(height: 14),
+              LayoutBuilder(
+                builder: (context, constraints) {
+                  final columns = constraints.maxWidth >= 340 ? 2 : 1;
+                  const gap = 12.0;
+                  final width =
+                      (constraints.maxWidth - (columns - 1) * gap) / columns;
+                  return Wrap(
+                    spacing: gap,
+                    runSpacing: 16,
+                    children: [
+                      SizedBox(
+                        width: width,
+                        child: _heroMetric(
+                          theme,
+                          Icons.smartphone_outlined,
+                          'Device',
+                          '${snap['device_label'] ?? 'Unknown'} (${snap['device_platform'] ?? '-'})',
+                        ),
+                      ),
+                      SizedBox(
+                        width: width,
+                        child: _heroMetric(
+                          theme,
+                          Icons.person_outline_rounded,
+                          'Signed-in Actor',
+                          actor.verified
+                              ? '${actor.displayName} ($roleLabel)'
+                              : 'Pending sync',
+                        ),
+                      ),
+                    ],
+                  );
+                },
+              ),
+              const SizedBox(height: 17),
+              Divider(color: primary.withValues(alpha: 0.14), height: 1),
+              const SizedBox(height: 14),
+              LayoutBuilder(
+                builder: (context, constraints) {
+                  final columns = constraints.maxWidth >= 720
+                      ? 3
+                      : constraints.maxWidth >= 340
+                          ? 2
+                          : 1;
+                  const gap = 12.0;
+                  final width =
+                      (constraints.maxWidth - (columns - 1) * gap) / columns;
+                  return Wrap(
+                    spacing: gap,
+                    runSpacing: 16,
+                    children: [
+                      SizedBox(
+                        width: width,
+                        child: _heroMetric(
+                          theme,
+                          Icons.dns_outlined,
+                          'Hosting Readiness',
+                          readiness.name.toUpperCase(),
+                          highlightReady: readiness == ApiReadiness.ready,
+                        ),
+                      ),
+                      SizedBox(
+                        width: width,
+                        child: _heroMetric(
+                          theme,
+                          Icons.schedule_outlined,
+                          'Last System Sync',
+                          syncTime,
+                        ),
+                      ),
+                      SizedBox(
+                        width: width,
+                        child: _heroMetric(
+                          theme,
+                          Icons.layers_outlined,
+                          'App / Schema',
+                          'v${snap['app_version']} · DB v${snap['schema_version']}',
+                        ),
+                      ),
+                    ],
+                  );
+                },
+              ),
+            ],
+          ),
+        ],
       ),
+    );
+  }
+
+  Widget _heroMetric(
+    ThemeData theme,
+    IconData icon,
+    String label,
+    String value, {
+    bool highlightReady = false,
+  }) {
+    final primary = theme.colorScheme.primary;
+    final goodColor = Colors.green.shade700;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Icon(icon, size: 19, color: primary),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                label,
+                style: theme.textTheme.labelMedium?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+              const SizedBox(height: 4),
+              if (highlightReady)
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: Colors.green.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(99),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.check_circle, size: 14, color: goodColor),
+                      const SizedBox(width: 5),
+                      Flexible(
+                        child: Text(
+                          value,
+                          style: theme.textTheme.labelMedium?.copyWith(
+                            fontWeight: FontWeight.w800,
+                            color: goodColor,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                )
+              else
+                Text(
+                  value,
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
+                    height: 1.25,
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 
@@ -317,6 +514,7 @@ class _OverviewPageState extends State<OverviewPage> {
     Map<String, Object?> snap,
     AdminPolicySnapshot policy,
   ) {
+    // Preserve the existing dynamic local snapshot and authorization logic.
     final pendingQueue = (snap['pending_queue'] as int?) ?? 0;
     final failedQueue = (snap['failed_queue'] as int?) ?? 0;
     final pendingCommands = (snap['pending_commands'] as int?) ?? 0;
@@ -342,136 +540,232 @@ class _OverviewPageState extends State<OverviewPage> {
         .toList();
     final deviceQuotaFull = deviceLimit != null && activeDevices >= deviceLimit;
 
+    final cards = <Widget>[
+      if (policy.canUse(AdminFunctionKeys.overviewSyncAttention))
+        _attentionTile(
+          theme,
+          icon: syncNeedsAttention
+              ? Icons.sync_problem_outlined
+              : Icons.cloud_done_outlined,
+          title: 'Sync Attention',
+          details: [
+            'Queue pending: $pendingQueue · Failed: $failedQueue',
+            'Replica commands pending: $pendingCommands · Conflicts: $conflicts',
+            'Pending Hosting work requests: $pendingApprovals',
+          ],
+          accent: (failedQueue > 0 || conflicts > 0)
+              ? theme.colorScheme.error
+              : theme.colorScheme.primary,
+          onTap: _hasSection('backup_sync')
+              ? () => widget.onOpenSection('backup_sync')
+              : null,
+        ),
+      if (policy.canUse(AdminFunctionKeys.overviewLicenseAttention))
+        _attentionTile(
+          theme,
+          icon: deviceQuotaFull || licenseNotices.isNotEmpty
+              ? Icons.warning_amber_rounded
+              : Icons.workspace_premium_outlined,
+          title: 'License & Device Quota',
+          details: [
+            'Plan: $planName',
+            'Devices: $activeDevices / ${deviceLimit ?? 'Not synced'}',
+            licenseNotices.isNotEmpty
+                ? licenseNotices.first.title
+                : 'No urgent license alerts.',
+          ],
+          accent: deviceQuotaFull || licenseNotices.isNotEmpty
+              ? theme.colorScheme.error
+              : Colors.orange.shade800,
+          onTap: _hasSection('license_devices')
+              ? () => widget.onOpenSection('license_devices')
+              : null,
+        ),
+      // Informational shortcut only: no fabricated security health status.
+      if (_hasSection('access_security'))
+        _attentionTile(
+          theme,
+          icon: Icons.shield_outlined,
+          title: 'Access & Security',
+          details: const [
+            'Review permissions, security',
+            'and audit logs',
+          ],
+          accent: theme.colorScheme.primary,
+          onTap: () => widget.onOpenSection('access_security'),
+        ),
+    ];
+    if (cards.isEmpty) return const SizedBox.shrink();
     return LayoutBuilder(
       builder: (context, constraints) {
-        final wide = constraints.maxWidth >= 680;
-        final cards = <Widget>[
-          if (policy.canUse(AdminFunctionKeys.overviewSyncAttention))
-            Card(
-              margin: EdgeInsets.zero,
-              child: InkWell(
-                onTap: _hasSection('backup_sync')
-                    ? () => widget.onOpenSection('backup_sync')
-                    : null,
-                child: Padding(
-                  padding: const EdgeInsets.all(14),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Icon(
-                            syncNeedsAttention
-                                ? Icons.sync_problem_outlined
-                                : Icons.cloud_done_outlined,
-                            color: (failedQueue > 0 || conflicts > 0)
-                                ? theme.colorScheme.error
-                                : theme.colorScheme.primary,
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              'Sync Attention',
-                              style: theme.textTheme.titleSmall,
-                            ),
-                          ),
-                          if (_hasSection('backup_sync'))
-                            const Icon(Icons.chevron_right, size: 18),
-                        ],
-                      ),
-                      const SizedBox(height: 8),
-                      Text(
-                        'Queue pending: $pendingQueue · Failed: $failedQueue\n'
-                        'Replica commands pending: $pendingCommands · Conflicts: $conflicts\n'
-                        'Pending Hosting work requests: $pendingApprovals',
-                        style: theme.textTheme.bodySmall,
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          if (policy.canUse(AdminFunctionKeys.overviewLicenseAttention))
-            Card(
-              margin: EdgeInsets.zero,
-              child: InkWell(
-                onTap: _hasSection('license_devices')
-                    ? () => widget.onOpenSection('license_devices')
-                    : null,
-                child: Padding(
-                  padding: const EdgeInsets.all(14),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Icon(
-                            deviceQuotaFull || licenseNotices.isNotEmpty
-                                ? Icons.warning_amber_rounded
-                                : Icons.workspace_premium_outlined,
-                            color: deviceQuotaFull || licenseNotices.isNotEmpty
-                                ? theme.colorScheme.error
-                                : theme.colorScheme.primary,
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              'License & Device Quota',
-                              style: theme.textTheme.titleSmall,
-                            ),
-                          ),
-                          if (_hasSection('license_devices'))
-                            const Icon(Icons.chevron_right, size: 18),
-                        ],
-                      ),
-                      const SizedBox(height: 8),
-                      Text(
-                        'Plan: $planName\n'
-                        'Devices: $activeDevices / ${deviceLimit ?? 'Not synced'}\n'
-                        '${licenseNotices.isNotEmpty ? licenseNotices.first.title : 'No urgent license alerts.'}',
-                        style: theme.textTheme.bodySmall,
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-        ];
-        if (cards.isEmpty) return const SizedBox.shrink();
-        if (!wide) {
-          return Column(
-            children: [
-              for (var i = 0; i < cards.length; i++) ...[
-                if (i > 0) const SizedBox(height: 10),
-                cards[i],
-              ],
-            ],
-          );
-        }
-        return Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
+        final columns = constraints.maxWidth >= 800
+            ? 3
+            : constraints.maxWidth >= 360
+                ? 2
+                : 1;
+        const gap = 12.0;
+        final width =
+            (constraints.maxWidth - (columns - 1) * gap) / columns;
+        return Wrap(
+          spacing: gap,
+          runSpacing: gap,
           children: [
-            for (var i = 0; i < cards.length; i++) ...[
-              if (i > 0) const SizedBox(width: 10),
-              Expanded(child: cards[i]),
-            ],
+            for (final card in cards)
+              SizedBox(width: width, child: card),
           ],
         );
       },
     );
   }
 
-  Widget _metric(ThemeData theme, String label, String value) => Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      Text(
-        label,
-        style: theme.textTheme.labelSmall?.copyWith(
-          color: theme.colorScheme.outline,
+  Widget _attentionTile(
+    ThemeData theme, {
+    required IconData icon,
+    required String title,
+    required List<String> details,
+    required Color accent,
+    required VoidCallback? onTap,
+  }) {
+    return _softPanel(
+      theme,
+      accent: accent,
+      radius: 20,
+      padding: EdgeInsets.zero,
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(20),
+          child: Container(
+            constraints: const BoxConstraints(minHeight: 162),
+            padding: const EdgeInsets.all(15),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(icon, size: 27, color: accent),
+                    const Spacer(),
+                    if (onTap != null)
+                      Icon(
+                        Icons.chevron_right_rounded,
+                        size: 21,
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  title,
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w800,
+                    height: 1.15,
+                  ),
+                ),
+                const SizedBox(height: 9),
+                for (final detail in details)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 3),
+                    child: Text(
+                      detail,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                        height: 1.25,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
         ),
       ),
-      const SizedBox(height: 2),
-      Text(value, style: theme.textTheme.bodyMedium),
-    ],
-  );
+    );
+  }
+
+  Widget _buildAreaCard(ThemeData theme, UiItem<void> section) {
+    final primary = theme.colorScheme.primary;
+    return _softPanel(
+      theme,
+      padding: EdgeInsets.zero,
+      radius: 19,
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          key: ValueKey('admin-overview-open-${section.id}'),
+          borderRadius: BorderRadius.circular(19),
+          onTap: () => widget.onOpenSection(section.id),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final compact = constraints.maxWidth < 245;
+              final iconBox = Container(
+                width: compact ? 42 : 48,
+                height: compact ? 42 : 48,
+                decoration: BoxDecoration(
+                  color: primary.withValues(alpha: 0.105),
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Icon(
+                  section.icon,
+                  color: primary,
+                  size: compact ? 24 : 26,
+                ),
+              );
+              final arrow = Icon(
+                Icons.chevron_right_rounded,
+                color: theme.colorScheme.onSurfaceVariant,
+                size: 20,
+              );
+              final label = Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    section.title,
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.w800,
+                      height: 1.2,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    section.subtitle ?? '',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                      height: 1.25,
+                    ),
+                  ),
+                ],
+              );
+              return Container(
+                constraints: const BoxConstraints(minHeight: 132),
+                padding: const EdgeInsets.all(14),
+                child: compact
+                    ? Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            mainAxisAlignment:
+                                MainAxisAlignment.spaceBetween,
+                            children: [iconBox, arrow],
+                          ),
+                          const SizedBox(height: 12),
+                          label,
+                        ],
+                      )
+                    : Row(
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: [
+                          iconBox,
+                          const SizedBox(width: 12),
+                          Expanded(child: label),
+                          const SizedBox(width: 3),
+                          arrow,
+                        ],
+                      ),
+              );
+            },
+          ),
+        ),
+      ),
+    );
+  }
 }
