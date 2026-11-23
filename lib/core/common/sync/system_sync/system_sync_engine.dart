@@ -606,6 +606,10 @@ class SystemSyncEngine {
       final ownerDeviceId = rawOwnerDev is int
           ? rawOwnerDev
           : int.tryParse(rawOwnerDev?.toString() ?? '');
+      final rawOwnerPolicy = data['owner_device_policy'];
+      final ownerDevicePolicy = rawOwnerPolicy is Map
+          ? Map<String, dynamic>.from(rawOwnerPolicy)
+          : null;
       Map<String, Map<String, dynamic>>? branchSettings;
       final rawBranchSettings = data['branch_settings'];
       if (catalogChanged && rawBranchSettings is Map) {
@@ -643,7 +647,8 @@ class SystemSyncEngine {
           plan != null ||
           limits != null ||
           lease != null ||
-          ownerDeviceId != null) {
+          ownerDeviceId != null ||
+          ownerDevicePolicy != null) {
         final db = await database.open();
         await db.transaction((txn) async {
           if (lease != null) {
@@ -681,6 +686,7 @@ class SystemSyncEngine {
           }
           await database.applySystemAdminSync(
             ownerDeviceId: ownerDeviceId,
+            ownerDevicePolicy: ownerDevicePolicy,
             branchSettings: branchSettings,
             transaction: txn,
           );

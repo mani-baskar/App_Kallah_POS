@@ -1231,3 +1231,22 @@ After POS activation, only `app_settings` (`tenant.name` from `/api/v1/devices/s
   - `Business Settings` -> `Save Invoice Numbering` (`PUT /api/v1/devices/branch-settings`) succeeded live against `api.kallah.in` (`Invoice numbering saved and audited.`).
   - `Backup & Sync` -> `Create Encrypted Backup` (`1.50 MB`, SHA-256 `eeed71cf5ff9...`) and `Preview Restore` (`SHA-256 Verified: YES`, `Scope Binding Match: YES`, `Schema Compatible: YES`) succeeded; `Restore This Backup` enforced OS step-up auth (`local_auth` failed closed on emulator without OS lock screen).
 - **Remaining Phase 2 limitation:** Because `Device #2019` (not `emulator-5556` `Device #2023`) is the designated primary Owner device on Hosting for Branch `2015`, live Owner-device-only mutations (enrolling/revoking a test staff device, rotating license key, and updating `SENIOR_EMPLOYEE` role permissions from `emulator-5556`) are blocked by design (`403 OWNER_DEVICE_REQUIRED`) until `Device #2023` is designated as `security.owner_device_id` on Hosting or executed from `Device #2019`. Also, `KALLAH_LEASE_PUBLIC_KEY_HEX` must be passed via `--dart-define` in release/pilot builds to enable Business Sync v2 writes at runtime.
+
+## 2026-11-23 — Configurable Single/Multiple Owner Device Policy & Fail-Closed Canonical Write Permissions
+
+**Problem / Goal:**
+- Support Hosting-governed Single (default) and Multiple (Admin-approved) POS Owner Device Policy across System Sync, SQLite persistence, `AdministrationService`, `LicenseDevicesPage`, and `AccessSecurityPage`.
+- Fix fail-open canonical write permission checks so missing or disabled canonical `admin.*` function grants never authorize protected writes.
+- Auto-refresh `LicenseDevicesPage` and `AccessSecurityPage` on `AppDataProvider.shared.catalogChanges`.
+
+**What changed (existing POS files only):**
+- `lib/core/database/app_database.dart` & `lib/core/common/sync/system_sync/system_sync_engine.dart`: Parsed and persisted `owner_device_policy` (`device_id`, `mode`, `additional_owner_device_ids`, `authorized_owner_device_ids`, `config_version`, `updated_at_ms`) into `app_settings` (`BRANCH`, `security.owner_device_id`, `SYNCED`, PUSH suppressed).
+- `lib/features/administration/data_import_service.dart`:
+  - Extended `AdminActorContext` with `ownerPolicyMode`, `primaryOwnerDeviceId`, and `authorizedOwnerDeviceIds`.
+  - Updated `loadPolicy()` to enforce Single mode (Primary Owner only) and Multiple mode (explicitly approved Owner devices only; Owner role alone is never sufficient).
+  - Updated `AdminPolicySnapshot.denialReasonCode()` to fail closed (`ROLE_GRANT_REQUIRED`) for protected writes when canonical 3-part `admin.*` keys exist and the requested key is missing, and to block non-Owner writes from broad `admin.view` alone in legacy catalogs.
+- `lib/features/administration/license_devices_page.dart` & `lib/features/administration/access_security_page.dart`: Subscribed to `AppDataProvider.shared.catalogChanges`, displayed effective Owner Policy mode, and protected all authorized Owner devices (`PRIMARY OWNER` / `AUTHORIZED OWNER`) from local revoke/reassign buttons.
+- `test/sqlite_system_sync_test.dart`: Added tests verifying Single vs Multiple Owner Device Policy sync + enforcement and fail-closed canonical write permission checks.
+
+**Cross-project dependencies:**
+- Companion API changes in `dnatechy/App_api.kallah.in` (`Publish`) and Admin Settings UI in `dnatechy/App_Kallah_Admin` (`Dev_v01`). Hosting API deployment (`API DEPLOYED`) is required before live end-to-end verification.

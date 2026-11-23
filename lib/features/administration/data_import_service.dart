@@ -981,6 +981,9 @@ class AdminActorContext {
     required this.verified,
     required this.isOwnerDevice,
     required this.ownerDeviceReason,
+    this.ownerPolicyMode = 'single',
+    this.primaryOwnerDeviceId,
+    this.authorizedOwnerDeviceIds = const <int>[],
     this.leaseKeyId,
     this.leasePolicyRevision,
     this.leaseExpiresMs,
@@ -1002,6 +1005,9 @@ class AdminActorContext {
   final bool verified;
   final bool isOwnerDevice;
   final String ownerDeviceReason;
+  final String ownerPolicyMode;
+  final int? primaryOwnerDeviceId;
+  final List<int> authorizedOwnerDeviceIds;
   final String? leaseKeyId;
   final String? leasePolicyRevision;
   final int? leaseExpiresMs;
@@ -1118,6 +1124,26 @@ class AdminPolicySnapshot {
       final exact = _findFeature(functionKey);
       if (exact != null && !exact.enabled) {
         return exact.reasonCode.isEmpty ? 'ROLE_DENIED' : exact.reasonCode;
+      }
+      // Fail closed for protected writes when canonical 3-part admin.* keys
+      // exist in the branch catalog and the requested function is missing.
+      if (write && exact == null && features.isNotEmpty) {
+        final hasCanonicalAdminKeys = features.keys.any(
+          (k) => k.startsWith('admin.') && k.split('.').length == 3,
+        );
+        if (hasCanonicalAdminKeys) {
+          return 'ROLE_GRANT_REQUIRED';
+        }
+        // In legacy catalogs (without 3-part admin.* keys), never authorize
+        // non-Owner writes from broad admin.view alone; require admin.manage.
+        if (actor.roleCode != 'OWNER') {
+          final manage = _findFeature('admin.manage');
+          if (manage == null || !manage.enabled) {
+            return manage?.reasonCode.isNotEmpty == true
+                ? manage!.reasonCode
+                : 'ROLE_GRANT_REQUIRED';
+          }
+        }
       }
       // Also respect explicit two-part submodule denial if present.
       final parent = _findFeature('admin.$submodule') ??
@@ -1906,27 +1932,61 @@ class AdministrationService {
       if (userRows.length == 1) {
         final u = userRows.single;
         final role = u['role_code'] as String;
-        // Designated Owner Device check:
-        // Never assume every Owner login is automatically the designated owner
-        // device when Hosting has designated a different primary owner device.
+        // Designated Owner Device check (supports Single & Multiple modes):
+        // Never treat Owner-role login alone as sufficient authority.
         var isOwnerDevice = false;
+        var ownerPolicyMode = 'single';
+        int? primaryOwnerDeviceId;
+        var authorizedOwnerDeviceIds = const <int>[];
         var ownerDeviceReason =
             'Role is $role; Owner role required for device management.';
+        final ownerSetting = await _readSettingJson(
+          db,
+          scopeType: 'BRANCH',
+          scopeUid: branch,
+          key: _ownerDeviceKey,
+          requireSynced: true,
+        );
+        final designatedId = ownerSetting?['device_id'];
+        if (designatedId is int && designatedId > 0) {
+          primaryOwnerDeviceId = designatedId;
+          ownerPolicyMode =
+              (ownerSetting?['mode']?.toString().toLowerCase() == 'multiple')
+                  ? 'multiple'
+                  : 'single';
+          final rawAuth = ownerSetting?['authorized_owner_device_ids'];
+          final rawAdd = ownerSetting?['additional_owner_device_ids'];
+          if (ownerPolicyMode == 'multiple') {
+            final ids = <int>{designatedId};
+            if (rawAuth is List) {
+              for (final item in rawAuth) {
+                if (item is int && item > 0) ids.add(item);
+              }
+            }
+            if (rawAdd is List) {
+              for (final item in rawAdd) {
+                if (item is int && item > 0) ids.add(item);
+              }
+            }
+            authorizedOwnerDeviceIds = ids.toList()..sort();
+          } else {
+            authorizedOwnerDeviceIds = <int>[designatedId];
+          }
+        }
         if (role == 'OWNER') {
-          final ownerSetting = await _readSettingJson(
-            db,
-            scopeType: 'BRANCH',
-            scopeUid: branch,
-            key: _ownerDeviceKey,
-            requireSynced: true,
-          );
-          final designatedId = ownerSetting?['device_id'];
-          if (designatedId is int && designatedId > 0) {
-            isOwnerDevice = designatedId == device;
-            ownerDeviceReason = isOwnerDevice
-                ? 'Verified designated Owner device (Hosting policy).'
-                : 'Another device is designated as the primary Owner device '
-                    'for this branch.';
+          if (primaryOwnerDeviceId != null) {
+            isOwnerDevice = authorizedOwnerDeviceIds.contains(device);
+            if (isOwnerDevice) {
+              ownerDeviceReason = device == primaryOwnerDeviceId
+                  ? (ownerPolicyMode == 'multiple'
+                      ? 'Verified Primary Owner device (Multiple Owner mode · Hosting policy).'
+                      : 'Verified designated Owner device (Single Owner mode · Hosting policy).')
+                  : 'Verified approved additional Owner device (Multiple Owner mode · Hosting policy).';
+            } else {
+              ownerDeviceReason = ownerPolicyMode == 'multiple'
+                  ? 'This device is not in the Admin-approved Owner device list for this branch.'
+                  : 'Another device (#$primaryOwnerDeviceId) is designated as the primary Owner device for this branch.';
+            }
           } else {
             // If Hosting has not explicitly published security.owner_device_id,
             // verify this device is active, bound via verified Owner roster/lease,
@@ -1942,11 +2002,17 @@ class AdministrationService {
             if (ownerDevices.isEmpty ||
                 ownerDevices.first['device_id'] == device) {
               isOwnerDevice = true;
+              primaryOwnerDeviceId = device;
+              authorizedOwnerDeviceIds = <int>[device];
               ownerDeviceReason =
                   'Verified active Owner device ($actorSource; central '
                   'designation sync pending).';
             } else {
               isOwnerDevice = false;
+              primaryOwnerDeviceId = ownerDevices.first['device_id'] as int?;
+              if (primaryOwnerDeviceId != null) {
+                authorizedOwnerDeviceIds = <int>[primaryOwnerDeviceId];
+              }
               ownerDeviceReason =
                   'Secondary Owner login detected; only the primary Owner '
                   'device can manage branch devices.';
@@ -1961,6 +2027,11 @@ class AdministrationService {
           verified: true,
           isOwnerDevice: isOwnerDevice,
           ownerDeviceReason: ownerDeviceReason,
+          ownerPolicyMode: ownerPolicyMode,
+          primaryOwnerDeviceId: primaryOwnerDeviceId,
+          authorizedOwnerDeviceIds: List<int>.unmodifiable(
+            authorizedOwnerDeviceIds,
+          ),
           leaseKeyId: leaseKeyId,
           leasePolicyRevision: leasePolicyRevision,
           leaseExpiresMs: leaseExpiresMs,

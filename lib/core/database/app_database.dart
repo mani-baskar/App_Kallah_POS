@@ -776,11 +776,12 @@ class AppDatabase {
     await (await open()).transaction(apply);
   }
 
-  /// Applies Hosting-authoritative Owner device designation (`security.owner_device_id`)
+  /// Applies Hosting-authoritative Owner device policy (`security.owner_device_id`)
   /// and replicable branch settings (`admin.business.*`, `admin.security.session_policy`)
   /// received via System Sync without generating outgoing PUSH events.
   Future<void> applySystemAdminSync({
     int? ownerDeviceId,
+    Map<String, dynamic>? ownerDevicePolicy,
     Map<String, Map<String, dynamic>>? branchSettings,
     Transaction? transaction,
   }) async {
@@ -801,9 +802,47 @@ class AppDatabase {
       'admin.security.session_policy',
     };
     final toWrite = <String, Map<String, dynamic>>{};
-    if (ownerDeviceId != null && ownerDeviceId > 0) {
+    if (ownerDevicePolicy != null) {
+      final rawPrimary = ownerDevicePolicy['primary_owner_device_id'];
+      final primaryId = rawPrimary is int
+          ? rawPrimary
+          : (int.tryParse(rawPrimary?.toString() ?? '') ?? ownerDeviceId);
+      final mode =
+          (ownerDevicePolicy['mode']?.toString().toLowerCase() == 'multiple')
+              ? 'multiple'
+              : 'single';
+      final addIds = <int>[
+        for (final item
+            in (ownerDevicePolicy['additional_owner_device_ids'] as List?) ??
+                const [])
+          if (item is int && item > 0) item,
+      ];
+      final authIds = <int>[
+        for (final item
+            in (ownerDevicePolicy['authorized_owner_device_ids'] as List?) ??
+                const [])
+          if (item is int && item > 0) item,
+      ];
+      if (primaryId != null && primaryId > 0) {
+        toWrite['security.owner_device_id'] = <String, dynamic>{
+          'device_id': primaryId,
+          'mode': mode,
+          'additional_owner_device_ids': addIds,
+          'authorized_owner_device_ids': authIds.isNotEmpty
+              ? authIds
+              : <int>[primaryId, if (mode == 'multiple') ...addIds],
+          if (ownerDevicePolicy['config_version'] is int)
+            'config_version': ownerDevicePolicy['config_version'],
+          if (ownerDevicePolicy['updated_at_ms'] is int)
+            'updated_at_ms': ownerDevicePolicy['updated_at_ms'],
+        };
+      }
+    } else if (ownerDeviceId != null && ownerDeviceId > 0) {
       toWrite['security.owner_device_id'] = <String, dynamic>{
         'device_id': ownerDeviceId,
+        'mode': 'single',
+        'additional_owner_device_ids': const <int>[],
+        'authorized_owner_device_ids': <int>[ownerDeviceId],
       };
     }
     if (branchSettings != null) {

@@ -1795,4 +1795,109 @@ void main() {
       folder.deleteSync(recursive: true);
     }
   });
+
+  test(
+      'POS enforces Single vs Multiple Owner Device Policy and fail-closed canonical write permissions',
+      () async {
+    final folder = Directory.systemTemp.createTempSync('kallah_owner_policy_');
+    final database = await _createDatabase(folder, userId: 101);
+    try {
+      await database.applySystemRoster(
+        devices: const [
+          {
+            'device_id': 42,
+            'label': 'Owner Emulator',
+            'platform': 'android',
+            'status': 'active',
+            'assigned_user_id': 101,
+          },
+          {
+            'device_id': 44,
+            'label': 'Owner Windows PC',
+            'platform': 'windows',
+            'status': 'active',
+            'assigned_user_id': 101,
+          },
+        ],
+        users: _users,
+      );
+      // Seed canonical 3-part admin.* catalog WITHOUT backup_sync.create_encrypted_backup
+      await database.applySystemCatalog(
+        modules: const [
+          {
+            'module_key': 'administration',
+            'title': 'Administration',
+            'enabled': true,
+          },
+        ],
+        features: [
+          for (final key in AdminFunctionKeys.all)
+            if (key != AdminFunctionKeys.backupSyncCreateEncryptedBackup)
+              {
+                'module_key': 'administration',
+                'feature_key': key,
+                'feature_name': key,
+                'feature_group': 'Administration',
+                'enabled': true,
+                'reason_code': 'OWNER_WITHIN_PLAN_BRANCH',
+              },
+        ],
+        assetModules: _seed,
+      );
+
+      // 1. Single mode designating #44 -> #42 (this device) MUST be denied Owner authority!
+      await database.applySystemAdminSync(
+        ownerDevicePolicy: const {
+          'mode': 'single',
+          'primary_owner_device_id': 44,
+          'additional_owner_device_ids': <int>[],
+          'authorized_owner_device_ids': <int>[44],
+        },
+      );
+      final service = AdministrationService(database);
+      final pSingle = await service.loadPolicy();
+      expect(pSingle.actor.ownerPolicyMode, 'single');
+      expect(pSingle.actor.primaryOwnerDeviceId, 44);
+      expect(pSingle.actor.isOwnerDevice, isFalse);
+
+      // 2. Multiple mode approving #42 alongside #44 -> #42 gains Owner authority!
+      await database.applySystemAdminSync(
+        ownerDevicePolicy: const {
+          'mode': 'multiple',
+          'primary_owner_device_id': 44,
+          'additional_owner_device_ids': <int>[42],
+          'authorized_owner_device_ids': <int>[44, 42],
+        },
+      );
+      final pMulti = await service.loadPolicy();
+      expect(pMulti.actor.ownerPolicyMode, 'multiple');
+      expect(pMulti.actor.isOwnerDevice, isTrue);
+      expect(pMulti.actor.authorizedOwnerDeviceIds, [42, 44]);
+
+      // 3. Fail-closed canonical write permission: missing create_encrypted_backup MUST deny write!
+      expect(
+        pMulti.denialReasonCode(
+          AdminFunctionKeys.backupSyncCreateEncryptedBackup,
+          write: true,
+        ),
+        'ROLE_GRANT_REQUIRED',
+      );
+
+      // 4. Removing #42 (reverting to Single mode) immediately removes Owner authority!
+      await database.applySystemAdminSync(
+        ownerDevicePolicy: const {
+          'mode': 'single',
+          'primary_owner_device_id': 44,
+          'additional_owner_device_ids': <int>[],
+          'authorized_owner_device_ids': <int>[44],
+        },
+      );
+      final pReverted = await service.loadPolicy();
+      expect(pReverted.actor.isOwnerDevice, isFalse);
+      expect(await database.pendingPush(), isEmpty);
+    } finally {
+      await database.close();
+      folder.deleteSync(recursive: true);
+    }
+  });
 }

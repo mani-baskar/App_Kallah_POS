@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../activation/activation_service.dart';
+import '../../core/common/app_data_provider.dart';
 import '../../core/common/controlling/controlling_engine.dart';
 import '../../core/common/sync/system_sync/system_sync_engine.dart';
 import '../../core/database/app_database.dart';
@@ -35,6 +38,7 @@ class _LicenseDevicesPageState extends State<LicenseDevicesPage> {
   bool _loading = false;
   String? _error;
   String? _message;
+  StreamSubscription<void>? _catalogSub;
 
   AdministrationService? get _service => widget.database == null
       ? null
@@ -117,7 +121,16 @@ class _LicenseDevicesPageState extends State<LicenseDevicesPage> {
   @override
   void initState() {
     super.initState();
+    _catalogSub = AppDataProvider.shared.catalogChanges.listen((_) {
+      if (mounted && _service?.isActivated == true) _load();
+    });
     if (_service?.isActivated == true) _load();
+  }
+
+  @override
+  void dispose() {
+    _catalogSub?.cancel();
+    super.dispose();
   }
 
   Future<void> _load() async {
@@ -800,7 +813,11 @@ class _LicenseDevicesPageState extends State<LicenseDevicesPage> {
                 const SizedBox(height: 8),
                 LinearProgressIndicator(value: quotaRatio),
                 const SizedBox(height: 8),
-                Text(actor.ownerDeviceReason, style: theme.textTheme.bodySmall),
+                Text(
+                  'Owner Policy: ${actor.ownerPolicyMode == 'multiple' ? 'Multiple Owner Devices' : 'Single Owner Device (Default)'}\n'
+                  '${actor.ownerDeviceReason}',
+                  style: theme.textTheme.bodySmall,
+                ),
                 if (quotaFull && deviceLimit != null) ...[
                   const SizedBox(height: 6),
                   Text(
@@ -883,7 +900,10 @@ class _LicenseDevicesPageState extends State<LicenseDevicesPage> {
                       'Assigned Staff: $assignedLabel',
                     ),
                     isThreeLine: true,
-                    trailing: actor.isOwnerDevice && !isSelf && dId != null
+                    trailing: actor.isOwnerDevice &&
+                            !isSelf &&
+                            dId != null &&
+                            !actor.authorizedOwnerDeviceIds.contains(dId)
                         ? Wrap(
                             spacing: 4,
                             children: [
@@ -904,9 +924,13 @@ class _LicenseDevicesPageState extends State<LicenseDevicesPage> {
                           )
                         : Chip(
                             label: Text(
-                              isSelf && actor.isOwnerDevice
+                              dId != null && dId == actor.primaryOwnerDeviceId
                                   ? 'PRIMARY OWNER'
-                                  : '${d['status']}',
+                                  : (dId != null &&
+                                          actor.authorizedOwnerDeviceIds
+                                              .contains(dId)
+                                      ? 'AUTHORIZED OWNER'
+                                      : '${d['status']}'),
                               style: const TextStyle(fontSize: 10),
                             ),
                             visualDensity: VisualDensity.compact,

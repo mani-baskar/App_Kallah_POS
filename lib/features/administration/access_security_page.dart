@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../activation/activation_service.dart';
+import '../../core/common/app_data_provider.dart';
 import '../../core/common/controlling/controlling_engine.dart';
 import '../../core/database/app_database.dart';
 import 'data_import_service.dart';
@@ -41,6 +44,7 @@ class _AccessSecurityPageState extends State<AccessSecurityPage> {
   String _auditEntityFilter = 'ALL';
   String _auditSearch = '';
   String _featureSearch = '';
+  StreamSubscription<void>? _catalogSub;
 
   AdministrationService? get _service => widget.database == null
       ? null
@@ -53,7 +57,16 @@ class _AccessSecurityPageState extends State<AccessSecurityPage> {
   @override
   void initState() {
     super.initState();
+    _catalogSub = AppDataProvider.shared.catalogChanges.listen((_) {
+      if (mounted && _service?.isActivated == true) _load();
+    });
     if (_service?.isActivated == true) _load();
+  }
+
+  @override
+  void dispose() {
+    _catalogSub?.cancel();
+    super.dispose();
   }
 
   Future<void> _load() async {
