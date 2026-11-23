@@ -91,15 +91,22 @@ class _InventoryOverviewPageState extends State<InventoryOverviewPage> {
 
     final recent = _filteredMovements();
     final theme = Theme.of(context);
+    final colors = theme.colorScheme;
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.fromLTRB(16, 18, 16, 30),
       children: [
         Wrap(
-          spacing: 8,
-          runSpacing: 6,
+          spacing: 10,
+          runSpacing: 10,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            Text('Inventory overview', style: theme.textTheme.titleLarge),
+            Text(
+              'Inventory overview',
+              style: theme.textTheme.headlineSmall?.copyWith(
+                fontWeight: FontWeight.w800,
+                letterSpacing: -0.5,
+              ),
+            ),
             if (policy.branchName.isNotEmpty)
               Chip(
                 visualDensity: VisualDensity.compact,
@@ -145,12 +152,12 @@ class _InventoryOverviewPageState extends State<InventoryOverviewPage> {
               ),
           ],
         ),
-        const SizedBox(height: 4),
+        const SizedBox(height: 12),
         Text(
           'Offline-first local encrypted stock · ${snapshot.totalMovementCount} total ledger entries',
           style: theme.textTheme.bodySmall,
         ),
-        const SizedBox(height: 14),
+        const SizedBox(height: 20),
         if (cards.isEmpty)
           const Card(
             child: Padding(
@@ -161,64 +168,117 @@ class _InventoryOverviewPageState extends State<InventoryOverviewPage> {
         else
           LayoutBuilder(
             builder: (context, size) {
-              final estimated = (size.maxWidth / 210).floor();
-              final columns = estimated < 1 ? 1 : (estimated > 4 ? 4 : estimated);
+              final columns = size.maxWidth < 320
+                  ? 1
+                  : size.maxWidth < 780
+                      ? 2
+                      : size.maxWidth < 1100
+                          ? 3
+                          : 4;
               return GridView.builder(
                 shrinkWrap: true,
                 physics: const NeverScrollableScrollPhysics(),
                 itemCount: cards.length,
                 gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                   crossAxisCount: columns,
-                  childAspectRatio: size.maxWidth < 500 ? 1.5 : 1.7,
-                  crossAxisSpacing: 10,
-                  mainAxisSpacing: 10,
+                  mainAxisExtent: 158,
+                  crossAxisSpacing: 12,
+                  mainAxisSpacing: 12,
                 ),
                 itemBuilder: (_, i) {
                   final card = cards[i];
-                  return Card(
-                    child: InkWell(
-                      onTap: (widget.onNavigateTab != null && card.$5 != null)
-                          ? () => widget.onNavigateTab!(card.$5!)
-                          : null,
-                      child: Padding(
-                        padding: const EdgeInsets.all(12),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Text(
-                              card.$1,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.labelLarge,
-                            ),
-                            Row(
-                              children: [
-                                Icon(
-                                  card.$4,
-                                  color: theme.colorScheme.primary,
-                                  size: 24,
-                                ),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  child: FittedBox(
-                                    fit: BoxFit.scaleDown,
-                                    alignment: Alignment.centerRight,
+                  final accent = switch (i) {
+                    1 => colors.tertiary,
+                    2 => colors.secondary,
+                    3 => colors.error,
+                    _ => colors.primary,
+                  };
+                  final tint = switch (i) {
+                    1 => colors.tertiaryContainer,
+                    2 => colors.secondaryContainer,
+                    3 => colors.errorContainer,
+                    _ => colors.primaryContainer,
+                  };
+                  return Container(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                        colors: [
+                          colors.surface,
+                          tint.withValues(alpha: 0.45),
+                        ],
+                      ),
+                      borderRadius: BorderRadius.circular(21),
+                      border: Border.all(
+                        color: accent.withValues(alpha: 0.18),
+                      ),
+                      boxShadow: [
+                        BoxShadow(
+                          color: colors.shadow.withValues(alpha: 0.07),
+                          blurRadius: 14,
+                          offset: const Offset(0, 4),
+                        ),
+                      ],
+                    ),
+                    child: Material(
+                      color: Colors.transparent,
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(21),
+                        onTap: (widget.onNavigateTab != null && card.$5 != null)
+                            ? () => widget.onNavigateTab!(card.$5!)
+                            : null,
+                        child: Padding(
+                          padding: const EdgeInsets.all(14),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Container(
+                                    width: 39,
+                                    height: 39,
+                                    decoration: BoxDecoration(
+                                      color: tint.withValues(alpha: 0.8),
+                                      borderRadius: BorderRadius.circular(12),
+                                    ),
+                                    child: Icon(card.$4, color: accent, size: 22),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
                                     child: Text(
-                                      card.$2,
-                                      style: theme.textTheme.titleLarge,
+                                      card.$1,
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: theme.textTheme.titleSmall?.copyWith(
+                                        fontWeight: FontWeight.w800,
+                                      ),
                                     ),
                                   ),
+                                ],
+                              ),
+                              const SizedBox(height: 9),
+                              Text(
+                                card.$2,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.headlineMedium?.copyWith(
+                                  color: colors.onSurface,
+                                  fontWeight: FontWeight.w800,
+                                  letterSpacing: -0.5,
                                 ),
-                              ],
-                            ),
-                            Text(
-                              card.$3,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.bodySmall,
-                            ),
-                          ],
+                              ),
+                              const Spacer(),
+                              Text(
+                                card.$3,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  color: colors.onSurfaceVariant,
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
                     ),
@@ -231,34 +291,77 @@ class _InventoryOverviewPageState extends State<InventoryOverviewPage> {
           const SizedBox(height: 18),
           Row(
             children: [
+              Icon(Icons.bar_chart_rounded, color: colors.primary),
+              const SizedBox(width: 8),
               Expanded(
                 child: Text(
                   'Recent stock activity',
-                  style: theme.textTheme.titleMedium,
-                ),
-              ),
-              for (final opt in const [
-                ('all', 'All'),
-                ('today', 'Today'),
-                ('7d', '7d'),
-                ('30d', '30d'),
-              ])
-                Padding(
-                  padding: const EdgeInsets.only(left: 4),
-                  child: ChoiceChip(
-                    visualDensity: VisualDensity.compact,
-                    label: Text(opt.$2),
-                    selected: _window == opt.$1,
-                    onSelected: (_) => setState(() => _window = opt.$1),
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w800,
                   ),
                 ),
+              ),
             ],
           ),
-          const SizedBox(height: 6),
+          const SizedBox(height: 9),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                for (final opt in const [
+                  ('all', 'All'),
+                  ('today', 'Today'),
+                  ('7d', '7d'),
+                  ('30d', '30d'),
+                ])
+                  Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: ChoiceChip(
+                      label: Text(opt.$2),
+                      selected: _window == opt.$1,
+                      onSelected: (_) => setState(() => _window = opt.$1),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      side: BorderSide(color: colors.outlineVariant),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
           if (recent.isEmpty)
-            const Padding(
-              padding: EdgeInsets.all(16),
-              child: Text('No stock movements recorded for this window.'),
+            Container(
+              constraints: const BoxConstraints(minHeight: 148),
+              padding: const EdgeInsets.all(20),
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  colors: [
+                    colors.surfaceContainerLow,
+                    colors.primaryContainer.withValues(alpha: 0.4),
+                  ],
+                ),
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(color: colors.outlineVariant),
+              ),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(
+                    Icons.inventory_2_outlined,
+                    color: colors.primary,
+                    size: 43,
+                  ),
+                  const SizedBox(height: 12),
+                  Text(
+                    'No stock movements recorded for this window.',
+                    textAlign: TextAlign.center,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ],
+              ),
             )
           else
             for (final movement in recent.take(8))
@@ -283,9 +386,28 @@ class _InventoryOverviewPageState extends State<InventoryOverviewPage> {
                 ),
               ),
         ],
-        const SizedBox(height: 12),
-        const Text(
-          'Stock value uses inv_stock_cost_entries layers when posted, falling back to current quantity × saved cost price.',
+        const SizedBox(height: 18),
+        Container(
+          padding: const EdgeInsets.all(15),
+          decoration: BoxDecoration(
+            color: colors.surfaceContainerLow,
+            borderRadius: BorderRadius.circular(16),
+          ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(Icons.info_outline, color: colors.primary),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  'Stock value uses inv_stock_cost_entries layers when posted, falling back to current quantity × saved cost price.',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: colors.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
       ],
     );
