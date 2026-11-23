@@ -419,8 +419,20 @@ class ActivationService {
       return _useCachedOfflineLease(latest);
     } on TimeoutException {
       return _useCachedOfflineLease(latest);
+    } on HandshakeException {
+      return _useCachedOfflineLease(latest);
+    } on TlsException {
+      return _useCachedOfflineLease(latest);
+    } on HttpException {
+      return _useCachedOfflineLease(latest);
     } on http.ClientException {
       return _useCachedOfflineLease(latest);
+    } on ActivationException catch (error) {
+      final code = error.statusCode;
+      if (code != null && (code >= 500 || code == 429)) {
+        return _useCachedOfflineLease(latest);
+      }
+      rethrow;
     }
   }
 
