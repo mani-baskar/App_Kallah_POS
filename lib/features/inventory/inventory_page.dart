@@ -79,40 +79,12 @@ class _InventoryPageState extends State<InventoryPage> {
   ];
 
   List<UiItem<void>> _ordered = List<UiItem<void>>.of(_tabs);
-  static const _featureAliases = <String, List<String>>{
-    'overview': ['overview'],
-    'products': ['products'],
-    'categories': [
-      'categories_units',
-      'categories',
-      'categoriesunits',
-      'categories_and_units',
-    ],
-    'balance': ['stock_balance', 'stockbalance'],
-    'count': [
-      'count_adjust',
-      'count_adjustment',
-      'countadjust',
-      'stock_adjustment',
-      'stockadjustment',
-      'stock_adjustments',
-      'stockadjustments',
-    ],
-    'ledger': ['stock_ledger', 'stockledger'],
-    'alerts': ['reorder_alerts', 'reorderalerts'],
-  };
-
-  Set<String> _enabledSubmodules = <String>{};
-  bool _permissionsLoaded = false;
   StreamSubscription<void>? _catalogSubscription;
 
   List<UiItem<void>> _visibleTabsFor(InventorySnapshot data) {
     final policyTabs = data.policy.enabledTabIds();
-    final combined = _enabledSubmodules.isEmpty
-        ? policyTabs
-        : _enabledSubmodules.intersection(policyTabs);
     return _ordered
-        .where((tab) => combined.contains(tab.id))
+        .where((tab) => policyTabs.contains(tab.id))
         .toList(growable: false);
   }
 
@@ -120,37 +92,15 @@ class _InventoryPageState extends State<InventoryPage> {
   void initState() {
     super.initState();
     _catalogSubscription = AppDataProvider.shared.catalogChanges.listen((_) {
-      _loadPermissions();
       _refresh();
     });
     _loadOrder();
-    _loadPermissions();
   }
 
   @override
   void dispose() {
     _catalogSubscription?.cancel();
     super.dispose();
-  }
-
-  Future<void> _loadPermissions() async {
-    try {
-      final enabled = await AppDataProvider.shared.readEnabledSubmodules(
-        'inventory',
-        _featureAliases,
-      );
-      if (!mounted) return;
-      setState(() {
-        _enabledSubmodules = enabled;
-        _permissionsLoaded = true;
-      });
-    } catch (_) {
-      if (!mounted) return;
-      setState(() {
-        _enabledSubmodules = <String>{};
-        _permissionsLoaded = true;
-      });
-    }
   }
 
   Future<void> _loadOrder() async {
@@ -288,7 +238,7 @@ class _InventoryPageState extends State<InventoryPage> {
           ),
         );
       }
-      if (!result.hasData || !_permissionsLoaded) {
+      if (!result.hasData) {
         return const Center(child: CircularProgressIndicator());
       }
       final data = result.requireData;

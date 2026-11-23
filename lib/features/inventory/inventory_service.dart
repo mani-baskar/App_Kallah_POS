@@ -277,14 +277,16 @@ class InventoryPolicySnapshot {
     }
 
     final isWrite = InventoryFunctionKeys.writeKeys.contains(canonicalKey);
+    final anyEnabledInventoryFeature = featureFlags.values.any((v) => v);
     if (isWrite) {
       final adjust =
           featureFlags['inventory.adjust'] ?? featureFlags['inventory.manage'];
       if (adjust != null) return adjust;
-      return isSupervisor && (featureFlags['inventory.view'] == true);
+      return isSupervisor && anyEnabledInventoryFeature;
     }
     return featureFlags['inventory.view'] == true ||
-        featureFlags['inventory.manage'] == true;
+        featureFlags['inventory.manage'] == true ||
+        anyEnabledInventoryFeature;
   }
 
   bool _isExplicitWriteRoleAllowed(String canonicalKey) {
@@ -316,6 +318,15 @@ class InventoryPolicySnapshot {
     if (leaseFunctions.contains('inventory.manage')) return 'inventory.manage';
     if (leaseFunctions.contains('inventory.view') && isSupervisor) {
       return 'inventory.view';
+    }
+    // When Hosting's org_features is still on legacy names, pick any granted
+    // inventory.* key present in the signed write lease so Hosting & local
+    // signature validation stay aligned without relaxing fail-closed checks.
+    final anyInvLeaseKey = leaseFunctions
+        .where((k) => k.toLowerCase().startsWith('inventory.'))
+        .firstOrNull;
+    if (anyInvLeaseKey != null && isSupervisor) {
+      return anyInvLeaseKey;
     }
     return null;
   }
@@ -803,18 +814,20 @@ class InventoryService {
       [branchId],
     );
     final featureFlags = <String, bool>{};
-    var hasCanonicalThreePart = false;
+    final canonicalCatalog = InventoryFunctionKeys.all.toSet();
+    var canonicalMatches = 0;
     for (final row in featRows) {
       final rawKey = row['feature_key']?.toString().trim() ?? '';
       if (rawKey.isEmpty) continue;
       final enabled = row['enabled'] == 1;
+      final lower = rawKey.toLowerCase();
       featureFlags[rawKey] = enabled;
-      featureFlags[rawKey.toLowerCase()] = enabled;
-      if (rawKey.toLowerCase().startsWith('inventory.') &&
-          rawKey.split('.').length == 3) {
-        hasCanonicalThreePart = true;
+      featureFlags[lower] = enabled;
+      if (canonicalCatalog.contains(lower)) {
+        canonicalMatches++;
       }
     }
+    final hasCanonicalThreePart = canonicalMatches >= 10;
 
     // Read plan.current, plan.import_limits, and inventory.stock_policy from app_settings
     final settingRows = await txn.query(

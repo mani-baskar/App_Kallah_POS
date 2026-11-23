@@ -164,7 +164,7 @@ class HttpBusinessReplica implements BusinessReplica, SnapshotRecovery {
           'work_items',
         },
       },
-      byteLimit: 2 * 1024 * 1024,
+      byteLimit: 1024 * 1024,
       verifySnapshot: (manifest, session, stream, _, _) =>
           CustomerDomainAdapter.verifySnapshot(
             manifest,

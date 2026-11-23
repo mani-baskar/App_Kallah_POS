@@ -776,6 +776,13 @@ class _BackupSyncPageState extends State<BackupSyncPage> {
                 const SizedBox(height: 5),
                 Text('syn_replica_commands: $commandsByState',
                   style: theme.textTheme.bodySmall),
+                if (widget.controller?.infrastructure.lastHold?.isNotEmpty == true) ...[
+                  const SizedBox(height: 5),
+                  Text('Sync Hold: ${widget.controller!.infrastructure.lastHold}',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.error,
+                    )),
+                ],
                 const SizedBox(height: 12),
                 Divider(color: accent.withValues(alpha: 0.18), height: 1),
                 const SizedBox(height: 10),

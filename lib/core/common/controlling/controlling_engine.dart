@@ -280,6 +280,10 @@ class ControllingEngine {
               : error is ReplicaHold
               ? error.reason
               : 'invalid_response';
+          developer.log(
+            'Sync hold (${infrastructure.lastHold}): $error',
+            name: 'Kallah.Sync',
+          );
           // Preserve pending records. A future authorized refresh or recovery
           // can resolve a policy denial, missing predecessor or contract change.
           continue;
