@@ -553,27 +553,38 @@ class _BackupSyncPageState extends State<BackupSyncPage> {
         else
           for (final b in backups)
             Card(
-              child: ListTile(
-                leading: const Icon(Icons.lock_outline),
-                title: Text('${b.fileName} (${_formatBytes(b.byteSize)})'),
-                subtitle: Text(
-                  '${DateTime.fromMillisecondsSinceEpoch(b.createdAtMs).toLocal()}\n'
-                  'Schema v${b.schemaVersion} · SHA-256: ${b.sha256.length >= 12 ? b.sha256.substring(0, 12) : b.sha256}...',
-                ),
-                isThreeLine: true,
-                trailing: Wrap(
-                  spacing: 4,
-                  children: [
-                    TextButton(
-                      onPressed: _busy ? null : () => _previewRestore(b),
-                      child: const Text('Preview Restore'),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  ListTile(
+                    leading: const Icon(Icons.lock_outline),
+                    title: Text('${b.fileName} (${_formatBytes(b.byteSize)})'),
+                    subtitle: Text(
+                      '${DateTime.fromMillisecondsSinceEpoch(b.createdAtMs).toLocal()}\n'
+                      'Schema v${b.schemaVersion} · SHA-256: ${b.sha256.length >= 12 ? b.sha256.substring(0, 12) : b.sha256}...',
                     ),
-                    TextButton(
-                      onPressed: _busy ? null : () => _exportBackupCopy(b),
-                      child: const Text('Export'),
+                    isThreeLine: true,
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: [
+                        TextButton.icon(
+                          onPressed: _busy ? null : () => _previewRestore(b),
+                          icon: const Icon(Icons.restore_outlined, size: 18),
+                          label: const Text('Preview Restore'),
+                        ),
+                        const SizedBox(width: 8),
+                        TextButton.icon(
+                          onPressed: _busy ? null : () => _exportBackupCopy(b),
+                          icon: const Icon(Icons.download_outlined, size: 18),
+                          label: const Text('Export'),
+                        ),
+                      ],
                     ),
-                  ],
-                ),
+                  ),
+                ],
               ),
             ),
 

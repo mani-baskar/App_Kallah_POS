@@ -1048,6 +1048,10 @@ class AdminPolicySnapshot {
       value.replaceAll(RegExp(r'[^A-Za-z0-9]'), '').toLowerCase();
 
   static String explainReasonCode(String reasonCode) => switch (reasonCode) {
+    'OWNER_WITHIN_PLAN_BRANCH' => 'Allowed for Owner within active branch plan.',
+    'ROLE_GRANTED' => 'Allowed for your assigned branch role.',
+    'MANAGER_GRANTED' => 'Allowed for Manager role within branch plan.',
+    'DEVICE_GRANTED' => 'Allowed for this authorized device.',
     'PLAN_TIER_DENIED' =>
       'This capability requires a higher KALLAH subscription tier. '
           'Upgrade your branch plan to unlock it.',
@@ -1802,10 +1806,14 @@ class AdministrationService {
       );
       if (enabled && (mod == 'administration' || mod == 'admin')) {
         final parts = key.split('.');
-        if (parts.length == 2 &&
-            (parts.first.toLowerCase() == 'admin' ||
-                parts.first.toLowerCase() == 'administration')) {
-          final tok = AdminPolicySnapshot._token(parts.last);
+        final prefixOk =
+            parts.first.toLowerCase() == 'admin' ||
+            parts.first.toLowerCase() == 'administration';
+        final isSubOpen =
+            parts.length == 2 ||
+            (parts.length == 3 && parts[2].toLowerCase() == 'open');
+        if (prefixOk && isSubOpen) {
+          final tok = AdminPolicySnapshot._token(parts[1]);
           for (final e in subAliases.entries) {
             if (e.value.any((a) => AdminPolicySnapshot._token(a) == tok)) {
               enabledSubmodules.add(e.key);

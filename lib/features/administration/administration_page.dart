@@ -124,13 +124,81 @@ class _AdministrationPageState extends State<AdministrationPage> {
 
   Future<void> _loadPermissions() async {
     try {
-      final enabled = await AppDataProvider.shared.readEnabledSubmodules(
-        'administration',
-        _featureAliases,
+      final enabled = Set<String>.from(
+        await AppDataProvider.shared.readEnabledSubmodules(
+          'administration',
+          _featureAliases,
+        ),
       );
+      // Also match canonical 3-part `admin.<submodule>.open` keys from Hosting.
+      final rawFeatures = await AppDataProvider.shared.read('features');
+      var hasExplicitSubmoduleRows = false;
+      var hasAnyEnabledAdminFeature = false;
+      var hasAnyAdminFeature = false;
+      var adminViewDenied = false;
+      final subHasAnyEnabled = <String>{};
+      if (rawFeatures is List) {
+        String norm(String v) =>
+            v.replaceAll(RegExp(r'[^A-Za-z0-9]'), '').toLowerCase();
+        for (final row in rawFeatures.whereType<Map>()) {
+          final owner = norm(row['module_key']?.toString() ?? '');
+          if (owner != 'administration' && owner != 'admin') continue;
+          hasAnyAdminFeature = true;
+          final flag = row['enabled'] == 1 || row['enabled'] == true;
+          if (flag) hasAnyEnabledAdminFeature = true;
+          final key = row['feature_key']?.toString() ?? '';
+          final parts = key.split('.');
+          final prefix = parts.isNotEmpty ? norm(parts[0]) : '';
+          if (prefix != 'admin' && prefix != 'administration') continue;
+          if (parts.length == 2 && norm(parts[1]) == 'view' && !flag) {
+            adminViewDenied = true;
+          }
+          final isTwoPartSub = parts.length == 2 &&
+              _featureAliases.values.any(
+                (aliases) => aliases.any((a) => norm(a) == norm(parts[1])),
+              );
+          final isThreePartOpen =
+              parts.length == 3 && norm(parts[2]) == 'open';
+          if (isTwoPartSub || isThreePartOpen) {
+            hasExplicitSubmoduleRows = true;
+            if (flag) {
+              final subTok = norm(parts[1]);
+              for (final entry in _featureAliases.entries) {
+                if (entry.value.any((a) => norm(a) == subTok)) {
+                  enabled.add(entry.key);
+                }
+              }
+            }
+          } else if (parts.length >= 2 && flag) {
+            final subTok = norm(parts[1]);
+            for (final entry in _featureAliases.entries) {
+              if (entry.value.any((a) => norm(a) == subTok)) {
+                subHasAnyEnabled.add(entry.key);
+              }
+            }
+          }
+        }
+      }
+      if (enabled.isEmpty && !hasExplicitSubmoduleRows && !adminViewDenied) {
+        final rawModules = await AppDataProvider.shared.read('modules');
+        final adminModuleEnabled = rawModules is List &&
+            rawModules.whereType<Map>().any(
+              (m) =>
+                  m['id'] == 'administration' && m['status'] == 'enable',
+            );
+        if (adminModuleEnabled &&
+            (!hasAnyAdminFeature || hasAnyEnabledAdminFeature)) {
+          if (subHasAnyEnabled.isNotEmpty) {
+            enabled.addAll(subHasAnyEnabled);
+            enabled.add('overview');
+          } else {
+            enabled.addAll(_featureAliases.keys);
+          }
+        }
+      }
       if (!mounted) return;
       setState(() {
-        _enabledSubmodules = enabled;
+        _enabledSubmodules = Set<String>.unmodifiable(enabled);
         _permissionsLoaded = true;
         if (!_enabledSubmodules.contains(_selectedId)) {
           final visible = _visibleSections;
