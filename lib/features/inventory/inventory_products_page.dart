@@ -408,7 +408,29 @@ class _InventoryProductsPageState extends State<InventoryProductsPage> {
           ),
         Expanded(
           child: products.isEmpty
-              ? const Center(child: Text('No matching products in this tenant.'))
+              ? Center(
+                   child: Container(
+                     margin: const EdgeInsets.all(14),
+                     padding: const EdgeInsets.symmetric(
+                       horizontal: 22, vertical: 28,
+                     ),
+                     width: double.infinity,
+                     decoration: BoxDecoration(
+                       color: colors.primaryContainer.withValues(alpha: 0.24),
+                       border: Border.all(color: colors.outlineVariant),
+                       borderRadius: BorderRadius.circular(21),
+                     ),
+                     child: Column(
+                       mainAxisSize: MainAxisSize.min,
+                       children: [
+                         Icon(Icons.inventory_2_outlined,
+                             size: 45, color: colors.primary),
+                         const SizedBox(height: 12),
+                         const Text('No matching products in this tenant.'),
+                       ],
+                     ),
+                   ),
+                 )
               : ListView.builder(
                   itemCount: products.length,
                   itemBuilder: (context, index) {
@@ -420,22 +442,47 @@ class _InventoryProductsPageState extends State<InventoryProductsPage> {
                         : '${canSell ? 'Sell ${InventoryService.rupees(InventoryService.number(row['selling_price_paise']))}' : 'Sell hidden'}'
                               ' · ${canCost ? 'Cost ${InventoryService.rupees(InventoryService.number(row['cost_price_paise']))}' : 'Cost hidden'}';
                     return Card(
-                      margin: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 4,
-                      ),
-                      child: ListTile(
-                        leading: Icon(
-                          isActive
-                              ? Icons.inventory_2_outlined
-                              : Icons.archive_outlined,
-                          color: isActive
-                              ? null
-                              : Theme.of(context).colorScheme.outline,
-                        ),
+                       margin: const EdgeInsets.symmetric(
+                         horizontal: 14, vertical: 6,
+                       ),
+                       elevation: 1.5,
+                       shadowColor: colors.primary.withValues(alpha: 0.12),
+                       color: index.isEven
+                           ? colors.primaryContainer.withValues(alpha: 0.26)
+                           : colors.tertiaryContainer.withValues(alpha: 0.22),
+                       shape: RoundedRectangleBorder(
+                         borderRadius: BorderRadius.circular(21),
+                         side: BorderSide(
+                           color: colors.outlineVariant.withValues(alpha: 0.8),
+                         ),
+                       ),
+                       child: ListTile(
+                         contentPadding: const EdgeInsets.symmetric(
+                           horizontal: 14, vertical: 10,
+                         ),
+                        leading: Container(
+                           width: 48,
+                           height: 48,
+                           decoration: BoxDecoration(
+                             color: colors.primaryContainer.withValues(alpha: 0.7),
+                             borderRadius: BorderRadius.circular(15),
+                           ),
+                           child: Icon(
+                             isActive
+                                 ? Icons.inventory_2_outlined
+                                 : Icons.archive_outlined,
+                             size: 24,
+                             color: isActive
+                                 ? colors.primary
+                                 : colors.onSurfaceVariant,
+                           ),
+                         ),
                         title: Text(
                           '${row['item_name']}${isActive ? '' : ' (Inactive)'}',
-                        ),
+                           style: theme.textTheme.titleMedium?.copyWith(
+                             fontWeight: FontWeight.w800,
+                           ),
+                         ),
                         subtitle: Text(
                           '${row['item_code']} · ${row['category_name'] ?? 'Uncategorized'}'
                           ' · ${row['unit_code']}\n$price'
