@@ -125,7 +125,7 @@ class _OverviewPageState extends State<OverviewPage> {
                 children: [
                   Text(
                     'Administration Overview',
-                    style: theme.textTheme.headlineSmall?.copyWith(
+                    style: theme.textTheme.titleLarge?.copyWith(
                       fontWeight: FontWeight.w800,
                       letterSpacing: -0.5,
                     ),
@@ -204,6 +204,13 @@ class _OverviewPageState extends State<OverviewPage> {
               ),
             ),
           ],
+        ),
+        const SizedBox(height: 4),
+        Text(
+          'Manage data, access, licences, sync and system health.',
+          style: theme.textTheme.bodySmall?.copyWith(
+            color: theme.colorScheme.onSurfaceVariant,
+          ),
         ),
         const SizedBox(height: 14),
         LayoutBuilder(
@@ -286,160 +293,205 @@ class _OverviewPageState extends State<OverviewPage> {
 
     return _softPanel(
       theme,
-      padding: const EdgeInsets.all(18),
+      padding: EdgeInsets.zero,
       radius: 24,
-      child: Stack(
-        children: [
-          Positioned(
-            right: -25,
-            top: -28,
-            child: IgnorePointer(
-              child: Icon(
-                Icons.storefront_outlined,
-                size: 150,
-                color: primary.withValues(alpha: 0.07),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(23),
+        child: Stack(
+          children: [
+            Positioned(
+              top: -80,
+              right: -72,
+              child: IgnorePointer(
+                child: Container(
+                  width: 260,
+                  height: 170,
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(100),
+                    gradient: LinearGradient(
+                      colors: [
+                        primary.withValues(alpha: 0.22),
+                        primary.withValues(alpha: 0.025),
+                      ],
+                      begin: Alignment.topRight,
+                      end: Alignment.bottomLeft,
+                    ),
+                  ),
+                ),
               ),
             ),
-          ),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
+            Positioned(
+              top: 15,
+              right: 15,
+              child: IgnorePointer(
+                child: Icon(
+                  Icons.storefront_outlined,
+                  size: 83,
+                  color: primary.withValues(alpha: 0.07),
+                ),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.all(17),
+              child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Container(
-                    width: 48,
-                    height: 48,
-                    decoration: BoxDecoration(
-                      color: primary.withValues(alpha: 0.10),
-                      borderRadius: BorderRadius.circular(14),
-                    ),
-                    child: Icon(Icons.storefront_outlined,
-                        color: primary, size: 27),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Container(
+                        width: 55,
+                        height: 55,
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            colors: [
+                              primary.withValues(alpha: 0.19),
+                              primary.withValues(alpha: 0.06),
+                            ],
+                          ),
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(
+                            color: primary.withValues(alpha: 0.14),
+                          ),
+                        ),
+                        child: Icon(Icons.storefront_rounded,
+                            color: primary, size: 32),
+                      ),
+                      const SizedBox(width: 13),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              branchName,
+                              style: theme.textTheme.titleLarge?.copyWith(
+                                fontWeight: FontWeight.w800,
+                                height: 1.24,
+                              ),
+                            ),
+                            const SizedBox(height: 9),
+                            DecoratedBox(
+                              decoration: BoxDecoration(
+                                color: primary.withValues(alpha: 0.11),
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 11, vertical: 6,
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(Icons.person_outline,
+                                        size: 15, color: primary),
+                                    const SizedBox(width: 5),
+                                    Text(
+                                      actor.isOwnerDevice
+                                          ? 'OWNER DEVICE'
+                                          : roleLabel,
+                                      style: theme.textTheme.labelMedium?.copyWith(
+                                        color: primary,
+                                        fontWeight: FontWeight.w800,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
                   ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Text(
-                      branchName,
-                      style: theme.textTheme.titleLarge?.copyWith(
-                        fontWeight: FontWeight.w800,
-                        height: 1.25,
-                      ),
-                    ),
+                  const SizedBox(height: 17),
+                  Divider(color: primary.withValues(alpha: 0.16), height: 1),
+                  const SizedBox(height: 16),
+                  LayoutBuilder(
+                    builder: (context, constraints) {
+                      final columns = constraints.maxWidth >= 330 ? 2 : 1;
+                      const gap = 13.0;
+                      final width =
+                          (constraints.maxWidth - (columns - 1) * gap) /
+                              columns;
+                      return Wrap(
+                        spacing: gap,
+                        runSpacing: 16,
+                        children: [
+                          SizedBox(
+                            width: width,
+                            child: _heroMetric(
+                              theme,
+                              Icons.smartphone_outlined,
+                              'Device',
+                              '${snap['device_label'] ?? 'Unknown'} (${snap['device_platform'] ?? '-'})',
+                            ),
+                          ),
+                          SizedBox(
+                            width: width,
+                            child: _heroMetric(
+                              theme,
+                              Icons.person_outline_rounded,
+                              'Signed-in Actor',
+                              actor.verified
+                                  ? '${actor.displayName} ($roleLabel)'
+                                  : 'Pending sync',
+                            ),
+                          ),
+                        ],
+                      );
+                    },
                   ),
-                  const SizedBox(width: 8),
-                  Container(
-                    constraints: const BoxConstraints(maxWidth: 120),
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
-                    decoration: BoxDecoration(
-                      color: primary.withValues(alpha: 0.065),
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(
-                        color: primary.withValues(alpha: 0.34),
-                      ),
-                    ),
-                    child: Text(
-                      actor.isOwnerDevice ? 'OWNER DEVICE' : roleLabel,
-                      textAlign: TextAlign.center,
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        fontWeight: FontWeight.w800,
-                        color: primary,
-                        letterSpacing: 0.2,
-                      ),
-                    ),
+                  const SizedBox(height: 17),
+                  Divider(color: primary.withValues(alpha: 0.16), height: 1),
+                  const SizedBox(height: 16),
+                  LayoutBuilder(
+                    builder: (context, constraints) {
+                      final columns = constraints.maxWidth >= 680
+                          ? 3
+                          : constraints.maxWidth >= 330
+                              ? 2
+                              : 1;
+                      const gap = 13.0;
+                      final width =
+                          (constraints.maxWidth - (columns - 1) * gap) /
+                              columns;
+                      return Wrap(
+                        spacing: gap,
+                        runSpacing: 16,
+                        children: [
+                          SizedBox(
+                            width: width,
+                            child: _heroMetric(
+                              theme, Icons.dns_outlined,
+                              'Hosting Readiness',
+                              readiness.name.toUpperCase(),
+                              highlightReady: readiness == ApiReadiness.ready,
+                            ),
+                          ),
+                          SizedBox(
+                            width: width,
+                            child: _heroMetric(
+                              theme, Icons.schedule_outlined,
+                              'Last System Sync', syncTime,
+                            ),
+                          ),
+                          SizedBox(
+                            width: width,
+                            child: _heroMetric(
+                              theme, Icons.layers_outlined,
+                              'App / Schema',
+                              'v${snap['app_version']} · DB v${snap['schema_version']}',
+                            ),
+                          ),
+                        ],
+                      );
+                    },
                   ),
                 ],
               ),
-              const SizedBox(height: 17),
-              Divider(color: primary.withValues(alpha: 0.14), height: 1),
-              const SizedBox(height: 14),
-              LayoutBuilder(
-                builder: (context, constraints) {
-                  final columns = constraints.maxWidth >= 340 ? 2 : 1;
-                  const gap = 12.0;
-                  final width =
-                      (constraints.maxWidth - (columns - 1) * gap) / columns;
-                  return Wrap(
-                    spacing: gap,
-                    runSpacing: 16,
-                    children: [
-                      SizedBox(
-                        width: width,
-                        child: _heroMetric(
-                          theme,
-                          Icons.smartphone_outlined,
-                          'Device',
-                          '${snap['device_label'] ?? 'Unknown'} (${snap['device_platform'] ?? '-'})',
-                        ),
-                      ),
-                      SizedBox(
-                        width: width,
-                        child: _heroMetric(
-                          theme,
-                          Icons.person_outline_rounded,
-                          'Signed-in Actor',
-                          actor.verified
-                              ? '${actor.displayName} ($roleLabel)'
-                              : 'Pending sync',
-                        ),
-                      ),
-                    ],
-                  );
-                },
-              ),
-              const SizedBox(height: 17),
-              Divider(color: primary.withValues(alpha: 0.14), height: 1),
-              const SizedBox(height: 14),
-              LayoutBuilder(
-                builder: (context, constraints) {
-                  final columns = constraints.maxWidth >= 720
-                      ? 3
-                      : constraints.maxWidth >= 340
-                          ? 2
-                          : 1;
-                  const gap = 12.0;
-                  final width =
-                      (constraints.maxWidth - (columns - 1) * gap) / columns;
-                  return Wrap(
-                    spacing: gap,
-                    runSpacing: 16,
-                    children: [
-                      SizedBox(
-                        width: width,
-                        child: _heroMetric(
-                          theme,
-                          Icons.dns_outlined,
-                          'Hosting Readiness',
-                          readiness.name.toUpperCase(),
-                          highlightReady: readiness == ApiReadiness.ready,
-                        ),
-                      ),
-                      SizedBox(
-                        width: width,
-                        child: _heroMetric(
-                          theme,
-                          Icons.schedule_outlined,
-                          'Last System Sync',
-                          syncTime,
-                        ),
-                      ),
-                      SizedBox(
-                        width: width,
-                        child: _heroMetric(
-                          theme,
-                          Icons.layers_outlined,
-                          'App / Schema',
-                          'v${snap['app_version']} · DB v${snap['schema_version']}',
-                        ),
-                      ),
-                    ],
-                  );
-                },
-              ),
-            ],
-          ),
-        ],
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -456,8 +508,16 @@ class _OverviewPageState extends State<OverviewPage> {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Icon(icon, size: 19, color: primary),
-        const SizedBox(width: 8),
+        Container(
+          width: 34,
+          height: 34,
+          decoration: BoxDecoration(
+            color: primary.withValues(alpha: 0.09),
+            borderRadius: BorderRadius.circular(11),
+          ),
+          child: Icon(icon, size: 18, color: primary),
+        ),
+        const SizedBox(width: 9),
         Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -547,8 +607,10 @@ class _OverviewPageState extends State<OverviewPage> {
               : Icons.cloud_done_outlined,
           title: 'Sync Attention',
           details: [
-            'Queue pending: $pendingQueue · Failed: $failedQueue',
-            'Replica commands pending: $pendingCommands · Conflicts: $conflicts',
+            'Queue pending: $pendingQueue',
+            'Failed: $failedQueue',
+            'Replica commands pending: $pendingCommands',
+            'Conflicts: $conflicts',
             'Pending Hosting work requests: $pendingApprovals',
           ],
           accent: (failedQueue > 0 || conflicts > 0)
@@ -635,43 +697,108 @@ class _OverviewPageState extends State<OverviewPage> {
           onTap: onTap,
           borderRadius: BorderRadius.circular(20),
           child: Container(
-            constraints: const BoxConstraints(minHeight: 162),
+            constraints: const BoxConstraints(minHeight: 190),
             padding: const EdgeInsets.all(15),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
                   children: [
-                    Icon(icon, size: 27, color: accent),
-                    const Spacer(),
+                    Container(
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(13),
+                        gradient: LinearGradient(
+                          colors: [
+                            accent.withValues(alpha: 0.20),
+                            accent.withValues(alpha: 0.075),
+                          ],
+                        ),
+                      ),
+                      child: Icon(icon, size: 24, color: accent),
+                    ),
+                    const SizedBox(width: 9),
+                    Expanded(
+                      child: Text(
+                        title,
+                        style: theme.textTheme.titleSmall?.copyWith(
+                          fontWeight: FontWeight.w800,
+                          height: 1.17,
+                        ),
+                      ),
+                    ),
                     if (onTap != null)
                       Icon(
                         Icons.chevron_right_rounded,
-                        size: 21,
-                        color: theme.colorScheme.onSurfaceVariant,
+                        size: 20,
+                        color: accent,
                       ),
                   ],
                 ),
-                const SizedBox(height: 10),
-                Text(
-                  title,
-                  style: theme.textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w800,
-                    height: 1.15,
+                const SizedBox(height: 13),
+                for (final detail in details) ...[
+                  Builder(
+                    builder: (context) {
+                      final colon = detail.lastIndexOf(': ');
+                      // Existing local snapshot numbers are styled only;
+                      // the underlying count values remain unchanged.
+                      final hasCount = colon > 0 &&
+                          RegExp(r'^[0-9]+$')
+                              .hasMatch(detail.substring(colon + 2));
+                      if (!hasCount) {
+                        return Padding(
+                          padding: const EdgeInsets.only(bottom: 5),
+                          child: Text(
+                            detail,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant,
+                              height: 1.25,
+                            ),
+                          ),
+                        );
+                      }
+                      final count = detail.substring(colon + 2);
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 7),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                detail.substring(0, colon),
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  color: theme.colorScheme.onSurfaceVariant,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 5),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 9, vertical: 3,
+                              ),
+                              decoration: BoxDecoration(
+                                color: (count == '0'
+                                        ? Colors.green
+                                        : theme.colorScheme.error)
+                                    .withValues(alpha: 0.12),
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                              child: Text(
+                                count,
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  fontWeight: FontWeight.w800,
+                                  color: count == '0'
+                                      ? Colors.green.shade700
+                                      : theme.colorScheme.error,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
                   ),
-                ),
-                const SizedBox(height: 9),
-                for (final detail in details)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 3),
-                    child: Text(
-                      detail,
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
-                        height: 1.25,
-                      ),
-                    ),
-                  ),
+                ],
               ],
             ),
           ),

@@ -106,52 +106,88 @@ class _DataManagementPageState extends State<DataManagementPage> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final primary = theme.colorScheme.primary;
     return Column(
       key: const ValueKey('admin-data-management-page'),
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-          child: SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: SegmentedButton<_DataTab>(
-              segments: const [
-                ButtonSegment(
-                  value: _DataTab.importData,
-                  icon: Icon(Icons.upload_file_outlined),
-                  label: Text('Import'),
+          padding: const EdgeInsets.fromLTRB(14, 12, 14, 9),
+          child: Container(
+            decoration: BoxDecoration(
+              color: Color.lerp(theme.colorScheme.surface, primary, 0.035),
+              borderRadius: BorderRadius.circular(22),
+              border: Border.all(color: primary.withValues(alpha: 0.18)),
+            ),
+            padding: const EdgeInsets.all(3),
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: SegmentedButton<_DataTab>(
+                style: const ButtonStyle(
+                  visualDensity: VisualDensity.compact,
+                  padding: WidgetStatePropertyAll(
+                    EdgeInsets.symmetric(horizontal: 11, vertical: 12),
+                  ),
                 ),
-                ButtonSegment(
-                  value: _DataTab.exportHistory,
-                  icon: Icon(Icons.download_outlined),
-                  label: Text('Export & History'),
-                ),
-                ButtonSegment(
-                  value: _DataTab.qualityReview,
-                  icon: Icon(Icons.fact_check_outlined),
-                  label: Text('Data Quality'),
-                ),
-                ButtonSegment(
-                  value: _DataTab.v2Onboarding,
-                  icon: Icon(Icons.schema_outlined),
-                  label: Text('v2 Onboarding'),
-                ),
-              ],
-              selected: {_tab},
-              onSelectionChanged: (sel) {
-                setState(() {
-                  _tab = sel.first;
-                  _error = null;
-                  _statusMessage = null;
-                });
-                if (_tab == _DataTab.exportHistory) _loadMeta();
-              },
+                segments: const [
+                  ButtonSegment(
+                    value: _DataTab.importData,
+                    icon: Icon(Icons.upload_file_outlined),
+                    label: Text('Import'),
+                  ),
+                  ButtonSegment(
+                    value: _DataTab.exportHistory,
+                    icon: Icon(Icons.download_outlined),
+                    label: Text('Export & History'),
+                  ),
+                  ButtonSegment(
+                    value: _DataTab.qualityReview,
+                    icon: Icon(Icons.fact_check_outlined),
+                    label: Text('Data Quality'),
+                  ),
+                  ButtonSegment(
+                    value: _DataTab.v2Onboarding,
+                    icon: Icon(Icons.schema_outlined),
+                    label: Text('v2 Onboarding'),
+                  ),
+                ],
+                selected: {_tab},
+                onSelectionChanged: (sel) {
+                  setState(() {
+                    _tab = sel.first;
+                    _error = null;
+                    _statusMessage = null;
+                  });
+                  if (_tab == _DataTab.exportHistory) _loadMeta();
+                },
+              ),
             ),
           ),
         ),
-        const Divider(height: 1),
         Expanded(
           child: switch (_tab) {
-            _DataTab.importData => DataImportPage(database: widget.database),
+            _DataTab.importData => DataImportPage(
+                database: widget.database,
+                recentJobs: _policy?.canUse(
+                          AdminFunctionKeys.dataManagementExportBusinessData,
+                        ) == true
+                    ? _history
+                    : const [],
+                showRecentJobs: _policy?.canUse(
+                          AdminFunctionKeys.dataManagementExportBusinessData,
+                        ) == true,
+                onViewHistory: _policy?.canUse(
+                          AdminFunctionKeys.dataManagementExportBusinessData,
+                        ) == true
+                    ? () {
+                  setState(() {
+                    _tab = _DataTab.exportHistory;
+                    _error = null;
+                    _statusMessage = null;
+                  });
+                  _loadMeta();
+                }
+                    : null,
+              ),
             _DataTab.exportHistory => _buildExportAndHistory(theme),
             _DataTab.qualityReview => _buildQualityReview(theme),
             _DataTab.v2Onboarding => _buildV2Onboarding(theme),
