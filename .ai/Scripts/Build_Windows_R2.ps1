@@ -144,7 +144,7 @@ try {
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $archive = [System.IO.Compression.ZipFile]::OpenRead($zipPath)
     try {
-        $entryNames = @($archive.Entries | ForEach-Object { $_.FullName })
+        $entryNames = @($archive.Entries | ForEach-Object { $_.FullName -replace '\\', '/' })
         foreach ($required in @('app_kallah_pos.exe', 'flutter_windows.dll')) {
             if ($entryNames -notcontains $required) {
                 throw "Windows ZIP is missing: $required"
