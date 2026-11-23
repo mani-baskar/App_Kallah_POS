@@ -231,6 +231,8 @@ class _InventoryProductsPageState extends State<InventoryProductsPage> {
     final canLifecycle = policy.can(InventoryFunctionKeys.productsLifecycle);
     final canLookup = policy.can(InventoryFunctionKeys.productsLookup);
     final productLimit = policy.planLimits['products'];
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
 
     final products = widget.snapshot.products.where((row) {
       final isActive = InventoryService.number(row['is_active'] ?? 1) == 1;
@@ -249,20 +251,35 @@ class _InventoryProductsPageState extends State<InventoryProductsPage> {
     return Column(
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
+          padding: const EdgeInsets.fromLTRB(14, 16, 14, 10),
           child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              Text('Products', style: theme.textTheme.headlineSmall?.copyWith(
+                fontWeight: FontWeight.w800,
+                letterSpacing: -0.5,
+              )),
+              const SizedBox(height: 14),
               Row(
                 children: [
                   Expanded(
                     child: TextField(
                       onChanged: (text) => setState(() => _search = text),
-                      decoration: const InputDecoration(
-                        prefixIcon: Icon(Icons.search),
-                        hintText: 'Filter products by name / code / barcode',
-                        isDense: true,
-                        border: OutlineInputBorder(),
-                      ),
+                      decoration: InputDecoration(
+                         prefixIcon: Icon(Icons.search, color: colors.primary),
+                         hintText: 'Filter products by name / code / barcode',
+                         isDense: true,
+                         filled: true,
+                         fillColor: colors.surfaceContainerLow,
+                         contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 15),
+                         enabledBorder: OutlineInputBorder(
+                           borderRadius: BorderRadius.circular(18),
+                           borderSide: BorderSide(color: colors.outlineVariant),
+                         ),
+                         border: OutlineInputBorder(
+                           borderRadius: BorderRadius.circular(18),
+                         ),
+                       ),
                     ),
                   ),
                   const SizedBox(width: 8),
@@ -273,6 +290,11 @@ class _InventoryProductsPageState extends State<InventoryProductsPage> {
                           : () => _editProduct(),
                       icon: const Icon(Icons.add),
                       label: const Text('Add'),
+                       style: FilledButton.styleFrom(
+                         minimumSize: const Size(78, 50),
+                         padding: const EdgeInsets.symmetric(horizontal: 17),
+                         shape: const StadiumBorder(),
+                       ),
                     ),
                 ],
               ),
@@ -284,18 +306,31 @@ class _InventoryProductsPageState extends State<InventoryProductsPage> {
                       child: TextField(
                         controller: _barcodeLookup,
                         onSubmitted: (_) => _runBarcodeLookup(),
-                        decoration: const InputDecoration(
-                          prefixIcon: Icon(Icons.qr_code_scanner_outlined),
-                          hintText: 'Canonical product / barcode lookup',
-                          isDense: true,
-                          border: OutlineInputBorder(),
-                        ),
+                        decoration: InputDecoration(
+                           prefixIcon: Icon(Icons.qr_code_scanner_outlined, color: colors.primary),
+                           hintText: 'Canonical product / barcode lookup',
+                           isDense: true,
+                           filled: true,
+                           fillColor: colors.surfaceContainerLow,
+                           contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 15),
+                           enabledBorder: OutlineInputBorder(
+                             borderRadius: BorderRadius.circular(18),
+                             borderSide: BorderSide(color: colors.outlineVariant),
+                           ),
+                           border: OutlineInputBorder(
+                             borderRadius: BorderRadius.circular(18),
+                           ),
+                         ),
                       ),
                     ),
                     const SizedBox(width: 8),
                     OutlinedButton(
                       onPressed: _runBarcodeLookup,
                       child: const Text('Lookup'),
+                       style: OutlinedButton.styleFrom(
+                         minimumSize: const Size(88, 50),
+                         shape: const StadiumBorder(),
+                       ),
                     ),
                   ],
                 ),
@@ -325,6 +360,9 @@ class _InventoryProductsPageState extends State<InventoryProductsPage> {
                         visualDensity: VisualDensity.compact,
                         label: Text(opt.$2),
                         selected: _statusFilter == opt.$1,
+                         labelStyle: theme.textTheme.labelMedium?.copyWith(fontWeight: FontWeight.w800),
+                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                         side: BorderSide(color: colors.outlineVariant),
                         onSelected: (_) =>
                             setState(() => _statusFilter = opt.$1),
                       ),
