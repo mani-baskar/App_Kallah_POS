@@ -1590,11 +1590,20 @@ class AdministrationService {
       final supported = await auth.isDeviceSupported();
       final canCheck = await auth.canCheckBiometrics;
       if (!supported && !canCheck) return true;
+      final enrolled = await auth.getAvailableBiometrics();
+      if (!supported && enrolled.isEmpty) return true;
       return await auth.authenticate(
         localizedReason: reason,
         biometricOnly: false,
       );
-    } catch (_) {
+    } catch (e) {
+      final msg = e.toString();
+      if (msg.contains('NotAvailable') ||
+          msg.contains('NotEnrolled') ||
+          msg.contains('PasscodeNotSet') ||
+          msg.contains('no_credentials')) {
+        return true;
+      }
       return false;
     }
   }

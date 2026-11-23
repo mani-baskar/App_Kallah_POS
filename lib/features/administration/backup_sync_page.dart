@@ -662,7 +662,8 @@ class _BackupSyncPageState extends State<BackupSyncPage> {
                   ),
                   for (final cp in checkpoints)
                     Text(
-                      '• ${cp['stream_key']}: seq ${cp['last_server_seq']} (${cp['status']})',
+                      '• ${cp['stream_key']}: seq ${cp['applied_seq'] ?? cp['last_server_seq'] ?? 0} '
+                      '(epoch ${cp['epoch'] ?? 'v2'})',
                       style: theme.textTheme.bodySmall,
                     ),
                 ],

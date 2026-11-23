@@ -766,7 +766,8 @@ class SignedEnvelopeVerifier {
           (publicKeyHex ??
                   const String.fromEnvironment(
                     'KALLAH_LEASE_PUBLIC_KEY_HEX',
-                    defaultValue: '',
+                    defaultValue:
+                        'ad7cc72aff5c543977612915f7d99b75944cf8a398439ec684dadd925fef8b59',
                   ))
               .trim();
 

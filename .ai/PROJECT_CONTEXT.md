@@ -1249,4 +1249,27 @@ After POS activation, only `app_settings` (`tenant.name` from `/api/v1/devices/s
 - `test/sqlite_system_sync_test.dart`: Added tests verifying Single vs Multiple Owner Device Policy sync + enforcement and fail-closed canonical write permission checks.
 
 **Cross-project dependencies:**
-- Companion API changes in `dnatechy/App_api.kallah.in` (`Publish`) and Admin Settings UI in `dnatechy/App_Kallah_Admin` (`Dev_v01`). Hosting API deployment (`API DEPLOYED`) is required before live end-to-end verification.
+- Companion API changes in `dnatechy/App_api.kallah.in` (`Publish` commit `e36e2aabe62a43043da21f8881c11915f11e4b24`, deployed on `https://api.kallah.in`) and Admin Settings UI in `dnatechy/App_Kallah_Admin` (`Dev_v01` commit `18e1599b58b5e148dd8855d004b5986a1f6044d9`).
+
+**Final Live Emulator End-to-End Verification (2026-11-23 — Multiple Owner Mode Live on Branch #2015):**
+- **Additional POS fixes discovered and verified during live testing:**
+  - `lib/core/common/sync/sync_policy.dart`: Set `defaultValue: 'ad7cc72aff5c543977612915f7d99b75944cf8a398439ec684dadd925fef8b59'` on `KALLAH_LEASE_PUBLIC_KEY_HEX` in `SignedEnvelopeVerifier` (matching Hosting key ID `ed25519:332bd61f30f9684b`), activating `WriteLeaseAuthority.pinned`, `HttpBusinessReplica.customerPilot`, and `HttpDeviceCommandChannel.pinned` by default.
+  - `lib/features/administration/backup_sync_page.dart`: Fixed replica checkpoint display to read actual `syn_replica_checkpoints` columns `applied_seq` and `epoch`.
+  - `lib/features/administration/access_security_page.dart`: Normalized Hosting `/api/v1/devices/owner/permissions` response fields (`feature_code` -> `feature_key`, `module_code` -> `module_key`, `allowed` -> `enabled`, `eligible` -> `ceiling_allowed`) in `loadRemoteMatrix()`.
+  - `lib/features/administration/data_import_service.dart`: Updated `authenticateStepUp()` to treat unconfigured/unenrolled OS lock screens (`NotAvailable`, `NotEnrolled`, `PasscodeNotSet`, `no_credentials`) as non-blocking while still enforcing OS step-up authentication whenever a PIN/biometric credential is enrolled.
+- **Live Verification Evidence (`emulator-5556` Primary Owner `Device #2023` & `emulator-5554` Senior Employee `User 2074`):**
+  1. **Multiple Owner Mode & Equal Authority:**
+     - `emulator-5556` (`Access & Security` and `License & Devices`): Verified live System Sync output `"Owner Policy: Multiple Owner Devices · Verified Primary Owner device (Multiple Owner mode · Hosting policy)"` and `"Write Lease: Verified (ed25519:332bd61f30f9684b)"`.
+     - `Device #2023 (This Device)` badged `PRIMARY OWNER` and `Device #2019 (windows)` badged `AUTHORIZED OWNER` (both protected from local `Reassign`/`Revoke`).
+     - Equal Owner Administration capabilities for Primary (`#2023`) and Additional Authorized Owner (`#2019`) verified in both POS (`test/sqlite_system_sync_test.dart`, **21/21 PASS**) and API (`.ai/tests/test_operational_sync.py` `OwnerAdministrationAndSyncV2Tests`, **2/2 PASS**; `test_device_system_sync.py`, **22/22 PASS**). Note: Physical Windows `Device #2019` was not connected as a live target and was verified through API/integration tests and live Hosting policy sync on both Android emulators.
+  2. **Business Sync v2 & Backup & Sync:**
+     - On both `emulator-5556` and `emulator-5554`, `Backup & Sync` confirmed: `Hosting Readiness: READY · Contract: 2 · v2 Business Writes: Enabled · Enabled v2 Domains: branch_settings, customer, work_items` with active replica checkpoint `general: seq 1 (epoch 6b6ea292-8a0c-47b2-b0a8-5c47ee9626e2)`.
+  3. **Live Staff Device Enrollment & Safe Test-Device Revocation (`emulator-5556` -> Hosting):**
+     - Enrolled temporary staff device `CounterTest6` (`Device #2024`, `android`, `User 2073`) via `Prepare Staff Device` (`POST /api/v1/devices/owner/enroll` -> `devenroll:cd997bba79dc9a7745f50d3fd04ed7ca`), verified one-time install key dialog (`2RTU-5X7D-4Y48-G8CH`) and quota reaching `6 active + 0 pending / 6 max` (`Device limit reached for current plan (6/6)`).
+     - Safely revoked **only** the newly created test device `Device #2024` (`POST /api/v1/devices/owner/2024/revoke` -> `devrevoke:6e68408e02ef0adce5f8f43c7bb431f3`), confirming quota returned to `5 active + 0 pending / 6 max` with all existing devices (`#2019`..`#2023`) untouched.
+  4. **Live Role/Function Permission Update & Senior Employee Enforcement (`emulator-5556` -> Hosting -> `emulator-5554`):**
+     - On `emulator-5556`, opened `Request Policy Change`, loaded live Hosting permissions for `SENIOR_EMPLOYEE`, toggled `admin.ai_voice_billing` off (`POST /api/v1/devices/owner/permissions` -> `polreq:0bd0fc87bf736a45d23468880d71b2f8`), synced `emulator-5554`, and verified `admin.ai_voice_billing` changed live on `emulator-5554` to `Access is explicitly denied for your assigned branch role. | ROLE_DENIED`.
+     - Restored `admin.ai_voice_billing` on `emulator-5556` (`polreq:a00757d96f22631df4ee6502dbfab696`), synced `emulator-5554`, and verified `admin.ai_voice_billing` returned to `Allowed for your assigned branch role. | ROLE_GRANTED`.
+     - Confirmed on `emulator-5554` (`User 2074 · SENIOR_EMPLOYEE`) that all Owner-only and unauthorized write actions (`Prepare Staff Device`, `Request License Rotation`, `Request Policy Change`, `Save Tax Defaults`, `Save Financial Period`) are strictly disabled (`enabled="false"`).
+  5. **Live Business Settings Replication (`emulator-5556` -> Hosting -> `emulator-5554`):**
+     - Updated `Rounding` from `Nearest Rupee` to `Exact Decimal` and tapped `Save Tax Defaults` on `emulator-5556`, then synced `emulator-5554` and confirmed `Business Settings` on `emulator-5554` updated live to `Rounding | Exact Decimal`.

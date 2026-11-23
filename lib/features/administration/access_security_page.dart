@@ -191,7 +191,32 @@ class _AccessSecurityPageState extends State<AccessSecurityPage> {
         final parsed =
             raw
                 .whereType<Map>()
-                .map((m) => Map<String, Object?>.from(m))
+                .map((m) {
+                  final map = Map<String, Object?>.from(m);
+                  final fk =
+                      (map['feature_key'] ?? map['feature_code'])
+                          ?.toString() ??
+                      '';
+                  final fn = map['feature_name']?.toString() ?? fk;
+                  final mk =
+                      (map['module_key'] ?? map['module_code'])?.toString() ??
+                      '';
+                  final en =
+                      map['enabled'] == true || map['allowed'] == true;
+                  final ceil =
+                      map['ceiling_allowed'] != null
+                          ? map['ceiling_allowed'] == true
+                          : (map['eligible'] != false);
+                  return <String, Object?>{
+                    ...map,
+                    'feature_key': fk,
+                    'feature_name': fn,
+                    'module_key': mk,
+                    'enabled': en,
+                    'ceiling_allowed': ceil,
+                  };
+                })
+                .where((m) => (m['feature_key'] as String).isNotEmpty)
                 .toList()
               ..sort(
                 (a, b) => (a['feature_key']?.toString() ?? '').compareTo(
