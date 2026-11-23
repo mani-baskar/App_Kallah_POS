@@ -108,17 +108,29 @@ class _InventoryStockBalancePageState extends State<InventoryStockBalancePage> {
     }).toList();
 
     final theme = Theme.of(context);
+    final colors = theme.colorScheme;
     return ListView(
-      padding: const EdgeInsets.all(12),
+      padding: const EdgeInsets.fromLTRB(15, 17, 15, 28),
       children: [
         TextField(
           onChanged: (v) => setState(() => _search = v),
-          decoration: const InputDecoration(
-            prefixIcon: Icon(Icons.search),
-            hintText: 'Search stock balance / barcode',
-            border: OutlineInputBorder(),
-            isDense: true,
-          ),
+          decoration: InputDecoration(
+             prefixIcon: Icon(Icons.search, color: colors.primary),
+             hintText: 'Search stock balance / barcode',
+             isDense: true,
+             filled: true,
+             fillColor: colors.surfaceContainerLow,
+             contentPadding: const EdgeInsets.symmetric(
+               horizontal: 15, vertical: 17,
+             ),
+             enabledBorder: OutlineInputBorder(
+               borderRadius: BorderRadius.circular(19),
+               borderSide: BorderSide(color: colors.outlineVariant),
+             ),
+             border: OutlineInputBorder(
+               borderRadius: BorderRadius.circular(19),
+             ),
+           ),
         ),
         const SizedBox(height: 8),
         Wrap(
@@ -133,9 +145,16 @@ class _InventoryStockBalancePageState extends State<InventoryStockBalancePage> {
               if (canNegative) ('negative', 'Negative (${negativeItems.length})'),
             ])
               ChoiceChip(
-                visualDensity: VisualDensity.compact,
-                label: Text(option.$2),
-                selected: _filter == option.$1,
+                visualDensity: VisualDensity.comfortable,
+                 label: Text(option.$2),
+                 labelStyle: theme.textTheme.labelMedium?.copyWith(
+                   fontWeight: FontWeight.w800,
+                 ),
+                 shape: RoundedRectangleBorder(
+                   borderRadius: BorderRadius.circular(14),
+                 ),
+                 side: BorderSide(color: colors.outlineVariant),
+                 selected: _filter == option.$1,
                 onSelected: (_) => setState(() => _filter = option.$1),
               ),
           ],
@@ -152,18 +171,30 @@ class _InventoryStockBalancePageState extends State<InventoryStockBalancePage> {
                   onPressed: () => _showAvailabilityCheck(forTransfer: false),
                   icon: const Icon(Icons.point_of_sale_outlined, size: 18),
                   label: const Text('Sale Availability'),
+                   style: OutlinedButton.styleFrom(
+                     minimumSize: const Size(0, 49),
+                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(17)),
+                   ),
                 ),
               if (canTransferCheck)
                 OutlinedButton.icon(
                   onPressed: () => _showAvailabilityCheck(forTransfer: true),
                   icon: const Icon(Icons.local_shipping_outlined, size: 18),
                   label: const Text('Transfer Check'),
+                   style: OutlinedButton.styleFrom(
+                     minimumSize: const Size(0, 49),
+                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(17)),
+                   ),
                 ),
               if (canReserve)
                 FilledButton.tonalIcon(
                   onPressed: _createReservation,
                   icon: const Icon(Icons.lock_clock_outlined, size: 18),
                   label: const Text('Reserve Stock'),
+                   style: FilledButton.styleFrom(
+                     minimumSize: const Size(0, 49),
+                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(17)),
+                   ),
                 ),
             ],
           ),
@@ -195,9 +226,37 @@ class _InventoryStockBalancePageState extends State<InventoryStockBalancePage> {
         ],
         const SizedBox(height: 8),
         if (products.isEmpty)
-          const Padding(
-            padding: EdgeInsets.all(20),
-            child: Center(child: Text('No matching stock in this branch.')),
+          Container(
+            constraints: const BoxConstraints(minHeight: 265),
+            margin: const EdgeInsets.only(top: 12),
+            padding: const EdgeInsets.all(22),
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [
+                  colors.surfaceContainerLow,
+                  colors.primaryContainer.withValues(alpha: 0.44),
+                ],
+              ),
+              borderRadius: BorderRadius.circular(24),
+              border: Border.all(color: colors.outlineVariant),
+            ),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(Icons.inventory_2_outlined,
+                    size: 56, color: colors.primary),
+                const SizedBox(height: 17),
+                Text(
+                  'No matching stock in this branch.',
+                  textAlign: TextAlign.center,
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ],
+            ),
           )
         else
           for (final row in products)
@@ -210,8 +269,20 @@ class _InventoryStockBalancePageState extends State<InventoryStockBalancePage> {
               );
               final alert = qty <= 0 || (reorder > 0 && qty <= reorder);
               return Card(
-                margin: const EdgeInsets.symmetric(vertical: 4),
-                child: ListTile(
+                 margin: const EdgeInsets.symmetric(vertical: 6),
+                 elevation: 1.2,
+                 shadowColor: colors.primary.withValues(alpha: 0.1),
+                 color: alert
+                     ? colors.errorContainer.withValues(alpha: 0.2)
+                     : colors.primaryContainer.withValues(alpha: 0.22),
+                 shape: RoundedRectangleBorder(
+                   borderRadius: BorderRadius.circular(21),
+                   side: BorderSide(color: colors.outlineVariant),
+                 ),
+                 child: ListTile(
+                   contentPadding: const EdgeInsets.symmetric(
+                     horizontal: 15, vertical: 9,
+                   ),
                   leading: Icon(
                     qty < 0
                         ? Icons.error_outline
@@ -237,10 +308,10 @@ class _InventoryStockBalancePageState extends State<InventoryStockBalancePage> {
                     children: [
                       Text(
                         InventoryService.quantity(sellable),
-                        style: theme.textTheme.titleMedium,
-                      ),
-                      Text(
-                        qty < 0
+                        style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800),
+                       ),
+                       Text(
+                         qty < 0
                             ? 'Negative'
                             : qty == 0
                             ? 'Out'
