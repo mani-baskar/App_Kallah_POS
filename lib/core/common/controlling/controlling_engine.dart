@@ -35,11 +35,13 @@ class ControllingEngine {
          onCatalogChanged: onCatalogChanged,
          onSessionRejected: onSessionRejected,
        ),
+       _provider = provider,
        _business = BusinessTransactionEngine(
          database,
          sessionProvider,
          replica: replica,
          writeLeases: writeLeases,
+         onDataApplied: provider.notifyCatalogChanged,
        ),
        infrastructure = InfrastructureEngine(database, sessionProvider),
        _requests = DeviceDataRequestEngine(
@@ -51,25 +53,28 @@ class ControllingEngine {
       (_) => request({SyncChannel.outbox}),
     );
   }
+  final AppDataProvider _provider;
   final SystemSyncEngine _system;
   final BusinessTransactionEngine _business;
   final InfrastructureEngine infrastructure;
   final DeviceDataRequestEngine _requests;
   late final StreamSubscription<void> _subscription;
   final _pending = <SyncChannel>{};
-  Timer? _hourly, _retry, _network;
+  Timer? _hourly, _liveSync, _retry, _network;
   bool _active = false, _disposed = false, _checkingNetwork = false;
   int _generation = 0;
   Future<void>? _cycle;
   String? _interfaces, _page;
   static const _interfaceInterval = Duration(minutes: 1);
+  static const _liveSyncInterval = Duration(seconds: 2);
 
   bool get canCommitBusiness => !_disposed && _active && _business.compatible;
   String? get replicaInstallationUid => _business.replica?.installation;
 
-  Future<void> commit(LocalBusinessCommand command) {
+  Future<void> commit(LocalBusinessCommand command) async {
     if (_disposed || !_active) throw StateError('Inactive business session');
-    return _business.commit(command);
+    await _business.commit(command);
+    request({SyncChannel.outbox});
   }
 
   bool get updating => _system.updating;
@@ -94,6 +99,16 @@ class ControllingEngine {
       SystemSyncEngine.interval,
       (_) => request(SyncChannel.values.toSet()),
     );
+    _liveSync = Timer.periodic(_liveSyncInterval, (_) {
+      if (!_active || _disposed || _cycle != null || _retry?.isActive == true) {
+        return;
+      }
+      request({
+        SyncChannel.system,
+        SyncChannel.outbox,
+        if (_page != null) SyncChannel.page,
+      });
+    });
     _network = Timer.periodic(
       _interfaceInterval,
       (_) => unawaited(_checkInterfaces()),
@@ -162,6 +177,7 @@ class ControllingEngine {
       if (cycle == null) break;
       await cycle;
     }
+    if (!_disposed) _provider.notifyCatalogChanged();
     return _pending.isEmpty && _retry?.isActive != true;
   }
 
@@ -309,6 +325,7 @@ class ControllingEngine {
     _generation++;
     _pending.clear();
     _hourly?.cancel();
+    _liveSync?.cancel();
     _retry?.cancel();
     _network?.cancel();
     if (!_disposed) _system.pause();

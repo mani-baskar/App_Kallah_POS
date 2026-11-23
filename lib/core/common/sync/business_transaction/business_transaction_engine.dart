@@ -421,11 +421,13 @@ class BusinessTransactionEngine {
     this.sessionProvider, {
     this.replica,
     this.writeLeases,
+    this.onDataApplied,
   });
   final AppDatabase database;
   final Future<ActivationSession> Function() sessionProvider;
   final BusinessReplica? replica;
   final WriteLeaseAuthority? writeLeases;
+  final void Function()? onDataApplied;
   static const batch = 10;
   static const maxChanges = 50;
 
@@ -727,6 +729,7 @@ class BusinessTransactionEngine {
         );
       });
       await confirm(snapshot.sequence);
+      onDataApplied?.call();
       return active();
     }
 
@@ -848,6 +851,7 @@ class BusinessTransactionEngine {
       });
       cursor = next;
       if (!active()) return false;
+      onDataApplied?.call();
       await confirm(cursor);
       return page.more || pushed;
     }
