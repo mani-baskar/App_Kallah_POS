@@ -113,41 +113,49 @@ class _DataManagementPageState extends State<DataManagementPage> {
         Padding(
           padding: const EdgeInsets.fromLTRB(14, 12, 14, 9),
           child: Container(
+            width: double.infinity,
             decoration: BoxDecoration(
-              color: Color.lerp(theme.colorScheme.surface, primary, 0.035),
-              borderRadius: BorderRadius.circular(22),
+              color: Color.lerp(theme.colorScheme.surface, primary, 0.04),
+              borderRadius: BorderRadius.circular(18),
               border: Border.all(color: primary.withValues(alpha: 0.18)),
             ),
-            padding: const EdgeInsets.all(3),
+            padding: const EdgeInsets.all(4),
             child: SingleChildScrollView(
               scrollDirection: Axis.horizontal,
               child: SegmentedButton<_DataTab>(
-                style: const ButtonStyle(
+                showSelectedIcon: false,
+                style: ButtonStyle(
                   visualDensity: VisualDensity.compact,
-                  padding: WidgetStatePropertyAll(
-                    EdgeInsets.symmetric(horizontal: 11, vertical: 12),
+                  shape: WidgetStatePropertyAll(
+                    RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                  ),
+                  side: const WidgetStatePropertyAll(BorderSide.none),
+                  padding: const WidgetStatePropertyAll(
+                    EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                   ),
                 ),
                 segments: const [
                   ButtonSegment(
                     value: _DataTab.importData,
-                    icon: Icon(Icons.upload_file_outlined),
+                    icon: Icon(Icons.upload_file_outlined, size: 17),
                     label: Text('Import'),
                   ),
                   ButtonSegment(
                     value: _DataTab.exportHistory,
-                    icon: Icon(Icons.download_outlined),
-                    label: Text('Export & History'),
+                    icon: Icon(Icons.download_outlined, size: 17),
+                    label: Text('Export'),
                   ),
                   ButtonSegment(
                     value: _DataTab.qualityReview,
-                    icon: Icon(Icons.fact_check_outlined),
-                    label: Text('Data Quality'),
+                    icon: Icon(Icons.fact_check_outlined, size: 17),
+                    label: Text('Quality'),
                   ),
                   ButtonSegment(
                     value: _DataTab.v2Onboarding,
-                    icon: Icon(Icons.schema_outlined),
-                    label: Text('v2 Onboarding'),
+                    icon: Icon(Icons.schema_outlined, size: 17),
+                    label: Text('v2 Map'),
                   ),
                 ],
                 selected: {_tab},

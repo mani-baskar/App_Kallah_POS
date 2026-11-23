@@ -415,10 +415,22 @@ class _BackupSyncPageState extends State<BackupSyncPage> {
             shape: const StadiumBorder(),
             padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 14)),
         ),
+        inputDecorationTheme: InputDecorationTheme(
+          filled: true,
+          fillColor: theme.colorScheme.surface.withValues(alpha: 0.8),
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(14),
+            borderSide: BorderSide(color: accent.withValues(alpha: 0.28)),
+          ),
+          enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(14),
+            borderSide: BorderSide(color: accent.withValues(alpha: 0.24)),
+          ),
+        ),
       ),
       child: ListView(
         key: const ValueKey('admin-backup-sync-page'),
-        padding: const EdgeInsets.fromLTRB(16, 15, 16, 30),
+        padding: const EdgeInsets.fromLTRB(16, 15, 16, 104),
       children: [
         Row(
           children: [
@@ -506,33 +518,36 @@ class _BackupSyncPageState extends State<BackupSyncPage> {
                   'creating plaintext intermediates or exporting encryption keys.',
                   style: theme.textTheme.bodySmall,
                 ),
-                const SizedBox(height: 12),
-                Wrap(
-                  spacing: 10,
-                  runSpacing: 8,
-                  crossAxisAlignment: WrapCrossAlignment.center,
+                const SizedBox(height: 14),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton.icon(
+                    onPressed: (_busy || !actor.isManagerOrOwner)
+                        ? null
+                        : _createBackup,
+                    icon: const Icon(Icons.backup_outlined),
+                    label: const Text('Create Encrypted Backup'),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Row(
                   children: [
-                    FilledButton.icon(
-                      onPressed: (_busy || !actor.isManagerOrOwner)
-                          ? null
-                          : _createBackup,
-                      icon: const Icon(Icons.backup_outlined),
-                      label: const Text('Create Encrypted Backup'),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: _busy ? null : _runIntegrityCheck,
+                        icon: const Icon(Icons.verified_outlined, size: 18),
+                        label: const Text('Verify DB Integrity'),
+                      ),
                     ),
-                    OutlinedButton.icon(
-                      onPressed: _busy ? null : _runIntegrityCheck,
-                      icon: const Icon(Icons.verified_outlined),
-                      label: const Text('Verify DB Integrity'),
-                    ),
+                    const SizedBox(width: 10),
                     SizedBox(
-                      width: 170,
+                      width: 150,
                       child: DropdownButtonFormField<int>(
                         initialValue: const {3, 5, 10, 20}.contains(retention)
                             ? retention
                             : 5,
                         decoration: const InputDecoration(
                           labelText: 'Keep Copies',
-                          border: OutlineInputBorder(),
                           isDense: true,
                         ),
                         items: const [
@@ -610,38 +625,86 @@ class _BackupSyncPageState extends State<BackupSyncPage> {
         else
           for (final b in backups)
             Card(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  ListTile(
-                    leading: const Icon(Icons.lock_outline),
-                    title: Text('${b.fileName} (${_formatBytes(b.byteSize)})'),
-                    subtitle: Text(
-                      '${DateTime.fromMillisecondsSinceEpoch(b.createdAtMs).toLocal()}\n'
-                      'Schema v${b.schemaVersion} · SHA-256: ${b.sha256.length >= 12 ? b.sha256.substring(0, 12) : b.sha256}...',
-                    ),
-                    isThreeLine: true,
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.end,
+              child: Padding(
+                padding: const EdgeInsets.all(14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        TextButton.icon(
-                          onPressed: _busy ? null : () => _previewRestore(b),
-                          icon: const Icon(Icons.restore_outlined, size: 18),
-                          label: const Text('Preview Restore'),
+                        Container(
+                          width: 42,
+                          height: 42,
+                          decoration: BoxDecoration(
+                            color: accent.withValues(alpha: 0.12),
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Icon(Icons.lock_outline, color: accent, size: 22),
                         ),
-                        const SizedBox(width: 8),
-                        TextButton.icon(
-                          onPressed: _busy ? null : () => _exportBackupCopy(b),
-                          icon: const Icon(Icons.download_outlined, size: 18),
-                          label: const Text('Export'),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                '${b.fileName} (${_formatBytes(b.byteSize)})',
+                                style: theme.textTheme.titleSmall?.copyWith(
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                              const SizedBox(height: 3),
+                              Text(
+                                _formatDt(DateTime.fromMillisecondsSinceEpoch(b.createdAtMs)),
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  color: theme.colorScheme.onSurfaceVariant,
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                'Schema v${b.schemaVersion} · SHA-256: ${b.sha256.length >= 12 ? b.sha256.substring(0, 12) : b.sha256}...',
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  color: theme.colorScheme.onSurfaceVariant,
+                                  fontFamily: 'monospace',
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
                       ],
                     ),
-                  ),
-                ],
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            onPressed: _busy ? null : () => _previewRestore(b),
+                            icon: const Icon(Icons.restore_outlined, size: 17),
+                            label: const Text('Preview Restore'),
+                            style: OutlinedButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 10,
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        OutlinedButton.icon(
+                          onPressed: _busy ? null : () => _exportBackupCopy(b),
+                          icon: const Icon(Icons.download_outlined, size: 17),
+                          label: const Text('Export'),
+                          style: OutlinedButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 10,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
               ),
             ),
 

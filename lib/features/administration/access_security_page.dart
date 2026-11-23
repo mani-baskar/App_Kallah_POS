@@ -572,12 +572,28 @@ class _AccessSecurityPageState extends State<AccessSecurityPage> {
         ),
         filledButtonTheme: FilledButtonThemeData(
           style: FilledButton.styleFrom(shape: const StadiumBorder(),
-            padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 14)),
+            padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 13)),
+        ),
+        inputDecorationTheme: InputDecorationTheme(
+          filled: true,
+          fillColor: theme.colorScheme.surface.withValues(alpha: 0.8),
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(14),
+            borderSide: BorderSide(color: accent.withValues(alpha: 0.28)),
+          ),
+          enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(14),
+            borderSide: BorderSide(color: accent.withValues(alpha: 0.24)),
+          ),
+          focusedBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(14),
+            borderSide: BorderSide(color: accent, width: 1.5),
+          ),
         ),
       ),
       child: ListView(
         key: const ValueKey('admin-access-security-page'),
-        padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 104),
       children: [
         Row(
           children: [
@@ -708,27 +724,67 @@ class _AccessSecurityPageState extends State<AccessSecurityPage> {
           Card(
             child: Column(
               children: [
-                for (final u in users)
-                  ListTile(
-                    dense: true,
-                    leading: Container(
-                      width: 39, height: 42,
-                      decoration: BoxDecoration(
-                        color: accent.withValues(alpha: 0.11),
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: Icon(Icons.person_outline, color: accent),
+                for (var i = 0; i < users.length; i++) ...[
+                  if (i > 0)
+                    Divider(
+                      height: 1,
+                      indent: 66,
+                      endIndent: 16,
+                      color: accent.withValues(alpha: 0.14),
                     ),
-                    title: Text('${u['display_name'] ?? 'User'}'),
-                    subtitle: Text('Status: ${u['status'] ?? 'ACTIVE'}'),
-                    trailing: Chip(
-                      label: Text(
-                        '${u['role_code'] ?? 'EMPLOYEE'}',
-                        style: const TextStyle(fontSize: 11),
-                      ),
-                      visualDensity: VisualDensity.compact,
-                    ),
+                  Builder(
+                    builder: (context) {
+                      final u = users[i];
+                      final rawRole = '${u['role_code'] ?? 'EMPLOYEE'}';
+                      final prettyRole = rawRole
+                          .split('_')
+                          .where((s) => s.isNotEmpty)
+                          .map((s) => s[0].toUpperCase() + s.substring(1).toLowerCase())
+                          .join(' ');
+                      return ListTile(
+                        dense: true,
+                        leading: Container(
+                          width: 40,
+                          height: 40,
+                          decoration: BoxDecoration(
+                            color: accent.withValues(alpha: 0.12),
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Icon(Icons.person_outline, color: accent, size: 20),
+                        ),
+                        title: Text(
+                          '${u['display_name'] ?? 'User'}',
+                          style: const TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                        subtitle: Text(
+                          'Status: ${u['status'] ?? 'ACTIVE'}',
+                          style: theme.textTheme.bodySmall,
+                        ),
+                        trailing: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 4,
+                          ),
+                          decoration: BoxDecoration(
+                            color: accent.withValues(alpha: 0.10),
+                            borderRadius: BorderRadius.circular(999),
+                            border: Border.all(
+                              color: accent.withValues(alpha: 0.30),
+                            ),
+                          ),
+                          child: Text(
+                            prettyRole,
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              color: accent,
+                            ),
+                          ),
+                        ),
+                      );
+                    },
                   ),
+                ],
               ],
             ),
           ),
@@ -737,7 +793,6 @@ class _AccessSecurityPageState extends State<AccessSecurityPage> {
           decoration: const InputDecoration(
             prefixIcon: Icon(Icons.search),
             labelText: 'Filter effective function permissions',
-            border: OutlineInputBorder(),
             isDense: true,
           ),
           onChanged: (v) => setState(() => _featureSearch = v),
@@ -746,31 +801,86 @@ class _AccessSecurityPageState extends State<AccessSecurityPage> {
         Card(
           child: Column(
             children: [
-              for (final f in filteredFeatures.take(25))
-                ListTile(
-                  dense: true,
-                  leading: Icon(
-                    f.enabled
-                        ? Icons.check_circle_outline
-                        : Icons.block_outlined,
-                    size: 18,
-                    color: f.enabled
-                        ? Colors.green[700]
-                        : theme.colorScheme.error,
+              for (var i = 0; i < filteredFeatures.take(25).length; i++) ...[
+                if (i > 0)
+                  Divider(
+                    height: 1,
+                    indent: 52,
+                    endIndent: 16,
+                    color: accent.withValues(alpha: 0.12),
                   ),
-                  title: Text(
-                    f.featureKey,
-                    style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
-                  ),
-                  subtitle: Text(
-                    '${f.moduleKey} · ${AdminPolicySnapshot.explainReasonCode(f.reasonCode)}',
-                    style: const TextStyle(fontSize: 11),
-                  ),
-                  trailing: Text(
-                    f.reasonCode,
-                    style: theme.textTheme.labelSmall,
-                  ),
+                Builder(
+                  builder: (context) {
+                    final f = filteredFeatures[i];
+                    final statusColor = f.enabled
+                        ? Colors.green.shade700
+                        : theme.colorScheme.error;
+                    return Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 10,
+                      ),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Padding(
+                            padding: const EdgeInsets.only(top: 2),
+                            child: Icon(
+                              f.enabled
+                                  ? Icons.check_circle_outline
+                                  : Icons.block_outlined,
+                              size: 20,
+                              color: statusColor,
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  f.featureKey,
+                                  style: const TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                const SizedBox(height: 3),
+                                Text(
+                                  '${f.moduleKey} · ${AdminPolicySnapshot.explainReasonCode(f.reasonCode)}',
+                                  style: theme.textTheme.bodySmall?.copyWith(
+                                    color: theme.colorScheme.onSurfaceVariant,
+                                    fontSize: 11.5,
+                                  ),
+                                ),
+                                const SizedBox(height: 6),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                    vertical: 3,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: statusColor.withValues(alpha: 0.10),
+                                    borderRadius: BorderRadius.circular(999),
+                                  ),
+                                  child: Text(
+                                    f.reasonCode,
+                                    style: TextStyle(
+                                      fontSize: 10,
+                                      fontWeight: FontWeight.w700,
+                                      color: statusColor,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  },
                 ),
+              ],
               if (filteredFeatures.length > 25)
                 Padding(
                   padding: const EdgeInsets.all(8),

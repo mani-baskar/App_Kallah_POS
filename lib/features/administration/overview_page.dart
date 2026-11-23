@@ -114,7 +114,7 @@ class _OverviewPageState extends State<OverviewPage> {
 
     return ListView(
       key: const ValueKey('admin-overview-page'),
-      padding: const EdgeInsets.fromLTRB(16, 18, 16, 28),
+      padding: const EdgeInsets.fromLTRB(16, 18, 16, 104),
       children: [
         Row(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -670,8 +670,15 @@ class _OverviewPageState extends State<OverviewPage> {
           spacing: gap,
           runSpacing: gap,
           children: [
-            for (final card in cards)
-              SizedBox(width: width, child: card),
+            for (var i = 0; i < cards.length; i++)
+              SizedBox(
+                width: (columns == 2 &&
+                        cards.length.isOdd &&
+                        i == cards.length - 1)
+                    ? constraints.maxWidth
+                    : width,
+                child: cards[i],
+              ),
           ],
         );
       },

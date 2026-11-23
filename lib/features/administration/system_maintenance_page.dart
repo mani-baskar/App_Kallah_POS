@@ -304,7 +304,7 @@ class _SystemMaintenancePageState extends State<SystemMaintenancePage> {
       ),
       child: ListView(
         key: const ValueKey('admin-system-maintenance-page'),
-        padding: const EdgeInsets.fromLTRB(16, 15, 16, 30),
+        padding: const EdgeInsets.fromLTRB(16, 15, 16, 104),
       children: [
         Row(
           children: [
@@ -397,11 +397,34 @@ class _SystemMaintenancePageState extends State<SystemMaintenancePage> {
                     ),
                   ],
                 ),
-                const SizedBox(height: 9),
-                Text('Catalog Rev: ${snap['catalog_revision'] ?? 'Synced'}',
-                  style: theme.textTheme.bodySmall,
-                  softWrap: true,
-                  overflow: TextOverflow.visible,
+                const SizedBox(height: 10),
+                Builder(
+                  builder: (context) {
+                    final rawRev = (snap['catalog_revision'] ?? 'Synced').toString();
+                    final shortRev = rawRev.length > 16
+                        ? '${rawRev.substring(0, 8)}…${rawRev.substring(rawRev.length - 6)}'
+                        : rawRev;
+                    return Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: theme.colorScheme.surface.withValues(alpha: 0.72),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(
+                          color: accent.withValues(alpha: 0.20),
+                        ),
+                      ),
+                      child: Text(
+                        'Catalog Rev: $shortRev',
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          fontFamily: 'monospace',
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    );
+                  },
                 ),
                 if (notices.isEmpty) ...[
                   const SizedBox(height: 8),
@@ -501,13 +524,16 @@ class _SystemMaintenancePageState extends State<SystemMaintenancePage> {
                     'Cleanable Temp Files (${snap['temp_cache_count']}): ${_formatBytes((snap['temp_cache_bytes'] as int?) ?? 0)}',
                     style: theme.textTheme.bodySmall)),
                 ]),
-                const SizedBox(height: 12),
-                FilledButton.icon(
-                  onPressed: (_busy || !actor.isManagerOrOwner)
-                      ? null
-                      : _cleanTempCache,
-                  icon: const Icon(Icons.cleaning_services_outlined),
-                  label: const Text('Clean Temp Cache'),
+                const SizedBox(height: 14),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton.icon(
+                    onPressed: (_busy || !actor.isManagerOrOwner)
+                        ? null
+                        : _cleanTempCache,
+                    icon: const Icon(Icons.cleaning_services_outlined),
+                    label: const Text('Clean Temp Cache'),
+                  ),
                 ),
                 if (failedQueue.isNotEmpty) ...[
                   const SizedBox(height: 12),

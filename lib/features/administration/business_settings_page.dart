@@ -280,10 +280,26 @@ class _BusinessSettingsPageState extends State<BusinessSettingsPage> {
             shape: const StadiumBorder(),
             padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 14)),
         ),
+        inputDecorationTheme: InputDecorationTheme(
+          filled: true,
+          fillColor: theme.colorScheme.surface.withValues(alpha: 0.8),
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(14),
+            borderSide: BorderSide(color: accent.withValues(alpha: 0.26)),
+          ),
+          enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(14),
+            borderSide: BorderSide(color: accent.withValues(alpha: 0.22)),
+          ),
+          focusedBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(14),
+            borderSide: BorderSide(color: accent, width: 1.5),
+          ),
+        ),
       ),
       child: ListView(
         key: const ValueKey('admin-business-settings-page'),
-        padding: const EdgeInsets.fromLTRB(16, 15, 16, 30),
+        padding: const EdgeInsets.fromLTRB(16, 15, 16, 104),
       children: [
         Row(
           children: [
@@ -389,45 +405,39 @@ class _BusinessSettingsPageState extends State<BusinessSettingsPage> {
                     )),
                   ],
                 ),
-                const SizedBox(height: 10),
-                Wrap(
-                  spacing: 10,
-                  runSpacing: 10,
-                  children: [
-                    SizedBox(
-                      width: 210,
-                      child: DropdownButtonFormField<String>(
-                        initialValue: _draft.gstMode,
-                        decoration: const InputDecoration(
-                          labelText: 'GST Mode',
-                          border: OutlineInputBorder(),
-                          isDense: true,
-                        ),
-                        items: const [
-                          DropdownMenuItem(
-                            value: 'GST_INCLUSIVE',
-                            child: Text('GST Inclusive'),
-                          ),
-                          DropdownMenuItem(
-                            value: 'GST_EXCLUSIVE',
-                            child: Text('GST Exclusive'),
-                          ),
-                          DropdownMenuItem(
-                            value: 'NO_TAX',
-                            child: Text('No Tax / Exempt'),
-                          ),
-                        ],
-                        onChanged: (v) {
-                          if (v != null) {
-                            setState(
-                              () => _draft = _draft.copyWith(gstMode: v),
-                            );
-                          }
-                        },
-                      ),
+                const SizedBox(height: 14),
+                DropdownButtonFormField<String>(
+                  initialValue: _draft.gstMode,
+                  decoration: const InputDecoration(
+                    labelText: 'GST Mode',
+                    isDense: true,
+                  ),
+                  items: const [
+                    DropdownMenuItem(
+                      value: 'GST_INCLUSIVE',
+                      child: Text('GST Inclusive'),
                     ),
-                    SizedBox(
-                      width: 140,
+                    DropdownMenuItem(
+                      value: 'GST_EXCLUSIVE',
+                      child: Text('GST Exclusive'),
+                    ),
+                    DropdownMenuItem(
+                      value: 'NO_TAX',
+                      child: Text('No Tax / Exempt'),
+                    ),
+                  ],
+                  onChanged: (v) {
+                    if (v != null) {
+                      setState(
+                        () => _draft = _draft.copyWith(gstMode: v),
+                      );
+                    }
+                  },
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
                       child: TextField(
                         controller: _gstCtrl,
                         keyboardType: const TextInputType.numberWithOptions(
@@ -435,40 +445,40 @@ class _BusinessSettingsPageState extends State<BusinessSettingsPage> {
                         ),
                         decoration: const InputDecoration(
                           labelText: 'Default GST %',
-                          border: OutlineInputBorder(),
                           isDense: true,
                         ),
                       ),
                     ),
-                    SizedBox(
-                      width: 120,
+                    const SizedBox(width: 10),
+                    Expanded(
                       child: TextField(
                         controller: _currencyCodeCtrl,
                         decoration: const InputDecoration(
                           labelText: 'Currency',
-                          border: OutlineInputBorder(),
                           isDense: true,
                         ),
                       ),
                     ),
-                    SizedBox(
-                      width: 100,
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
                       child: TextField(
                         controller: _currencySymbolCtrl,
                         decoration: const InputDecoration(
                           labelText: 'Symbol',
-                          border: OutlineInputBorder(),
                           isDense: true,
                         ),
                       ),
                     ),
-                    SizedBox(
-                      width: 130,
+                    const SizedBox(width: 10),
+                    Expanded(
                       child: DropdownButtonFormField<int>(
                         initialValue: _draft.priceDecimals,
                         decoration: const InputDecoration(
                           labelText: 'Decimals',
-                          border: OutlineInputBorder(),
                           isDense: true,
                         ),
                         items: const [
@@ -485,54 +495,54 @@ class _BusinessSettingsPageState extends State<BusinessSettingsPage> {
                         },
                       ),
                     ),
-                    SizedBox(
-                      width: 180,
-                      child: DropdownButtonFormField<String>(
-                        initialValue: _draft.roundingMode,
-                        decoration: const InputDecoration(
-                          labelText: 'Rounding',
-                          border: OutlineInputBorder(),
-                          isDense: true,
-                        ),
-                        items: const [
-                          DropdownMenuItem(
-                            value: 'NEAREST_RUPEE',
-                            child: Text('Nearest Rupee'),
-                          ),
-                          DropdownMenuItem(
-                            value: 'EXACT',
-                            child: Text('Exact Decimal'),
-                          ),
-                          DropdownMenuItem(
-                            value: 'UP',
-                            child: Text('Round Up'),
-                          ),
-                          DropdownMenuItem(
-                            value: 'DOWN',
-                            child: Text('Round Down'),
-                          ),
-                        ],
-                        onChanged: (v) {
-                          if (v != null) {
-                            setState(
-                              () => _draft = _draft.copyWith(roundingMode: v),
-                            );
-                          }
-                        },
-                      ),
-                    ),
                   ],
                 ),
-                const SizedBox(height: 12),
-                FilledButton.icon(
-                  onPressed: (_saving || !canEditBranch)
-                      ? null
-                      : () => _saveSection(
-                          AdminFunctionKeys.businessSettingsTaxDefaults,
-                          'Tax & currency defaults',
-                        ),
-                  icon: const Icon(Icons.save_outlined),
-                  label: const Text('Save Tax Defaults'),
+                const SizedBox(height: 10),
+                DropdownButtonFormField<String>(
+                  initialValue: _draft.roundingMode,
+                  decoration: const InputDecoration(
+                    labelText: 'Rounding',
+                    isDense: true,
+                  ),
+                  items: const [
+                    DropdownMenuItem(
+                      value: 'NEAREST_RUPEE',
+                      child: Text('Nearest Rupee'),
+                    ),
+                    DropdownMenuItem(
+                      value: 'EXACT',
+                      child: Text('Exact Decimal'),
+                    ),
+                    DropdownMenuItem(
+                      value: 'UP',
+                      child: Text('Round Up'),
+                    ),
+                    DropdownMenuItem(
+                      value: 'DOWN',
+                      child: Text('Round Down'),
+                    ),
+                  ],
+                  onChanged: (v) {
+                    if (v != null) {
+                      setState(
+                        () => _draft = _draft.copyWith(roundingMode: v),
+                      );
+                    }
+                  },
+                ),
+                const SizedBox(height: 14),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton.icon(
+                    onPressed: (_saving || !canEditBranch)
+                        ? null
+                        : () => _saveSection(
+                            AdminFunctionKeys.businessSettingsTaxDefaults,
+                            'Tax & currency defaults',
+                          ),
+                    icon: const Icon(Icons.save_outlined),
+                    label: const Text('Save Tax Defaults'),
+                  ),
                 ),
               ],
             ),
@@ -565,18 +575,14 @@ class _BusinessSettingsPageState extends State<BusinessSettingsPage> {
                     )),
                   ],
                 ),
-                const SizedBox(height: 10),
-                Wrap(
-                  spacing: 10,
-                  runSpacing: 10,
+                const SizedBox(height: 14),
+                Row(
                   children: [
-                    SizedBox(
-                      width: 190,
+                    Expanded(
                       child: DropdownButtonFormField<int>(
                         initialValue: _draft.fyStartMonth,
                         decoration: const InputDecoration(
                           labelText: 'FY Start Month',
-                          border: OutlineInputBorder(),
                           isDense: true,
                         ),
                         items: const [
@@ -597,13 +603,12 @@ class _BusinessSettingsPageState extends State<BusinessSettingsPage> {
                         },
                       ),
                     ),
-                    SizedBox(
-                      width: 210,
+                    const SizedBox(width: 10),
+                    Expanded(
                       child: TextField(
                         controller: _fyLabelCtrl,
                         decoration: const InputDecoration(
                           labelText: 'Active FY Label',
-                          border: OutlineInputBorder(),
                           isDense: true,
                         ),
                       ),
@@ -621,15 +626,18 @@ class _BusinessSettingsPageState extends State<BusinessSettingsPage> {
                     'Prevent backdated edits into closed financial periods.',
                   ),
                 ),
-                FilledButton.icon(
-                  onPressed: (_saving || !canEditBranch)
-                      ? null
-                      : () => _saveSection(
-                          AdminFunctionKeys.businessSettingsFinancialPeriod,
-                          'Financial period',
-                        ),
-                  icon: const Icon(Icons.save_outlined),
-                  label: const Text('Save Financial Period'),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton.icon(
+                    onPressed: (_saving || !canEditBranch)
+                        ? null
+                        : () => _saveSection(
+                            AdminFunctionKeys.businessSettingsFinancialPeriod,
+                            'Financial period',
+                          ),
+                    icon: const Icon(Icons.save_outlined),
+                    label: const Text('Save Financial Period'),
+                  ),
                 ),
               ],
             ),

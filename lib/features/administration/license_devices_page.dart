@@ -721,7 +721,7 @@ class _LicenseDevicesPageState extends State<LicenseDevicesPage> {
       ),
       child: ListView(
         key: const ValueKey('admin-license-devices-page'),
-        padding: const EdgeInsets.fromLTRB(16, 15, 16, 28),
+        padding: const EdgeInsets.fromLTRB(16, 15, 16, 104),
       children: [
         Row(
           children: [
@@ -806,11 +806,57 @@ class _LicenseDevicesPageState extends State<LicenseDevicesPage> {
                     )),
                   ],
                 ),
-                const SizedBox(height: 8),
-                Text(
-                  'Status: ${plan?['status'] ?? 'ACTIVE'} · '
-                  'Expires: ${plan?['expires_at'] ?? plan?['valid_until'] ?? 'Managed centrally'}',
-                  style: theme.textTheme.bodySmall,
+                const SizedBox(height: 10),
+                Builder(
+                  builder: (context) {
+                    final rawExp =
+                        (plan?['expires_at'] ?? plan?['valid_until'])?.toString();
+                    var prettyExp = rawExp ?? 'Managed centrally';
+                    if (rawExp != null) {
+                      final parsed = DateTime.tryParse(rawExp)?.toLocal();
+                      if (parsed != null) {
+                        const months = [
+                          'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+                          'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+                        ];
+                        prettyExp =
+                            '${parsed.day.toString().padLeft(2, '0')} ${months[parsed.month - 1]} ${parsed.year}';
+                      }
+                    }
+                    final statusStr = '${plan?['status'] ?? 'ACTIVE'}';
+                    return Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 4,
+                          ),
+                          decoration: BoxDecoration(
+                            color: Colors.green.withValues(alpha: 0.12),
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Text(
+                            'Status: $statusStr',
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w800,
+                              color: Colors.green.shade700,
+                            ),
+                          ),
+                        ),
+                        Text(
+                          'Expires: $prettyExp',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
+                    );
+                  },
                 ),
                 if (limits != null && limits.isNotEmpty) ...[
                   const SizedBox(height: 10),
@@ -893,29 +939,33 @@ class _LicenseDevicesPageState extends State<LicenseDevicesPage> {
                     ),
                   ),
                 ],
-                const SizedBox(height: 12),
+                const SizedBox(height: 14),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton.icon(
+                    onPressed: (actor.isOwnerDevice && !quotaFull)
+                        ? () => _openPrepareStaffDeviceDialog(users, modules)
+                        : null,
+                    icon: const Icon(Icons.add_to_queue_outlined),
+                    label: const Text('Prepare Staff Device'),
+                  ),
+                ),
+                const SizedBox(height: 8),
                 Wrap(
-                  spacing: 10,
+                  spacing: 8,
                   runSpacing: 8,
                   children: [
-                    FilledButton.icon(
-                      onPressed: (actor.isOwnerDevice && !quotaFull)
-                          ? () => _openPrepareStaffDeviceDialog(users, modules)
-                          : null,
-                      icon: const Icon(Icons.add_to_queue_outlined),
-                      label: const Text('Prepare Staff Device'),
-                    ),
                     OutlinedButton.icon(
                       onPressed: actor.isOwnerDevice
                           ? _openLicenseRotationDialog
                           : null,
-                      icon: const Icon(Icons.vpn_key_outlined),
+                      icon: const Icon(Icons.vpn_key_outlined, size: 18),
                       label: const Text('Request License Rotation'),
                     ),
                     if (widget.onRequestRecovery != null)
                       OutlinedButton.icon(
                         onPressed: widget.onRequestRecovery,
-                        icon: const Icon(Icons.admin_panel_settings_outlined),
+                        icon: const Icon(Icons.admin_panel_settings_outlined, size: 18),
                         label: const Text('Central Recovery'),
                       ),
                   ],
