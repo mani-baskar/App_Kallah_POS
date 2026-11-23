@@ -131,37 +131,114 @@ class InventoryReorderAlertsPage extends StatelessWidget {
         .length;
 
     final theme = Theme.of(context);
+    final colors = theme.colorScheme;
     return ListView(
-      padding: const EdgeInsets.all(14),
+      padding: const EdgeInsets.fromLTRB(16, 18, 16, 30),
       children: [
-        Text('Reorder & Alerts', style: theme.textTheme.titleLarge),
+        Text('Reorder & Alerts', style: theme.textTheme.headlineSmall?.copyWith(
+          fontWeight: FontWeight.w800, letterSpacing: -0.5,
+        )),
         const SizedBox(height: 4),
         Text(
           'Local branch stock alerts · supplier quotes & open purchase steps',
           style: theme.textTheme.bodySmall,
         ),
-        const SizedBox(height: 10),
-        Wrap(
-          spacing: 8,
-          runSpacing: 6,
+        const SizedBox(height: 18),
+        Row(
           children: [
-            Chip(label: Text('Negative: $negativeCount')),
-            Chip(label: Text('Out of Stock: $outCount')),
-            Chip(label: Text('Low Stock: $lowCount')),
+            for (final item in [
+              ('Negative', negativeCount, Icons.warning_amber_rounded,
+                  colors.primary, colors.primaryContainer),
+              ('Out of Stock', outCount, Icons.inventory_2_outlined,
+                  colors.tertiary, colors.tertiaryContainer),
+              ('Low Stock', lowCount, Icons.layers_outlined,
+                  colors.error, colors.errorContainer),
+            ]) ...[
+              Expanded(
+                child: Container(
+                  constraints: const BoxConstraints(minHeight: 119),
+                  padding: const EdgeInsets.all(11),
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      colors: [
+                        colors.surface,
+                        item.$5.withValues(alpha: 0.48),
+                      ],
+                    ),
+                    borderRadius: BorderRadius.circular(19),
+                    border: Border.all(
+                      color: item.$4.withValues(alpha: 0.2),
+                    ),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Icon(item.$3, color: item.$4, size: 22),
+                      const SizedBox(height: 9),
+                      Text(
+                        item.$1,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      const SizedBox(height: 5),
+                      Text(
+                        item.$2.toString(),
+                        style: theme.textTheme.titleLarge?.copyWith(
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              if (item.$1 != 'Low Stock') const SizedBox(width: 7),
+            ],
           ],
         ),
         const SizedBox(height: 10),
         if (alerts.isEmpty)
-          const Card(
-            child: Padding(
-              padding: EdgeInsets.all(20),
-              child: Row(
-                children: [
-                  Icon(Icons.check_circle_outline),
-                  SizedBox(width: 12),
-                  Expanded(child: Text('No low-stock or out-of-stock items.')),
+          Container(
+            margin: const EdgeInsets.only(top: 7),
+            padding: const EdgeInsets.symmetric(
+              horizontal: 18, vertical: 22,
+            ),
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                colors: [
+                  colors.surfaceContainerLow,
+                  colors.tertiaryContainer.withValues(alpha: 0.45),
                 ],
               ),
+              borderRadius: BorderRadius.circular(22),
+              border: Border.all(
+                color: colors.tertiary.withValues(alpha: 0.28),
+              ),
+            ),
+            child: Row(
+              children: [
+                Container(
+                  width: 52,
+                  height: 52,
+                  decoration: BoxDecoration(
+                    color: colors.tertiaryContainer,
+                    borderRadius: BorderRadius.circular(17),
+                  ),
+                  child: Icon(Icons.verified_outlined,
+                      color: colors.tertiary, size: 29),
+                ),
+                const SizedBox(width: 15),
+                Expanded(
+                  child: Text(
+                    'No low-stock or out-of-stock items.',
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
         for (final item in alerts)
@@ -175,8 +252,15 @@ class InventoryReorderAlertsPage extends StatelessWidget {
             final openSteps = snapshot.openStepsByItemId[itemId] ?? const [];
             final suggested = reorder > sellable ? reorder - sellable : 0;
             return Card(
-              child: Padding(
-                padding: const EdgeInsets.all(10),
+               margin: const EdgeInsets.only(top: 10),
+               elevation: 1,
+               color: colors.surfaceContainerLow,
+               shape: RoundedRectangleBorder(
+                 borderRadius: BorderRadius.circular(21),
+                 side: BorderSide(color: colors.outlineVariant),
+               ),
+               child: Padding(
+                 padding: const EdgeInsets.all(13),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -221,6 +305,9 @@ class InventoryReorderAlertsPage extends StatelessWidget {
                               onPressed: () => onEditThreshold!(itemId),
                               icon: const Icon(Icons.edit_outlined, size: 16),
                               label: const Text('Edit Threshold'),
+                               style: OutlinedButton.styleFrom(
+                                 shape: const StadiumBorder(),
+                               ),
                             ),
                           if (canReplenish && service != null)
                             FilledButton.tonalIcon(
@@ -231,6 +318,9 @@ class InventoryReorderAlertsPage extends StatelessWidget {
                                 size: 16,
                               ),
                               label: const Text('Replenish Handoff'),
+                               style: FilledButton.styleFrom(
+                                 shape: const StadiumBorder(),
+                               ),
                             ),
                         ],
                       ),
@@ -239,10 +329,28 @@ class InventoryReorderAlertsPage extends StatelessWidget {
               ),
             );
           }(),
-        const SizedBox(height: 12),
-        Text(
-          'Reorder alerts never auto-create purchases or mutate stock. Use Edit Threshold or Replenish Handoff.',
-          style: theme.textTheme.bodySmall,
+        const SizedBox(height: 19),
+        Container(
+          padding: const EdgeInsets.all(15),
+          decoration: BoxDecoration(
+            color: colors.surfaceContainerLow,
+            borderRadius: BorderRadius.circular(16),
+          ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(Icons.info_outline, color: colors.primary),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  'Reorder alerts never auto-create purchases or mutate stock. Use Edit Threshold or Replenish Handoff.',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: colors.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
       ],
     );
