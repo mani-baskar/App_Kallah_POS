@@ -1273,3 +1273,35 @@ After POS activation, only `app_settings` (`tenant.name` from `/api/v1/devices/s
      - Confirmed on `emulator-5554` (`User 2074 · SENIOR_EMPLOYEE`) that all Owner-only and unauthorized write actions (`Prepare Staff Device`, `Request License Rotation`, `Request Policy Change`, `Save Tax Defaults`, `Save Financial Period`) are strictly disabled (`enabled="false"`).
   5. **Live Business Settings Replication (`emulator-5556` -> Hosting -> `emulator-5554`):**
      - Updated `Rounding` from `Nearest Rupee` to `Exact Decimal` and tapped `Save Tax Defaults` on `emulator-5556`, then synced `emulator-5554` and confirmed `Business Settings` on `emulator-5554` updated live to `Rounding | Exact Decimal`.
+
+
+## 2026-11-23 — Complete Inventory & Stock Module (All 37 Canonical Functions, Bi-Directional Business Sync v2 & Functional UI)
+
+**Problem / Goal:**
+- Implement 100% of all 37 canonical `inventory.<submodule>.<function>` capabilities defined in `.ai/Function Backend & Database Mapping.md`, strictly control-first (local SQLite device lock, branch/user/module/feature gating, dynamic plan limits, and Ed25519 write lease checks) and offline-first (immediate SQLCipher commit + `sys_audit_events` + `syn_replica_commands` with zero v1 `syn_queue` double-capture), paired with bi-directional Business Sync v2 adapters and functional UI across all 7 existing Inventory submodules.
+
+**What changed (existing POS files only; zero new files, folders, tables, or migrations):**
+- `lib/core/common/sync/sync_policy.dart`: Added `SyncPolicy.inventoryDomains` topological list (`inv_unit`, `inv_category`, `inv_product`, `inv_branch_item`, `inv_stock_movement`, `inv_unit_conversion`, `inv_stock_reservation`, `inv_stock_cost`).
+- `lib/core/database/app_database.dart`: Added `'inventory.stock_policy'` to `applySystemAdminSync`'s `allowedSettings`.
+- `lib/core/common/app_data_provider.dart`: Updated `readEnabledSubmodules` so canonical 3-part `module.submodule.<fn>` keys enable their parent submodule tab cleanly while still honoring explicit 2-part disables and failing closed when absent.
+- `lib/core/common/controlling/controlling_engine.dart`: Exposed read-only `canCommitBusiness` and `replicaInstallationUid` getters.
+- `lib/core/common/sync/business_transaction/business_transaction_engine.dart`:
+  - Fixed `HttpBusinessReplica.domainsForPage` to strip the `'page:'` prefix sent by `ControllingEngine`.
+  - Registered all 8 `inv_*` appliers and page stream dependencies (`inventory`, `sales`, `orders`, `purchase`, `returns`, `dashboard`) in `HttpBusinessReplica.customerPilot` and `CustomerDomainAdapter.verifySnapshot`.
+  - Suppressed legacy v1 `syn_queue` double-capture inside `BusinessTransactionEngine.commit` during v2 `writeAggregateAndAudit`.
+  - Added `'inventory.stock_policy'` to `BranchSettingsDomainAdapter.allowedKeys`.
+  - Added `InventoryDomainAdapter` (all 8 inbound/snapshot SQLite appliers with FK/UID resolution and SQLite `inv_stock_movements` CHECK constraint preservation) and `InventoryBusinessCommand` (`LocalBusinessCommand`).
+- `lib/features/inventory/inventory_service.dart`:
+  - Added `InventoryFunctionKeys` (all 37 unique canonical keys), `InventoryStockPolicy`, `InventoryPolicySnapshot` (live SQLite checks for `org_branches`, `org_devices` lock, `org_users`/`org_user_branches`, `app_modules`, `app_features`, `app_settings` plan limits & stock policy, and `sys_policy_leases`), and enriched `InventorySnapshot`.
+  - Implemented all 37 backend operations offline-first + v2-synced: Overview KPIs & cost-layer valuation; Product CRUD, canonical `lookupProducts`, barcode label preview, granular selling/cost price & reorder threshold, one-time `OPENING` stock + cost layer, soft activate/deactivate lifecycle; Nested Categories with cycle detection, Unit CRUD & precision validation (`validateQtyForUnit`), rational `mst_unit_conversions` CRUD & exact integer conversion (`convertQuantityMilli`), `lookupCategoriesAndUnits`; Stock Balance on-hand/reserved/sellable, `inv_stock_reservations` reserve/release/consume, `checkSaleAvailability`, `checkAvailableToTransfer`, `listNegativeStockAttention`; Physical Count & Adjustment with `expectedBalanceMilli` stale-count protection, `ops_work_items` supervisor approval staging/decision, and `saveStockPolicy`; Unified idempotent Stock Ledger contracts (`recordSalePost`, `recordPurchaseReceipt`, `recordSaleReturn`, `recordPurchaseReturn`, `recordTransferOut`, `recordTransferIn`, `postIdempotentMovement`), automatic `inv_stock_cost_entries` cost layers, paginated `loadLedgerPage`, and `loadMovementSourceDocument` drill-down; Reorder Alerts `buildReplenishmentHandoff` reading `sup_catalog_lines` + `mst_parties` + `ops_document_steps`/`ops_step_lines`.
+- `lib/app.dart`, `lib/features/inventory/inventory_page.dart`, and all 7 submodule pages (`inventory_overview_page.dart`, `inventory_products_page.dart`, `inventory_categories_units_page.dart`, `inventory_stock_balance_page.dart`, `inventory_count_adjustment_page.dart`, `inventory_stock_ledger_page.dart`, `inventory_reorder_alerts_page.dart`):
+  - Passed `_controller` into `InventoryPage`, added live `catalogChanges` reload & device-lock fail-closed banner, cross-tab handoffs, and basic functional UI wiring all 37 canonical Inventory functions with strict per-function permission gating.
+- `test/inventory_module_test.dart`: Added real SQLCipher tests covering all 37 keys, device lock/expired lease/granular feature deny/plan quota fail-closed gates, full offline workflow across all 7 submodules, Device A -> Device B v2 sync round-trip with zero v1 `syn_queue` double-capture, and widget tests.
+
+**Companion API dependency (`dnatechy/App_api.kallah.in` `Publish`):**
+- All 8 `inv_*` Business Sync v2 Hosting adapters + `inventory.stock_policy` System Sync support implemented and verified (**35/35** API unit tests pass). Zero SQL migrations required.
+
+**Verification executed:**
+- `flutter analyze --no-fatal-infos` on all modified POS files: **0 errors, 0 warnings**.
+- `flutter test test/inventory_module_test.dart test/sqlite_system_sync_test.dart test/device_data_request_engine_test.dart`: **28/28 PASS** (all 7 `inventory_module_test.dart` tests + 21 existing sync/admin/device-command tests).
+- Hosting live deployment (`Publish` pull + Passenger restart) and live two-device emulator UAT remain operator-triggered next steps after push.

@@ -2354,7 +2354,10 @@ class _KallahAppState extends State<KallahApp>
                       },
                     )
               : _selectedId == 'inventory' && _database != null
-                  ? InventoryPage(database: _database!)
+                  ? InventoryPage(
+                      database: _database!,
+                      controller: _controller,
+                    )
               : _selectedId == 'sales' && _database != null
                   ? SalesPage(database: _database!)
               : _selectedId == 'orders' && _database != null

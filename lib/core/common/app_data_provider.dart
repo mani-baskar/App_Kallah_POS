@@ -58,32 +58,45 @@ class AppDataProvider {
       moduleTokens.add('order');
     }
 
-    final enabled = <String>{};
+    final enabledTwoPart = <String>{};
+    final disabledTwoPart = <String>{};
+    final enabledThreePart = <String>{};
     final rows = await database.readSystemFeatures();
     for (final row in rows) {
       final flag = row['enabled'];
-      if (flag != 1 && flag != true) continue;
+      final isEnabled = flag == 1 || flag == true;
       final owner = row['module_key'];
       final featureKey = row['feature_key'];
       if (owner is! String || featureKey is! String) continue;
       if (!moduleTokens.contains(_featureToken(owner))) continue;
 
-      // Only Module.submodule rows are navigation permissions. Ignore any
-      // legacy Module.submodule.function records rather than over-granting.
       final parts = featureKey.split('.');
-      if (parts.length != 2 ||
-          !moduleTokens.contains(_featureToken(parts.first))) {
-        continue;
-      }
-      final submoduleToken = _featureToken(parts.last);
+      if (parts.length != 2 && parts.length != 3) continue;
+      if (!moduleTokens.contains(_featureToken(parts.first))) continue;
+
+      final submoduleToken = _featureToken(parts[1]);
       for (final entry in aliases.entries) {
-        if (entry.value.any(
+        if (!entry.value.any(
           (alias) => _featureToken(alias) == submoduleToken,
         )) {
-          enabled.add(entry.key);
+          continue;
+        }
+        if (parts.length == 2) {
+          if (isEnabled) {
+            enabledTwoPart.add(entry.key);
+          } else {
+            disabledTwoPart.add(entry.key);
+          }
+        } else if (isEnabled) {
+          enabledThreePart.add(entry.key);
         }
       }
     }
+    final enabled = <String>{
+      ...enabledTwoPart,
+      for (final key in enabledThreePart)
+        if (!disabledTwoPart.contains(key)) key,
+    };
     return Set<String>.unmodifiable(enabled);
   }
 

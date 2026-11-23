@@ -44,6 +44,20 @@ class TablePolicy {
 abstract final class SyncPolicy {
   static const version = 1;
   static const minimumSchema = 7;
+
+  /// Canonical Business Sync v2 domains owned by the Inventory & Stock module,
+  /// ordered topologically from parent masters to dependent ledger projections.
+  static const inventoryDomains = <String>[
+    'inv_unit',
+    'inv_category',
+    'inv_product',
+    'inv_branch_item',
+    'inv_stock_movement',
+    'inv_unit_conversion',
+    'inv_stock_reservation',
+    'inv_stock_cost',
+  ];
+
   static const tables = <String, TablePolicy>{
     'org_branches': TablePolicy(
       TableClass.control,

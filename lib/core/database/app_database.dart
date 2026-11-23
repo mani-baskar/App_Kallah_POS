@@ -800,6 +800,7 @@ class AppDatabase {
       'admin.business.receipt_template',
       'admin.business.locale_defaults',
       'admin.security.session_policy',
+      'inventory.stock_policy',
     };
     final toWrite = <String, Map<String, dynamic>>{};
     if (ownerDevicePolicy != null) {

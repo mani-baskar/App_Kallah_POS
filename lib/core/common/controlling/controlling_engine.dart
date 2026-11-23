@@ -64,6 +64,9 @@ class ControllingEngine {
   String? _interfaces, _page;
   static const _interfaceInterval = Duration(minutes: 1);
 
+  bool get canCommitBusiness => !_disposed && _active && _business.compatible;
+  String? get replicaInstallationUid => _business.replica?.installation;
+
   Future<void> commit(LocalBusinessCommand command) {
     if (_disposed || !_active) throw StateError('Inactive business session');
     return _business.commit(command);
