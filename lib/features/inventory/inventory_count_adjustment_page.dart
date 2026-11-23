@@ -155,7 +155,8 @@ class _InventoryCountAdjustmentPageState
         : products
               .where((item) => InventoryService.number(item['item_id']) == selectedId)
               .firstOrNull;
-    final colors = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
     final pendingReviews = widget.snapshot.workItems
         .where(
           (w) => (w['state']?.toString().toUpperCase() ?? '') == 'PENDING_REVIEW',
@@ -163,14 +164,16 @@ class _InventoryCountAdjustmentPageState
         .toList();
 
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.fromLTRB(16, 18, 16, 30),
       children: [
         Row(
           children: [
             Expanded(
               child: Text(
                 'Physical Stock Count & Adjust',
-                style: Theme.of(context).textTheme.titleLarge,
+                 style: theme.textTheme.headlineSmall?.copyWith(
+                   fontWeight: FontWeight.w800,
+                 ),
               ),
             ),
             if (canReview && policy.isSupervisor)
@@ -178,6 +181,10 @@ class _InventoryCountAdjustmentPageState
                 onPressed: _editStockPolicy,
                 icon: const Icon(Icons.tune, size: 18),
                 label: const Text('Stock Policy'),
+                 style: OutlinedButton.styleFrom(
+                   minimumSize: const Size(0, 46),
+                   shape: const StadiumBorder(),
+                 ),
               ),
           ],
         ),
@@ -195,13 +202,41 @@ class _InventoryCountAdjustmentPageState
             ),
           )
         else if (products.isEmpty)
-          const Card(
-            child: Padding(
-              padding: EdgeInsets.all(18),
-              child: Text(
-                'No branch products are priced yet. '
-                'First open Products → Price / reorder level.',
+          Container(
+            constraints: const BoxConstraints(minHeight: 252),
+            padding: const EdgeInsets.all(24),
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                colors: [
+                  colors.surfaceContainerLow,
+                  colors.primaryContainer.withValues(alpha: 0.45),
+                ],
               ),
+              borderRadius: BorderRadius.circular(24),
+              border: Border.all(color: colors.outlineVariant),
+            ),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(Icons.inventory_2_outlined,
+                    size: 56, color: colors.primary),
+                const SizedBox(height: 17),
+                Text(
+                  'No branch products are priced yet.',
+                  textAlign: TextAlign.center,
+                  style: theme.textTheme.titleLarge?.copyWith(
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  'First open Products → Price / reorder level.',
+                  textAlign: TextAlign.center,
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: colors.onSurfaceVariant,
+                  ),
+                ),
+              ],
             ),
           )
         else ...[
@@ -211,7 +246,7 @@ class _InventoryCountAdjustmentPageState
             isExpanded: true,
             decoration: const InputDecoration(
               labelText: 'Select product *',
-              border: OutlineInputBorder(),
+               border: OutlineInputBorder(borderRadius: BorderRadius.circular(17)),
             ),
             items: [
               for (final item in products)
@@ -227,8 +262,14 @@ class _InventoryCountAdjustmentPageState
           const SizedBox(height: 12),
           if (selected != null)
             Card(
-              child: Padding(
-                padding: const EdgeInsets.all(12),
+               elevation: 0,
+               color: colors.primaryContainer.withValues(alpha: 0.32),
+               shape: RoundedRectangleBorder(
+                 borderRadius: BorderRadius.circular(20),
+                 side: BorderSide(color: colors.outlineVariant),
+               ),
+               child: Padding(
+                 padding: const EdgeInsets.all(16),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -253,7 +294,7 @@ class _InventoryCountAdjustmentPageState
             decoration: const InputDecoration(
               labelText: 'Physically counted quantity *',
               helperText: 'Example: 12 or 12.500',
-              border: OutlineInputBorder(),
+               border: OutlineInputBorder(borderRadius: BorderRadius.circular(17)),
             ),
           ),
           const SizedBox(height: 12),
@@ -264,7 +305,7 @@ class _InventoryCountAdjustmentPageState
             decoration: const InputDecoration(
               labelText: 'Reason / notes *',
               hintText: 'Physical count, damaged stock, wastage...',
-              border: OutlineInputBorder(),
+               border: OutlineInputBorder(borderRadius: BorderRadius.circular(17)),
             ),
           ),
           if (canReview)
@@ -281,7 +322,11 @@ class _InventoryCountAdjustmentPageState
             onPressed: _saving || selected == null
                 ? null
                 : () => _submit(selected),
-            icon: const Icon(Icons.check_circle_outline),
+            style: FilledButton.styleFrom(
+               minimumSize: const Size.fromHeight(50),
+               shape: const StadiumBorder(),
+             ),
+             icon: const Icon(Icons.check_circle_outline),
             label: Text(
               _saving
                   ? 'Posting...'
@@ -314,8 +359,19 @@ class _InventoryCountAdjustmentPageState
               } catch (_) {}
               final delta = InventoryService.number(details['delta_milli']);
               return Card(
-                child: ListTile(
-                  leading: const Icon(Icons.pending_actions_outlined),
+                 margin: const EdgeInsets.symmetric(vertical: 6),
+                 elevation: 0,
+                 color: colors.surfaceContainerLow,
+                 shape: RoundedRectangleBorder(
+                   borderRadius: BorderRadius.circular(20),
+                   side: BorderSide(color: colors.outlineVariant),
+                 ),
+                 child: ListTile(
+                   contentPadding: const EdgeInsets.symmetric(
+                     horizontal: 15, vertical: 9,
+                   ),
+                   leading: Icon(Icons.pending_actions_outlined,
+                       color: colors.primary),
                   title: Text(
                     '${details['item_name'] ?? wi['source_uid']} · '
                     'Delta ${delta > 0 ? '+' : ''}${InventoryService.quantity(delta)}',
