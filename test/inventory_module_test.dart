@@ -626,4 +626,43 @@ void main() {
     expect(find.text('Not stocked'), findsNothing);
     expect(tester.takeException(), isNull);
   });
+
+  test('auto-generates sequential CAT/PRD/UNT codes, sort_order, and blocks silent overwrite', () async {
+    final folder = await Directory.systemTemp.createTemp('kallah_inv_auto_');
+    final db = await _openEncryptedDb(folder, fileName: 'auto.db');
+    try {
+      final svc = InventoryService(db);
+      await svc.saveUnit(unitName: 'Pieces', decimalPrecision: 0);
+      await svc.saveUnit(unitName: 'Kilogram', unitCode: 'KG', decimalPrecision: 3);
+      await expectLater(
+        () => svc.saveUnit(unitName: 'Duplicate KG', unitCode: 'KG'),
+        throwsStateError,
+      );
+
+      final c1 = await svc.saveCategory(name: 'Bakery');
+      final c2 = await svc.saveCategory(name: 'Beverages');
+      expect(c1, isNot(c2));
+      await expectLater(
+        () => svc.saveCategory(categoryCode: 'CAT001', name: 'Overwrite Attempt'),
+        throwsStateError,
+      );
+
+      final p1 = await svc.saveProduct(itemName: 'Sweet Bread', unitCode: 'UNT001', categoryCode: 'CAT001');
+      final p2 = await svc.saveProduct(itemName: 'Milk Cake', unitCode: 'KG', categoryCode: 'CAT002');
+      expect(p1, isNot(p2));
+      await expectLater(
+        () => svc.saveProduct(itemCode: 'PRD001', itemName: 'Dup Product', unitCode: 'KG'),
+        throwsStateError,
+      );
+
+      final snap = await svc.load();
+      expect(snap.units.map((u) => u['unit_code']), containsAll(['UNT001', 'KG']));
+      expect(snap.categories.map((c) => c['category_code']), ['CAT001', 'CAT002']);
+      expect(snap.categories.map((c) => c['sort_order']), [1, 2]);
+      expect(snap.products.map((p) => p['item_code']), containsAll(['PRD001', 'PRD002']));
+    } finally {
+      await db.close();
+      await folder.delete(recursive: true);
+    }
+  });
 }

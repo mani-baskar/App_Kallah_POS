@@ -37,6 +37,7 @@ class _InventoryPageState extends State<InventoryPage> {
     controller: widget.controller,
   );
   late Future<InventorySnapshot> _snapshot = _service.load();
+  InventorySnapshot? _lastData;
   String _selectedId = 'overview';
   int? _focusItemId;
 
@@ -146,7 +147,9 @@ class _InventoryPageState extends State<InventoryPage> {
 
   void _refresh() {
     if (!mounted) return;
-    setState(() => _snapshot = _service.load());
+    setState(() {
+      _snapshot = _service.load();
+    });
   }
 
   void _navigateToTab(String tabId, {int? focusItemId}) {
@@ -238,10 +241,13 @@ class _InventoryPageState extends State<InventoryPage> {
           ),
         );
       }
-      if (!result.hasData) {
+      if (result.hasData) {
+        _lastData = result.requireData;
+      }
+      final data = result.data ?? _lastData;
+      if (data == null) {
         return const Center(child: CircularProgressIndicator());
       }
-      final data = result.requireData;
       final policy = data.policy;
       if (policy.deviceLocked ||
           !policy.moduleEnabled ||
@@ -299,7 +305,7 @@ class _InventoryPageState extends State<InventoryPage> {
       return LayoutBuilder(
         builder: (context, constraints) {
           final contentHeight = constraints.maxHeight.isFinite
-              ? (constraints.maxHeight - 56).clamp(160.0, 3000.0).toDouble()
+              ? (constraints.maxHeight - 56).clamp(1.0, 3000.0).toDouble()
               : 480.0;
           return UiSubModuleNavigation<void>(
             key: const ValueKey('inventory-submodules'),

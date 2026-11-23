@@ -32,253 +32,26 @@ class _InventoryStockBalancePageState extends State<InventoryStockBalancePage> {
     final svc = widget.service;
     final stocked = widget.snapshot.stocked;
     if (svc == null || stocked.isEmpty) return;
-    var itemId = InventoryService.number(stocked.first['item_id']);
-    final qtyCtrl = TextEditingController(text: '1');
-    StockAvailabilityResult? result;
-    String? error;
-    try {
-      await showDialog<void>(
-        context: context,
-        builder: (dialog) => StatefulBuilder(
-          builder: (dialog, update) => AlertDialog(
-            title: Text(
-              forTransfer
-                  ? 'Available-to-Transfer Check'
-                  : 'Sale Availability Check',
-            ),
-            content: SizedBox(
-              width: 420,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  DropdownButtonFormField<int>(
-                    initialValue: itemId,
-                    isExpanded: true,
-                    decoration: const InputDecoration(labelText: 'Product *'),
-                    items: [
-                      for (final p in stocked)
-                        DropdownMenuItem(
-                          value: InventoryService.number(p['item_id']),
-                          child: Text(
-                            '${p['item_name']} (${p['item_code']}) · '
-                            'Sellable ${InventoryService.quantity(InventoryService.number(p['sellable_milli']))}',
-                          ),
-                        ),
-                    ],
-                    onChanged: (v) {
-                      if (v != null) update(() => itemId = v);
-                    },
-                  ),
-                  TextField(
-                    controller: qtyCtrl,
-                    keyboardType: const TextInputType.numberWithOptions(
-                      decimal: true,
-                    ),
-                    decoration: const InputDecoration(
-                      labelText: 'Requested quantity *',
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  if (result != null)
-                    Card(
-                      child: Padding(
-                        padding: const EdgeInsets.all(10),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              result!.allowed ? 'ALLOWED' : 'BLOCKED',
-                              style: TextStyle(
-                                fontWeight: FontWeight.bold,
-                                color: result!.allowed
-                                    ? Theme.of(dialog).colorScheme.primary
-                                    : Theme.of(dialog).colorScheme.error,
-                              ),
-                            ),
-                            Text(result!.message),
-                            Text(
-                              'On-hand: ${InventoryService.quantity(result!.onHandMilli)} · '
-                              'Reserved: ${InventoryService.quantity(result!.reservedMilli)} · '
-                              'Sellable: ${InventoryService.quantity(result!.sellableMilli)} ${result!.unitCode}',
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  if (error != null)
-                    Text(
-                      error!,
-                      style: TextStyle(
-                        color: Theme.of(dialog).colorScheme.error,
-                      ),
-                    ),
-                ],
-              ),
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(dialog),
-                child: const Text('Close'),
-              ),
-              FilledButton(
-                onPressed: () async {
-                  update(() {
-                    error = null;
-                    result = null;
-                  });
-                  try {
-                    final qty = InventoryService.parseMilli(qtyCtrl.text);
-                    final res = forTransfer
-                        ? await svc.checkAvailableToTransfer(
-                            itemId: itemId,
-                            requestedQtyMilli: qty,
-                          )
-                        : await svc.checkSaleAvailability(
-                            itemId: itemId,
-                            requestedQtyMilli: qty,
-                          );
-                    if (dialog.mounted) update(() => result = res);
-                  } catch (e) {
-                    if (dialog.mounted) update(() => error = e.toString());
-                  }
-                },
-                child: const Text('Check'),
-              ),
-            ],
-          ),
-        ),
-      );
-    } finally {
-      qtyCtrl.dispose();
-    }
+    await showDialog<void>(
+      context: context,
+      builder: (_) => _AvailabilityCheckDialog(
+        forTransfer: forTransfer,
+        stocked: stocked,
+        service: svc,
+      ),
+    );
   }
 
   Future<void> _createReservation() async {
     final svc = widget.service;
     final stocked = widget.snapshot.stocked;
     if (svc == null || stocked.isEmpty) return;
-    var itemId = InventoryService.number(stocked.first['item_id']);
-    var bucket = 'ORDER_HOLD';
-    final srcCtrl = TextEditingController(
-      text: 'ORD-${DateTime.now().millisecondsSinceEpoch}',
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (_) => _ReservationDialog(stocked: stocked, service: svc),
     );
-    final qtyCtrl = TextEditingController(text: '1');
-    String? error;
-    var saving = false;
-    try {
-      await showDialog<void>(
-        context: context,
-        builder: (dialog) => StatefulBuilder(
-          builder: (dialog, update) => AlertDialog(
-            title: const Text('Create Stock Reservation'),
-            content: SizedBox(
-              width: 420,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  DropdownButtonFormField<int>(
-                    initialValue: itemId,
-                    isExpanded: true,
-                    decoration: const InputDecoration(labelText: 'Product *'),
-                    items: [
-                      for (final p in stocked)
-                        DropdownMenuItem(
-                          value: InventoryService.number(p['item_id']),
-                          child: Text('${p['item_name']} (${p['item_code']})'),
-                        ),
-                    ],
-                    onChanged: (v) {
-                      if (v != null) update(() => itemId = v);
-                    },
-                  ),
-                  DropdownButtonFormField<String>(
-                    initialValue: bucket,
-                    isExpanded: true,
-                    decoration: const InputDecoration(labelText: 'Bucket *'),
-                    items: const [
-                      DropdownMenuItem(
-                        value: 'ORDER_HOLD',
-                        child: Text('Order Hold'),
-                      ),
-                      DropdownMenuItem(
-                        value: 'QUARANTINE',
-                        child: Text('Quarantine / Damaged'),
-                      ),
-                      DropdownMenuItem(
-                        value: 'TRANSFER_LOCK',
-                        child: Text('Transfer Lock'),
-                      ),
-                    ],
-                    onChanged: (v) {
-                      if (v != null) update(() => bucket = v);
-                    },
-                  ),
-                  TextField(
-                    controller: srcCtrl,
-                    decoration: const InputDecoration(
-                      labelText: 'Source reference / line UID *',
-                    ),
-                  ),
-                  TextField(
-                    controller: qtyCtrl,
-                    keyboardType: const TextInputType.numberWithOptions(
-                      decimal: true,
-                    ),
-                    decoration: const InputDecoration(
-                      labelText: 'Reserved quantity *',
-                    ),
-                  ),
-                  if (error != null)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 8),
-                      child: Text(
-                        error!,
-                        style: TextStyle(
-                          color: Theme.of(dialog).colorScheme.error,
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-            actions: [
-              TextButton(
-                onPressed: saving ? null : () => Navigator.pop(dialog),
-                child: const Text('Cancel'),
-              ),
-              FilledButton(
-                onPressed: saving
-                    ? null
-                    : () async {
-                        update(() {
-                          saving = true;
-                          error = null;
-                        });
-                        try {
-                          await svc.createReservation(
-                            itemId: itemId,
-                            sourceLineUid: srcCtrl.text.trim(),
-                            bucket: bucket,
-                            qtyMilli: InventoryService.parseMilli(qtyCtrl.text),
-                          );
-                          if (dialog.mounted) Navigator.pop(dialog);
-                          widget.onSaved?.call();
-                        } catch (e) {
-                          if (dialog.mounted) update(() => error = e.toString());
-                        } finally {
-                          if (dialog.mounted) update(() => saving = false);
-                        }
-                      },
-                child: Text(saving ? 'Saving...' : 'Reserve'),
-              ),
-            ],
-          ),
-        ),
-      );
-    } finally {
-      srcCtrl.dispose();
-      qtyCtrl.dispose();
+    if (saved == true && mounted) {
+      widget.onSaved?.call();
     }
   }
 
@@ -538,4 +311,265 @@ class _InventoryStockBalancePageState extends State<InventoryStockBalancePage> {
       ],
     );
   }
+}
+
+class _AvailabilityCheckDialog extends StatefulWidget {
+  const _AvailabilityCheckDialog({
+    required this.forTransfer,
+    required this.stocked,
+    required this.service,
+  });
+
+  final bool forTransfer;
+  final List<Map<String, Object?>> stocked;
+  final InventoryService service;
+
+  @override
+  State<_AvailabilityCheckDialog> createState() =>
+      _AvailabilityCheckDialogState();
+}
+
+class _AvailabilityCheckDialogState extends State<_AvailabilityCheckDialog> {
+  late int _itemId = InventoryService.number(widget.stocked.first['item_id']);
+  final _qtyCtrl = TextEditingController(text: '1');
+  StockAvailabilityResult? _result;
+  String? _error;
+
+  @override
+  void dispose() {
+    _qtyCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _check() async {
+    setState(() {
+      _error = null;
+      _result = null;
+    });
+    try {
+      final qty = InventoryService.parseMilli(_qtyCtrl.text);
+      final res = widget.forTransfer
+          ? await widget.service.checkAvailableToTransfer(
+              itemId: _itemId,
+              requestedQtyMilli: qty,
+            )
+          : await widget.service.checkSaleAvailability(
+              itemId: _itemId,
+              requestedQtyMilli: qty,
+            );
+      if (!mounted) return;
+      setState(() => _result = res);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _error = e.toString());
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: Text(
+      widget.forTransfer
+          ? 'Available-to-Transfer Check'
+          : 'Sale Availability Check',
+    ),
+    content: SingleChildScrollView(
+      child: SizedBox(
+        width: 420,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            DropdownButtonFormField<int>(
+              initialValue: _itemId,
+              isExpanded: true,
+              decoration: const InputDecoration(labelText: 'Product *'),
+              items: [
+                for (final p in widget.stocked)
+                  DropdownMenuItem(
+                    value: InventoryService.number(p['item_id']),
+                    child: Text(
+                      '${p['item_name']} · '
+                      'Sellable ${InventoryService.quantity(InventoryService.number(p['sellable_milli']))}',
+                    ),
+                  ),
+              ],
+              onChanged: (v) {
+                if (v != null) setState(() => _itemId = v);
+              },
+            ),
+            TextField(
+              controller: _qtyCtrl,
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
+              decoration: const InputDecoration(
+                labelText: 'Requested quantity *',
+              ),
+            ),
+            const SizedBox(height: 10),
+            if (_result != null)
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(10),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        _result!.allowed ? 'ALLOWED' : 'BLOCKED',
+                        style: TextStyle(
+                          fontWeight: FontWeight.bold,
+                          color: _result!.allowed
+                              ? Theme.of(context).colorScheme.primary
+                              : Theme.of(context).colorScheme.error,
+                        ),
+                      ),
+                      Text(_result!.message),
+                      Text(
+                        'On-hand: ${InventoryService.quantity(_result!.onHandMilli)} · '
+                        'Reserved: ${InventoryService.quantity(_result!.reservedMilli)} · '
+                        'Sellable: ${InventoryService.quantity(_result!.sellableMilli)} ${_result!.unitCode}',
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            if (_error != null)
+              Text(
+                _error!,
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              ),
+          ],
+        ),
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Close'),
+      ),
+      FilledButton(onPressed: _check, child: const Text('Check')),
+    ],
+  );
+}
+
+class _ReservationDialog extends StatefulWidget {
+  const _ReservationDialog({required this.stocked, required this.service});
+
+  final List<Map<String, Object?>> stocked;
+  final InventoryService service;
+
+  @override
+  State<_ReservationDialog> createState() => _ReservationDialogState();
+}
+
+class _ReservationDialogState extends State<_ReservationDialog> {
+  late int _itemId = InventoryService.number(widget.stocked.first['item_id']);
+  String _bucket = 'ORDER_HOLD';
+  final _qtyCtrl = TextEditingController(text: '1');
+  String? _error;
+  bool _saving = false;
+
+  @override
+  void dispose() {
+    _qtyCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      await widget.service.createReservation(
+        itemId: _itemId,
+        bucket: _bucket,
+        qtyMilli: InventoryService.parseMilli(_qtyCtrl.text),
+      );
+      if (!mounted) return;
+      Navigator.pop(context, true);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = e.toString();
+        _saving = false;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('Create Stock Reservation'),
+    content: SingleChildScrollView(
+      child: SizedBox(
+        width: 420,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            DropdownButtonFormField<int>(
+              initialValue: _itemId,
+              isExpanded: true,
+              decoration: const InputDecoration(labelText: 'Product *'),
+              items: [
+                for (final p in widget.stocked)
+                  DropdownMenuItem(
+                    value: InventoryService.number(p['item_id']),
+                    child: Text('${p['item_name']}'),
+                  ),
+              ],
+              onChanged: (v) {
+                if (v != null) setState(() => _itemId = v);
+              },
+            ),
+            DropdownButtonFormField<String>(
+              initialValue: _bucket,
+              isExpanded: true,
+              decoration: const InputDecoration(labelText: 'Bucket *'),
+              items: const [
+                DropdownMenuItem(value: 'ORDER_HOLD', child: Text('Order Hold')),
+                DropdownMenuItem(
+                  value: 'QUARANTINE',
+                  child: Text('Quarantine / Damaged'),
+                ),
+                DropdownMenuItem(
+                  value: 'TRANSFER_LOCK',
+                  child: Text('Transfer Lock'),
+                ),
+              ],
+              onChanged: (v) {
+                if (v != null) setState(() => _bucket = v);
+              },
+            ),
+            TextField(
+              controller: _qtyCtrl,
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
+              decoration: const InputDecoration(
+                labelText: 'Reserved quantity *',
+              ),
+            ),
+            if (_error != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text(
+                  _error!,
+                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                ),
+              ),
+          ],
+        ),
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: _saving ? null : () => Navigator.pop(context, false),
+        child: const Text('Cancel'),
+      ),
+      FilledButton(
+        onPressed: _saving ? null : _save,
+        child: Text(_saving ? 'Saving...' : 'Reserve'),
+      ),
+    ],
+  );
 }

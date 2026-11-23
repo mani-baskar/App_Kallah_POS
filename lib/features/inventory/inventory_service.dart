@@ -1525,10 +1525,48 @@ ORDER BY ds.occurred_at_ms DESC
     return out;
   }
 
+  /// Dynamically generates the next sequential code (e.g., `CAT001`, `PRD001`,
+  /// `UNT001`) by scanning existing local rows so codes never collide.
+  Future<String> _nextSequentialCode(
+    Database db, {
+    required String table,
+    required String column,
+    required String prefix,
+    String? tenantUid,
+  }) async {
+    final rows = tenantUid == null
+        ? await db.query(table, columns: [column])
+        : await db.query(
+            table,
+            columns: [column],
+            where: 'tenant_uid=?',
+            whereArgs: [tenantUid],
+          );
+    final existing = <String>{};
+    var maxNum = 0;
+    final regex = RegExp('^${RegExp.escape(prefix)}(\\d+)\$', caseSensitive: false);
+    for (final row in rows) {
+      final val = (row[column]?.toString() ?? '').trim();
+      if (val.isEmpty) continue;
+      existing.add(val.toUpperCase());
+      final m = regex.firstMatch(val);
+      if (m != null) {
+        final n = int.tryParse(m.group(1)!) ?? 0;
+        if (n > maxNum) maxNum = n;
+      }
+    }
+    var next = maxNum + 1;
+    while (true) {
+      final candidate = '$prefix${next.toString().padLeft(3, '0')}';
+      if (!existing.contains(candidate.toUpperCase())) return candidate;
+      next++;
+    }
+  }
+
   /// Creates or updates a product (`inventory.products.create_product`).
   Future<int> saveProduct({
     int? itemId,
-    required String itemCode,
+    String? itemCode,
     required String itemName,
     required String unitCode,
     String? categoryCode,
@@ -1536,14 +1574,14 @@ ORDER BY ds.occurred_at_ms DESC
     String? description,
     String itemType = 'PRODUCT',
   }) async {
-    final code = itemCode.trim();
+    final rawCode = (itemCode ?? '').trim();
     final name = itemName.trim();
     final uCode = unitCode.trim();
     final cCode = categoryCode?.trim();
     final bc = barcode?.trim();
     final desc = description?.trim();
-    if (code.isEmpty || code.length > 50) {
-      throw const FormatException('Product code is required (1-50 chars).');
+    if (rawCode.length > 50) {
+      throw const FormatException('Product code must be at most 50 chars.');
     }
     if (name.isEmpty || name.length > 180) {
       throw const FormatException('Product name is required (1-180 chars).');
@@ -1554,19 +1592,41 @@ ORDER BY ds.occurred_at_ms DESC
 
     final tenant = database.tenantUid!;
     final db = await database.open();
-    final existing = itemId != null
-        ? await db.query(
-            'mst_items',
-            where: 'tenant_uid=? AND item_id=?',
-            whereArgs: [tenant, itemId],
-            limit: 1,
-          )
-        : await db.query(
-            'mst_items',
-            where: 'tenant_uid=? AND item_code=?',
-            whereArgs: [tenant, code],
-            limit: 1,
-          );
+    final List<Map<String, Object?>> existing;
+    final String code;
+    if (itemId != null) {
+      existing = await db.query(
+        'mst_items',
+        where: 'tenant_uid=? AND item_id=?',
+        whereArgs: [tenant, itemId],
+        limit: 1,
+      );
+      if (existing.isEmpty) throw StateError('Product not found.');
+      code = rawCode.isEmpty
+          ? '${existing.single['item_code']}'
+          : rawCode;
+    } else {
+      code = rawCode.isEmpty
+          ? await _nextSequentialCode(
+              db,
+              table: 'mst_items',
+              column: 'item_code',
+              prefix: 'PRD',
+              tenantUid: tenant,
+            )
+          : rawCode;
+      final dupCode = await db.query(
+        'mst_items',
+        columns: ['item_id'],
+        where: 'tenant_uid=? AND item_code=? AND deleted_at_ms IS NULL',
+        whereArgs: [tenant, code],
+        limit: 1,
+      );
+      if (dupCode.isNotEmpty) {
+        throw StateError('Product code "$code" already exists.');
+      }
+      existing = const [];
+    }
     final isNew = existing.isEmpty;
     final itemUid = isNew
         ? 'item-${(await db.rawQuery('SELECT lower(hex(randomblob(16))) AS uid')).single['uid']}'
@@ -1898,40 +1958,75 @@ ORDER BY ds.occurred_at_ms DESC
   /// (`inventory.categories_units.list_categories`).
   Future<int> saveCategory({
     int? categoryId,
-    required String categoryCode,
+    String? categoryCode,
     required String name,
     int? parentCategoryId,
-    int sortOrder = 0,
+    int? sortOrder,
     bool isActive = true,
   }) async {
-    final code = categoryCode.trim();
+    final rawCode = (categoryCode ?? '').trim();
     final label = name.trim();
-    if (code.isEmpty || code.length > 40) {
-      throw const FormatException('Category code is required (1-40 chars).');
+    if (rawCode.length > 40) {
+      throw const FormatException('Category code must be at most 40 chars.');
     }
     if (label.isEmpty || label.length > 120) {
       throw const FormatException('Category name is required (1-120 chars).');
     }
-    if (sortOrder < 0) {
+    if (sortOrder != null && sortOrder < 0) {
       throw const FormatException('Sort order must be non-negative.');
     }
 
     final tenant = database.tenantUid!;
     final db = await database.open();
-    final existing = categoryId != null
-        ? await db.query(
-            'mst_categories',
-            where: 'tenant_uid=? AND category_id=?',
-            whereArgs: [tenant, categoryId],
-            limit: 1,
-          )
-        : await db.query(
-            'mst_categories',
-            where: 'tenant_uid=? AND category_code=?',
-            whereArgs: [tenant, code],
-            limit: 1,
-          );
+    final List<Map<String, Object?>> existing;
+    final String code;
+    if (categoryId != null) {
+      existing = await db.query(
+        'mst_categories',
+        where: 'tenant_uid=? AND category_id=?',
+        whereArgs: [tenant, categoryId],
+        limit: 1,
+      );
+      if (existing.isEmpty) throw StateError('Category not found.');
+      code = rawCode.isEmpty
+          ? '${existing.single['category_code']}'
+          : rawCode;
+    } else {
+      code = rawCode.isEmpty
+          ? await _nextSequentialCode(
+              db,
+              table: 'mst_categories',
+              column: 'category_code',
+              prefix: 'CAT',
+              tenantUid: tenant,
+            )
+          : rawCode;
+      final dupCode = await db.query(
+        'mst_categories',
+        columns: ['category_id'],
+        where: 'tenant_uid=? AND category_code=? AND deleted_at_ms IS NULL',
+        whereArgs: [tenant, code],
+        limit: 1,
+      );
+      if (dupCode.isNotEmpty) {
+        throw StateError('Category code "$code" already exists.');
+      }
+      existing = const [];
+    }
     final isNew = existing.isEmpty;
+    final int resolvedSortOrder;
+    if (sortOrder != null) {
+      resolvedSortOrder = sortOrder;
+    } else if (!isNew) {
+      resolvedSortOrder = number(existing.single['sort_order']);
+    } else {
+      final maxRow = await db.rawQuery(
+        'SELECT COALESCE(MAX(sort_order), 0) AS mx FROM mst_categories '
+        'WHERE tenant_uid=? AND deleted_at_ms IS NULL',
+        [tenant],
+      );
+      resolvedSortOrder = number(maxRow.single['mx']) + 1;
+    }
     final selfId = isNew ? null : existing.single['category_id'] as int;
     final catUid = isNew
         ? 'cat-${(await db.rawQuery('SELECT lower(hex(randomblob(16))) AS uid')).single['uid']}'
@@ -1988,7 +2083,7 @@ ORDER BY ds.occurred_at_ms DESC
           'name': label,
           'parent_category_uid': parentUid,
           'parent_category_code': parentCode,
-          'sort_order': sortOrder,
+          'sort_order': resolvedSortOrder,
           'is_active': isActive ? 1 : 0,
         },
       },
@@ -2011,7 +2106,7 @@ ORDER BY ds.occurred_at_ms DESC
           'category_code': code,
           'name': label,
           'parent_category_id': parentCategoryId,
-          'sort_order': sortOrder,
+          'sort_order': resolvedSortOrder,
           'is_active': isActive ? 1 : 0,
           'deleted_at_ms': null,
         };
@@ -2035,15 +2130,15 @@ ORDER BY ds.occurred_at_ms DESC
   /// Creates or updates a measurement unit (`inventory.categories_units.list_units`).
   Future<int> saveUnit({
     int? unitId,
-    required String unitCode,
+    String? unitCode,
     required String unitName,
     int decimalPrecision = 3,
     bool isActive = true,
   }) async {
-    final code = unitCode.trim();
+    final rawCode = (unitCode ?? '').trim().toUpperCase();
     final label = unitName.trim();
-    if (code.isEmpty || code.length > 20) {
-      throw const FormatException('Unit code is required (1-20 chars).');
+    if (rawCode.length > 20) {
+      throw const FormatException('Unit code must be at most 20 chars.');
     }
     if (label.isEmpty || label.length > 60) {
       throw const FormatException('Unit name is required (1-60 chars).');
@@ -2053,19 +2148,38 @@ ORDER BY ds.occurred_at_ms DESC
     }
 
     final db = await database.open();
-    final existing = unitId != null
-        ? await db.query(
-            'mst_units',
-            where: 'unit_id=?',
-            whereArgs: [unitId],
-            limit: 1,
-          )
-        : await db.query(
-            'mst_units',
-            where: 'unit_code=?',
-            whereArgs: [code],
-            limit: 1,
-          );
+    final List<Map<String, Object?>> existing;
+    final String code;
+    if (unitId != null) {
+      existing = await db.query(
+        'mst_units',
+        where: 'unit_id=?',
+        whereArgs: [unitId],
+        limit: 1,
+      );
+      if (existing.isEmpty) throw StateError('Unit not found.');
+      code = rawCode.isEmpty ? '${existing.single['unit_code']}' : rawCode;
+    } else {
+      code = rawCode.isEmpty
+          ? await _nextSequentialCode(
+              db,
+              table: 'mst_units',
+              column: 'unit_code',
+              prefix: 'UNT',
+            )
+          : rawCode;
+      final dupCode = await db.query(
+        'mst_units',
+        columns: ['unit_id'],
+        where: 'unit_code=? AND deleted_at_ms IS NULL',
+        whereArgs: [code],
+        limit: 1,
+      );
+      if (dupCode.isNotEmpty) {
+        throw StateError('Unit code "$code" already exists.');
+      }
+      existing = const [];
+    }
     final isNew = existing.isEmpty;
     final unitUid = isNew
         ? 'unit-${(await db.rawQuery('SELECT lower(hex(randomblob(16))) AS uid')).single['uid']}'
@@ -2343,16 +2457,19 @@ ORDER BY ds.occurred_at_ms DESC
   /// (`inventory.stock_balance.reserved_available_quantity`).
   Future<String> createReservation({
     required int itemId,
-    required String sourceLineUid,
+    String? sourceLineUid,
     required String bucket,
     required int qtyMilli,
     int? expiresMs,
   }) async {
-    final src = sourceLineUid.trim();
+    final rawSrc = (sourceLineUid ?? '').trim();
+    final src = rawSrc.isEmpty
+        ? 'RES-${DateTime.now().toUtc().millisecondsSinceEpoch}'
+        : rawSrc;
     final bkt = bucket.trim().toUpperCase();
-    if (src.isEmpty || bkt.isEmpty || qtyMilli <= 0) {
+    if (bkt.isEmpty || qtyMilli <= 0) {
       throw const FormatException(
-        'Source reference, bucket, and positive quantity are required.',
+        'Bucket and positive quantity are required.',
       );
     }
     final tenant = database.tenantUid!;

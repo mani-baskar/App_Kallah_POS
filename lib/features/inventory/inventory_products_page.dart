@@ -94,164 +94,17 @@ class _InventoryProductsPageState extends State<InventoryProductsPage> {
   }
 
   Future<void> _editProduct([Map<String, Object?>? product]) async {
-    final code = TextEditingController(text: '${product?['item_code'] ?? ''}');
-    final name = TextEditingController(text: '${product?['item_name'] ?? ''}');
-    final barcode = TextEditingController(text: '${product?['barcode'] ?? ''}');
-    final description = TextEditingController(
-      text: '${product?['description'] ?? ''}',
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (_) => _ProductDialog(
+        product: product,
+        units: widget.snapshot.units,
+        categories: widget.snapshot.categories,
+        service: widget.service,
+      ),
     );
-    final activeUnits = widget.snapshot.units
-        .where((u) => InventoryService.number(u['is_active'] ?? 1) == 1)
-        .toList();
-    final savedUnit = '${product?['unit_code'] ?? ''}';
-    final savedCategory = '${product?['category_code'] ?? ''}';
-    var unit = activeUnits.any((row) => row['unit_code'] == savedUnit)
-        ? savedUnit
-        : (activeUnits.isNotEmpty ? '${activeUnits.first['unit_code']}' : '');
-    var category = widget.snapshot.categories.any(
-      (row) => row['category_code'] == savedCategory,
-    )
-        ? savedCategory
-        : '';
-    String? error;
-    var saving = false;
-    try {
-      await showDialog<void>(
-        context: context,
-        builder: (dialog) => StatefulBuilder(
-          builder: (dialog, update) => AlertDialog(
-            title: Text(product == null ? 'Add product' : 'Edit product'),
-            content: SingleChildScrollView(
-              child: SizedBox(
-                width: 440,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    TextField(
-                      controller: code,
-                      readOnly: product != null,
-                      decoration: const InputDecoration(
-                        labelText: 'Product code *',
-                      ),
-                    ),
-                    TextField(
-                      controller: name,
-                      decoration: const InputDecoration(
-                        labelText: 'Product name *',
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    DropdownButtonFormField<String>(
-                      initialValue: unit.isEmpty ? null : unit,
-                      isExpanded: true,
-                      decoration: const InputDecoration(labelText: 'Unit *'),
-                      items: [
-                        for (final row in activeUnits)
-                          DropdownMenuItem(
-                            value: '${row['unit_code']}',
-                            child: Text(
-                              '${row['unit_name']} (${row['unit_code']}, ${row['decimal_precision']} dec)',
-                            ),
-                          ),
-                      ],
-                      onChanged: (value) => update(() => unit = value ?? ''),
-                    ),
-                    const SizedBox(height: 10),
-                    DropdownButtonFormField<String>(
-                      initialValue: category,
-                      isExpanded: true,
-                      decoration: const InputDecoration(labelText: 'Category'),
-                      items: [
-                        const DropdownMenuItem(
-                          value: '',
-                          child: Text('Uncategorized'),
-                        ),
-                        for (final row in widget.snapshot.categories)
-                          if (InventoryService.number(row['is_active'] ?? 1) ==
-                              1)
-                            DropdownMenuItem(
-                              value: '${row['category_code']}',
-                              child: Text(
-                                row['parent_name'] != null
-                                    ? '${row['parent_name']} / ${row['name']}'
-                                    : '${row['name']}',
-                              ),
-                            ),
-                      ],
-                      onChanged: (value) =>
-                          update(() => category = value ?? ''),
-                    ),
-                    TextField(
-                      controller: barcode,
-                      decoration: const InputDecoration(
-                        labelText: 'Barcode / QR text',
-                      ),
-                    ),
-                    TextField(
-                      controller: description,
-                      maxLines: 2,
-                      decoration: const InputDecoration(
-                        labelText: 'Description',
-                      ),
-                    ),
-                    if (error != null)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 10),
-                        child: Text(
-                          error!,
-                          style: TextStyle(
-                            color: Theme.of(dialog).colorScheme.error,
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-            ),
-            actions: [
-              TextButton(
-                onPressed: saving ? null : () => Navigator.pop(dialog),
-                child: const Text('Cancel'),
-              ),
-              FilledButton(
-                onPressed: saving
-                    ? null
-                    : () async {
-                        update(() {
-                          saving = true;
-                          error = null;
-                        });
-                        try {
-                          await widget.service.saveProduct(
-                            itemId: product == null
-                                ? null
-                                : InventoryService.number(product['item_id']),
-                            itemCode: code.text.trim(),
-                            itemName: name.text.trim(),
-                            unitCode: unit,
-                            categoryCode: category,
-                            barcode: barcode.text.trim(),
-                            description: description.text.trim(),
-                          );
-                          if (dialog.mounted) Navigator.pop(dialog);
-                          widget.onSaved();
-                        } catch (e) {
-                          if (dialog.mounted) update(() => error = e.toString());
-                        } finally {
-                          if (dialog.mounted) update(() => saving = false);
-                        }
-                      },
-                child: Text(saving ? 'Saving...' : 'Save product'),
-              ),
-            ],
-          ),
-        ),
-      );
-    } finally {
-      code.dispose();
-      name.dispose();
-      barcode.dispose();
-      description.dispose();
+    if (saved == true && mounted) {
+      widget.onSaved();
     }
   }
 
@@ -269,153 +122,19 @@ class _InventoryProductsPageState extends State<InventoryProductsPage> {
       );
       return;
     }
-
-    String money(Object? value) =>
-        (InventoryService.number(value) / 100).toStringAsFixed(2);
-    final sale = TextEditingController(
-      text: money(product['selling_price_paise']),
-    );
-    final cost = TextEditingController(
-      text: money(product['cost_price_paise']),
-    );
-    final reorder = TextEditingController(
-      text: InventoryService.quantity(
-        InventoryService.number(product['reorder_level_milli']),
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (_) => _BranchPricingDialog(
+        product: product,
+        policy: policy,
+        canSell: canSell,
+        canCost: canCost,
+        canThreshold: canThreshold,
+        service: widget.service,
       ),
     );
-    final opening = TextEditingController();
-    var available = InventoryService.number(product['is_available'] ?? 1) == 1;
-    var saving = false;
-    String? error;
-    final newBranchItem = product['branch_item_id'] == null;
-    try {
-      await showDialog<void>(
-        context: context,
-        builder: (dialog) => StatefulBuilder(
-          builder: (dialog, update) => AlertDialog(
-            title: Text('Branch pricing · ${product['item_name']}'),
-            content: SingleChildScrollView(
-              child: SizedBox(
-                width: 420,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    TextField(
-                      controller: sale,
-                      enabled: canSell,
-                      keyboardType: const TextInputType.numberWithOptions(
-                        decimal: true,
-                      ),
-                      decoration: InputDecoration(
-                        labelText: 'Selling price ₹ *',
-                        helperText: canSell ? null : 'Permission denied',
-                      ),
-                    ),
-                    TextField(
-                      controller: cost,
-                      enabled: canCost,
-                      keyboardType: const TextInputType.numberWithOptions(
-                        decimal: true,
-                      ),
-                      decoration: InputDecoration(
-                        labelText: 'Cost price ₹ *',
-                        helperText: canCost ? null : 'Permission denied',
-                      ),
-                    ),
-                    TextField(
-                      controller: reorder,
-                      enabled: canThreshold,
-                      keyboardType: const TextInputType.numberWithOptions(
-                        decimal: true,
-                      ),
-                      decoration: const InputDecoration(
-                        labelText: 'Reorder level *',
-                      ),
-                    ),
-                    SwitchListTile(
-                      contentPadding: EdgeInsets.zero,
-                      title: const Text('Available for sale in branch'),
-                      value: available,
-                      onChanged: canSell
-                          ? (v) => update(() => available = v)
-                          : null,
-                    ),
-                    if (newBranchItem &&
-                        policy.can(InventoryFunctionKeys.countPostAdjustment))
-                      TextField(
-                        controller: opening,
-                        keyboardType: const TextInputType.numberWithOptions(
-                          decimal: true,
-                        ),
-                        decoration: const InputDecoration(
-                          labelText: 'Opening quantity (optional, once)',
-                        ),
-                      ),
-                    if (error != null)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 10),
-                        child: Text(
-                          error!,
-                          style: TextStyle(
-                            color: Theme.of(dialog).colorScheme.error,
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-            ),
-            actions: [
-              TextButton(
-                onPressed: saving ? null : () => Navigator.pop(dialog),
-                child: const Text('Cancel'),
-              ),
-              FilledButton(
-                onPressed: saving
-                    ? null
-                    : () async {
-                        update(() {
-                          saving = true;
-                          error = null;
-                        });
-                        try {
-                          final openText = opening.text.trim();
-                          await widget.service.saveBranchPricing(
-                            itemId: InventoryService.number(product['item_id']),
-                            sellingPricePaise: canSell
-                                ? InventoryService.parsePaise(sale.text)
-                                : null,
-                            costPricePaise: canCost
-                                ? InventoryService.parsePaise(cost.text)
-                                : null,
-                            reorderLevelMilli: canThreshold
-                                ? InventoryService.parseMilli(reorder.text)
-                                : null,
-                            isAvailable: canSell ? available : null,
-                            openingQtyMilli:
-                                (newBranchItem && openText.isNotEmpty)
-                                ? InventoryService.parseMilli(openText)
-                                : null,
-                          );
-                          if (dialog.mounted) Navigator.pop(dialog);
-                          widget.onSaved();
-                        } catch (e) {
-                          if (dialog.mounted) update(() => error = e.toString());
-                        } finally {
-                          if (dialog.mounted) update(() => saving = false);
-                        }
-                      },
-                child: Text(saving ? 'Saving...' : 'Save price'),
-              ),
-            ],
-          ),
-        ),
-      );
-    } finally {
-      sale.dispose();
-      cost.dispose();
-      reorder.dispose();
-      opening.dispose();
+    if (saved == true && mounted) {
+      widget.onSaved();
     }
   }
 
@@ -727,4 +446,344 @@ class _InventoryProductsPageState extends State<InventoryProductsPage> {
       ],
     );
   }
+}
+
+class _ProductDialog extends StatefulWidget {
+  const _ProductDialog({
+    required this.product,
+    required this.units,
+    required this.categories,
+    required this.service,
+  });
+
+  final Map<String, Object?>? product;
+  final List<Map<String, Object?>> units;
+  final List<Map<String, Object?>> categories;
+  final InventoryService service;
+
+  @override
+  State<_ProductDialog> createState() => _ProductDialogState();
+}
+
+class _ProductDialogState extends State<_ProductDialog> {
+  late final TextEditingController _name = TextEditingController(
+    text: '${widget.product?['item_name'] ?? ''}',
+  );
+  late final TextEditingController _barcode = TextEditingController(
+    text: '${widget.product?['barcode'] ?? ''}',
+  );
+  late final TextEditingController _description = TextEditingController(
+    text: '${widget.product?['description'] ?? ''}',
+  );
+  late final List<Map<String, Object?>> _activeUnits = widget.units
+      .where((u) => InventoryService.number(u['is_active'] ?? 1) == 1)
+      .toList();
+  late String _unit;
+  late String _category;
+  String? _error;
+  bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final savedUnit = '${widget.product?['unit_code'] ?? ''}';
+    final savedCategory = '${widget.product?['category_code'] ?? ''}';
+    _unit = _activeUnits.any((row) => row['unit_code'] == savedUnit)
+        ? savedUnit
+        : (_activeUnits.isNotEmpty ? '${_activeUnits.first['unit_code']}' : '');
+    _category =
+        widget.categories.any((row) => row['category_code'] == savedCategory)
+        ? savedCategory
+        : '';
+  }
+
+  @override
+  void dispose() {
+    _name.dispose();
+    _barcode.dispose();
+    _description.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      await widget.service.saveProduct(
+        itemId: widget.product == null
+            ? null
+            : InventoryService.number(widget.product!['item_id']),
+        itemName: _name.text.trim(),
+        unitCode: _unit,
+        categoryCode: _category,
+        barcode: _barcode.text.trim(),
+        description: _description.text.trim(),
+      );
+      if (!mounted) return;
+      Navigator.pop(context, true);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = e.toString();
+        _saving = false;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: Text(widget.product == null ? 'Add product' : 'Edit product'),
+    content: SingleChildScrollView(
+      child: SizedBox(
+        width: 440,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: _name,
+              autofocus: true,
+              decoration: const InputDecoration(labelText: 'Product name *'),
+            ),
+            const SizedBox(height: 10),
+            DropdownButtonFormField<String>(
+              initialValue: _unit.isEmpty ? null : _unit,
+              isExpanded: true,
+              decoration: const InputDecoration(labelText: 'Unit *'),
+              items: [
+                for (final row in _activeUnits)
+                  DropdownMenuItem(
+                    value: '${row['unit_code']}',
+                    child: Text(
+                      '${row['unit_name']} (${row['unit_code']}, ${row['decimal_precision']} dec)',
+                    ),
+                  ),
+              ],
+              onChanged: (value) => setState(() => _unit = value ?? ''),
+            ),
+            const SizedBox(height: 10),
+            DropdownButtonFormField<String>(
+              initialValue: _category,
+              isExpanded: true,
+              decoration: const InputDecoration(labelText: 'Category'),
+              items: [
+                const DropdownMenuItem(value: '', child: Text('Uncategorized')),
+                for (final row in widget.categories)
+                  if (InventoryService.number(row['is_active'] ?? 1) == 1)
+                    DropdownMenuItem(
+                      value: '${row['category_code']}',
+                      child: Text(
+                        row['parent_name'] != null
+                            ? '${row['parent_name']} / ${row['name']}'
+                            : '${row['name']}',
+                      ),
+                    ),
+              ],
+              onChanged: (value) => setState(() => _category = value ?? ''),
+            ),
+            TextField(
+              controller: _barcode,
+              decoration: const InputDecoration(
+                labelText: 'Barcode / QR text (optional)',
+              ),
+            ),
+            TextField(
+              controller: _description,
+              maxLines: 2,
+              decoration: const InputDecoration(
+                labelText: 'Description (optional)',
+              ),
+            ),
+            if (_error != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 10),
+                child: Text(
+                  _error!,
+                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                ),
+              ),
+          ],
+        ),
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: _saving ? null : () => Navigator.pop(context, false),
+        child: const Text('Cancel'),
+      ),
+      FilledButton(
+        onPressed: _saving ? null : _save,
+        child: Text(_saving ? 'Saving...' : 'Save product'),
+      ),
+    ],
+  );
+}
+
+class _BranchPricingDialog extends StatefulWidget {
+  const _BranchPricingDialog({
+    required this.product,
+    required this.policy,
+    required this.canSell,
+    required this.canCost,
+    required this.canThreshold,
+    required this.service,
+  });
+
+  final Map<String, Object?> product;
+  final InventoryPolicySnapshot policy;
+  final bool canSell;
+  final bool canCost;
+  final bool canThreshold;
+  final InventoryService service;
+
+  @override
+  State<_BranchPricingDialog> createState() => _BranchPricingDialogState();
+}
+
+class _BranchPricingDialogState extends State<_BranchPricingDialog> {
+  static String _money(Object? value) =>
+      (InventoryService.number(value) / 100).toStringAsFixed(2);
+
+  late final TextEditingController _sale = TextEditingController(
+    text: _money(widget.product['selling_price_paise']),
+  );
+  late final TextEditingController _cost = TextEditingController(
+    text: _money(widget.product['cost_price_paise']),
+  );
+  late final TextEditingController _reorder = TextEditingController(
+    text: InventoryService.quantity(
+      InventoryService.number(widget.product['reorder_level_milli']),
+    ),
+  );
+  final TextEditingController _opening = TextEditingController();
+  late bool _available =
+      InventoryService.number(widget.product['is_available'] ?? 1) == 1;
+  bool _saving = false;
+  String? _error;
+
+  bool get _newBranchItem => widget.product['branch_item_id'] == null;
+
+  @override
+  void dispose() {
+    _sale.dispose();
+    _cost.dispose();
+    _reorder.dispose();
+    _opening.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      final openText = _opening.text.trim();
+      await widget.service.saveBranchPricing(
+        itemId: InventoryService.number(widget.product['item_id']),
+        sellingPricePaise:
+            widget.canSell ? InventoryService.parsePaise(_sale.text) : null,
+        costPricePaise:
+            widget.canCost ? InventoryService.parsePaise(_cost.text) : null,
+        reorderLevelMilli: widget.canThreshold
+            ? InventoryService.parseMilli(_reorder.text)
+            : null,
+        isAvailable: widget.canSell ? _available : null,
+        openingQtyMilli: (_newBranchItem && openText.isNotEmpty)
+            ? InventoryService.parseMilli(openText)
+            : null,
+      );
+      if (!mounted) return;
+      Navigator.pop(context, true);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = e.toString();
+        _saving = false;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: Text('Branch pricing · ${widget.product['item_name']}'),
+    content: SingleChildScrollView(
+      child: SizedBox(
+        width: 420,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: _sale,
+              enabled: widget.canSell,
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
+              decoration: InputDecoration(
+                labelText: 'Selling price ₹ *',
+                helperText: widget.canSell ? null : 'Permission denied',
+              ),
+            ),
+            TextField(
+              controller: _cost,
+              enabled: widget.canCost,
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
+              decoration: InputDecoration(
+                labelText: 'Cost price ₹ *',
+                helperText: widget.canCost ? null : 'Permission denied',
+              ),
+            ),
+            TextField(
+              controller: _reorder,
+              enabled: widget.canThreshold,
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
+              decoration: const InputDecoration(labelText: 'Reorder level *'),
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Available for sale in branch'),
+              value: _available,
+              onChanged: widget.canSell
+                  ? (v) => setState(() => _available = v)
+                  : null,
+            ),
+            if (_newBranchItem &&
+                widget.policy.can(InventoryFunctionKeys.countPostAdjustment))
+              TextField(
+                controller: _opening,
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
+                decoration: const InputDecoration(
+                  labelText: 'Opening quantity (optional, once)',
+                ),
+              ),
+            if (_error != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 10),
+                child: Text(
+                  _error!,
+                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                ),
+              ),
+          ],
+        ),
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: _saving ? null : () => Navigator.pop(context, false),
+        child: const Text('Cancel'),
+      ),
+      FilledButton(
+        onPressed: _saving ? null : _save,
+        child: Text(_saving ? 'Saving...' : 'Save price'),
+      ),
+    ],
+  );
 }

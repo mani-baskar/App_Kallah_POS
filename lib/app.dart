@@ -380,6 +380,7 @@ class KallahApp extends StatefulWidget {
 class _KallahAppState extends State<KallahApp>
     with WidgetsBindingObserver, SingleTickerProviderStateMixin {
   final _scaffoldKey = GlobalKey<ScaffoldState>();
+  final _scaffoldMessengerKey = GlobalKey<ScaffoldMessengerState>();
   DateTime? _lastBackPressedAt;
   final _navigatorKey = GlobalKey<NavigatorState>();
   final AppDataProvider _provider = AppDataProvider.shared;
@@ -1631,7 +1632,7 @@ class _KallahAppState extends State<KallahApp>
       );
     } catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
+      _scaffoldMessengerKey.currentState?.showSnackBar(
         SnackBar(content: Text('WhatsApp sharing could not start: $error')),
       );
     } finally {
@@ -1670,7 +1671,7 @@ class _KallahAppState extends State<KallahApp>
       }
     } catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
+      _scaffoldMessengerKey.currentState?.showSnackBar(
         SnackBar(content: Text('Instagram sharing could not start: $error')),
       );
     } finally {
@@ -1809,7 +1810,7 @@ class _KallahAppState extends State<KallahApp>
       }
     }
     if (!completed && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
+      _scaffoldMessengerKey.currentState?.showSnackBar(
         const SnackBar(
           content: Text('Sync could not finish. Automatic retry is scheduled.'),
         ),
@@ -2433,6 +2434,7 @@ class _KallahAppState extends State<KallahApp>
   Widget build(BuildContext context) => MaterialApp(
     title: 'KALLAH POS',
     navigatorKey: _navigatorKey,
+    scaffoldMessengerKey: _scaffoldMessengerKey,
     debugShowCheckedModeBanner: false,
     theme: _buildTheme(_theme),
     home: widget._skipActivation

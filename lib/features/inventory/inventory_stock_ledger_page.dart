@@ -157,208 +157,17 @@ class _InventoryStockLedgerPageState extends State<InventoryStockLedgerPage> {
       return;
     }
 
-    var kind = allowedKinds.first.$1;
-    var itemId = InventoryService.number(stocked.first['item_id']);
-    final qtyCtrl = TextEditingController(text: '1');
-    final costCtrl = TextEditingController(text: '0.00');
-    final peerCtrl = TextEditingController(text: 'BR-2');
-    final idempCtrl = TextEditingController();
-    final notesCtrl = TextEditingController();
-    String? error;
-    var saving = false;
-
-    try {
-      await showDialog<void>(
-        context: context,
-        builder: (dialog) => StatefulBuilder(
-          builder: (dialog, update) => AlertDialog(
-            title: const Text('Post Idempotent Stock Movement'),
-            content: SingleChildScrollView(
-              child: SizedBox(
-                width: 440,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    DropdownButtonFormField<String>(
-                      initialValue: kind,
-                      isExpanded: true,
-                      decoration: const InputDecoration(
-                        labelText: 'Movement Type *',
-                      ),
-                      items: [
-                        for (final k in allowedKinds)
-                          DropdownMenuItem(value: k.$1, child: Text(k.$2)),
-                      ],
-                      onChanged: (v) {
-                        if (v != null) update(() => kind = v);
-                      },
-                    ),
-                    const SizedBox(height: 8),
-                    DropdownButtonFormField<int>(
-                      initialValue: itemId,
-                      isExpanded: true,
-                      decoration: const InputDecoration(labelText: 'Product *'),
-                      items: [
-                        for (final p in stocked)
-                          DropdownMenuItem(
-                            value: InventoryService.number(p['item_id']),
-                            child: Text('${p['item_name']} (${p['item_code']})'),
-                          ),
-                      ],
-                      onChanged: (v) {
-                        if (v != null) update(() => itemId = v);
-                      },
-                    ),
-                    TextField(
-                      controller: qtyCtrl,
-                      keyboardType: const TextInputType.numberWithOptions(
-                        decimal: true,
-                      ),
-                      decoration: const InputDecoration(
-                        labelText: 'Quantity *',
-                      ),
-                    ),
-                    if (kind == 'PURCHASE' || kind == 'TRANSFER_IN')
-                      TextField(
-                        controller: costCtrl,
-                        keyboardType: const TextInputType.numberWithOptions(
-                          decimal: true,
-                        ),
-                        decoration: const InputDecoration(
-                          labelText: 'Unit cost ₹ (for cost layer)',
-                        ),
-                      ),
-                    if (kind == 'TRANSFER_OUT' || kind == 'TRANSFER_IN')
-                      TextField(
-                        controller: peerCtrl,
-                        decoration: InputDecoration(
-                          labelText: kind == 'TRANSFER_OUT'
-                              ? 'Destination branch code *'
-                              : 'Source branch code *',
-                        ),
-                      ),
-                    TextField(
-                      controller: idempCtrl,
-                      decoration: const InputDecoration(
-                        labelText: 'Idempotency movement UID (optional)',
-                      ),
-                    ),
-                    TextField(
-                      controller: notesCtrl,
-                      decoration: const InputDecoration(labelText: 'Notes'),
-                    ),
-                    if (error != null)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 8),
-                        child: Text(
-                          error!,
-                          style: TextStyle(
-                            color: Theme.of(dialog).colorScheme.error,
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-            ),
-            actions: [
-              TextButton(
-                onPressed: saving ? null : () => Navigator.pop(dialog),
-                child: const Text('Cancel'),
-              ),
-              FilledButton(
-                onPressed: saving
-                    ? null
-                    : () async {
-                        update(() {
-                          saving = true;
-                          error = null;
-                        });
-                        try {
-                          final qty = InventoryService.parseMilli(qtyCtrl.text);
-                          final mvUid = idempCtrl.text.trim().isEmpty
-                              ? null
-                              : idempCtrl.text.trim();
-                          final note = notesCtrl.text.trim().isEmpty
-                              ? null
-                              : notesCtrl.text.trim();
-                          switch (kind) {
-                            case 'PURCHASE':
-                              await svc.recordPurchaseReceipt(
-                                itemId: itemId,
-                                qtyMilli: qty,
-                                unitCostPaise: InventoryService.parsePaise(
-                                  costCtrl.text.trim().isEmpty
-                                      ? '0'
-                                      : costCtrl.text,
-                                ),
-                                movementUid: mvUid,
-                                notes: note,
-                              );
-                            case 'SALE':
-                              await svc.recordSalePost(
-                                itemId: itemId,
-                                qtyMilli: qty,
-                                movementUid: mvUid,
-                                notes: note,
-                              );
-                            case 'SALE_RETURN':
-                              await svc.recordSaleReturn(
-                                itemId: itemId,
-                                qtyMilli: qty,
-                                movementUid: mvUid,
-                                notes: note,
-                              );
-                            case 'PURCHASE_RETURN':
-                              await svc.recordPurchaseReturn(
-                                itemId: itemId,
-                                qtyMilli: qty,
-                                movementUid: mvUid,
-                                notes: note,
-                              );
-                            case 'TRANSFER_OUT':
-                              await svc.recordTransferOut(
-                                itemId: itemId,
-                                qtyMilli: qty,
-                                targetBranchRef: peerCtrl.text.trim(),
-                                movementUid: mvUid,
-                                notes: note,
-                              );
-                            case 'TRANSFER_IN':
-                              await svc.recordTransferIn(
-                                itemId: itemId,
-                                qtyMilli: qty,
-                                sourceBranchRef: peerCtrl.text.trim(),
-                                unitCostPaise: InventoryService.parsePaise(
-                                  costCtrl.text.trim().isEmpty
-                                      ? '0'
-                                      : costCtrl.text,
-                                ),
-                                movementUid: mvUid,
-                                notes: note,
-                              );
-                          }
-                          if (dialog.mounted) Navigator.pop(dialog);
-                          setState(() => _paged = null);
-                          widget.onSaved?.call();
-                        } catch (e) {
-                          if (dialog.mounted) update(() => error = e.toString());
-                        } finally {
-                          if (dialog.mounted) update(() => saving = false);
-                        }
-                      },
-                child: Text(saving ? 'Posting...' : 'Post'),
-              ),
-            ],
-          ),
-        ),
-      );
-    } finally {
-      qtyCtrl.dispose();
-      costCtrl.dispose();
-      peerCtrl.dispose();
-      idempCtrl.dispose();
-      notesCtrl.dispose();
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (_) => _PostMovementDialog(
+        allowedKinds: allowedKinds,
+        stocked: stocked,
+        service: svc,
+      ),
+    );
+    if (saved == true && mounted) {
+      setState(() => _paged = null);
+      widget.onSaved?.call();
     }
   }
 
@@ -569,4 +378,195 @@ class _InventoryStockLedgerPageState extends State<InventoryStockLedgerPage> {
       ],
     );
   }
+}
+
+class _PostMovementDialog extends StatefulWidget {
+  const _PostMovementDialog({
+    required this.allowedKinds,
+    required this.stocked,
+    required this.service,
+  });
+
+  final List<(String, String)> allowedKinds;
+  final List<Map<String, Object?>> stocked;
+  final InventoryService service;
+
+  @override
+  State<_PostMovementDialog> createState() => _PostMovementDialogState();
+}
+
+class _PostMovementDialogState extends State<_PostMovementDialog> {
+  late String _kind = widget.allowedKinds.first.$1;
+  late int _itemId = InventoryService.number(widget.stocked.first['item_id']);
+  final _qtyCtrl = TextEditingController(text: '1');
+  final _costCtrl = TextEditingController(text: '0.00');
+  final _peerCtrl = TextEditingController(text: 'BR-2');
+  final _notesCtrl = TextEditingController();
+  String? _error;
+  bool _saving = false;
+
+  @override
+  void dispose() {
+    _qtyCtrl.dispose();
+    _costCtrl.dispose();
+    _peerCtrl.dispose();
+    _notesCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _post() async {
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      final qty = InventoryService.parseMilli(_qtyCtrl.text);
+      final note = _notesCtrl.text.trim().isEmpty ? null : _notesCtrl.text.trim();
+      switch (_kind) {
+        case 'PURCHASE':
+          await widget.service.recordPurchaseReceipt(
+            itemId: _itemId,
+            qtyMilli: qty,
+            unitCostPaise: InventoryService.parsePaise(
+              _costCtrl.text.trim().isEmpty ? '0' : _costCtrl.text,
+            ),
+            notes: note,
+          );
+        case 'SALE':
+          await widget.service.recordSalePost(
+            itemId: _itemId,
+            qtyMilli: qty,
+            notes: note,
+          );
+        case 'SALE_RETURN':
+          await widget.service.recordSaleReturn(
+            itemId: _itemId,
+            qtyMilli: qty,
+            notes: note,
+          );
+        case 'PURCHASE_RETURN':
+          await widget.service.recordPurchaseReturn(
+            itemId: _itemId,
+            qtyMilli: qty,
+            notes: note,
+          );
+        case 'TRANSFER_OUT':
+          await widget.service.recordTransferOut(
+            itemId: _itemId,
+            qtyMilli: qty,
+            targetBranchRef: _peerCtrl.text.trim(),
+            notes: note,
+          );
+        case 'TRANSFER_IN':
+          await widget.service.recordTransferIn(
+            itemId: _itemId,
+            qtyMilli: qty,
+            sourceBranchRef: _peerCtrl.text.trim(),
+            unitCostPaise: InventoryService.parsePaise(
+              _costCtrl.text.trim().isEmpty ? '0' : _costCtrl.text,
+            ),
+            notes: note,
+          );
+      }
+      if (!mounted) return;
+      Navigator.pop(context, true);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = e.toString();
+        _saving = false;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('Post Stock Movement'),
+    content: SingleChildScrollView(
+      child: SizedBox(
+        width: 440,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            DropdownButtonFormField<String>(
+              initialValue: _kind,
+              isExpanded: true,
+              decoration: const InputDecoration(labelText: 'Movement Type *'),
+              items: [
+                for (final k in widget.allowedKinds)
+                  DropdownMenuItem(value: k.$1, child: Text(k.$2)),
+              ],
+              onChanged: (v) {
+                if (v != null) setState(() => _kind = v);
+              },
+            ),
+            const SizedBox(height: 8),
+            DropdownButtonFormField<int>(
+              initialValue: _itemId,
+              isExpanded: true,
+              decoration: const InputDecoration(labelText: 'Product *'),
+              items: [
+                for (final p in widget.stocked)
+                  DropdownMenuItem(
+                    value: InventoryService.number(p['item_id']),
+                    child: Text('${p['item_name']}'),
+                  ),
+              ],
+              onChanged: (v) {
+                if (v != null) setState(() => _itemId = v);
+              },
+            ),
+            TextField(
+              controller: _qtyCtrl,
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
+              decoration: const InputDecoration(labelText: 'Quantity *'),
+            ),
+            if (_kind == 'PURCHASE' || _kind == 'TRANSFER_IN')
+              TextField(
+                controller: _costCtrl,
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
+                decoration: const InputDecoration(
+                  labelText: 'Unit cost ₹ (for cost layer)',
+                ),
+              ),
+            if (_kind == 'TRANSFER_OUT' || _kind == 'TRANSFER_IN')
+              TextField(
+                controller: _peerCtrl,
+                decoration: InputDecoration(
+                  labelText: _kind == 'TRANSFER_OUT'
+                      ? 'Destination branch code *'
+                      : 'Source branch code *',
+                ),
+              ),
+            TextField(
+              controller: _notesCtrl,
+              decoration: const InputDecoration(labelText: 'Notes (optional)'),
+            ),
+            if (_error != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text(
+                  _error!,
+                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                ),
+              ),
+          ],
+        ),
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: _saving ? null : () => Navigator.pop(context, false),
+        child: const Text('Cancel'),
+      ),
+      FilledButton(
+        onPressed: _saving ? null : _post,
+        child: Text(_saving ? 'Posting...' : 'Post'),
+      ),
+    ],
+  );
 }

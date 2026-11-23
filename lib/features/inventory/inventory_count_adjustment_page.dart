@@ -128,102 +128,15 @@ class _InventoryCountAdjustmentPageState
   }
 
   Future<void> _editStockPolicy() async {
-    final current = widget.snapshot.policy.stockPolicy;
-    var allowNeg = current.allowNegativeStock;
-    var reqApproval = current.requireAdjustmentApproval;
-    final thresholdCtrl = TextEditingController(
-      text: InventoryService.quantity(current.approvalThresholdMilli),
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (_) => _StockPolicyDialog(
+        current: widget.snapshot.policy.stockPolicy,
+        service: widget.service,
+      ),
     );
-    var saving = false;
-    String? error;
-    try {
-      await showDialog<void>(
-        context: context,
-        builder: (dialog) => StatefulBuilder(
-          builder: (dialog, update) => AlertDialog(
-            title: const Text('Branch Stock Policy'),
-            content: SizedBox(
-              width: 400,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('Allow negative stock sales'),
-                    value: allowNeg,
-                    onChanged: (v) => update(() => allowNeg = v),
-                  ),
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('Require supervisor approval for staff counts'),
-                    value: reqApproval,
-                    onChanged: (v) => update(() => reqApproval = v),
-                  ),
-                  TextField(
-                    controller: thresholdCtrl,
-                    keyboardType: const TextInputType.numberWithOptions(
-                      decimal: true,
-                    ),
-                    decoration: const InputDecoration(
-                      labelText: 'Approval variance threshold (0 = all)',
-                    ),
-                  ),
-                  if (error != null)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 8),
-                      child: Text(
-                        error!,
-                        style: TextStyle(
-                          color: Theme.of(dialog).colorScheme.error,
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-            actions: [
-              TextButton(
-                onPressed: saving ? null : () => Navigator.pop(dialog),
-                child: const Text('Cancel'),
-              ),
-              FilledButton(
-                onPressed: saving
-                    ? null
-                    : () async {
-                        update(() {
-                          saving = true;
-                          error = null;
-                        });
-                        try {
-                          await widget.service.saveStockPolicy(
-                            InventoryStockPolicy(
-                              allowNegativeStock: allowNeg,
-                              requireAdjustmentApproval: reqApproval,
-                              approvalThresholdMilli:
-                                  InventoryService.parseMilli(
-                                    thresholdCtrl.text.trim().isEmpty
-                                        ? '0'
-                                        : thresholdCtrl.text,
-                                  ),
-                              barcodeLabelProfile: current.barcodeLabelProfile,
-                            ),
-                          );
-                          if (dialog.mounted) Navigator.pop(dialog);
-                          widget.onSaved();
-                        } catch (e) {
-                          if (dialog.mounted) update(() => error = e.toString());
-                        } finally {
-                          if (dialog.mounted) update(() => saving = false);
-                        }
-                      },
-                child: Text(saving ? 'Saving...' : 'Save policy'),
-              ),
-            ],
-          ),
-        ),
-      );
-    } finally {
-      thresholdCtrl.dispose();
+    if (saved == true && mounted) {
+      widget.onSaved();
     }
   }
 
@@ -445,4 +358,111 @@ class _InventoryCountAdjustmentPageState
       ],
     );
   }
+}
+
+class _StockPolicyDialog extends StatefulWidget {
+  const _StockPolicyDialog({required this.current, required this.service});
+
+  final InventoryStockPolicy current;
+  final InventoryService service;
+
+  @override
+  State<_StockPolicyDialog> createState() => _StockPolicyDialogState();
+}
+
+class _StockPolicyDialogState extends State<_StockPolicyDialog> {
+  late bool _allowNeg = widget.current.allowNegativeStock;
+  late bool _reqApproval = widget.current.requireAdjustmentApproval;
+  late final TextEditingController _thresholdCtrl = TextEditingController(
+    text: InventoryService.quantity(widget.current.approvalThresholdMilli),
+  );
+  bool _saving = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _thresholdCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      await widget.service.saveStockPolicy(
+        InventoryStockPolicy(
+          allowNegativeStock: _allowNeg,
+          requireAdjustmentApproval: _reqApproval,
+          approvalThresholdMilli: InventoryService.parseMilli(
+            _thresholdCtrl.text.trim().isEmpty ? '0' : _thresholdCtrl.text,
+          ),
+          barcodeLabelProfile: widget.current.barcodeLabelProfile,
+        ),
+      );
+      if (!mounted) return;
+      Navigator.pop(context, true);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = e.toString();
+        _saving = false;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('Branch Stock Policy'),
+    content: SingleChildScrollView(
+      child: SizedBox(
+        width: 400,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Allow negative stock sales'),
+              value: _allowNeg,
+              onChanged: (v) => setState(() => _allowNeg = v),
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Require supervisor approval for staff counts'),
+              value: _reqApproval,
+              onChanged: (v) => setState(() => _reqApproval = v),
+            ),
+            TextField(
+              controller: _thresholdCtrl,
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
+              decoration: const InputDecoration(
+                labelText: 'Approval variance threshold (0 = all)',
+              ),
+            ),
+            if (_error != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text(
+                  _error!,
+                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                ),
+              ),
+          ],
+        ),
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: _saving ? null : () => Navigator.pop(context, false),
+        child: const Text('Cancel'),
+      ),
+      FilledButton(
+        onPressed: _saving ? null : _save,
+        child: Text(_saving ? 'Saving...' : 'Save policy'),
+      ),
+    ],
+  );
 }
