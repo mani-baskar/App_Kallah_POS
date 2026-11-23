@@ -553,16 +553,38 @@ class _AccessSecurityPageState extends State<AccessSecurityPage> {
             .toList()
           ..sort((a, b) => a.featureKey.compareTo(b.featureKey));
 
-    return ListView(
-      key: const ValueKey('admin-access-security-page'),
-      padding: const EdgeInsets.all(16),
+    final accent = theme.colorScheme.primary;
+    return Theme(
+      data: theme.copyWith(
+        cardTheme: CardThemeData(
+          margin: const EdgeInsets.symmetric(vertical: 6),
+          elevation: 2,
+          color: Color.lerp(theme.colorScheme.surface, accent, 0.075),
+          shadowColor: accent.withValues(alpha: 0.14),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(22),
+            side: BorderSide(color: accent.withValues(alpha: 0.25)),
+          ),
+        ),
+        chipTheme: theme.chipTheme.copyWith(
+          backgroundColor: accent.withValues(alpha: 0.10),
+          shape: StadiumBorder(side: BorderSide(color: accent.withValues(alpha: 0.35))),
+        ),
+        filledButtonTheme: FilledButtonThemeData(
+          style: FilledButton.styleFrom(shape: const StadiumBorder(),
+            padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 14)),
+        ),
+      ),
+      child: ListView(
+        key: const ValueKey('admin-access-security-page'),
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
       children: [
         Row(
           children: [
             Expanded(
               child: Text(
                 'Access & Security',
-                style: theme.textTheme.titleLarge,
+                style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w800),
               ),
             ),
             IconButton(
@@ -602,23 +624,55 @@ class _AccessSecurityPageState extends State<AccessSecurityPage> {
         const SizedBox(height: 12),
         // Verified actor + lease posture
         Card(
-          child: ListTile(
-            leading: Icon(
-              actor.isOwnerDevice
-                  ? Icons.verified_user_outlined
-                  : Icons.shield_outlined,
-              color: theme.colorScheme.primary,
+          child: Padding(
+            padding: const EdgeInsets.all(17),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  width: 60, height: 60,
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(18),
+                    gradient: LinearGradient(colors: [
+                      accent.withValues(alpha: 0.26),
+                      accent.withValues(alpha: 0.075),
+                    ]),
+                    border: Border.all(color: accent.withValues(alpha: 0.34)),
+                  ),
+                  child: Icon(
+                    actor.isOwnerDevice ? Icons.verified_user_outlined : Icons.shield_outlined,
+                    color: accent, size: 34,
+                  ),
+                ),
+                const SizedBox(width: 13),
+                Expanded(child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      actor.verified
+                          ? '${actor.displayName} · ${actor.roleCode}'
+                          : 'Unverified Actor',
+                      style: theme.textTheme.titleLarge?.copyWith(
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(actor.ownerDeviceReason, style: theme.textTheme.bodyMedium),
+                    const SizedBox(height: 10),
+                    Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Icon(actor.leaseValid ? Icons.check_circle : Icons.info_outline,
+                        color: actor.leaseValid ? Colors.green : theme.colorScheme.error,
+                        size: 18),
+                      const SizedBox(width: 7),
+                      Expanded(child: Text(
+                        'Write Lease: ${actor.leaseValid ? 'Verified (${actor.leaseKeyId ?? 'active'})' : 'Not active / read-safe'}',
+                        style: theme.textTheme.bodySmall,
+                      )),
+                    ]),
+                  ],
+                )),
+              ],
             ),
-            title: Text(
-              actor.verified
-                  ? '${actor.displayName} · ${actor.roleCode}'
-                  : 'Unverified Actor',
-            ),
-            subtitle: Text(
-              '${actor.ownerDeviceReason}\n'
-              'Write Lease: ${actor.leaseValid ? 'Verified (${actor.leaseKeyId ?? 'active'})' : 'Not active / read-safe'}',
-            ),
-            isThreeLine: true,
           ),
         ),
         const SizedBox(height: 16),
@@ -629,7 +683,7 @@ class _AccessSecurityPageState extends State<AccessSecurityPage> {
             Expanded(
               child: Text(
                 'Branch Users & Role Matrix',
-                style: theme.textTheme.titleMedium,
+                style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800),
               ),
             ),
             FilledButton.icon(
@@ -657,7 +711,14 @@ class _AccessSecurityPageState extends State<AccessSecurityPage> {
                 for (final u in users)
                   ListTile(
                     dense: true,
-                    leading: const Icon(Icons.person_outline),
+                    leading: Container(
+                      width: 39, height: 42,
+                      decoration: BoxDecoration(
+                        color: accent.withValues(alpha: 0.11),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Icon(Icons.person_outline, color: accent),
+                    ),
                     title: Text('${u['display_name'] ?? 'User'}'),
                     subtitle: Text('Status: ${u['status'] ?? 'ACTIVE'}'),
                     trailing: Chip(
@@ -699,7 +760,7 @@ class _AccessSecurityPageState extends State<AccessSecurityPage> {
                   ),
                   title: Text(
                     f.featureKey,
-                    style: const TextStyle(fontSize: 12),
+                    style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
                   ),
                   subtitle: Text(
                     '${f.moduleKey} · ${AdminPolicySnapshot.explainReasonCode(f.reasonCode)}',
@@ -975,6 +1036,7 @@ class _AccessSecurityPageState extends State<AccessSecurityPage> {
               ),
             ),
       ],
+      ),
     );
   }
 }

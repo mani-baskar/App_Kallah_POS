@@ -273,16 +273,54 @@ class _SystemMaintenancePageState extends State<SystemMaintenancePage> {
             .toList()
           ..sort((a, b) => a.featureKey.compareTo(b.featureKey));
 
-    return ListView(
-      key: const ValueKey('admin-system-maintenance-page'),
-      padding: const EdgeInsets.all(16),
+    final accent = theme.colorScheme.primary;
+    return Theme(
+      data: theme.copyWith(
+        cardTheme: CardThemeData(
+          elevation: 2,
+          margin: const EdgeInsets.symmetric(vertical: 6),
+          color: Color.lerp(theme.colorScheme.surface, accent, 0.075),
+          shadowColor: accent.withValues(alpha: 0.15),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(22),
+            side: BorderSide(color: accent.withValues(alpha: 0.26)),
+          ),
+        ),
+        chipTheme: theme.chipTheme.copyWith(
+          backgroundColor: accent.withValues(alpha: 0.09),
+          shape: StadiumBorder(side: BorderSide(color: accent.withValues(alpha: 0.34))),
+        ),
+        filledButtonTheme: FilledButtonThemeData(
+          style: FilledButton.styleFrom(
+            shape: const StadiumBorder(),
+            padding: const EdgeInsets.symmetric(horizontal: 17, vertical: 15)),
+        ),
+        outlinedButtonTheme: OutlinedButtonThemeData(
+          style: OutlinedButton.styleFrom(
+            side: BorderSide(color: accent.withValues(alpha: 0.45)),
+            shape: const StadiumBorder(),
+            padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 14)),
+        ),
+      ),
+      child: ListView(
+        key: const ValueKey('admin-system-maintenance-page'),
+        padding: const EdgeInsets.fromLTRB(16, 15, 16, 30),
       children: [
         Row(
           children: [
+            Container(
+              width: 42, height: 42,
+              decoration: BoxDecoration(
+                color: accent.withValues(alpha: 0.11),
+                borderRadius: BorderRadius.circular(13),
+              ),
+              child: Icon(Icons.settings_suggest_outlined, color: accent, size: 25),
+            ),
+            const SizedBox(width: 11),
             Expanded(
               child: Text(
                 'System & Maintenance',
-                style: theme.textTheme.titleLarge,
+                style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w800),
               ),
             ),
             IconButton(
@@ -328,16 +366,42 @@ class _SystemMaintenancePageState extends State<SystemMaintenancePage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  'App Version & Updates',
-                  style: theme.textTheme.titleMedium,
-                ),
+                Row(children: [
+                  Container(
+                    width: 47, height: 47,
+                    decoration: BoxDecoration(
+                      color: accent.withValues(alpha: 0.13),
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: Icon(Icons.layers_outlined, color: accent, size: 27),
+                  ),
+                  const SizedBox(width: 11),
+                  Expanded(child: Text('App Version & Updates',
+                    style: theme.textTheme.titleLarge?.copyWith(
+                      fontWeight: FontWeight.w800,
+                    ),
+                  )),
+                ]),
                 const SizedBox(height: 6),
-                Text(
-                  'Version: v${snap['app_version']} (build ${snap['build_number']}) · '
-                  'Platform: ${snap['platform']} · '
-                  'Catalog Rev: ${snap['catalog_revision'] ?? 'Synced'}',
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    Chip(
+                      avatar: Icon(Icons.inventory_2_outlined, color: accent, size: 18),
+                      label: Text('Version: v${snap['app_version']} (build ${snap['build_number']})'),
+                    ),
+                    Chip(
+                      avatar: Icon(Icons.phone_android_outlined, color: accent, size: 18),
+                      label: Text('Platform: ${snap['platform']}'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 9),
+                Text('Catalog Rev: ${snap['catalog_revision'] ?? 'Synced'}',
                   style: theme.textTheme.bodySmall,
+                  softWrap: true,
+                  overflow: TextOverflow.visible,
                 ),
                 if (notices.isEmpty) ...[
                   const SizedBox(height: 8),
@@ -378,21 +442,65 @@ class _SystemMaintenancePageState extends State<SystemMaintenancePage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  'System Health & Storage Diagnostics',
-                  style: theme.textTheme.titleMedium,
-                ),
+                Row(children: [
+                  Container(
+                    width: 47, height: 47,
+                    decoration: BoxDecoration(
+                      color: accent.withValues(alpha: 0.13),
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: Icon(Icons.storage_outlined, color: accent, size: 27),
+                  ),
+                  const SizedBox(width: 11),
+                  Expanded(child: Text('System Health & Storage Diagnostics',
+                    style: theme.textTheme.titleLarge?.copyWith(
+                      fontWeight: FontWeight.w800,
+                    ),
+                  )),
+                ]),
                 const SizedBox(height: 8),
-                Text(
-                  'Database Integrity: ${integrity?.ok == true ? 'OK' : integrity?.integrityMessage ?? 'Unknown'} '
-                  '(FK violations: ${integrity?.foreignKeyViolations ?? 0}, '
-                  'Journal: ${integrity?.journalMode ?? '-'}, '
-                  'Schema v${integrity?.schemaVersion ?? '-'})\n'
-                  'Encrypted DB Size: ${_formatBytes((snap['db_bytes'] as int?) ?? 0)} · '
-                  'Local Backups (${snap['backup_count']}): ${_formatBytes((snap['backup_bytes'] as int?) ?? 0)}\n'
-                  'Cleanable Temp Files (${snap['temp_cache_count']}): ${_formatBytes((snap['temp_cache_bytes'] as int?) ?? 0)}',
-                  style: theme.textTheme.bodySmall,
+                Wrap(
+                  spacing: 8, runSpacing: 8,
+                  children: [
+                    Chip(
+                      avatar: Icon(
+                        integrity?.ok == true ? Icons.verified_outlined : Icons.info_outline,
+                        color: integrity?.ok == true
+                            ? Colors.green : theme.colorScheme.error, size: 18,
+                      ),
+                      label: Text('Database Integrity: ${integrity?.ok == true ? 'OK' : integrity?.integrityMessage ?? 'Unknown'}'),
+                    ),
+                    Chip(label: Text('FK violations: ${integrity?.foreignKeyViolations ?? 0}')),
+                    Chip(label: Text('Journal: ${integrity?.journalMode ?? '-'}')),
+                    Chip(label: Text('Schema v${integrity?.schemaVersion ?? '-'}')),
+                  ],
                 ),
+                const SizedBox(height: 12),
+                Divider(color: accent.withValues(alpha: 0.18), height: 1),
+                const SizedBox(height: 12),
+                Row(children: [
+                  Icon(Icons.lock_outline, color: accent, size: 19),
+                  const SizedBox(width: 8),
+                  Expanded(child: Text(
+                    'Encrypted DB Size: ${_formatBytes((snap['db_bytes'] as int?) ?? 0)}',
+                    style: theme.textTheme.bodySmall)),
+                ]),
+                const SizedBox(height: 7),
+                Row(children: [
+                  Icon(Icons.backup_outlined, color: accent, size: 19),
+                  const SizedBox(width: 8),
+                  Expanded(child: Text(
+                    'Local Backups (${snap['backup_count']}): ${_formatBytes((snap['backup_bytes'] as int?) ?? 0)}',
+                    style: theme.textTheme.bodySmall)),
+                ]),
+                const SizedBox(height: 7),
+                Row(children: [
+                  Icon(Icons.cleaning_services_outlined, color: accent, size: 19),
+                  const SizedBox(width: 8),
+                  Expanded(child: Text(
+                    'Cleanable Temp Files (${snap['temp_cache_count']}): ${_formatBytes((snap['temp_cache_bytes'] as int?) ?? 0)}',
+                    style: theme.textTheme.bodySmall)),
+                ]),
                 const SizedBox(height: 12),
                 FilledButton.icon(
                   onPressed: (_busy || !actor.isManagerOrOwner)
@@ -424,7 +532,12 @@ class _SystemMaintenancePageState extends State<SystemMaintenancePage> {
         const SizedBox(height: 16),
 
         // 3. Module Catalog Viewer
-        Text('Module Catalog Status', style: theme.textTheme.titleMedium),
+        Row(children: [
+          Icon(Icons.grid_view_outlined, color: accent, size: 25),
+          const SizedBox(width: 9),
+          Expanded(child: Text('Module Catalog Status',
+            style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800))),
+        ]),
         const SizedBox(height: 8),
         Card(
           child: Column(
@@ -516,6 +629,7 @@ class _SystemMaintenancePageState extends State<SystemMaintenancePage> {
           ),
         ),
       ],
+      ),
     );
   }
 }

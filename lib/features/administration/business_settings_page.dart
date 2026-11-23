@@ -252,16 +252,54 @@ class _BusinessSettingsPageState extends State<BusinessSettingsPage> {
       _collectDraft(),
     );
 
-    return ListView(
-      key: const ValueKey('admin-business-settings-page'),
-      padding: const EdgeInsets.all(16),
+    final accent = theme.colorScheme.primary;
+    return Theme(
+      data: theme.copyWith(
+        cardTheme: CardThemeData(
+          elevation: 2,
+          margin: const EdgeInsets.symmetric(vertical: 6),
+          color: Color.lerp(theme.colorScheme.surface, accent, 0.075),
+          shadowColor: accent.withValues(alpha: 0.15),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(22),
+            side: BorderSide(color: accent.withValues(alpha: 0.26)),
+          ),
+        ),
+        chipTheme: theme.chipTheme.copyWith(
+          backgroundColor: accent.withValues(alpha: 0.09),
+          shape: StadiumBorder(side: BorderSide(color: accent.withValues(alpha: 0.34))),
+        ),
+        filledButtonTheme: FilledButtonThemeData(
+          style: FilledButton.styleFrom(
+            shape: const StadiumBorder(),
+            padding: const EdgeInsets.symmetric(horizontal: 17, vertical: 15)),
+        ),
+        outlinedButtonTheme: OutlinedButtonThemeData(
+          style: OutlinedButton.styleFrom(
+            side: BorderSide(color: accent.withValues(alpha: 0.45)),
+            shape: const StadiumBorder(),
+            padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 14)),
+        ),
+      ),
+      child: ListView(
+        key: const ValueKey('admin-business-settings-page'),
+        padding: const EdgeInsets.fromLTRB(16, 15, 16, 30),
       children: [
         Row(
           children: [
+            Container(
+              width: 42, height: 42,
+              decoration: BoxDecoration(
+                color: accent.withValues(alpha: 0.11),
+                borderRadius: BorderRadius.circular(13),
+              ),
+              child: Icon(Icons.tune_rounded, color: accent, size: 25),
+            ),
+            const SizedBox(width: 11),
             Expanded(
               child: Text(
                 'Business Settings',
-                style: theme.textTheme.titleLarge,
+                style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w800),
               ),
             ),
             IconButton(
@@ -303,9 +341,20 @@ class _BusinessSettingsPageState extends State<BusinessSettingsPage> {
         // Read-only Branch Identity
         Card(
           child: ListTile(
-            leading: const Icon(Icons.store_outlined),
+            contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+            leading: Container(
+              width: 45, height: 48,
+              decoration: BoxDecoration(
+                color: accent.withValues(alpha: 0.13),
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: Icon(Icons.storefront_outlined, color: accent, size: 26),
+            ),
             title: Text(
               '${snap['tenant_name']} — ${snap['branch_name']} (${snap['branch_code']})',
+              style: theme.textTheme.titleMedium?.copyWith(
+                fontWeight: FontWeight.w800,
+              ),
             ),
             subtitle: Text(
               'Business Type: ${snap['business_type'] ?? 'General'} · '
@@ -322,9 +371,23 @@ class _BusinessSettingsPageState extends State<BusinessSettingsPage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  'Tax, GST & Currency Defaults',
-                  style: theme.textTheme.titleMedium,
+                Row(
+                  children: [
+                    Container(
+                      width: 42, height: 42,
+                      decoration: BoxDecoration(
+                        color: accent.withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(13),
+                      ),
+                      child: Icon(Icons.account_balance_outlined, color: accent, size: 24),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(child: Text('Tax, GST & Currency Defaults',
+                      style: theme.textTheme.titleLarge?.copyWith(
+                        fontWeight: FontWeight.w800,
+                      ),
+                    )),
+                  ],
                 ),
                 const SizedBox(height: 10),
                 Wrap(
@@ -484,7 +547,24 @@ class _BusinessSettingsPageState extends State<BusinessSettingsPage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('Financial Period', style: theme.textTheme.titleMedium),
+                Row(
+                  children: [
+                    Container(
+                      width: 42, height: 42,
+                      decoration: BoxDecoration(
+                        color: accent.withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(13),
+                      ),
+                      child: Icon(Icons.calendar_month_outlined, color: accent, size: 24),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(child: Text('Financial Period',
+                      style: theme.textTheme.titleLarge?.copyWith(
+                        fontWeight: FontWeight.w800,
+                      ),
+                    )),
+                  ],
+                ),
                 const SizedBox(height: 10),
                 Wrap(
                   spacing: 10,
@@ -564,7 +644,24 @@ class _BusinessSettingsPageState extends State<BusinessSettingsPage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('Invoice Numbering', style: theme.textTheme.titleMedium),
+                Row(
+                  children: [
+                    Container(
+                      width: 42, height: 42,
+                      decoration: BoxDecoration(
+                        color: accent.withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(13),
+                      ),
+                      child: Icon(Icons.receipt_long_outlined, color: accent, size: 24),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(child: Text('Invoice Numbering',
+                      style: theme.textTheme.titleLarge?.copyWith(
+                        fontWeight: FontWeight.w800,
+                      ),
+                    )),
+                  ],
+                ),
                 const SizedBox(height: 10),
                 Wrap(
                   spacing: 10,
@@ -588,6 +685,7 @@ class _BusinessSettingsPageState extends State<BusinessSettingsPage> {
                     SizedBox(
                       width: 140,
                       child: DropdownButtonFormField<String>(
+                        isExpanded: true,
                         initialValue: _draft.invoiceSeparator,
                         decoration: const InputDecoration(
                           labelText: 'Separator',
@@ -618,6 +716,7 @@ class _BusinessSettingsPageState extends State<BusinessSettingsPage> {
                     SizedBox(
                       width: 140,
                       child: DropdownButtonFormField<int>(
+                        isExpanded: true,
                         initialValue: _draft.invoicePadWidth,
                         decoration: const InputDecoration(
                           labelText: 'Digit Width',
@@ -693,7 +792,24 @@ class _BusinessSettingsPageState extends State<BusinessSettingsPage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('Receipt Template', style: theme.textTheme.titleMedium),
+                Row(
+                  children: [
+                    Container(
+                      width: 42, height: 42,
+                      decoration: BoxDecoration(
+                        color: accent.withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(13),
+                      ),
+                      child: Icon(Icons.print_outlined, color: accent, size: 24),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(child: Text('Receipt Template',
+                      style: theme.textTheme.titleLarge?.copyWith(
+                        fontWeight: FontWeight.w800,
+                      ),
+                    )),
+                  ],
+                ),
                 const SizedBox(height: 10),
                 DropdownButtonFormField<String>(
                   initialValue: _draft.receiptLayout,
@@ -1274,6 +1390,7 @@ class _BusinessSettingsPageState extends State<BusinessSettingsPage> {
           ),
         ),
       ],
+      ),
     );
   }
 }

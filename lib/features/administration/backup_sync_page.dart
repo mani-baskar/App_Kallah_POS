@@ -387,14 +387,52 @@ class _BackupSyncPageState extends State<BackupSyncPage> {
         (snap['readiness'] as ApiReadiness?) ?? ApiReadiness.unknown;
     final domains = (snap['server_domains'] as Set<String>?) ?? const {};
 
-    return ListView(
-      key: const ValueKey('admin-backup-sync-page'),
-      padding: const EdgeInsets.all(16),
+    final accent = theme.colorScheme.primary;
+    return Theme(
+      data: theme.copyWith(
+        cardTheme: CardThemeData(
+          elevation: 2,
+          margin: const EdgeInsets.symmetric(vertical: 6),
+          color: Color.lerp(theme.colorScheme.surface, accent, 0.075),
+          shadowColor: accent.withValues(alpha: 0.15),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(22),
+            side: BorderSide(color: accent.withValues(alpha: 0.26)),
+          ),
+        ),
+        chipTheme: theme.chipTheme.copyWith(
+          backgroundColor: accent.withValues(alpha: 0.09),
+          shape: StadiumBorder(side: BorderSide(color: accent.withValues(alpha: 0.34))),
+        ),
+        filledButtonTheme: FilledButtonThemeData(
+          style: FilledButton.styleFrom(
+            shape: const StadiumBorder(),
+            padding: const EdgeInsets.symmetric(horizontal: 17, vertical: 15)),
+        ),
+        outlinedButtonTheme: OutlinedButtonThemeData(
+          style: OutlinedButton.styleFrom(
+            side: BorderSide(color: accent.withValues(alpha: 0.45)),
+            shape: const StadiumBorder(),
+            padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 14)),
+        ),
+      ),
+      child: ListView(
+        key: const ValueKey('admin-backup-sync-page'),
+        padding: const EdgeInsets.fromLTRB(16, 15, 16, 30),
       children: [
         Row(
           children: [
+            Container(
+              width: 42, height: 42,
+              decoration: BoxDecoration(
+                color: accent.withValues(alpha: 0.11),
+                borderRadius: BorderRadius.circular(13),
+              ),
+              child: Icon(Icons.backup_outlined, color: accent, size: 25),
+            ),
+            const SizedBox(width: 11),
             Expanded(
-              child: Text('Backup & Sync', style: theme.textTheme.titleLarge),
+              child: Text('Backup & Sync', style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w800)),
             ),
             IconButton(
               tooltip: 'Refresh',
@@ -439,9 +477,28 @@ class _BackupSyncPageState extends State<BackupSyncPage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  'Encrypted Local Backups',
-                  style: theme.textTheme.titleMedium,
+                Row(
+                  children: [
+                    Container(
+                      width: 59, height: 59,
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(18),
+                        gradient: LinearGradient(colors: [
+                          accent.withValues(alpha: 0.29),
+                          accent.withValues(alpha: 0.075),
+                        ]),
+                        border: Border.all(color: accent.withValues(alpha: 0.32)),
+                      ),
+                      child: Icon(Icons.enhanced_encryption_outlined,
+                        color: accent, size: 34),
+                    ),
+                    const SizedBox(width: 14),
+                    Expanded(child: Text('Encrypted Local Backups',
+                      style: theme.textTheme.titleLarge?.copyWith(
+                        fontWeight: FontWeight.w800,
+                      ),
+                    )),
+                  ],
                 ),
                 const SizedBox(height: 6),
                 Text(
@@ -592,18 +649,23 @@ class _BackupSyncPageState extends State<BackupSyncPage> {
         // 2. Business Sync Queue & Retry
         Row(
           children: [
-            Expanded(
-              child: Text(
-                'Business Sync Queue & Checkpoints',
-                style: theme.textTheme.titleMedium,
+            Icon(Icons.layers_outlined, color: accent, size: 25),
+            const SizedBox(width: 9),
+            Expanded(child: Text('Business Sync Queue & Checkpoints',
+              style: theme.textTheme.titleLarge?.copyWith(
+                fontWeight: FontWeight.w800,
               ),
-            ),
-            FilledButton.icon(
-              onPressed: _busy ? null : _retrySync,
-              icon: const Icon(Icons.sync_outlined),
-              label: const Text('Retry Sync'),
-            ),
+            )),
           ],
+        ),
+        const SizedBox(height: 8),
+        Align(
+          alignment: Alignment.centerRight,
+          child: FilledButton.icon(
+            onPressed: _busy ? null : _retrySync,
+            icon: const Icon(Icons.sync_outlined),
+            label: const Text('Retry Sync'),
+          ),
         ),
         const SizedBox(height: 8),
         Card(
@@ -612,21 +674,65 @@ class _BackupSyncPageState extends State<BackupSyncPage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  'Hosting Readiness: ${readiness.name.toUpperCase()} · '
-                  'Contract: ${snap['server_contract'] ?? 'n/a'} · '
-                  'v2 Business Writes: ${snap['business_writes'] == true ? 'Enabled' : 'Disabled'}',
-                  style: const TextStyle(fontWeight: FontWeight.w600),
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  'Enabled v2 Domains: ${domains.isEmpty ? 'None reported' : domains.join(', ')}\n'
-                  'syn_queue (PUSH): $queueByStatus\n'
-                  'syn_replica_commands: $commandsByState\n'
-                  'Last SystemSync: ${_formatDt(snap['last_system_sync'] as DateTime?)} · '
-                  'Last Heartbeat: ${_formatDt(snap['last_heartbeat'] as DateTime?)}',
-                  style: theme.textTheme.bodySmall,
-                ),
+                Row(children: [
+                  Container(
+                    width: 47, height: 47,
+                    decoration: BoxDecoration(
+                      color: accent.withValues(alpha: 0.13),
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: Icon(Icons.dns_outlined, color: accent, size: 27),
+                  ),
+                  const SizedBox(width: 11),
+                  Expanded(child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('Hosting Readiness: ${readiness.name.toUpperCase()}',
+                        style: theme.textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.w800,
+                        )),
+                      const SizedBox(height: 4),
+                      Text(
+                        'Contract: ${snap['server_contract'] ?? 'n/a'} · '
+                        'v2 Business Writes: ${snap['business_writes'] == true ? 'Enabled' : 'Disabled'}',
+                        style: theme.textTheme.bodySmall),
+                    ],
+                  )),
+                ]),
+                const SizedBox(height: 13),
+                Divider(color: accent.withValues(alpha: 0.18), height: 1),
+                const SizedBox(height: 13),
+                Text('Enabled v2 Domains:',
+                  style: theme.textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w800)),
+                const SizedBox(height: 5),
+                Text(domains.isEmpty ? 'None reported' : domains.join(', '),
+                  style: theme.textTheme.bodySmall),
+                const SizedBox(height: 11),
+                Text('syn_queue (PUSH): $queueByStatus',
+                  style: theme.textTheme.bodySmall),
+                const SizedBox(height: 5),
+                Text('syn_replica_commands: $commandsByState',
+                  style: theme.textTheme.bodySmall),
+                const SizedBox(height: 12),
+                Divider(color: accent.withValues(alpha: 0.18), height: 1),
+                const SizedBox(height: 10),
+                Row(children: [
+                  Icon(Icons.sync_outlined, color: accent, size: 19),
+                  const SizedBox(width: 8),
+                  Expanded(child: Text(
+                    'Last SystemSync: ${_formatDt(snap['last_system_sync'] as DateTime?)}',
+                    style: theme.textTheme.bodySmall,
+                  )),
+                ]),
+                const SizedBox(height: 7),
+                Row(children: [
+                  Icon(Icons.monitor_heart_outlined, color: accent, size: 19),
+                  const SizedBox(width: 8),
+                  Expanded(child: Text(
+                    'Last Heartbeat: ${_formatDt(snap['last_heartbeat'] as DateTime?)}',
+                    style: theme.textTheme.bodySmall,
+                  )),
+                ]),
                 if (snap['last_hold'] != null) ...[
                   const SizedBox(height: 6),
                   Text(
@@ -674,7 +780,12 @@ class _BackupSyncPageState extends State<BackupSyncPage> {
 
         const SizedBox(height: 16),
         // 3. Sync Conflict Review
-        Text('Sync Conflict Review', style: theme.textTheme.titleMedium),
+        Row(children: [
+          Icon(Icons.shield_outlined, color: accent, size: 24),
+          const SizedBox(width: 9),
+          Expanded(child: Text('Sync Conflict Review',
+            style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800))),
+        ]),
         const SizedBox(height: 8),
         if (conflicts.isEmpty)
           const Card(
@@ -700,6 +811,7 @@ class _BackupSyncPageState extends State<BackupSyncPage> {
               ),
             ),
       ],
+      ),
     );
   }
 }

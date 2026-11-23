@@ -687,16 +687,48 @@ class _LicenseDevicesPageState extends State<LicenseDevicesPage> {
         ? (usedTotal / deviceLimit).clamp(0.0, 1.0)
         : 0.0;
 
-    return ListView(
-      key: const ValueKey('admin-license-devices-page'),
-      padding: const EdgeInsets.all(16),
+    final accent = theme.colorScheme.primary;
+    return Theme(
+      data: theme.copyWith(
+        cardTheme: CardThemeData(
+          elevation: 2,
+          margin: const EdgeInsets.symmetric(vertical: 5),
+          color: Color.lerp(theme.colorScheme.surface, accent, 0.065),
+          shadowColor: accent.withValues(alpha: 0.14),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(22),
+            side: BorderSide(color: accent.withValues(alpha: 0.25)),
+          ),
+        ),
+        chipTheme: theme.chipTheme.copyWith(
+          backgroundColor: accent.withValues(alpha: 0.095),
+          shape: StadiumBorder(side: BorderSide(color: accent.withValues(alpha: 0.28))),
+          labelStyle: theme.textTheme.labelMedium?.copyWith(fontWeight: FontWeight.w700),
+        ),
+        filledButtonTheme: FilledButtonThemeData(
+          style: FilledButton.styleFrom(
+            padding: const EdgeInsets.symmetric(horizontal: 17, vertical: 15),
+            shape: const StadiumBorder(),
+          ),
+        ),
+        outlinedButtonTheme: OutlinedButtonThemeData(
+          style: OutlinedButton.styleFrom(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+            side: BorderSide(color: accent.withValues(alpha: 0.42)),
+            shape: const StadiumBorder(),
+          ),
+        ),
+      ),
+      child: ListView(
+        key: const ValueKey('admin-license-devices-page'),
+        padding: const EdgeInsets.fromLTRB(16, 15, 16, 28),
       children: [
         Row(
           children: [
             Expanded(
               child: Text(
                 'License & Devices',
-                style: theme.textTheme.titleLarge,
+                style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w800, letterSpacing: -0.4),
               ),
             ),
             IconButton(
@@ -743,16 +775,35 @@ class _LicenseDevicesPageState extends State<LicenseDevicesPage> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Icon(
-                      Icons.workspace_premium_outlined,
-                      color: theme.colorScheme.primary,
+                    Container(
+                      width: 58, height: 58,
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(18),
+                        gradient: LinearGradient(colors: [
+                          accent.withValues(alpha: 0.26),
+                          accent.withValues(alpha: 0.07),
+                        ]),
+                        border: Border.all(color: accent.withValues(alpha: 0.26)),
+                      ),
+                      child: Icon(Icons.workspace_premium_rounded, color: accent, size: 32),
                     ),
-                    const SizedBox(width: 8),
-                    Text(
-                      'Plan: ${plan?['name'] ?? plan?['plan_name'] ?? plan?['code'] ?? 'Not synced'}',
-                      style: theme.textTheme.titleMedium,
-                    ),
+                    const SizedBox(width: 14),
+                    Expanded(child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Plan: ${plan?['name'] ?? plan?['plan_name'] ?? plan?['code'] ?? 'Not synced'}',
+                          style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800),
+                        ),
+                        const SizedBox(height: 5),
+                        Text('Current subscription',
+                          style: theme.textTheme.labelMedium?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                          )),
+                      ],
+                    )),
                   ],
                 ),
                 const SizedBox(height: 8),
@@ -793,25 +844,38 @@ class _LicenseDevicesPageState extends State<LicenseDevicesPage> {
               children: [
                 Row(
                   children: [
-                    Expanded(
-                      child: Text(
-                        'Dynamic Device Quota & Owner Controls',
-                        style: theme.textTheme.titleMedium,
+                    Container(
+                      width: 45, height: 45,
+                      decoration: BoxDecoration(
+                        color: accent.withValues(alpha: 0.13),
+                        borderRadius: BorderRadius.circular(13),
                       ),
+                      child: Icon(Icons.layers_outlined, color: accent),
                     ),
-                    Chip(
-                      label: Text(
-                        deviceLimit == null
-                            ? '$activeCount active (limit not synced)'
-                            : '$activeCount active + $pendingEnroll pending / $deviceLimit max',
-                        style: const TextStyle(fontSize: 11),
-                      ),
-                      visualDensity: VisualDensity.compact,
-                    ),
+                    const SizedBox(width: 11),
+                    Expanded(child: Text('Dynamic Device Quota & Owner Controls',
+                      style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800))),
                   ],
                 ),
+                const SizedBox(height: 9),
+                Chip(
+                  avatar: Icon(Icons.groups_2_outlined, color: accent, size: 18),
+                  label: Text(
+                    deviceLimit == null
+                        ? '$activeCount active (limit not synced)'
+                        : '$activeCount active + $pendingEnroll pending / $deviceLimit max',
+                    style: theme.textTheme.labelSmall?.copyWith(fontWeight: FontWeight.w700),
+                  ),
+                  visualDensity: VisualDensity.compact,
+                ),
                 const SizedBox(height: 8),
-                LinearProgressIndicator(value: quotaRatio),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(99),
+                  child: LinearProgressIndicator(
+                    value: quotaRatio, minHeight: 8,
+                    backgroundColor: accent.withValues(alpha: 0.13),
+                  ),
+                ),
                 const SizedBox(height: 8),
                 Text(
                   'Owner Policy: ${actor.ownerPolicyMode == 'multiple' ? 'Multiple Owner Devices' : 'Single Owner Device (Default)'}\n'
@@ -863,7 +927,12 @@ class _LicenseDevicesPageState extends State<LicenseDevicesPage> {
         const SizedBox(height: 16),
 
         // 3. Authorized Device List & User Mapping
-        Text('Authorized Branch Devices', style: theme.textTheme.titleMedium),
+        Row(children: [
+          Icon(Icons.account_tree_outlined, color: accent, size: 23),
+          const SizedBox(width: 9),
+          Expanded(child: Text('Authorized Branch Devices',
+            style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800))),
+        ]),
         const SizedBox(height: 8),
         if (devices.isEmpty)
           const Card(
@@ -884,12 +953,33 @@ class _LicenseDevicesPageState extends State<LicenseDevicesPage> {
                     ? 'Unassigned'
                     : (userNames[assignedId] ?? 'User #$assignedId');
                 return Card(
+                  color: isSelf
+                      ? Color.lerp(theme.colorScheme.surface, accent, 0.14)
+                      : null,
+                  shape: isSelf
+                      ? RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(20),
+                          side: BorderSide(
+                            color: accent.withValues(alpha: 0.65), width: 1.3,
+                          ),
+                        )
+                      : null,
                   child: ListTile(
-                    leading: Icon(
-                      (d['platform']?.toString().toLowerCase() == 'windows')
-                          ? Icons.desktop_windows_outlined
-                          : Icons.smartphone_outlined,
-                      color: isSelf ? theme.colorScheme.primary : null,
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 14, vertical: 8,
+                    ),
+                    leading: Container(
+                      width: 45, height: 48,
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(13),
+                        color: accent.withValues(alpha: 0.12),
+                      ),
+                      child: Icon(
+                        (d['platform']?.toString().toLowerCase() == 'windows')
+                            ? Icons.desktop_windows_outlined
+                            : Icons.smartphone_outlined,
+                        color: isSelf ? accent : theme.colorScheme.onSurfaceVariant,
+                      ),
                     ),
                     title: Text(
                       '${d['device_label'] ?? 'Device #$dId'}'
@@ -942,7 +1032,12 @@ class _LicenseDevicesPageState extends State<LicenseDevicesPage> {
 
         const SizedBox(height: 16),
         // 4. Activation & Signed Write Lease Health
-        Text('Activation & Lease Health', style: theme.textTheme.titleMedium),
+        Row(children: [
+          Icon(Icons.verified_user_outlined, color: accent, size: 23),
+          const SizedBox(width: 9),
+          Expanded(child: Text('Activation & Lease Health',
+            style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800))),
+        ]),
         const SizedBox(height: 8),
         Card(
           child: ListTile(
@@ -997,6 +1092,7 @@ class _LicenseDevicesPageState extends State<LicenseDevicesPage> {
             ),
         ],
       ],
+      ),
     );
   }
 }
