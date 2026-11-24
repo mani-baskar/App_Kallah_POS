@@ -241,6 +241,7 @@ class _CustomersPageState extends State<CustomersPage> {
                           child: ListTile(
                             leading: EntityImageAvatar(
                               entityKind: 'customer',
+                              entityUid: '${c['party_uid'] ?? ''}',
                               label: '${c['party_name'] ?? ''}',
                             ),
                             title: Text('${c['party_name']}'),

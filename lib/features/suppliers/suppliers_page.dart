@@ -206,6 +206,7 @@ class _SuppliersPageState extends State<SuppliersPage> {
                           child: ListTile(
                             leading: EntityImageAvatar(
                               entityKind: 'supplier',
+                              entityUid: '${s['party_uid'] ?? ''}',
                               label: '${s['party_name'] ?? ''}',
                             ),
                             title: Text('${s['party_name']}'),

@@ -159,6 +159,7 @@ class _ExpensesPageState extends State<ExpensesPage> {
                   child: ListTile(
                     leading: EntityImageAvatar(
                       entityKind: 'expense',
+                      entityUid: '${e['expense_uid'] ?? ''}',
                       label: '${e['category_name'] ?? ''}',
                     ),
                     title: Text('${e['category_name']} · ${e['expense_no']}'),

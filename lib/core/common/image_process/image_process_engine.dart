@@ -58,6 +58,33 @@ class ImageProcessEngine {
   static const int windowsThumbSize = 256;
   static const int mobileThumbSize = 160;
 
+  /// Incremented whenever any entity image is saved, promoted, or cleared so
+  /// all visible [EntityImageAvatar] widgets refresh immediately.
+  final ValueNotifier<int> version = ValueNotifier<int>(0);
+  final Map<String, String?> _resolvedCache = <String, String?>{};
+
+  String _cacheKey(String entityKind, String entityUid) =>
+      '${entityKind.toLowerCase()}::$entityUid';
+
+  void _evictFile(String path) {
+    try {
+      FileImage(File(path)).evict();
+    } catch (_) {}
+  }
+
+  void _notifyChanged(String entityKind, String entityUid, [String? thumbPath]) {
+    _resolvedCache[_cacheKey(entityKind, entityUid)] = thumbPath;
+    version.value = version.value + 1;
+  }
+
+  /// Synchronous cache lookup for already-resolved entity thumbnails.
+  String? cachedPathSync(String entityKind, String entityUid) =>
+      _resolvedCache[_cacheKey(entityKind, entityUid)];
+
+  /// Whether this entity has already been resolved into the in-memory cache.
+  bool hasCached(String entityKind, String entityUid) =>
+      _resolvedCache.containsKey(_cacheKey(entityKind, entityUid));
+
   /// Root directory for all processed KALLAH media.
   Future<Directory> _mediaDir(String entityKind, String entityUid) async {
     final safeKind = entityKind.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
@@ -110,26 +137,70 @@ class ImageProcessEngine {
     await File(winPath).writeAsBytes(winBytes ?? bytes, flush: true);
     await File(mobPath).writeAsBytes(mobBytes ?? bytes, flush: true);
 
-    return ProcessedEntityImage(
+    _evictFile(origPath);
+    _evictFile(winPath);
+    _evictFile(mobPath);
+
+    final processed = ProcessedEntityImage(
       entityKind: entityKind,
       entityUid: entityUid,
       originalPath: origPath,
       windowsThumbPath: winPath,
       mobileThumbPath: mobPath,
     );
+    _notifyChanged(entityKind, entityUid, processed.preferredThumbPath);
+    return processed;
+  }
+
+  /// Moves a draft entity image folder (`fromUid`) to its persisted DB UID (`toUid`).
+  Future<ProcessedEntityImage?> promoteDraft({
+    required String entityKind,
+    required String fromUid,
+    required String toUid,
+  }) async {
+    if (fromUid == toUid || fromUid.trim().isEmpty || toUid.trim().isEmpty) {
+      return resolveExisting(entityKind: entityKind, entityUid: toUid);
+    }
+    try {
+      final src = await _mediaDir(entityKind, fromUid);
+      final files = src.listSync().whereType<File>().toList();
+      if (files.isEmpty) return null;
+      final dst = await _mediaDir(entityKind, toUid);
+      for (final f in files) {
+        final target = p.join(dst.path, p.basename(f.path));
+        await f.copy(target);
+        _evictFile(target);
+      }
+      await src.delete(recursive: true);
+      _resolvedCache.remove(_cacheKey(entityKind, fromUid));
+      final resolved = await resolveExisting(
+        entityKind: entityKind,
+        entityUid: toUid,
+        forceRefresh: true,
+      );
+      _notifyChanged(entityKind, toUid, resolved?.preferredThumbPath);
+      return resolved;
+    } catch (_) {
+      return null;
+    }
   }
 
   /// Resolves an existing processed image from disk (if saved for this entity).
   Future<ProcessedEntityImage?> resolveExisting({
     required String entityKind,
     required String entityUid,
+    bool forceRefresh = false,
   }) async {
+    if (entityUid.trim().isEmpty) return null;
     try {
       final safeKind = entityKind.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
       final safeUid = entityUid.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
       final docs = await getApplicationDocumentsDirectory();
       final dir = Directory(p.join(docs.path, 'kallah_media', safeKind, safeUid));
-      if (!await dir.exists()) return null;
+      if (!await dir.exists()) {
+        _resolvedCache[_cacheKey(entityKind, entityUid)] = null;
+        return null;
+      }
       final winPath = p.join(dir.path, 'thumb_win.png');
       final mobPath = p.join(dir.path, 'thumb_mob.png');
       String? origPath;
@@ -140,15 +211,23 @@ class ImageProcessEngine {
         }
       }
       if (origPath == null && !File(winPath).existsSync() && !File(mobPath).existsSync()) {
+        _resolvedCache[_cacheKey(entityKind, entityUid)] = null;
         return null;
       }
-      return ProcessedEntityImage(
+      if (forceRefresh) {
+        if (origPath != null) _evictFile(origPath);
+        _evictFile(winPath);
+        _evictFile(mobPath);
+      }
+      final processed = ProcessedEntityImage(
         entityKind: entityKind,
         entityUid: entityUid,
         originalPath: origPath ?? winPath,
         windowsThumbPath: winPath,
         mobileThumbPath: mobPath,
       );
+      _resolvedCache[_cacheKey(entityKind, entityUid)] = processed.preferredThumbPath;
+      return processed;
     } catch (_) {
       return null;
     }
@@ -162,9 +241,13 @@ class ImageProcessEngine {
     try {
       final dir = await _mediaDir(entityKind, entityUid);
       if (await dir.exists()) {
+        for (final entity in dir.listSync()) {
+          if (entity is File) _evictFile(entity.path);
+        }
         await dir.delete(recursive: true);
       }
     } catch (_) {}
+    _notifyChanged(entityKind, entityUid, null);
   }
 
   /// Resolves the best display path for a stored path string (supports either
@@ -263,27 +346,34 @@ class ImageProcessEngine {
       default:
         // Category & Product smart icons
         if (q.contains('cake') || q.contains('pastry') || q.contains('bakery') ||
-            q.contains('bread') || q.contains('bun') || q.contains('puff')) {
+            q.contains('bread') || q.contains('bun') || q.contains('puff') ||
+            q.contains('rusk') || q.contains('cookie') || q.contains('roll')) {
           return Icons.bakery_dining_outlined;
         }
         if (q.contains('tea') || q.contains('coffee') || q.contains('juice') ||
-            q.contains('drink') || q.contains('beverage') || q.contains('soda')) {
+            q.contains('drink') || q.contains('beverage') || q.contains('soda') ||
+            q.contains('chai') || q.contains('lassi') || q.contains('badam')) {
           return Icons.local_cafe_outlined;
         }
         if (q.contains('milk') || q.contains('dairy') || q.contains('curd') ||
-            q.contains('butter') || q.contains('cheese') || q.contains('ghee')) {
+            q.contains('butter') || q.contains('cheese') || q.contains('ghee') ||
+            q.contains('paneer')) {
           return Icons.water_drop_outlined;
         }
         if (q.contains('sweet') || q.contains('laddu') || q.contains('halwa') ||
-            q.contains('chocolate') || q.contains('ice cream')) {
+            q.contains('chocolate') || q.contains('ice cream') || q.contains('jam') ||
+            q.contains('mysore')) {
           return Icons.icecream_outlined;
         }
         if (q.contains('snack') || q.contains('samosa') || q.contains('chips') ||
-            q.contains('biscuit') || q.contains('mixture')) {
+            q.contains('biscuit') || q.contains('mixture') || q.contains('bonda') ||
+            q.contains('vada') || q.contains('bajji') || q.contains('burger') ||
+            q.contains('pizza') || q.contains('sandwich')) {
           return Icons.fastfood_outlined;
         }
         if (q.contains('rice') || q.contains('grain') || q.contains('flour') ||
-            q.contains('grocery') || q.contains('masala') || q.contains('spice')) {
+            q.contains('grocery') || q.contains('masala') || q.contains('spice') ||
+            q.contains('dosa') || q.contains('idli') || q.contains('biryani')) {
           return Icons.rice_bowl_outlined;
         }
         if (q.contains('fruit') || q.contains('veg') || q.contains('fresh')) {
@@ -304,10 +394,13 @@ class ImageProcessEngine {
 }
 
 /// Reusable entity avatar/thumbnail widget used in lists & cards across all modules.
-class EntityImageAvatar extends StatelessWidget {
+/// Automatically resolves saved local thumbnails by [entityUid] and refreshes
+/// whenever [ImageProcessEngine.instance.version] updates.
+class EntityImageAvatar extends StatefulWidget {
   const EntityImageAvatar({
     super.key,
     required this.entityKind,
+    this.entityUid,
     this.imagePath,
     this.label,
     this.size = 42,
@@ -315,48 +408,108 @@ class EntityImageAvatar extends StatelessWidget {
   });
 
   final String entityKind;
+  final String? entityUid;
   final String? imagePath;
   final String? label;
   final double size;
   final bool inactive;
 
   @override
+  State<EntityImageAvatar> createState() => _EntityImageAvatarState();
+}
+
+class _EntityImageAvatarState extends State<EntityImageAvatar> {
+  String? _resolvedUidPath;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadForUid();
+  }
+
+  @override
+  void didUpdateWidget(covariant EntityImageAvatar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.entityUid != widget.entityUid ||
+        oldWidget.entityKind != widget.entityKind ||
+        oldWidget.imagePath != widget.imagePath) {
+      _loadForUid();
+    }
+  }
+
+  void _loadForUid() {
+    final uid = (widget.entityUid ?? '').trim();
+    if (uid.isEmpty || (widget.imagePath ?? '').trim().isNotEmpty) {
+      _resolvedUidPath = null;
+      return;
+    }
+    final engine = ImageProcessEngine.instance;
+    if (engine.hasCached(widget.entityKind, uid)) {
+      _resolvedUidPath = engine.cachedPathSync(widget.entityKind, uid);
+      return;
+    }
+    engine
+        .resolveExisting(entityKind: widget.entityKind, entityUid: uid)
+        .then((res) {
+      if (!mounted) return;
+      final next = res?.preferredThumbPath;
+      if (next != _resolvedUidPath) {
+        setState(() => _resolvedUidPath = next);
+      }
+    });
+  }
+
+  @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final resolved = ImageProcessEngine.resolvePlatformPath(imagePath);
-    if (resolved != null) {
-      return ClipRRect(
-        borderRadius: BorderRadius.circular(10),
-        child: Image.file(
-          File(resolved),
-          width: size,
-          height: size,
-          fit: BoxFit.cover,
-          errorBuilder: (_, _, _) => _fallback(theme),
-        ),
-      );
-    }
-    return _fallback(theme);
+    return ValueListenableBuilder<int>(
+      valueListenable: ImageProcessEngine.instance.version,
+      builder: (_, _, _) {
+        final uid = (widget.entityUid ?? '').trim();
+        String? raw = widget.imagePath;
+        if ((raw == null || raw.trim().isEmpty) && uid.isNotEmpty) {
+          final engine = ImageProcessEngine.instance;
+          raw = engine.hasCached(widget.entityKind, uid)
+              ? engine.cachedPathSync(widget.entityKind, uid)
+              : _resolvedUidPath;
+        }
+        final resolved = ImageProcessEngine.resolvePlatformPath(raw);
+        if (resolved != null) {
+          return ClipRRect(
+            borderRadius: BorderRadius.circular(12),
+            child: Image.file(
+              File(resolved),
+              key: ValueKey('$resolved::${ImageProcessEngine.instance.version.value}'),
+              width: widget.size,
+              height: widget.size,
+              fit: BoxFit.cover,
+              errorBuilder: (_, _, _) => _fallback(theme),
+            ),
+          );
+        }
+        return _fallback(theme);
+      },
+    );
   }
 
   Widget _fallback(ThemeData theme) => Container(
-        width: size,
-        height: size,
+        width: widget.size,
+        height: widget.size,
         decoration: BoxDecoration(
-          color: inactive
+          color: widget.inactive
               ? theme.colorScheme.surfaceContainerHighest
-              : theme.colorScheme.primaryContainer.withValues(alpha: 0.55),
-          borderRadius: BorderRadius.circular(10),
+              : theme.colorScheme.primaryContainer.withValues(alpha: 0.65),
+          borderRadius: BorderRadius.circular(12),
         ),
         child: Icon(
           ImageProcessEngine.defaultIconFor(
-            entityKind: entityKind,
-            label: label,
+            entityKind: widget.entityKind,
+            label: widget.label,
           ),
-          size: size * 0.54,
-          color: inactive
+          size: widget.size * 0.54,
+          color: widget.inactive
               ? theme.colorScheme.outline
-              : theme.colorScheme.onPrimaryContainer,
+              : theme.colorScheme.primary,
         ),
       );
 }
@@ -390,6 +543,17 @@ class _EntityImagePickerFieldState extends State<EntityImagePickerField> {
   void initState() {
     super.initState();
     _currentPath = widget.initialPath;
+    if (_currentPath == null && widget.entityUid.trim().isNotEmpty) {
+      ImageProcessEngine.instance
+          .resolveExisting(
+            entityKind: widget.entityKind,
+            entityUid: widget.entityUid,
+          )
+          .then((existing) {
+        if (!mounted || existing == null) return;
+        setState(() => _currentPath = existing.preferredThumbPath);
+      });
+    }
   }
 
   Future<void> _pick() async {

@@ -189,19 +189,12 @@ class _InventoryCategoriesUnitsPageState
                   contentPadding: const EdgeInsets.symmetric(
                     horizontal: 14, vertical: 9,
                   ),
-                  leading: Container(
-                    width: 49,
-                    height: 49,
-                    decoration: BoxDecoration(
-                      color: colors.primaryContainer.withValues(alpha: 0.7),
-                      borderRadius: BorderRadius.circular(15),
-                    ),
-                    child: Icon(
-                      category['parent_category_id'] != null
-                          ? Icons.subdirectory_arrow_right
-                          : Icons.category_outlined,
-                      color: colors.primary,
-                    ),
+                  leading: EntityImageAvatar(
+                    entityKind: 'category',
+                    entityUid: '${category['category_uid'] ?? ''}',
+                    label: '${category['name'] ?? ''}',
+                    size: 49,
+                    inactive: InventoryService.number(category['is_active'] ?? 1) != 1,
                   ),
                   title: Text(
                     '${category['name']}'
@@ -389,11 +382,25 @@ class _CategoryDialogState extends State<_CategoryDialog> {
   late int? _parentId = widget.existing?['parent_category_id'] as int?;
   late bool _isActive =
       InventoryService.number(widget.existing?['is_active'] ?? 1) == 1;
+  late final String _imageUid =
+      '${widget.existing?['category_uid'] ?? 'draft_cat_${DateTime.now().microsecondsSinceEpoch}'}';
+  bool _hasPickedImage = false;
   String? _error;
   bool _saving = false;
 
   @override
+  void initState() {
+    super.initState();
+    _nameField.addListener(_onNameChanged);
+  }
+
+  void _onNameChanged() {
+    if (mounted) setState(() {});
+  }
+
+  @override
   void dispose() {
+    _nameField.removeListener(_onNameChanged);
     _nameField.dispose();
     super.dispose();
   }
@@ -407,12 +414,32 @@ class _CategoryDialogState extends State<_CategoryDialog> {
       final selfId = widget.existing == null
           ? null
           : InventoryService.number(widget.existing!['category_id']);
-      await widget.service.saveCategory(
+      final savedId = await widget.service.saveCategory(
         categoryId: selfId,
         name: _nameField.text.trim(),
         parentCategoryId: _parentId,
         isActive: _isActive,
       );
+      if (_hasPickedImage && widget.existing == null) {
+        final db = await widget.service.database.open();
+        final rows = await db.query(
+          'mst_categories',
+          columns: ['category_uid'],
+          where: 'category_id=?',
+          whereArgs: [savedId],
+          limit: 1,
+        );
+        if (rows.isNotEmpty) {
+          final realUid = '${rows.single['category_uid'] ?? ''}';
+          if (realUid.isNotEmpty) {
+            await ImageProcessEngine.instance.promoteDraft(
+              entityKind: 'category',
+              fromUid: _imageUid,
+              toUid: realUid,
+            );
+          }
+        }
+      }
       if (!mounted) return;
       Navigator.pop(context, true);
     } catch (e) {
@@ -447,9 +474,9 @@ class _CategoryDialogState extends State<_CategoryDialog> {
               const SizedBox(height: 10),
               EntityImagePickerField(
                 entityKind: 'category',
-                entityUid: '${widget.existing?['category_uid'] ?? 'draft_cat_${DateTime.now().millisecondsSinceEpoch}'}',
+                entityUid: _imageUid,
                 label: _nameField.text,
-                onChanged: (_) {},
+                onChanged: (img) => _hasPickedImage = img != null,
               ),
               const SizedBox(height: 8),
               DropdownButtonFormField<int?>(

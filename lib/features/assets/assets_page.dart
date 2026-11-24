@@ -169,6 +169,7 @@ class _AssetsPageState extends State<AssetsPage> {
                   child: ListTile(
                     leading: EntityImageAvatar(
                       entityKind: 'asset',
+                      entityUid: '${a['resource_uid'] ?? ''}',
                       label: '${a['resource_name'] ?? ''}',
                     ),
                     title: Text('${a['resource_name']} (${a['resource_code']})'),

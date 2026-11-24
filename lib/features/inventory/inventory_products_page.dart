@@ -462,23 +462,13 @@ class _InventoryProductsPageState extends State<InventoryProductsPage> {
                          contentPadding: const EdgeInsets.symmetric(
                            horizontal: 14, vertical: 10,
                          ),
-                        leading: Container(
-                           width: 48,
-                           height: 48,
-                           decoration: BoxDecoration(
-                             color: colors.primaryContainer.withValues(alpha: 0.7),
-                             borderRadius: BorderRadius.circular(15),
-                           ),
-                           child: Icon(
-                             isActive
-                                 ? Icons.inventory_2_outlined
-                                 : Icons.archive_outlined,
-                             size: 24,
-                             color: isActive
-                                 ? colors.primary
-                                 : colors.onSurfaceVariant,
-                           ),
-                         ),
+                        leading: EntityImageAvatar(
+                          entityKind: 'product',
+                          entityUid: '${row['item_uid'] ?? ''}',
+                          label: '${row['item_name'] ?? ''} ${row['category_name'] ?? ''}',
+                          size: 48,
+                          inactive: !isActive,
+                        ),
                         title: Text(
                           '${row['item_name']}${isActive ? '' : ' (Inactive)'}',
                            style: theme.textTheme.titleMedium?.copyWith(
@@ -567,12 +557,16 @@ class _ProductDialogState extends State<_ProductDialog> {
       .toList();
   late String _unit;
   late String _category;
+  late final String _imageUid =
+      '${widget.product?['item_uid'] ?? 'draft_prd_${DateTime.now().microsecondsSinceEpoch}'}';
+  bool _hasPickedImage = false;
   String? _error;
   bool _saving = false;
 
   @override
   void initState() {
     super.initState();
+    _name.addListener(_onNameChanged);
     final savedUnit = '${widget.product?['unit_code'] ?? ''}';
     final savedCategory = '${widget.product?['category_code'] ?? ''}';
     _unit = _activeUnits.any((row) => row['unit_code'] == savedUnit)
@@ -584,8 +578,13 @@ class _ProductDialogState extends State<_ProductDialog> {
         : '';
   }
 
+  void _onNameChanged() {
+    if (mounted) setState(() {});
+  }
+
   @override
   void dispose() {
+    _name.removeListener(_onNameChanged);
     _name.dispose();
     _barcode.dispose();
     _description.dispose();
@@ -598,7 +597,7 @@ class _ProductDialogState extends State<_ProductDialog> {
       _error = null;
     });
     try {
-      await widget.service.saveProduct(
+      final savedId = await widget.service.saveProduct(
         itemId: widget.product == null
             ? null
             : InventoryService.number(widget.product!['item_id']),
@@ -608,6 +607,26 @@ class _ProductDialogState extends State<_ProductDialog> {
         barcode: _barcode.text.trim(),
         description: _description.text.trim(),
       );
+      if (_hasPickedImage && widget.product == null) {
+        final db = await widget.service.database.open();
+        final rows = await db.query(
+          'mst_items',
+          columns: ['item_uid'],
+          where: 'item_id=?',
+          whereArgs: [savedId],
+          limit: 1,
+        );
+        if (rows.isNotEmpty) {
+          final realUid = '${rows.single['item_uid'] ?? ''}';
+          if (realUid.isNotEmpty) {
+            await ImageProcessEngine.instance.promoteDraft(
+              entityKind: 'product',
+              fromUid: _imageUid,
+              toUid: realUid,
+            );
+          }
+        }
+      }
       if (!mounted) return;
       Navigator.pop(context, true);
     } catch (e) {
@@ -638,9 +657,9 @@ class _ProductDialogState extends State<_ProductDialog> {
             const SizedBox(height: 10),
             EntityImagePickerField(
               entityKind: 'product',
-              entityUid: '${widget.product?['item_uid'] ?? 'draft_prd_${DateTime.now().millisecondsSinceEpoch}'}',
+              entityUid: _imageUid,
               label: _name.text,
-              onChanged: (_) {},
+              onChanged: (img) => _hasPickedImage = img != null,
             ),
             const SizedBox(height: 10),
             DropdownButtonFormField<String>(
