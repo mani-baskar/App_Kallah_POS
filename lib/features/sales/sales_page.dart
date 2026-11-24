@@ -137,7 +137,9 @@ class _SalesPageState extends State<SalesPage> {
 
   void _refresh() {
     if (!mounted) return;
-    setState(() => _snapshot = _service.load());
+    setState(() {
+      _snapshot = _service.load();
+    });
   }
 
   void _billSaved() => setState(() {
