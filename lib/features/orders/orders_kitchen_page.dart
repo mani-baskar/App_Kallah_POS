@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'orders_service.dart';
+import '../../core/common/print/print_engine.dart';
 
 /// Persistent Kitchen / KOT board backed by `ops_document_steps` (`step_kind='KOT'`)
 /// with station routing (`Kitchen`, `Bakery`, `Beverage`) and live stage updates.
@@ -40,7 +41,8 @@ class _OrdersKitchenPageState extends State<OrdersKitchenPage> {
       if (mounted) widget.onChanged();
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('$e')));
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -77,7 +79,53 @@ class _OrdersKitchenPageState extends State<OrdersKitchenPage> {
       if (mounted) widget.onChanged();
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('$e')));
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _printOrder(Map<String, Object?> order) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    Future<void> authorize() async {
+      final policy = await widget.service.foundation.loadPolicy();
+      if (!policy.can('orders.kitchen.generate_kot')) {
+        throw StateError('Kitchen printing access denied');
+      }
+    }
+
+    try {
+      await authorize();
+      final lines = await widget.service.orderLines(
+        OrdersService.number(order['sale_id']),
+      );
+      final bytes = await PrintEngine.tablePdf(
+        title: 'Kitchen order ${order['sale_no']}',
+        details: [
+          'Station ${widget.snapshot.kotStationFor(order)}',
+          'Current order copy',
+        ],
+        headers: ['Item', 'Quantity'],
+        rows: [
+          for (final line in lines)
+            [
+              line['item_name_snapshot'].toString(),
+              OrdersService.quantity(OrdersService.number(line['qty_milli'])),
+            ],
+        ],
+      );
+      await PrintEngine.printPdf(
+        bytes: bytes,
+        name: 'Kitchen_${order['sale_no']}',
+        authorize: authorize,
+      );
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('$error')));
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -85,17 +133,20 @@ class _OrdersKitchenPageState extends State<OrdersKitchenPage> {
   }
 
   Color _stageColor(ColorScheme colors, String stage) => switch (stage) {
-        'PREPARING' => colors.tertiary,
-        'READY' => Colors.green,
-        'SERVED' => colors.outline,
-        _ => colors.primary,
-      };
+    'PREPARING' => colors.tertiary,
+    'READY' => Colors.green,
+    'SERVED' => colors.outline,
+    _ => colors.primary,
+  };
 
   @override
   Widget build(BuildContext context) {
-    final canStage = widget.snapshot.policy.can(OrdersFunctionKeys.kitchenStage);
-    final canHandoff =
-        widget.snapshot.policy.can(OrdersFunctionKeys.liveOrdersHandoff);
+    final canStage = widget.snapshot.policy.can(
+      OrdersFunctionKeys.kitchenStage,
+    );
+    final canHandoff = widget.snapshot.policy.can(
+      OrdersFunctionKeys.liveOrdersHandoff,
+    );
     final colors = Theme.of(context).colorScheme;
     final openOrders = widget.snapshot.open.where((o) {
       if (_stageFilter == 'ALL') return true;
@@ -105,13 +156,22 @@ class _OrdersKitchenPageState extends State<OrdersKitchenPage> {
     return ListView(
       padding: const EdgeInsets.all(14),
       children: [
-        Text('Kitchen / KOT Display', style: Theme.of(context).textTheme.titleLarge),
+        Text(
+          'Kitchen / KOT Display',
+          style: Theme.of(context).textTheme.titleLarge,
+        ),
         const SizedBox(height: 8),
         Wrap(
           spacing: 8,
           runSpacing: 6,
           children: [
-            for (final s in const ['ALL', 'NEW', 'PREPARING', 'READY', 'SERVED'])
+            for (final s in const [
+              'ALL',
+              'NEW',
+              'PREPARING',
+              'READY',
+              'SERVED',
+            ])
               ChoiceChip(
                 label: Text(s),
                 selected: _stageFilter == s,
@@ -135,7 +195,10 @@ class _OrdersKitchenPageState extends State<OrdersKitchenPage> {
               return Card(
                 child: ExpansionTile(
                   leading: CircleAvatar(
-                    backgroundColor: _stageColor(colors, stage).withValues(alpha: 0.16),
+                    backgroundColor: _stageColor(
+                      colors,
+                      stage,
+                    ).withValues(alpha: 0.16),
                     child: Icon(
                       Icons.restaurant_outlined,
                       color: _stageColor(colors, stage),
@@ -157,18 +220,24 @@ class _OrdersKitchenPageState extends State<OrdersKitchenPage> {
                             child: Text('${result.error}'),
                           );
                         }
-                        if (!result.hasData) return const LinearProgressIndicator();
+                        if (!result.hasData) {
+                          return const LinearProgressIndicator();
+                        }
                         return Column(
                           children: [
                             for (final line in result.requireData)
                               ListTile(
                                 dense: true,
-                                leading: const Icon(Icons.soup_kitchen_outlined),
+                                leading: const Icon(
+                                  Icons.soup_kitchen_outlined,
+                                ),
                                 title: Text('${line['item_name_snapshot']}'),
                                 trailing: Text(
                                   '${OrdersService.quantity(OrdersService.number(line['qty_milli']))} '
                                   '${line['unit_code_snapshot']}',
-                                  style: const TextStyle(fontWeight: FontWeight.bold),
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.bold,
+                                  ),
                                 ),
                               ),
                           ],
@@ -187,7 +256,9 @@ class _OrdersKitchenPageState extends State<OrdersKitchenPage> {
                                 onPressed: _busy
                                     ? null
                                     : () => _setStage(order, 'PREPARING'),
-                                icon: const Icon(Icons.local_fire_department_outlined),
+                                icon: const Icon(
+                                  Icons.local_fire_department_outlined,
+                                ),
                                 label: const Text('Start Preparing'),
                               ),
                             if (stage == 'NEW' || stage == 'PREPARING')
@@ -211,16 +282,38 @@ class _OrdersKitchenPageState extends State<OrdersKitchenPage> {
                               onSelected: (st) =>
                                   _setStage(order, stage, station: st),
                               itemBuilder: (_) => const [
-                                PopupMenuItem(value: 'Kitchen', child: Text('Station: Kitchen')),
-                                PopupMenuItem(value: 'Bakery', child: Text('Station: Bakery')),
-                                PopupMenuItem(value: 'Beverage', child: Text('Station: Beverage')),
+                                PopupMenuItem(
+                                  value: 'Kitchen',
+                                  child: Text('Station: Kitchen'),
+                                ),
+                                PopupMenuItem(
+                                  value: 'Bakery',
+                                  child: Text('Station: Bakery'),
+                                ),
+                                PopupMenuItem(
+                                  value: 'Beverage',
+                                  child: Text('Station: Beverage'),
+                                ),
                               ],
                               child: Chip(
-                                avatar: const Icon(Icons.route_outlined, size: 16),
+                                avatar: const Icon(
+                                  Icons.route_outlined,
+                                  size: 16,
+                                ),
                                 label: Text(station),
                               ),
                             ),
                           ],
+                          if (widget.snapshot.policy.can(
+                            'orders.kitchen.generate_kot',
+                          ))
+                            OutlinedButton.icon(
+                              onPressed: _busy
+                                  ? null
+                                  : () => _printOrder(order),
+                              icon: const Icon(Icons.print_outlined),
+                              label: const Text('Print current order'),
+                            ),
                           if (canHandoff)
                             FilledButton.icon(
                               onPressed: _busy ? null : () => _handoff(order),

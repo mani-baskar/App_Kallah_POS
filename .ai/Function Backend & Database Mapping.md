@@ -1393,3 +1393,21 @@ Each of these 162 source rows uses an owner entry above. Where two owner keys ap
 | suppliers · 7. Supplier Connect & Performance | Performance reporting handoff | `reports.inventory_purchase.supplier_performance_report` | Future. Reports reads local branch supplier/Purchase/Returns facts → detailed analysis. |
 
 For the Branch Device Summary compose admin.license_devices.device_quota with admin.license_devices.device_list. For Staff Count / Cap Summary compose admin.license_devices.plan_summary with employees.overview.branch_staff_count. A device cap must never be presented as a staff cap. The latter needs an independent verified plan limit.
+
+## Shared local output integrations — 24 November 2026
+
+These implementations extend the existing owner functions. Engine names describe reusable technical services. Existing module services authorize each invocation and supply the active branch projection.
+
+| Common engine | Existing owner functions | Implemented entry points |
+| --- | --- | --- |
+| PrintEngine | sales.history.share_whatsapp_pdf; orders.kitchen.generate_kot; reports.report_studio.export_pdf | Posted invoice output, current kitchen order copy, authorized report PDF preview/save/OS print |
+| BarcodeEngine | inventory.products.product_lifecycle; assets.asset_register.qr_label | Code 128, EAN-13 with checksum validation, QR, bounded label copies and PDF print |
+| ScanEngine | inventory.products.product_lookup; sales.billing.open | Android camera and keyboard-scanner input followed by exact module-owned resolution |
+| DocumentShareEngine | sales.history.share_whatsapp_pdf; sales.history.share_text_invoice; inventory.products.product_lifecycle; reports.report_studio.export_pdf | Reviewed PDF/image drafts through WhatsApp, Instagram or system sharing |
+| ImageProcessEngine | Existing category/product/person/asset image editors | Validated local image generations, desktop/mobile thumbnails, safe draft promotion and legacy image resolution |
+
+Product image sharing is a user-requested extension within the existing product lifecycle function. Output contains the chosen product image and product name. Prices are permission-filtered. Cost prices and internal stock evidence are excluded from marketing drafts.
+
+PDF/label creation and scan decoding have local processing boundaries. Printing uses installed OS print services. Windows barcode readers use keyboard input. Shared output callbacks recheck the caller's permission before handing material to the OS. Receipt images require one page, preserving the complete invoice through PDF for longer invoices.
+
+The selected Sales, Orders, Assets and Reports runtime constants were reconciled to this catalog. A source review found 158 additional runtime constants outside this approved catalog in nine other services. The exact list is recorded in PROJECT_CONTEXT.md. Their actions need semantic reconciliation, especially where existing simplified controls combine reads, approvals and financial writes. This checkpoint supplies no claim of complete coverage for all 460 functions.

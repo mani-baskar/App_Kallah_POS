@@ -1,8 +1,13 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 
 import '../../core/common/dropdown_suggestion/dropdown_suggestion_engine.dart';
 import '../../core/common/image_process/image_process_engine.dart';
 import 'inventory_service.dart';
+import '../../core/common/barcode/barcode_engine.dart';
+import '../../core/common/scan/scan_engine.dart';
+import '../../core/common/document_share/document_share_engine.dart';
 
 /// Inventory Products covering all 6 canonical `inventory.products.*` functions:
 /// list_products, product_lookup, create_product, selling_price, cost_price,
@@ -48,7 +53,9 @@ class _InventoryProductsPageState extends State<InventoryProductsPage> {
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _maybeOpenFocusedPrice());
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => _maybeOpenFocusedPrice(),
+    );
   }
 
   void _maybeOpenFocusedPrice() {
@@ -80,6 +87,11 @@ class _InventoryProductsPageState extends State<InventoryProductsPage> {
       if (!mounted) return;
       if (matches.isEmpty) {
         setState(() => _lookupMessage = 'No product matched "$code".');
+      } else if (exact.length > 1) {
+        setState(
+          () => _lookupMessage =
+              'Barcode matches multiple products. Review product assignments.',
+        );
       } else {
         final top = matches.first;
         setState(() {
@@ -141,7 +153,8 @@ class _InventoryProductsPageState extends State<InventoryProductsPage> {
   }
 
   Future<void> _toggleLifecycle(Map<String, Object?> product) async {
-    final currentlyActive = InventoryService.number(product['is_active'] ?? 1) == 1;
+    final currentlyActive =
+        InventoryService.number(product['is_active'] ?? 1) == 1;
     try {
       await widget.service.setProductActive(
         itemId: InventoryService.number(product['item_id']),
@@ -158,70 +171,88 @@ class _InventoryProductsPageState extends State<InventoryProductsPage> {
       widget.onSaved();
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Lifecycle update failed: $e')),
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('Lifecycle update failed: $e')));
+    }
+  }
+
+  Future<void> _authorize(String key) async {
+    final policy = await widget.service.loadPolicy();
+    if (!policy.can(key)) throw StateError('Permission denied for $key');
+  }
+
+  Future<void> _scan() async {
+    try {
+      final code = await ScanEngine.scan(
+        context: context,
+        authorize: () => _authorize(InventoryFunctionKeys.productsLookup),
       );
+      if (code == null || !mounted) return;
+      _barcodeLookup.text = code;
+      await _runBarcodeLookup();
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('$error')));
+      }
+    }
+  }
+
+  Future<void> _shareProductImage(
+    Map<String, Object?> product,
+    ShareDestination destination,
+  ) async {
+    try {
+      await _authorize(InventoryFunctionKeys.productsLifecycle);
+      final image = await ImageProcessEngine.instance.resolveExisting(
+        entityKind: 'product',
+        entityUid: product['item_uid'].toString(),
+      );
+      if (image == null) throw StateError('Upload a product image first');
+      final bytes = await File(image.preferredThumbPath).readAsBytes();
+      await DocumentShareEngine.share(
+        bytes: bytes,
+        name: 'Product_${product['item_id']}',
+        mimeType: 'image/png',
+        destination: destination,
+        caption: product['item_name'].toString(),
+        authorize: () => _authorize(InventoryFunctionKeys.productsLifecycle),
+      );
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('$error')));
+      }
     }
   }
 
   Future<void> _showBarcodeLabel(Map<String, Object?> product) async {
-    final preview = widget.service.buildBarcodeLabelPreview(
-      product,
-      widget.snapshot.policy,
-    );
-    await showDialog<void>(
-      context: context,
-      builder: (dialog) => AlertDialog(
-        title: const Text('Barcode Label Preview'),
-        content: Container(
-          width: 300,
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(
-            border: Border.all(color: Theme.of(dialog).colorScheme.outline),
-            borderRadius: BorderRadius.circular(8),
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                '${preview['branch_name']}',
-                style: Theme.of(dialog).textTheme.labelSmall,
-              ),
-              const SizedBox(height: 4),
-              Text(
-                '${preview['item_name']}',
-                style: Theme.of(dialog).textTheme.titleMedium,
-                textAlign: TextAlign.center,
-              ),
-              const SizedBox(height: 6),
-              Text(
-                '||||| ${preview['barcode']} |||||',
-                style: const TextStyle(
-                  fontFamily: 'monospace',
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-              const SizedBox(height: 6),
-              Text(
-                '${preview['selling_price']} / ${preview['unit_code']}',
-                style: Theme.of(dialog).textTheme.titleSmall,
-              ),
-              const SizedBox(height: 4),
-              Text(
-                'Profile: ${preview['profile']}',
-                style: Theme.of(dialog).textTheme.bodySmall,
-              ),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialog),
-            child: const Text('Close'),
-          ),
-        ],
-      ),
-    );
+    try {
+      await _authorize(InventoryFunctionKeys.productsLifecycle);
+      final preview = widget.service.buildBarcodeLabelPreview(
+        product,
+        widget.snapshot.policy,
+      );
+      if (!mounted) return;
+      await BarcodeEngine.previewLabel(
+        context: context,
+        value: preview['barcode'].toString(),
+        title: preview['item_name'].toString(),
+        businessName: preview['branch_name'].toString(),
+        price:
+            widget.snapshot.policy.can(
+              InventoryFunctionKeys.productsSellingPrice,
+            )
+            ? preview['selling_price'].toString().replaceAll('₹', 'INR ')
+            : null,
+        authorize: () => _authorize(InventoryFunctionKeys.productsLifecycle),
+      );
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('$error')));
+      }
+    }
   }
 
   @override
@@ -257,10 +288,13 @@ class _InventoryProductsPageState extends State<InventoryProductsPage> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('Products', style: theme.textTheme.headlineSmall?.copyWith(
-                fontWeight: FontWeight.w800,
-                letterSpacing: -0.5,
-              )),
+              Text(
+                'Products',
+                style: theme.textTheme.headlineSmall?.copyWith(
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: -0.5,
+                ),
+              ),
               const SizedBox(height: 14),
               Row(
                 children: [
@@ -268,20 +302,23 @@ class _InventoryProductsPageState extends State<InventoryProductsPage> {
                     child: TextField(
                       onChanged: (text) => setState(() => _search = text),
                       decoration: InputDecoration(
-                         prefixIcon: Icon(Icons.search, color: colors.primary),
-                         hintText: 'Filter products by name / code / barcode',
-                         isDense: true,
-                         filled: true,
-                         fillColor: colors.surfaceContainerLow,
-                         contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 15),
-                         enabledBorder: OutlineInputBorder(
-                           borderRadius: BorderRadius.circular(18),
-                           borderSide: BorderSide(color: colors.outlineVariant),
-                         ),
-                         border: OutlineInputBorder(
-                           borderRadius: BorderRadius.circular(18),
-                         ),
-                       ),
+                        prefixIcon: Icon(Icons.search, color: colors.primary),
+                        hintText: 'Filter products by name / code / barcode',
+                        isDense: true,
+                        filled: true,
+                        fillColor: colors.surfaceContainerLow,
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 15,
+                        ),
+                        enabledBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(18),
+                          borderSide: BorderSide(color: colors.outlineVariant),
+                        ),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(18),
+                        ),
+                      ),
                     ),
                   ),
                   const SizedBox(width: 8),
@@ -292,11 +329,11 @@ class _InventoryProductsPageState extends State<InventoryProductsPage> {
                           : () => _editProduct(),
                       icon: const Icon(Icons.add),
                       label: const Text('Add'),
-                       style: FilledButton.styleFrom(
-                         minimumSize: const Size(78, 50),
-                         padding: const EdgeInsets.symmetric(horizontal: 17),
-                         shape: const StadiumBorder(),
-                       ),
+                      style: FilledButton.styleFrom(
+                        minimumSize: const Size(78, 50),
+                        padding: const EdgeInsets.symmetric(horizontal: 17),
+                        shape: const StadiumBorder(),
+                      ),
                     ),
                 ],
               ),
@@ -309,30 +346,43 @@ class _InventoryProductsPageState extends State<InventoryProductsPage> {
                         controller: _barcodeLookup,
                         onSubmitted: (_) => _runBarcodeLookup(),
                         decoration: InputDecoration(
-                           prefixIcon: Icon(Icons.qr_code_scanner_outlined, color: colors.primary),
-                           hintText: 'Canonical product / barcode lookup',
-                           isDense: true,
-                           filled: true,
-                           fillColor: colors.surfaceContainerLow,
-                           contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 15),
-                           enabledBorder: OutlineInputBorder(
-                             borderRadius: BorderRadius.circular(18),
-                             borderSide: BorderSide(color: colors.outlineVariant),
-                           ),
-                           border: OutlineInputBorder(
-                             borderRadius: BorderRadius.circular(18),
-                           ),
-                         ),
+                          prefixIcon: Icon(
+                            Icons.qr_code_scanner_outlined,
+                            color: colors.primary,
+                          ),
+                          suffixIcon: IconButton(
+                            tooltip: 'Scan barcode / QR',
+                            onPressed: _scan,
+                            icon: const Icon(Icons.camera_alt_outlined),
+                          ),
+                          hintText: 'Canonical product / barcode lookup',
+                          isDense: true,
+                          filled: true,
+                          fillColor: colors.surfaceContainerLow,
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 15,
+                          ),
+                          enabledBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(18),
+                            borderSide: BorderSide(
+                              color: colors.outlineVariant,
+                            ),
+                          ),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(18),
+                          ),
+                        ),
                       ),
                     ),
                     const SizedBox(width: 8),
                     OutlinedButton(
                       onPressed: _runBarcodeLookup,
                       child: const Text('Lookup'),
-                       style: OutlinedButton.styleFrom(
-                         minimumSize: const Size(88, 50),
-                         shape: const StadiumBorder(),
-                       ),
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: const Size(88, 50),
+                        shape: const StadiumBorder(),
+                      ),
                     ),
                   ],
                 ),
@@ -362,9 +412,13 @@ class _InventoryProductsPageState extends State<InventoryProductsPage> {
                         visualDensity: VisualDensity.compact,
                         label: Text(opt.$2),
                         selected: _statusFilter == opt.$1,
-                         labelStyle: theme.textTheme.labelMedium?.copyWith(fontWeight: FontWeight.w800),
-                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                         side: BorderSide(color: colors.outlineVariant),
+                        labelStyle: theme.textTheme.labelMedium?.copyWith(
+                          fontWeight: FontWeight.w800,
+                        ),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        side: BorderSide(color: colors.outlineVariant),
                         onSelected: (_) =>
                             setState(() => _statusFilter = opt.$1),
                       ),
@@ -411,28 +465,32 @@ class _InventoryProductsPageState extends State<InventoryProductsPage> {
         Expanded(
           child: products.isEmpty
               ? Center(
-                   child: Container(
-                     margin: const EdgeInsets.all(14),
-                     padding: const EdgeInsets.symmetric(
-                       horizontal: 22, vertical: 28,
-                     ),
-                     width: double.infinity,
-                     decoration: BoxDecoration(
-                       color: colors.primaryContainer.withValues(alpha: 0.24),
-                       border: Border.all(color: colors.outlineVariant),
-                       borderRadius: BorderRadius.circular(21),
-                     ),
-                     child: Column(
-                       mainAxisSize: MainAxisSize.min,
-                       children: [
-                         Icon(Icons.inventory_2_outlined,
-                             size: 45, color: colors.primary),
-                         const SizedBox(height: 12),
-                         const Text('No matching products in this tenant.'),
-                       ],
-                     ),
-                   ),
-                 )
+                  child: Container(
+                    margin: const EdgeInsets.all(14),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 22,
+                      vertical: 28,
+                    ),
+                    width: double.infinity,
+                    decoration: BoxDecoration(
+                      color: colors.primaryContainer.withValues(alpha: 0.24),
+                      border: Border.all(color: colors.outlineVariant),
+                      borderRadius: BorderRadius.circular(21),
+                    ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.inventory_2_outlined,
+                          size: 45,
+                          color: colors.primary,
+                        ),
+                        const SizedBox(height: 12),
+                        const Text('No matching products in this tenant.'),
+                      ],
+                    ),
+                  ),
+                )
               : ListView.builder(
                   itemCount: products.length,
                   itemBuilder: (context, index) {
@@ -444,37 +502,40 @@ class _InventoryProductsPageState extends State<InventoryProductsPage> {
                         : '${canSell ? 'Sell ${InventoryService.rupees(InventoryService.number(row['selling_price_paise']))}' : 'Sell hidden'}'
                               ' · ${canCost ? 'Cost ${InventoryService.rupees(InventoryService.number(row['cost_price_paise']))}' : 'Cost hidden'}';
                     return Card(
-                       margin: const EdgeInsets.symmetric(
-                         horizontal: 14, vertical: 6,
-                       ),
-                       elevation: 1.5,
-                       shadowColor: colors.primary.withValues(alpha: 0.12),
-                       color: index.isEven
-                           ? colors.primaryContainer.withValues(alpha: 0.26)
-                           : colors.tertiaryContainer.withValues(alpha: 0.22),
-                       shape: RoundedRectangleBorder(
-                         borderRadius: BorderRadius.circular(21),
-                         side: BorderSide(
-                           color: colors.outlineVariant.withValues(alpha: 0.8),
-                         ),
-                       ),
-                       child: ListTile(
-                         contentPadding: const EdgeInsets.symmetric(
-                           horizontal: 14, vertical: 10,
-                         ),
+                      margin: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 6,
+                      ),
+                      elevation: 1.5,
+                      shadowColor: colors.primary.withValues(alpha: 0.12),
+                      color: index.isEven
+                          ? colors.primaryContainer.withValues(alpha: 0.26)
+                          : colors.tertiaryContainer.withValues(alpha: 0.22),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(21),
+                        side: BorderSide(
+                          color: colors.outlineVariant.withValues(alpha: 0.8),
+                        ),
+                      ),
+                      child: ListTile(
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 10,
+                        ),
                         leading: EntityImageAvatar(
                           entityKind: 'product',
                           entityUid: '${row['item_uid'] ?? ''}',
-                          label: '${row['item_name'] ?? ''} ${row['category_name'] ?? ''}',
+                          label:
+                              '${row['item_name'] ?? ''} ${row['category_name'] ?? ''}',
                           size: 48,
                           inactive: !isActive,
                         ),
                         title: Text(
                           '${row['item_name']}${isActive ? '' : ' (Inactive)'}',
-                           style: theme.textTheme.titleMedium?.copyWith(
-                             fontWeight: FontWeight.w800,
-                           ),
-                         ),
+                          style: theme.textTheme.titleMedium?.copyWith(
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
                         subtitle: Text(
                           '${row['item_code']} · ${row['category_name'] ?? 'Uncategorized'}'
                           ' · ${row['unit_code']}\n$price'
@@ -488,6 +549,18 @@ class _InventoryProductsPageState extends State<InventoryProductsPage> {
                             if (choice == 'price') _editPrice(row);
                             if (choice == 'lifecycle') _toggleLifecycle(row);
                             if (choice == 'label') _showBarcodeLabel(row);
+                            if (choice == 'whatsapp') {
+                              _shareProductImage(
+                                row,
+                                ShareDestination.whatsApp,
+                              );
+                            }
+                            if (choice == 'instagram') {
+                              _shareProductImage(
+                                row,
+                                ShareDestination.instagramPost,
+                              );
+                            }
                           },
                           itemBuilder: (_) => [
                             if (canCreate)
@@ -500,10 +573,22 @@ class _InventoryProductsPageState extends State<InventoryProductsPage> {
                                 value: 'price',
                                 child: Text('Price / reorder level'),
                               ),
-                            const PopupMenuItem(
-                              value: 'label',
-                              child: Text('Barcode label preview'),
-                            ),
+                            if (canLifecycle)
+                              const PopupMenuItem(
+                                value: 'label',
+                                child: Text('Barcode label preview'),
+                              ),
+                            if (canLifecycle) ...[
+                              const PopupMenuItem(
+                                value: 'whatsapp',
+                                child: Text('WhatsApp product image'),
+                              ),
+                              if (Platform.isAndroid)
+                                const PopupMenuItem(
+                                  value: 'instagram',
+                                  child: Text('Instagram product image'),
+                                ),
+                            ],
                             if (canLifecycle)
                               PopupMenuItem(
                                 value: 'lifecycle',
@@ -797,10 +882,12 @@ class _BranchPricingDialogState extends State<_BranchPricingDialog> {
       final openText = _opening.text.trim();
       await widget.service.saveBranchPricing(
         itemId: InventoryService.number(widget.product['item_id']),
-        sellingPricePaise:
-            widget.canSell ? InventoryService.parsePaise(_sale.text) : null,
-        costPricePaise:
-            widget.canCost ? InventoryService.parsePaise(_cost.text) : null,
+        sellingPricePaise: widget.canSell
+            ? InventoryService.parsePaise(_sale.text)
+            : null,
+        costPricePaise: widget.canCost
+            ? InventoryService.parsePaise(_cost.text)
+            : null,
         reorderLevelMilli: widget.canThreshold
             ? InventoryService.parseMilli(_reorder.text)
             : null,

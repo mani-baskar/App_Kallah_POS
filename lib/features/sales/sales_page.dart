@@ -71,8 +71,9 @@ class _SalesPageState extends State<SalesPage> {
   @override
   void initState() {
     super.initState();
-    _catalogSubscription =
-        AppDataProvider.shared.catalogChanges.listen((_) => _refresh());
+    _catalogSubscription = AppDataProvider.shared.catalogChanges.listen(
+      (_) => _refresh(),
+    );
     _restoreOrder();
   }
 
@@ -83,21 +84,23 @@ class _SalesPageState extends State<SalesPage> {
   }
 
   List<UiItem<void>> _visibleTabs(ModulePolicySnapshot p) => [
-        for (final tab in _order)
-          if (_tabAllowed(p, tab.id)) tab,
-      ];
+    for (final tab in _order)
+      if (_tabAllowed(p, tab.id)) tab,
+  ];
 
   bool _tabAllowed(ModulePolicySnapshot p, String id) => switch (id) {
-        'overview' => p.can(SalesFunctionKeys.overviewOpen),
-        'billing' => p.can(SalesFunctionKeys.billingCreate) ||
-            p.can(SalesFunctionKeys.billingHold),
-        'quotation' => p.can(SalesFunctionKeys.quotationsList),
-        'hold' => p.can(SalesFunctionKeys.holdList),
-        'history' => p.can(SalesFunctionKeys.historyList),
-        'payments' => p.can(SalesFunctionKeys.paymentsList),
-        'import' => p.can(SalesFunctionKeys.bulkImport),
-        _ => false,
-      };
+    'overview' => p.can(SalesFunctionKeys.overviewOpen),
+    'billing' =>
+      p.can(SalesFunctionKeys.billingOpen) ||
+          p.can(SalesFunctionKeys.billingCreate) ||
+          p.can(SalesFunctionKeys.billingHold),
+    'quotation' => p.can(SalesFunctionKeys.quotationsList),
+    'hold' => p.can(SalesFunctionKeys.holdList),
+    'history' => p.can(SalesFunctionKeys.historyList),
+    'payments' => p.can(SalesFunctionKeys.paymentsList),
+    'import' => p.can(SalesFunctionKeys.bulkImport),
+    _ => false,
+  };
 
   Future<void> _restoreOrder() async {
     try {
@@ -127,12 +130,12 @@ class _SalesPageState extends State<SalesPage> {
     AppDataProvider.shared
         .write('ui.sales.tabs', data: reordered.map((e) => e.id).toList())
         .catchError((Object error) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Tab order not saved: $error')),
-        );
-      }
-    });
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text('Tab order not saved: $error')),
+            );
+          }
+        });
   }
 
   void _refresh() {
@@ -143,110 +146,110 @@ class _SalesPageState extends State<SalesPage> {
   }
 
   void _billSaved() => setState(() {
-        _resumeId = null;
-        _billRevision++;
-        _snapshot = _service.load();
-      });
+    _resumeId = null;
+    _billRevision++;
+    _snapshot = _service.load();
+  });
 
   void _resume(int id) => setState(() {
-        _resumeId = id;
-        _billRevision++;
-        _selected = 'billing';
-      });
+    _resumeId = id;
+    _billRevision++;
+    _selected = 'billing';
+  });
 
   Widget _content(SalesSnapshot data, UiItem<void> item) => switch (item.id) {
-        'overview' => SalesOverviewPage(
-            snapshot: data,
-            onOpen: (id) => setState(() => _selected = id),
-          ),
-        'billing' => SalesNewBillPage(
-            key: ValueKey('sales-bill-$_billRevision'),
-            service: _service,
-            snapshot: data,
-            draftSaleId: _resumeId,
-            onSaved: _billSaved,
-          ),
-        'quotation' => SalesQuotationOrdersPage(
-            service: _service,
-            snapshot: data,
-            onSaved: _refresh,
-            onOpenBilling: () => setState(() => _selected = 'billing'),
-          ),
-        'hold' => SalesHoldRecurringPage(
-            service: _service,
-            snapshot: data,
-            onResume: _resume,
-            onSaved: _refresh,
-          ),
-        'history' => SalesHistoryPage(service: _service, snapshot: data),
-        'payments' => SalesPaymentsPage(
-            service: _service,
-            snapshot: data,
-            onSaved: _refresh,
-          ),
-        'import' => SalesBulkImportPage(
-            database: widget.database,
-            service: _service,
-            onSaved: _refresh,
-          ),
-        _ => const Center(child: Text('Unknown Sales tab')),
-      };
+    'overview' => SalesOverviewPage(
+      snapshot: data,
+      onOpen: (id) => setState(() => _selected = id),
+    ),
+    'billing' => SalesNewBillPage(
+      key: ValueKey('sales-bill-$_billRevision'),
+      service: _service,
+      snapshot: data,
+      draftSaleId: _resumeId,
+      onSaved: _billSaved,
+    ),
+    'quotation' => SalesQuotationOrdersPage(
+      service: _service,
+      snapshot: data,
+      onSaved: _refresh,
+      onOpenBilling: () => setState(() => _selected = 'billing'),
+    ),
+    'hold' => SalesHoldRecurringPage(
+      service: _service,
+      snapshot: data,
+      onResume: _resume,
+      onSaved: _refresh,
+    ),
+    'history' => SalesHistoryPage(service: _service, snapshot: data),
+    'payments' => SalesPaymentsPage(
+      service: _service,
+      snapshot: data,
+      onSaved: _refresh,
+    ),
+    'import' => SalesBulkImportPage(
+      database: widget.database,
+      service: _service,
+      onSaved: _refresh,
+    ),
+    _ => const Center(child: Text('Unknown Sales tab')),
+  };
 
   @override
   Widget build(BuildContext context) => FutureBuilder<SalesSnapshot>(
-        future: _snapshot,
-        builder: (context, state) {
-          if (state.hasData) _lastData = state.requireData;
-          final data = state.data ?? _lastData;
-          if (state.hasError && data == null) {
-            return Center(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Icon(Icons.warning_amber_outlined, size: 35),
-                  Padding(
-                    padding: const EdgeInsets.all(12),
-                    child: Text('Sales unavailable: ${state.error}'),
-                  ),
-                  OutlinedButton.icon(
-                    onPressed: _refresh,
-                    icon: const Icon(Icons.refresh),
-                    label: const Text('Retry'),
-                  ),
-                ],
+    future: _snapshot,
+    builder: (context, state) {
+      if (state.hasData) _lastData = state.requireData;
+      final data = state.data ?? _lastData;
+      if (state.hasError && data == null) {
+        return Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.warning_amber_outlined, size: 35),
+              Padding(
+                padding: const EdgeInsets.all(12),
+                child: Text('Sales unavailable: ${state.error}'),
               ),
-            );
-          }
-          if (data == null) {
-            return const Center(child: CircularProgressIndicator());
-          }
-          final p = data.policy;
-          if (p.deviceLocked || !p.moduleEnabled || p.accessError != null) {
-            return ModuleBlockedView(policy: p, onRetry: _refresh);
-          }
-          final visibleTabs = _visibleTabs(p);
-          if (visibleTabs.isEmpty) {
-            return const Center(
-              child: Text('No Sales & Billing submodules enabled.'),
-            );
-          }
-          final activeId = visibleTabs.any((t) => t.id == _selected)
-              ? _selected
-              : visibleTabs.first.id;
-          return LayoutBuilder(
-            builder: (context, box) => UiSubModuleNavigation<void>(
-              key: const ValueKey('sales-submodules'),
-              items: visibleTabs,
-              style: UiSubModuleStyle.iconLabelTabs,
-              contentHeight: box.maxHeight.isFinite
-                  ? (box.maxHeight - 56).clamp(160.0, 3000.0).toDouble()
-                  : 480.0,
-              selectedId: activeId,
-              onChanged: (item) => setState(() => _selected = item.id),
-              onReorder: (items) => _reorder(items, visibleTabs),
-              pageBuilder: (_, tab) => _content(data, tab),
-            ),
-          );
-        },
+              OutlinedButton.icon(
+                onPressed: _refresh,
+                icon: const Icon(Icons.refresh),
+                label: const Text('Retry'),
+              ),
+            ],
+          ),
+        );
+      }
+      if (data == null) {
+        return const Center(child: CircularProgressIndicator());
+      }
+      final p = data.policy;
+      if (p.deviceLocked || !p.moduleEnabled || p.accessError != null) {
+        return ModuleBlockedView(policy: p, onRetry: _refresh);
+      }
+      final visibleTabs = _visibleTabs(p);
+      if (visibleTabs.isEmpty) {
+        return const Center(
+          child: Text('No Sales & Billing submodules enabled.'),
+        );
+      }
+      final activeId = visibleTabs.any((t) => t.id == _selected)
+          ? _selected
+          : visibleTabs.first.id;
+      return LayoutBuilder(
+        builder: (context, box) => UiSubModuleNavigation<void>(
+          key: const ValueKey('sales-submodules'),
+          items: visibleTabs,
+          style: UiSubModuleStyle.iconLabelTabs,
+          contentHeight: box.maxHeight.isFinite
+              ? (box.maxHeight - 56).clamp(160.0, 3000.0).toDouble()
+              : 480.0,
+          selectedId: activeId,
+          onChanged: (item) => setState(() => _selected = item.id),
+          onReorder: (items) => _reorder(items, visibleTabs),
+          pageBuilder: (_, tab) => _content(data, tab),
+        ),
       );
+    },
+  );
 }

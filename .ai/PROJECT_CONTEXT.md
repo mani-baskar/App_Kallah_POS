@@ -1313,3 +1313,66 @@ After POS activation, only `app_settings` (`tenant.name` from `/api/v1/devices/s
   2. `lib/features/inventory/inventory_page.dart` & `inventory_service.dart`: Used `InventoryPolicySnapshot.enabledTabIds()` directly and checked for >= 10 canonical 37-key matches before locking out legacy `org_features` catalogs so all 7 Inventory tabs (`Overview`, `Products`, `Categories & Units`, `Stock Balance`, `Count & Adjust`, `Stock Ledger`, `Reorder & Alerts`) render on both Owner and Senior Employee devices even before Hosting's `org_features` table is migrated.
   3. `lib/core/common/controlling/controlling_engine.dart` & `lib/features/administration/backup_sync_page.dart`: Logged and surfaced `Sync Hold` diagnostics in `Backup & Sync`.
 - **Live Bi-Directional Sync Proven:** Created Unit `PCS` (`Pieces · up to 3 decimals`) offline-first on `emulator-5556` (Device A), synced to live Hosting `https://api.kallah.in` via Business Sync v2, synced `emulator-5554` (Device B), and verified `Pieces (PCS · up to 3 decimals)` appeared live in `Categories & Units` on `emulator-5554`.
+
+## 2026-11-24 — Shared output engines and focused implementation review
+
+The owner requested review against the two mapping documents and common engines for images, printing, sharing, scanning and code creation. Baseline was POS fd6ed4b8 on v1.0.1 with a clean checkout. This update covers the shared foundation and selected module entry points. The 460 mapped functions require further domain review before a full-product completion claim.
+
+Implemented common paths
+
+- lib/core/common/print/print_engine.dart generates bounded table PDFs, uses native Flutter shaping for Tamil and other non-ASCII text, opens PDF preview, saves through the file picker, and invokes the OS print dialog. The owner supplies a permission callback checked again at output.
+- lib/core/common/barcode/barcode_engine.dart generates actual Code 128, checked EAN-13 and QR labels with bounded copies. It rejects linear codes whose bars are too narrow for the selected paper.
+- lib/core/common/scan/scan_engine.dart provides Android camera decoding and manual/USB/Bluetooth keyboard input. Leading zeroes survive, embedded control characters and oversized payloads are rejected, and scans return a string for module-owned lookup. Camera work follows lifecycle transitions. Windows uses keyboard scanners.
+- lib/core/common/document_share/document_share_engine.dart reuses existing WhatsApp/Instagram Android adapters and system sharing. Windows uses the OS share fallback. Receipt images require a single-page PDF. Multi-page invoices use the complete PDF. Composer opening supplies no delivery confirmation.
+- lib/core/common/image_process/image_process_engine.dart validates images before publishing, bounds bytes/pixels, disposes image resources, serializes writes per entity, publishes complete generations through a manifest and prunes obsolete generated files. New UID encoding prevents colon/underscore collisions. Existing image folders remain readable. Draft promotion completes the destination before clearing its source.
+
+Correctness corrections
+
+- ModuleFoundation used nonexistent v7 outbox columns (operation_uid, function_code, body_sha256, created_at_ms) and omitted local_seq. Its local-only path now commits the business change, audit and a valid hashed HELD command atomically while suppressing duplicate legacy row events. Held records require an authorized reconciliation path before transmission. A live controller with missing write authority rejects protected writes.
+- Missing device/module, inactive or missing actor assignment, and disabled parent gates deny access. Explicit child grants cannot override disabled submodules. Lease lookup is actor-scoped and write functions require exact lease membership. Policy is re-read inside the SQLite transaction.
+- Decimal parsing uses integer arithmetic. CSV exports quote carriage returns, sanitize file prefixes and neutralize formula-like text.
+- Sales, Orders, Assets and Reports constants now reference existing catalog keys. Reports reloads data/permissions for export and limits visible/exported metrics by granted report functions. Sales less purchases and expenses is labelled accordingly.
+- Additional unapproved runtime constants in other services are listed below. Mapping a read permission to a financial write requires domain review.
+
+Module connections
+
+- Sales billing uses exact scan resolution and rejects ambiguous matches. Posted invoice output reloads the protected branch invoice before PDF, print, WhatsApp, system sharing or Instagram receipt output.
+- Inventory replaces decorative pipe characters with a real barcode/QR PDF, adds camera/hardware lookup and product image sharing. Label/image output uses inventory.products.product_lifecycle. Lookup uses inventory.products.product_lookup.
+- Assets reuses the composer under assets.asset_register.qr_label with QR initially selected.
+- Orders prints a current kitchen order copy under orders.kitchen.generate_kot. Immutable versioned KOT dispatch history requires further domain work.
+- Reports offers PDF preview/print/share under reports.report_studio.export_pdf. Definition editing uses reports.report_studio.pivot_table.
+
+Dependencies and platform scope
+
+- Added mobile_scanner 7.5.0 and printing 5.14.3. Printing stays below 5.15 because the existing Excel importer requires XML 6 while printing 5.15 requires PDF/XML 7.
+- Android declares camera permission and an optional camera feature. Camera access begins when the user chooses it.
+- Updated generated Windows printing registration.
+- API Publish, Admin Dev_v01 and Hosting were outside the edit scope. This update supplies POS-local output services and introduces no server endpoint or physical table.
+- Physical printer/camera acceptance, Instagram/WhatsApp composer behavior and native language-font rendering remain device checks. Transport-specific Bluetooth/ESC-POS/ZPL drivers require reviewed implementation. The implemented OS print path uses installed print services/drivers.
+
+Basic verification
+
+Formatting, targeted analysis and essential common-engine tests are recorded in the delivery commit. The old Sales widget-test file contains constructor contracts predating current Antigravity widgets and needs fixture maintenance before it can serve as a regression gate.
+
+Remaining runtime function-key reconciliation
+
+- lib/features/branches/branches_service.dart — branches.branch_configuration.view, branches.branch_management.list, branches.branch_performance.summary, branches.overview.open, branches.staff_allocation.list, branches.stock_transfer.create, branches.stock_transfer.list
+- lib/features/cash/cash_service.dart — cash.audit.export, cash.audit.list, cash.overview.balance, cash.overview.kpis, cash.overview.quick_actions, cash.payments.confirm_upi, cash.payments.filter, cash.payments.list, cash.payments.record, cash.reconciliation.approve, cash.reconciliation.count, cash.reconciliation.variance, cash.register.cash_in, cash.register.cash_out, cash.register.close, cash.register.status, cash.shifts.handover, cash.shifts.list, cash.shifts.summary, cash.transfers.bank_deposit, cash.transfers.list, cash.transfers.safe_drop
+- lib/features/customers/customers_service.dart — customers.communication_engagement.follow_up, customers.communication_engagement.history, customers.communication_engagement.log, customers.credit_dues.handoff, customers.credit_dues.summary, customers.credit_dues.terms, customers.customer_directory.create, customers.customer_directory.edit, customers.customer_directory.lifecycle, customers.customer_directory.list, customers.customer_directory.lookup, customers.customer_directory.profile, customers.customer_groups.list, customers.customer_groups.manage, customers.customer_groups.membership, customers.feedback_insights.export, customers.feedback_insights.list, customers.feedback_insights.record, customers.feedback_insights.summary, customers.loyalty_rewards.earn, customers.loyalty_rewards.history, customers.loyalty_rewards.redeem, customers.loyalty_rewards.summary, customers.overview.kpis, customers.overview.open, customers.overview.quick_actions, customers.overview.top_customers
+- lib/features/employees/employees_service.dart — employees.attendance_shifts.list, employees.attendance_shifts.punch, employees.documents_history.list, employees.incentives_performance.list, employees.leave_management.apply, employees.leave_management.decide, employees.leave_management.list, employees.overview.open, employees.salary_payroll.list, employees.salary_payroll.post, employees.staff_directory.list, employees.staff_directory.profile
+- lib/features/expenses/expenses_service.dart — expenses.approvals_controls.list, expenses.bills_due_tracking.list, expenses.budget_reports.budgets, expenses.budget_reports.export, expenses.expense_entry.create, expenses.expense_entry.list, expenses.expense_entry.receipt, expenses.overview.by_category, expenses.overview.kpis, expenses.recurring_expenses.create, expenses.recurring_expenses.list, expenses.staff_reimbursements.list
+- lib/features/purchase/purchase_service.dart — purchase.history.detail, purchase.history.export, purchase.history.list, purchase.invoices.list, purchase.invoices.payable, purchase.invoices.post, purchase.orders.cancel, purchase.orders.create, purchase.orders.edit, purchase.orders.list, purchase.overview.kpis, purchase.overview.pending, purchase.overview.quick_actions, purchase.planning.approve, purchase.planning.draft, purchase.planning.suggestions, purchase.receipts.cost_layer, purchase.receipts.list, purchase.receipts.post
+- lib/features/returns/returns_service.dart — returns.approvals_disputes.decide, returns.approvals_disputes.dispute, returns.approvals_disputes.list, returns.damaged_items.list, returns.damaged_items.log, returns.damaged_items.quarantine, returns.damaged_items.write_off, returns.exchanges.create, returns.exchanges.list, returns.history.audit, returns.history.detail, returns.history.export, returns.history.list, returns.overview.kpis, returns.overview.quick_actions, returns.overview.recent, returns.refunds.credit_note, returns.refunds.history, returns.refunds.process, returns.sales_returns.create, returns.sales_returns.list, returns.sales_returns.restock
+- lib/features/suppliers/suppliers_service.dart — suppliers.overview.kpis, suppliers.overview.quick_actions, suppliers.overview.top_suppliers, suppliers.purchase_coordination.create_po, suppliers.purchase_coordination.open_pos, suppliers.purchase_coordination.track_delivery, suppliers.quotations_comparison.compare, suppliers.quotations_comparison.history, suppliers.quotations_comparison.select_best, suppliers.supplier_catalog.list, suppliers.supplier_catalog.manage, suppliers.supplier_catalog.price_update, suppliers.supplier_connect_performance.export, suppliers.supplier_connect_performance.log_note, suppliers.supplier_connect_performance.rating, suppliers.supplier_connect_performance.summary, suppliers.supplier_credit_ledger.ledger, suppliers.supplier_credit_ledger.settlement, suppliers.supplier_credit_ledger.terms, suppliers.supplier_directory.contacts, suppliers.supplier_directory.create, suppliers.supplier_directory.edit, suppliers.supplier_directory.lifecycle, suppliers.supplier_directory.list
+- lib/features/credit_dues/credit_dues_service.dart — credit.accounts.create, credit.accounts.limit, credit.accounts.list, credit.collections.list, credit.collections.record, credit.due_management.overdue, credit.follow_up.log, credit.overview.aging, credit.overview.kpis, credit.settlements.list, credit.settlements.post, credit.supplier_dues.list, credit.supplier_dues.pay
+
+
+Final basic-check results for this checkpoint
+
+- Dependency resolution passed with exactly three added packages (mobile_scanner, printing and its pdf_widget_wrapper dependency). Existing PDF/Excel versions were retained.
+- Dart formatting passed on the modified source and focused test file.
+- Targeted Dart analysis passed with zero errors and zero warnings. Six informational style findings remain in existing Sales/Inventory expressions.
+- flutter test --no-pub --reporter expanded test/common_engines_test.dart passed all 3 focused tests. Coverage includes EAN checksum/label PDF, mixed Tamil text PDF construction, scanner normalization, exact decimal conversion, invalid image replacement, media UID separation, transactional business/audit/held outbox, rollback and parent/actor denial.
+- The PDF library emits its general Helvetica Unicode diagnostic while constructing default themes. Non-ASCII document content is rendered through the bounded local Flutter text path. Native glyph/print acceptance remains a device check.
+- git diff --check passed at delivery.
+- Native Android/Windows builds, printer output, camera hardware and external composer delivery require separate acceptance. This task ran basic source and focused local checks.

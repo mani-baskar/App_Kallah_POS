@@ -10,18 +10,18 @@ import '../sales/sales_service.dart';
 
 /// Canonical `orders.*` function keys enforced strictly (including on Primary Owner).
 abstract final class OrdersFunctionKeys {
-  static const overviewOpen = 'orders.overview.open';
-  static const newOrderCreate = 'orders.new_order.create';
-  static const liveOrdersList = 'orders.live_orders.list';
-  static const liveOrdersHandoff = 'orders.live_orders.handoff';
-  static const tablesList = 'orders.tables_seating.list';
-  static const tablesManage = 'orders.tables_seating.manage';
-  static const kitchenList = 'orders.kitchen_kot.list';
-  static const kitchenStage = 'orders.kitchen_kot.stage';
-  static const mgmtTransfer = 'orders.order_management.transfer';
-  static const mgmtMerge = 'orders.order_management.merge';
-  static const mgmtCancel = 'orders.order_management.cancel';
-  static const historyList = 'orders.order_history.list';
+  static const overviewOpen = 'orders.overview.active_orders_count';
+  static const newOrderCreate = 'orders.new_order.save_open_order';
+  static const liveOrdersList = 'orders.live_orders.running_order_list';
+  static const liveOrdersHandoff = 'orders.live_orders.send_to_billing';
+  static const tablesList = 'orders.tables.table_directory';
+  static const tablesManage = 'orders.tables.create_table';
+  static const kitchenList = 'orders.kitchen.ticket_queue_preview';
+  static const kitchenStage = 'orders.kitchen.preparation_status';
+  static const mgmtTransfer = 'orders.management.table_transfer';
+  static const mgmtMerge = 'orders.management.merge_orders';
+  static const mgmtCancel = 'orders.management.cancel_open_order';
+  static const historyList = 'orders.history.order_list';
 
   static const all = <String>[
     overviewOpen,
@@ -86,11 +86,11 @@ class OrdersSnapshot {
 
 class OrdersService {
   OrdersService(this.database, {this.controller})
-      : foundation = ModuleFoundation(
-          database,
-          moduleCode: 'orders',
-          controller: controller,
-        );
+    : foundation = ModuleFoundation(
+        database,
+        moduleCode: 'orders',
+        controller: controller,
+      );
 
   final AppDatabase database;
   final ControllingEngine? controller;
@@ -101,9 +101,10 @@ class OrdersService {
   static String money(int paise) => SalesService.money(paise);
   static String quantity(int milli) => SalesService.qty(milli);
 
-  String _uid() => List<int>.generate(16, (_) => _random.nextInt(256))
-      .map((v) => v.toRadixString(16).padLeft(2, '0'))
-      .join();
+  String _uid() => List<int>.generate(
+    16,
+    (_) => _random.nextInt(256),
+  ).map((v) => v.toRadixString(16).padLeft(2, '0')).join();
 
   String _orderNumber() =>
       'ORD-${DateTime.now().toUtc().microsecondsSinceEpoch}-${_uid().substring(0, 6)}';
@@ -169,7 +170,8 @@ class OrdersService {
   ) async {
     final rows = await txn.query(
       'pos_sales',
-      where: "sale_id=? AND branch_id=? AND sale_no LIKE 'ORD-%' "
+      where:
+          "sale_id=? AND branch_id=? AND sale_no LIKE 'ORD-%' "
           'AND deleted_at_ms IS NULL',
       whereArgs: [orderId, branchId],
       limit: 1,
@@ -190,7 +192,8 @@ class OrdersService {
     final rows = await txn.query(
       'biz_resources',
       columns: ['resource_id'],
-      where: "resource_id=? AND branch_id=? AND resource_type='TABLE' "
+      where:
+          "resource_id=? AND branch_id=? AND resource_type='TABLE' "
           "AND status='ACTIVE' AND deleted_at_ms IS NULL",
       whereArgs: [tableId, branchId],
       limit: 1,
@@ -214,7 +217,9 @@ class OrdersService {
 
   Future<OrdersSnapshot> load() async {
     final policy = await foundation.loadPolicy();
-    if (policy.deviceLocked || !policy.moduleEnabled || policy.accessError != null) {
+    if (policy.deviceLocked ||
+        !policy.moduleEnabled ||
+        policy.accessError != null) {
       return OrdersSnapshot(
         policy: policy,
         products: const [],
@@ -486,8 +491,9 @@ class OrdersService {
             'state': cleanStage,
             'document_no': saleNo,
             'occurred_at_ms': now,
-            'completed_at_ms':
-                (cleanStage == 'READY' || cleanStage == 'SERVED') ? now : null,
+            'completed_at_ms': (cleanStage == 'READY' || cleanStage == 'SERVED')
+                ? now
+                : null,
             'modified_at_ms': now,
           },
         },
@@ -495,8 +501,7 @@ class OrdersService {
       writeLocal: (txn, policy) async {
         final existing = await txn.query(
           'ops_document_steps',
-          where:
-              "branch_id=? AND step_kind='KOT' AND source_uid=? AND deleted_at_ms IS NULL",
+          where: "branch_id=? AND step_kind='KOT' AND source_uid=? AND deleted_at_ms IS NULL",
           whereArgs: [policy.branchId, saleUid],
           limit: 1,
         );
@@ -510,8 +515,9 @@ class OrdersService {
             'state': cleanStage,
             'document_no': saleNo,
             'occurred_at_ms': now,
-            'completed_at_ms':
-                (cleanStage == 'READY' || cleanStage == 'SERVED') ? now : null,
+            'completed_at_ms': (cleanStage == 'READY' || cleanStage == 'SERVED')
+                ? now
+                : null,
             'record_version': 1,
             'modified_at_ms': now,
           });
@@ -522,7 +528,9 @@ class OrdersService {
               'counterparty_ref': cleanStation,
               'state': cleanStage,
               'completed_at_ms':
-                  (cleanStage == 'READY' || cleanStage == 'SERVED') ? now : null,
+                  (cleanStage == 'READY' || cleanStage == 'SERVED')
+                  ? now
+                  : null,
               'modified_at_ms': now,
             },
             where: 'branch_id=? AND record_uid=?',
@@ -572,7 +580,8 @@ class OrdersService {
         final changed = await txn.update(
           'pos_sales',
           {'resource_id': tableId},
-          where: "sale_id=? AND branch_id=? AND status='OPEN' AND row_version=?",
+          where:
+              "sale_id=? AND branch_id=? AND status='OPEN' AND row_version=?",
           whereArgs: [orderId, branchId, expectedVersion],
         );
         if (changed != 1) throw StateError('Order transfer conflict.');
@@ -785,7 +794,8 @@ class OrdersService {
         final count = await txn.update(
           'pos_sales',
           {'status': 'DRAFT'},
-          where: "sale_id=? AND branch_id=? AND status='OPEN' AND row_version=?",
+          where:
+              "sale_id=? AND branch_id=? AND status='OPEN' AND row_version=?",
           whereArgs: [orderId, branchId, expectedVersion],
         );
         if (count != 1) throw StateError('Order handoff conflict.');
@@ -867,7 +877,8 @@ class OrdersService {
           final occupied = await txn.query(
             'pos_sales',
             columns: ['sale_id'],
-            where: "branch_id=? AND resource_id=? "
+            where:
+                "branch_id=? AND resource_id=? "
                 "AND status='OPEN' AND deleted_at_ms IS NULL",
             whereArgs: [branchId, tableId],
             limit: 1,
@@ -881,7 +892,8 @@ class OrdersService {
           final current = await txn.query(
             'biz_resources',
             columns: ['details_json'],
-            where: "resource_id=? AND branch_id=? AND resource_type='TABLE' "
+            where:
+                "resource_id=? AND branch_id=? AND resource_type='TABLE' "
                 'AND deleted_at_ms IS NULL',
             whereArgs: [tableId, branchId],
             limit: 1,

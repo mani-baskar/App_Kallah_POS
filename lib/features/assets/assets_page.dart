@@ -10,6 +10,7 @@ import '../../core/common/module_foundation/module_foundation.dart';
 import '../../core/database/app_database.dart';
 import '../../ui_kit/ui_kit.dart';
 import 'assets_service.dart';
+import '../../core/common/barcode/barcode_engine.dart';
 
 class AssetsPage extends StatefulWidget {
   const AssetsPage({super.key, required this.database, this.controller});
@@ -32,9 +33,17 @@ class _AssetsPageState extends State<AssetsPage> {
 
   static const _tabs = <UiItem<void>>[
     UiItem(id: 'overview', title: 'Overview', icon: Icons.dashboard_outlined),
-    UiItem(id: 'register', title: 'Asset Register', icon: Icons.precision_manufacturing_outlined),
+    UiItem(
+      id: 'register',
+      title: 'Asset Register',
+      icon: Icons.precision_manufacturing_outlined,
+    ),
     UiItem(id: 'maintenance', title: 'Maintenance', icon: Icons.build_outlined),
-    UiItem(id: 'warranty', title: 'Warranty & AMC', icon: Icons.verified_user_outlined),
+    UiItem(
+      id: 'warranty',
+      title: 'Warranty & AMC',
+      icon: Icons.verified_user_outlined,
+    ),
   ];
 
   @override
@@ -44,7 +53,10 @@ class _AssetsPageState extends State<AssetsPage> {
   }
 
   @override
-  void dispose() { _sub?.cancel(); super.dispose(); }
+  void dispose() {
+    _sub?.cancel();
+    super.dispose();
+  }
 
   void _refresh() {
     if (!mounted) return;
@@ -54,11 +66,11 @@ class _AssetsPageState extends State<AssetsPage> {
   }
 
   List<UiItem<void>> _visibleTabs(ModulePolicySnapshot p) => [
-        if (p.can(AssetsFunctionKeys.overviewOpen)) _tabs[0],
-        if (p.can(AssetsFunctionKeys.registerList)) _tabs[1],
-        if (p.can(AssetsFunctionKeys.maintenanceList)) _tabs[2],
-        if (p.can(AssetsFunctionKeys.warrantyList)) _tabs[3],
-      ];
+    if (p.can(AssetsFunctionKeys.overviewOpen)) _tabs[0],
+    if (p.can(AssetsFunctionKeys.registerList)) _tabs[1],
+    if (p.can(AssetsFunctionKeys.maintenanceList)) _tabs[2],
+    if (p.can(AssetsFunctionKeys.warrantyList)) _tabs[3],
+  ];
 
   Future<void> _openAssetDialog() async {
     final saved = await showDialog<bool>(
@@ -77,35 +89,65 @@ class _AssetsPageState extends State<AssetsPage> {
     if (saved == true && mounted) _refresh();
   }
 
+  Future<void> _assetLabel(Map<String, Object?> asset) async {
+    Future<void> authorize() async {
+      final policy = await _service.foundation.loadPolicy();
+      if (!policy.can('assets.asset_register.qr_label')) {
+        throw StateError('Asset label access denied');
+      }
+    }
+
+    try {
+      await authorize();
+      if (!mounted) return;
+      await BarcodeEngine.previewLabel(
+        context: context,
+        value: asset['resource_uid'].toString(),
+        title: asset['resource_code'].toString(),
+        initialFormat: CodeFormat.qr,
+        authorize: authorize,
+      );
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('$error')));
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) => FutureBuilder<AssetsSnapshot>(
-        future: _snapshot,
-        builder: (context, result) {
-          if (result.hasData) _lastData = result.requireData;
-          final data = result.data ?? _lastData;
-          if (data == null) return const Center(child: CircularProgressIndicator());
-          final p = data.policy;
-          if (p.deviceLocked || !p.moduleEnabled || p.accessError != null) {
-            return ModuleBlockedView(policy: p, onRetry: _refresh);
-          }
-          final visible = _visibleTabs(p);
-          if (visible.isEmpty) return const Center(child: Text('No Assets submodules enabled.'));
-          final activeId = visible.any((t) => t.id == _selectedId) ? _selectedId : visible.first.id;
-          return LayoutBuilder(
-            builder: (context, c) => UiSubModuleNavigation<void>(
-              key: const ValueKey('assets-submodules'),
-              items: visible,
-              style: UiSubModuleStyle.iconLabelTabs,
-              selectedId: activeId,
-              contentHeight: c.maxHeight.isFinite
-                  ? (c.maxHeight - 56).clamp(1.0, 3000.0).toDouble()
-                  : 480.0,
-              onChanged: (tab) => setState(() => _selectedId = tab.id),
-              pageBuilder: (_, tab) => _buildTab(data, tab.id),
-            ),
-          );
-        },
+    future: _snapshot,
+    builder: (context, result) {
+      if (result.hasData) _lastData = result.requireData;
+      final data = result.data ?? _lastData;
+      if (data == null) return const Center(child: CircularProgressIndicator());
+      final p = data.policy;
+      if (p.deviceLocked || !p.moduleEnabled || p.accessError != null) {
+        return ModuleBlockedView(policy: p, onRetry: _refresh);
+      }
+      final visible = _visibleTabs(p);
+      if (visible.isEmpty) {
+        return const Center(child: Text('No Assets submodules enabled.'));
+      }
+      final activeId = visible.any((t) => t.id == _selectedId)
+          ? _selectedId
+          : visible.first.id;
+      return LayoutBuilder(
+        builder: (context, c) => UiSubModuleNavigation<void>(
+          key: const ValueKey('assets-submodules'),
+          items: visible,
+          style: UiSubModuleStyle.iconLabelTabs,
+          selectedId: activeId,
+          contentHeight: c.maxHeight.isFinite
+              ? (c.maxHeight - 56).clamp(1.0, 3000.0).toDouble()
+              : 480.0,
+          onChanged: (tab) => setState(() => _selectedId = tab.id),
+          pageBuilder: (_, tab) => _buildTab(data, tab.id),
+        ),
       );
+    },
+  );
 
   Widget _buildTab(AssetsSnapshot data, String id) {
     final p = data.policy;
@@ -114,7 +156,10 @@ class _AssetsPageState extends State<AssetsPage> {
         return ListView(
           padding: const EdgeInsets.all(14),
           children: [
-            Text('Assets & Equipment Overview', style: Theme.of(context).textTheme.titleLarge),
+            Text(
+              'Assets & Equipment Overview',
+              style: Theme.of(context).textTheme.titleLarge,
+            ),
             const SizedBox(height: 10),
             Wrap(
               spacing: 10,
@@ -151,7 +196,12 @@ class _AssetsPageState extends State<AssetsPage> {
           children: [
             Row(
               children: [
-                Expanded(child: Text('Asset Register (${data.assets.length})', style: Theme.of(context).textTheme.titleMedium)),
+                Expanded(
+                  child: Text(
+                    'Asset Register (${data.assets.length})',
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                ),
                 if (p.can(AssetsFunctionKeys.registerCreate))
                   FilledButton.icon(
                     onPressed: _openAssetDialog,
@@ -172,7 +222,16 @@ class _AssetsPageState extends State<AssetsPage> {
                       entityUid: '${a['resource_uid'] ?? ''}',
                       label: '${a['resource_name'] ?? ''}',
                     ),
-                    title: Text('${a['resource_name']} (${a['resource_code']})'),
+                    title: Text(
+                      '${a['resource_name']} (${a['resource_code']})',
+                    ),
+                    trailing: p.can('assets.asset_register.qr_label')
+                        ? IconButton(
+                            tooltip: 'Asset barcode / QR label',
+                            icon: const Icon(Icons.qr_code_2),
+                            onPressed: () => _assetLabel(a),
+                          )
+                        : null,
                     subtitle: Text('${a['resource_type']} · ${a['status']}'),
                   ),
                 ),
@@ -184,7 +243,12 @@ class _AssetsPageState extends State<AssetsPage> {
           children: [
             Row(
               children: [
-                Expanded(child: Text('Maintenance Jobs (${data.jobs.length})', style: Theme.of(context).textTheme.titleMedium)),
+                Expanded(
+                  child: Text(
+                    'Maintenance Jobs (${data.jobs.length})',
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                ),
                 if (p.can(AssetsFunctionKeys.maintenanceCreate))
                   FilledButton.tonalIcon(
                     onPressed: () => _openMaintDialog(data.assets),
@@ -201,9 +265,17 @@ class _AssetsPageState extends State<AssetsPage> {
                 Card(
                   child: ListTile(
                     leading: const Icon(Icons.build_outlined),
-                    title: Text('${j['note'] ?? j['job_kind']} (${j['state']})'),
-                    subtitle: Text('Due ${ModuleFoundation.formatDate(ModuleFoundation.number(j['due_ms']))}'),
-                    trailing: Text(ModuleFoundation.rupees(ModuleFoundation.number(j['cost_paise']))),
+                    title: Text(
+                      '${j['note'] ?? j['job_kind']} (${j['state']})',
+                    ),
+                    subtitle: Text(
+                      'Due ${ModuleFoundation.formatDate(ModuleFoundation.number(j['due_ms']))}',
+                    ),
+                    trailing: Text(
+                      ModuleFoundation.rupees(
+                        ModuleFoundation.number(j['cost_paise']),
+                      ),
+                    ),
                   ),
                 ),
           ],
@@ -212,17 +284,26 @@ class _AssetsPageState extends State<AssetsPage> {
         return ListView(
           padding: const EdgeInsets.all(14),
           children: [
-            Text('Warranty & AMC Contracts (${data.agreements.length})', style: Theme.of(context).textTheme.titleMedium),
+            Text(
+              'Warranty & AMC Contracts (${data.agreements.length})',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
             const SizedBox(height: 8),
             if (data.agreements.isEmpty)
-              const ListTile(title: Text('No warranty/AMC contracts recorded yet.'))
+              const ListTile(
+                title: Text('No warranty/AMC contracts recorded yet.'),
+              )
             else
               for (final ag in data.agreements)
                 Card(
                   child: ListTile(
                     leading: const Icon(Icons.verified_user_outlined),
-                    title: Text('${ag['agreement_kind']} · ${ag['vendor_name'] ?? ''}'),
-                    subtitle: Text('Ends ${ModuleFoundation.formatDate(ModuleFoundation.number(ag['end_ms']))}'),
+                    title: Text(
+                      '${ag['agreement_kind']} · ${ag['vendor_name'] ?? ''}',
+                    ),
+                    subtitle: Text(
+                      'Ends ${ModuleFoundation.formatDate(ModuleFoundation.number(ag['end_ms']))}',
+                    ),
                   ),
                 ),
           ],
@@ -247,52 +328,81 @@ class _AssetDialogState extends State<_AssetDialog> {
   String? _error;
 
   @override
-  void dispose() { _name.dispose(); _details.dispose(); super.dispose(); }
+  void dispose() {
+    _name.dispose();
+    _details.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-        title: const Text('Register Asset / Equipment'),
-        content: SingleChildScrollView(
-          child: SizedBox(
-            width: 420,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                SmartSuggestionField(
-                  controller: _name,
-                  kind: 'asset',
-                  labelText: 'Asset name *',
-                  autofocus: true,
-                ),
-                const SizedBox(height: 10),
-                EntityImagePickerField(
-                  entityKind: 'asset',
-                  entityUid: 'draft_ast_${DateTime.now().millisecondsSinceEpoch}',
-                  label: _name.text,
-                  onChanged: (_) {},
-                ),
-                TextField(controller: _details, decoration: const InputDecoration(labelText: 'Serial / Model / Location')),
-                if (_error != null) Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
-              ],
+    title: const Text('Register Asset / Equipment'),
+    content: SingleChildScrollView(
+      child: SizedBox(
+        width: 420,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SmartSuggestionField(
+              controller: _name,
+              kind: 'asset',
+              labelText: 'Asset name *',
+              autofocus: true,
             ),
-          ),
+            const SizedBox(height: 10),
+            EntityImagePickerField(
+              entityKind: 'asset',
+              entityUid: 'draft_ast_${DateTime.now().millisecondsSinceEpoch}',
+              label: _name.text,
+              onChanged: (_) {},
+            ),
+            TextField(
+              controller: _details,
+              decoration: const InputDecoration(
+                labelText: 'Serial / Model / Location',
+              ),
+            ),
+            if (_error != null)
+              Text(
+                _error!,
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              ),
+          ],
         ),
-        actions: [
-          TextButton(onPressed: _saving ? null : () => Navigator.pop(context, false), child: const Text('Cancel')),
-          FilledButton(
-            onPressed: _saving ? null : () async {
-              setState(() { _saving = true; _error = null; });
-              try {
-                await widget.service.saveAsset(name: _name.text, details: _details.text);
-                if (context.mounted) Navigator.pop(context, true);
-              } catch (e) {
-                if (mounted) setState(() { _error = '$e'; _saving = false; });
-              }
-            },
-            child: const Text('Save'),
-          ),
-        ],
-      );
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: _saving ? null : () => Navigator.pop(context, false),
+        child: const Text('Cancel'),
+      ),
+      FilledButton(
+        onPressed: _saving
+            ? null
+            : () async {
+                setState(() {
+                  _saving = true;
+                  _error = null;
+                });
+                try {
+                  await widget.service.saveAsset(
+                    name: _name.text,
+                    details: _details.text,
+                  );
+                  if (context.mounted) Navigator.pop(context, true);
+                } catch (e) {
+                  if (mounted) {
+                    setState(() {
+                      _error = '$e';
+                      _saving = false;
+                    });
+                  }
+                }
+              },
+        child: const Text('Save'),
+      ),
+    ],
+  );
 }
 
 class _MaintenanceDialog extends StatefulWidget {
@@ -311,44 +421,83 @@ class _MaintenanceDialogState extends State<_MaintenanceDialog> {
   String? _error;
 
   @override
-  void dispose() { _summary.dispose(); _cost.dispose(); super.dispose(); }
+  void dispose() {
+    _summary.dispose();
+    _cost.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-        title: const Text('Schedule Maintenance'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            DropdownButtonFormField<String>(
-              initialValue: _assetUid,
-              isExpanded: true,
-              decoration: const InputDecoration(labelText: 'Asset *'),
-              items: [for (final a in widget.assets) DropdownMenuItem(value: '${a['resource_uid']}', child: Text('${a['resource_name']}'))],
-              onChanged: (v) { if (v != null) setState(() => _assetUid = v); },
-            ),
-            TextField(controller: _summary, autofocus: true, decoration: const InputDecoration(labelText: 'Service / Repair Task *')),
-            TextField(controller: _cost, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Estimated Cost ₹')),
-            if (_error != null) Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+    title: const Text('Schedule Maintenance'),
+    content: Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        DropdownButtonFormField<String>(
+          initialValue: _assetUid,
+          isExpanded: true,
+          decoration: const InputDecoration(labelText: 'Asset *'),
+          items: [
+            for (final a in widget.assets)
+              DropdownMenuItem(
+                value: '${a['resource_uid']}',
+                child: Text('${a['resource_name']}'),
+              ),
           ],
+          onChanged: (v) {
+            if (v != null) setState(() => _assetUid = v);
+          },
         ),
-        actions: [
-          TextButton(onPressed: _saving ? null : () => Navigator.pop(context, false), child: const Text('Cancel')),
-          FilledButton(
-            onPressed: _saving ? null : () async {
-              setState(() { _saving = true; _error = null; });
-              try {
-                await widget.service.scheduleMaintenance(
-                  assetUid: _assetUid,
-                  title: _summary.text,
-                  costPaise: ModuleFoundation.parsePaise(_cost.text),
-                );
-                if (context.mounted) Navigator.pop(context, true);
-              } catch (e) {
-                if (mounted) setState(() { _error = '$e'; _saving = false; });
-              }
-            },
-            child: const Text('Schedule'),
+        TextField(
+          controller: _summary,
+          autofocus: true,
+          decoration: const InputDecoration(
+            labelText: 'Service / Repair Task *',
           ),
-        ],
-      );
+        ),
+        TextField(
+          controller: _cost,
+          keyboardType: TextInputType.number,
+          decoration: const InputDecoration(labelText: 'Estimated Cost ₹'),
+        ),
+        if (_error != null)
+          Text(
+            _error!,
+            style: TextStyle(color: Theme.of(context).colorScheme.error),
+          ),
+      ],
+    ),
+    actions: [
+      TextButton(
+        onPressed: _saving ? null : () => Navigator.pop(context, false),
+        child: const Text('Cancel'),
+      ),
+      FilledButton(
+        onPressed: _saving
+            ? null
+            : () async {
+                setState(() {
+                  _saving = true;
+                  _error = null;
+                });
+                try {
+                  await widget.service.scheduleMaintenance(
+                    assetUid: _assetUid,
+                    title: _summary.text,
+                    costPaise: ModuleFoundation.parsePaise(_cost.text),
+                  );
+                  if (context.mounted) Navigator.pop(context, true);
+                } catch (e) {
+                  if (mounted) {
+                    setState(() {
+                      _error = '$e';
+                      _saving = false;
+                    });
+                  }
+                }
+              },
+        child: const Text('Schedule'),
+      ),
+    ],
+  );
 }

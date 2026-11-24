@@ -5,15 +5,15 @@ import '../../core/database/app_database.dart';
 /// All 40 canonical `assets.*` function keys.
 abstract final class AssetsFunctionKeys {
   static const overviewOpen = 'assets.overview.open';
-  static const registerList = 'assets.asset_register.list';
-  static const registerCreate = 'assets.asset_register.create';
-  static const maintenanceList = 'assets.maintenance.list';
-  static const maintenanceCreate = 'assets.maintenance.create';
-  static const assignmentList = 'assets.asset_assignment.list';
-  static const warrantyList = 'assets.warranty_amc.list';
-  static const warrantyCreate = 'assets.warranty_amc.create';
-  static const lifecycleList = 'assets.asset_lifecycle.list';
-  static const reportsAlerts = 'assets.reports_alerts.summary';
+  static const registerList = 'assets.asset_register.list_assets';
+  static const registerCreate = 'assets.asset_register.register_asset';
+  static const maintenanceList = 'assets.maintenance.open';
+  static const maintenanceCreate = 'assets.maintenance.create_work_order';
+  static const assignmentList = 'assets.asset_assignment.open';
+  static const warrantyList = 'assets.warranty_amc.open';
+  static const warrantyCreate = 'assets.warranty_amc.amc_contract';
+  static const lifecycleList = 'assets.asset_lifecycle.open';
+  static const reportsAlerts = 'assets.reports_alerts.open';
 }
 
 class AssetsSnapshot {
@@ -32,11 +32,11 @@ class AssetsSnapshot {
 
 class AssetsService {
   AssetsService(this.database, {this.controller})
-      : foundation = ModuleFoundation(
-          database,
-          moduleCode: 'assets',
-          controller: controller,
-        );
+    : foundation = ModuleFoundation(
+        database,
+        moduleCode: 'assets',
+        controller: controller,
+      );
 
   final AppDatabase database;
   final ControllingEngine? controller;
@@ -133,7 +133,9 @@ class AssetsService {
     required String title,
     int costPaise = 0,
   }) async {
-    if (title.trim().isEmpty) throw const FormatException('Maintenance description required.');
+    if (title.trim().isEmpty) {
+      throw const FormatException('Maintenance description required.');
+    }
     final db = await database.open();
     final uid = await foundation.newUid(db, 'ajob');
     final nowMs = DateTime.now().toUtc().millisecondsSinceEpoch;

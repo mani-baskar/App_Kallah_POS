@@ -12,22 +12,26 @@ import '../inventory/inventory_service.dart';
 /// Canonical `sales.*` function keys enforced strictly (including on Primary Owner).
 abstract final class SalesFunctionKeys {
   static const overviewOpen = 'sales.overview.open';
-  static const billingCreate = 'sales.new_billing.create';
-  static const billingHold = 'sales.new_billing.hold';
-  static const billingDiscount = 'sales.new_billing.discount';
+  static const billingOpen = 'sales.billing.open';
+  static const sharePdf = 'sales.history.share_whatsapp_pdf';
+  static const shareReceipt = 'sales.history.share_text_invoice';
+  static const billingCreate = 'sales.billing.post_bill';
+  static const billingHold = 'sales.hold.resume_held_bill';
+  static const billingDiscount = 'sales.billing.apply_bill_discount';
 
-  static const quotationsList = 'sales.quotations_orders.list';
-  static const quotationsCreate = 'sales.quotations_orders.create';
-  static const quotationsConvert = 'sales.quotations_orders.convert';
+  static const quotationsList = 'sales.quotation.create_quotation';
+  static const quotationsCreate = 'sales.quotation.create_quotation';
+  static const quotationsConvert =
+      'sales.quotation.convert_proforma_to_invoice';
 
-  static const holdList = 'sales.hold_recurring.list';
-  static const holdVoid = 'sales.hold_recurring.void';
-  static const recurringManage = 'sales.hold_recurring.recurring';
+  static const holdList = 'sales.hold.resume_held_bill';
+  static const holdVoid = 'sales.hold.resume_held_bill';
+  static const recurringManage = 'sales.hold.create_recurring_schedule';
 
-  static const historyList = 'sales.sales_history.list';
-  static const paymentsList = 'sales.payments_credit.list';
-  static const paymentsCollect = 'sales.payments_credit.collect';
-  static const bulkImport = 'sales.bulk_import.import';
+  static const historyList = 'sales.history.preserve_invoice_snapshot';
+  static const paymentsList = 'sales.overview.payment_method_summary_link';
+  static const paymentsCollect = 'sales.payments.record_cash_collection';
+  static const bulkImport = 'sales.import.confirm_local_history_import';
 
   static const all = <String>[
     overviewOpen,
@@ -112,23 +116,23 @@ class SalesSnapshot {
         (int value, row) => value + SalesService.integer(row['total_paise']),
       );
   int get outstanding => posted.fold(
-        0,
-        (int value, row) =>
-            value +
-            (SalesService.integer(row['total_paise']) -
-                    SalesService.integer(row['paid_paise']))
-                .clamp(0, 1 << 62)
-                .toInt(),
-      );
+    0,
+    (int value, row) =>
+        value +
+        (SalesService.integer(row['total_paise']) -
+                SalesService.integer(row['paid_paise']))
+            .clamp(0, 1 << 62)
+            .toInt(),
+  );
 }
 
 class SalesService {
   SalesService(this.database, {this.controller})
-      : foundation = ModuleFoundation(
-          database,
-          moduleCode: 'sales',
-          controller: controller,
-        );
+    : foundation = ModuleFoundation(
+        database,
+        moduleCode: 'sales',
+        controller: controller,
+      );
 
   final AppDatabase database;
   final ControllingEngine? controller;
@@ -158,14 +162,17 @@ class SalesService {
 
   static int get istTodayStartMs {
     final local = DateTime.now().toUtc().add(const Duration(minutes: 330));
-    return DateTime.utc(local.year, local.month, local.day)
-        .subtract(const Duration(minutes: 330))
-        .millisecondsSinceEpoch;
+    return DateTime.utc(
+      local.year,
+      local.month,
+      local.day,
+    ).subtract(const Duration(minutes: 330)).millisecondsSinceEpoch;
   }
 
-  String _uid() => List<int>.generate(16, (_) => _random.nextInt(256))
-      .map((value) => value.toRadixString(16).padLeft(2, '0'))
-      .join();
+  String _uid() => List<int>.generate(
+    16,
+    (_) => _random.nextInt(256),
+  ).map((value) => value.toRadixString(16).padLeft(2, '0')).join();
 
   String _saleNumber() =>
       'POS-${DateTime.now().toUtc().microsecondsSinceEpoch}-${_uid().substring(0, 6)}';
@@ -207,7 +214,9 @@ class SalesService {
 
   Future<SalesSnapshot> load() async {
     final policy = await foundation.loadPolicy();
-    if (policy.deviceLocked || !policy.moduleEnabled || policy.accessError != null) {
+    if (policy.deviceLocked ||
+        !policy.moduleEnabled ||
+        policy.accessError != null) {
       return SalesSnapshot(policy: policy, products: const [], bills: const []);
     }
     return database.transaction((txn) async {
@@ -258,7 +267,8 @@ class SalesService {
       final customerRows = await txn.query(
         'mst_parties',
         columns: ['party_id', 'party_uid', 'party_name', 'phone'],
-        where: "tenant_uid=? AND party_type IN ('CUSTOMER','BOTH') "
+        where:
+            "tenant_uid=? AND party_type IN ('CUSTOMER','BOTH') "
             'AND (branch_id IS NULL OR branch_id=?) AND is_active=1 '
             'AND deleted_at_ms IS NULL',
         whereArgs: [policy.tenantUid, branchId],
@@ -282,7 +292,8 @@ class SalesService {
         return txn.query(
           'mst_parties',
           columns: ['party_id', 'party_uid', 'party_name', 'phone'],
-          where: "tenant_uid=? AND party_type IN ('CUSTOMER','BOTH') "
+          where:
+              "tenant_uid=? AND party_type IN ('CUSTOMER','BOTH') "
               'AND (branch_id IS NULL OR branch_id=?) AND is_active=1 '
               'AND deleted_at_ms IS NULL',
           whereArgs: [database.tenantUid, branchId],
@@ -290,6 +301,28 @@ class SalesService {
           limit: 200,
         );
       });
+
+  Future<void> authorizeOutput(String key) async {
+    final policy = await foundation.loadPolicy();
+    if (!policy.can(key)) throw StateError('Permission denied for $key');
+  }
+
+  Future<({Map<String, Object?> sale, List<Map<String, Object?>> lines})>
+  invoiceForOutput(int saleId, String key) => database.transaction((txn) async {
+    final policy = await foundation.loadPolicyInTransaction(txn);
+    if (!policy.can(key)) throw StateError('Permission denied for $key');
+    final sale = await _sale(txn, saleId, policy.branchId);
+    if (sale['status'] != 'POSTED') {
+      throw StateError('Only posted invoices can be issued');
+    }
+    final lines = await txn.query(
+      'pos_sale_lines',
+      where: 'sale_id=? AND deleted_at_ms IS NULL',
+      whereArgs: [saleId],
+      orderBy: 'line_no',
+    );
+    return (sale: sale, lines: lines);
+  });
 
   Future<List<Map<String, Object?>>> billLines(int saleId) =>
       database.transaction((txn) async {
@@ -335,7 +368,8 @@ class SalesService {
     final rows = await txn.query(
       'mst_parties',
       columns: ['party_id'],
-      where: "party_id=? AND tenant_uid=? AND party_type IN ('CUSTOMER','BOTH') "
+      where:
+          "party_id=? AND tenant_uid=? AND party_type IN ('CUSTOMER','BOTH') "
           'AND (branch_id IS NULL OR branch_id=?) AND is_active=1 '
           'AND deleted_at_ms IS NULL',
       whereArgs: [id, database.tenantUid, branchId],
@@ -547,7 +581,9 @@ class SalesService {
           }
         }
         // Keep the latest snapshot fields attached for downstream replication.
-        if (aggregateUid.isNotEmpty && finalSaleNo.isNotEmpty && finalTotal >= 0) {
+        if (aggregateUid.isNotEmpty &&
+            finalSaleNo.isNotEmpty &&
+            finalTotal >= 0) {
           // Recorded via commitEnvelope v2 command.
         }
         return saleId;
@@ -556,8 +592,13 @@ class SalesService {
   }
 
   void _validatePayment(SalesPaymentInput payment) {
-    if (!const {'CASH', 'UPI', 'CARD', 'BANK', 'OTHER'}
-            .contains(payment.method) ||
+    if (!const {
+          'CASH',
+          'UPI',
+          'CARD',
+          'BANK',
+          'OTHER',
+        }.contains(payment.method) ||
         payment.amountPaise <= 0) {
       throw StateError('Invalid payment method or amount.');
     }
@@ -606,7 +647,9 @@ class SalesService {
             'method': payment.method,
             'direction': 'IN',
             'amount_paise': payment.amountPaise,
-            'payment_status': payment.method == 'CASH' ? 'CONFIRMED' : 'PENDING',
+            'payment_status': payment.method == 'CASH'
+                ? 'CONFIRMED'
+                : 'PENDING',
             'reference_code': payment.referenceCode,
             'occurred_at_ms': now,
             'modified_at_ms': now,
@@ -655,8 +698,9 @@ class SalesService {
       whereArgs: [saleId],
       limit: 1,
     );
-    final saleUid =
-        rows.isNotEmpty ? '${rows.single['sale_uid'] ?? saleId}' : '$saleId';
+    final saleUid = rows.isNotEmpty
+        ? '${rows.single['sale_uid'] ?? saleId}'
+        : '$saleId';
     await foundation.commitEnvelope<void>(
       canonicalKey: SalesFunctionKeys.holdVoid,
       domain: 'sales_document',
@@ -668,11 +712,7 @@ class SalesService {
           'table': 'pos_sales',
           'uid_col': 'sale_uid',
           'uid_val': saleUid,
-          'row': {
-            'sale_uid': saleUid,
-            'status': 'VOID',
-            'modified_at_ms': now,
-          },
+          'row': {'sale_uid': saleUid, 'status': 'VOID', 'modified_at_ms': now},
         },
       },
       writeLocal: (txn, policy) async {
@@ -700,7 +740,9 @@ class SalesService {
     required String notes,
     int validDays = 7,
   }) async {
-    final cleanKind = kind.toUpperCase() == 'PROFORMA' ? 'PROFORMA' : 'QUOTATION';
+    final cleanKind = kind.toUpperCase() == 'PROFORMA'
+        ? 'PROFORMA'
+        : 'QUOTATION';
     final cleanCust = customerName.trim();
     if (cleanCust.isEmpty) {
       throw const FormatException('Customer / party name is required.');
@@ -710,7 +752,10 @@ class SalesService {
     }
     final db = await database.open();
     final policy = await foundation.loadPolicy();
-    final uid = await foundation.newUid(db, cleanKind == 'PROFORMA' ? 'prf' : 'quo');
+    final uid = await foundation.newUid(
+      db,
+      cleanKind == 'PROFORMA' ? 'prf' : 'quo',
+    );
     final docNo = await foundation.nextCode(
       db,
       table: 'ops_document_steps',
@@ -724,7 +769,9 @@ class SalesService {
       'branch_id': policy.branchId,
       'record_uid': uid,
       'step_kind': cleanKind,
-      'party_uid': (customerUid ?? '').trim().isEmpty ? null : customerUid!.trim(),
+      'party_uid': (customerUid ?? '').trim().isEmpty
+          ? null
+          : customerUid!.trim(),
       'counterparty_ref': cleanCust,
       'state': 'OPEN',
       'document_no': docNo,
@@ -1008,7 +1055,9 @@ class SalesService {
         }
         final total = subtotal - discount + tax;
         if (paid > total) {
-          throw StateError('Historical payment exceeds amount for ${entry.key}');
+          throw StateError(
+            'Historical payment exceeds amount for ${entry.key}',
+          );
         }
         final saleId = await txn.insert('pos_sales', {
           'sale_uid': _uid(),

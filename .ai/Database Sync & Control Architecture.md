@@ -483,3 +483,17 @@ The approved rule is exactly three lowercase ASCII letters, an underscore, then 
 - No live Hosting SQL was executed. API `Publish`, Admin `Dev_v01`, SQLCipher keys, application ID and signing configuration are untouched.
 - The existing SQLite system-sync test now contains v6-to-v7 migration coverage for table names, queued references, row preservation and foreign-key targets. The test has been added but must not be reported as passed until Flutter test execution is performed.
 
+
+## Shared device services checkpoint — 24 November 2026
+
+ImageProcessEngine, PrintEngine, BarcodeEngine, ScanEngine and DocumentShareEngine live under lib/core/common. Module-owned services resolve access and branch scope before invoking them. Engine output uses the existing canonical function key and has no independent module identity.
+
+Shared printing/rendering/scanning/sharing runs outside business write transactions. Creating a label, rendering a PDF or opening a share composer advances no replication checkpoint and records no accepted payment or delivery. Device printer/camera capabilities are OS concerns. Transport-specific receipt-printer protocols require separate drivers.
+
+The shared ModuleFoundation transaction path now uses v7 outbox columns and allocates the installation sequence inside the local transaction. Local-only callers preserve an immutable hashed HELD proposal with local-unverified installation identity alongside audit and business effects. The APPLYING guard suppresses duplicate v1 capture for this transaction. HELD records remain outside the PENDING dispatcher. Reconciliation must establish a valid actor, installation, policy and domain before an authorized replacement command can be created. Changing a held record directly to PENDING would skip this boundary.
+
+Normal controller writes require the exact permitted function in the verified write lease and recheck current local controls within the SQLite writer lock. Missing identity, device/module projection, branch assignment or a disabled parent gate denies protected work.
+
+Image byte validation and thumbnail generation complete before publication. A generation manifest selects the current set. Old image locations resolve through the compatibility reader. Media records still require their separately reviewed branch backup/hosting ownership workflow. Local paths are device details.
+
+Further integration dependencies remain the full per-function permission reconciliation, portable aggregate child/parent identities, immutable KOT versions, held-command reconciliation, installed printer drivers and device acceptance. Existing API Publish and Admin Dev_v01 contracts require separate authorization for changes.

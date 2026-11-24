@@ -9,6 +9,7 @@ import 'package:sqflite_common/sqlite_api.dart';
 import '../../database/app_database.dart';
 import '../controlling/controlling_engine.dart';
 import '../sync/business_transaction/business_transaction_engine.dart';
+import '../sync/sync_policy.dart';
 
 /// Strict Control-First policy snapshot shared by all 14+ KALLAH POS modules.
 ///
@@ -81,14 +82,13 @@ class ModulePolicySnapshot {
     final key = canonicalKey.trim().toLowerCase();
     // Explicit disable ALWAYS wins — even for Owner!
     if (disabledFeatures.contains(key)) return false;
-    if (enabledFeatures.contains(key)) return true;
-    // Check 2-part submodule disable (e.g. `sales.billing`)
     final parts = key.split('.');
-    if (parts.length >= 2) {
-      final sub = '${parts[0]}.${parts[1]}';
-      if (disabledFeatures.contains(sub)) return false;
-      if (!hasCanonicalKeysSeeded && enabledFeatures.contains(sub)) return true;
+    if (parts.length != 3) return false;
+    final sub = '${parts[0]}.${parts[1]}';
+    if (disabledFeatures.contains(sub) || disabledFeatures.contains(parts[0])) {
+      return false;
     }
+    if (enabledFeatures.contains(key)) return true;
     // Legacy catalog fallback ONLY when canonical 3-part keys haven't been seeded
     // for this module yet on Hosting; still respects explicit disables above.
     if (!hasCanonicalKeysSeeded) {
@@ -97,9 +97,6 @@ class ModulePolicySnapshot {
           enabledFeatures.contains(moduleCode)) {
         return true;
       }
-      // If module itself is enabled in org_modules and no feature rows exist yet
-      // for this module, allow until Hosting seeds granular feature rows.
-      return true;
     }
     return false;
   }
@@ -108,12 +105,7 @@ class ModulePolicySnapshot {
 
   String? resolveLeaseFunction(String canonicalKey, String domain) {
     if (writeLeaseFunctions.contains(canonicalKey)) return canonicalKey;
-    if (writeLeaseFunctions.contains(domain)) return domain;
-    if (writeLeaseFunctions.contains('$moduleCode.manage')) {
-      return '$moduleCode.manage';
-    }
-    if (writeLeaseFunctions.isNotEmpty) return writeLeaseFunctions.first;
-    return canonicalKey;
+    return null;
   }
 }
 
@@ -135,8 +127,11 @@ class ModuleFoundation {
   final String moduleCode;
   final ControllingEngine? controller;
 
-  static int number(Object? value) =>
-      value is int ? value : value is num ? value.toInt() : int.tryParse('$value') ?? 0;
+  static int number(Object? value) => value is int
+      ? value
+      : value is num
+      ? value.toInt()
+      : int.tryParse('$value') ?? 0;
 
   static String rupees(int paise) {
     final neg = paise < 0;
@@ -144,14 +139,24 @@ class ModuleFoundation {
     return '${neg ? '-' : ''}₹${abs ~/ 100}.${(abs % 100).toString().padLeft(2, '0')}';
   }
 
-  static int parsePaise(String raw) {
-    final clean = raw.trim().replaceAll(',', '').replaceAll('₹', '');
-    if (clean.isEmpty) return 0;
-    final val = double.tryParse(clean);
-    if (val == null || val.isNaN || val.isInfinite) {
-      throw FormatException('Invalid amount: "$raw"');
+  static int parsePaise(String raw) => _parseFixed(raw.replaceAll('₹', ''), 2);
+
+  static int _parseFixed(String raw, int precision) {
+    final value = raw.trim().replaceAll(',', '');
+    if (value.isEmpty) return 0;
+    final match = RegExp(r'^(-?)([0-9]+)(?:\.([0-9]+))?$').firstMatch(value);
+    if (match == null || (match.group(3)?.length ?? 0) > precision) {
+      throw FormatException(
+        'Enter a decimal with at most $precision fractional digits',
+      );
     }
-    return (val * 100).round();
+    final magnitude =
+        BigInt.parse(match.group(2)!) * BigInt.from(10).pow(precision) +
+        BigInt.parse((match.group(3) ?? '').padRight(precision, '0'));
+    if (magnitude > BigInt.from(9007199254740991)) {
+      throw const FormatException('Value exceeds supported precision');
+    }
+    return (match.group(1) == '-' ? -magnitude : magnitude).toInt();
   }
 
   static String quantity(int milli) {
@@ -164,15 +169,7 @@ class ModuleFoundation {
     return '${neg ? '-' : ''}$whole.$s';
   }
 
-  static int parseMilli(String raw) {
-    final clean = raw.trim().replaceAll(',', '');
-    if (clean.isEmpty) return 0;
-    final val = double.tryParse(clean);
-    if (val == null || val.isNaN || val.isInfinite) {
-      throw FormatException('Invalid quantity: "$raw"');
-    }
-    return (val * 1000).round();
-  }
+  static int parseMilli(String raw) => _parseFixed(raw, 3);
 
   static String formatDate(int? ms) {
     if (ms == null || ms <= 0) return '-';
@@ -211,7 +208,10 @@ class ModuleFoundation {
     );
     final existing = <String>{};
     var maxNum = 0;
-    final re = RegExp('^${RegExp.escape(prefix)}(\\d+)\$', caseSensitive: false);
+    final re = RegExp(
+      '^${RegExp.escape(prefix)}(\\d+)\$',
+      caseSensitive: false,
+    );
     for (final row in rows) {
       final v = (row[column]?.toString() ?? '').trim();
       if (v.isEmpty) continue;
@@ -231,8 +231,10 @@ class ModuleFoundation {
   }
 
   /// Loads strict local SQLite control policy for [moduleCode].
-  Future<ModulePolicySnapshot> loadPolicy() async {
-    final db = await database.open();
+  Future<ModulePolicySnapshot> loadPolicy() =>
+      database.transaction(loadPolicyInTransaction);
+
+  Future<ModulePolicySnapshot> loadPolicyInTransaction(Transaction db) async {
     final tenantUid = database.tenantUid ?? '';
     final branchUid = database.branchUid ?? '';
     final deviceId = database.deviceId ?? 0;
@@ -245,52 +247,49 @@ class ModuleFoundation {
     );
     final branchRow = branchRows.isEmpty ? null : branchRows.single;
     final branchId = number(branchRow?['branch_id']);
-    final branchName = '${branchRow?['branch_name'] ?? 'Branch'}';
+    final branchName = '${branchRow?['name'] ?? 'Branch'}';
     final branchCode = '${branchRow?['branch_code'] ?? 'BR'}';
 
     final devRows = await db.query(
       'org_devices',
-      where: 'device_id=?',
-      whereArgs: [deviceId],
+      where: 'device_id=? AND branch_id=?',
+      whereArgs: [deviceId, branchId],
       limit: 1,
     );
     final devRow = devRows.isEmpty ? null : devRows.single;
-    final devStatus = (devRow?['status']?.toString() ?? 'active').toUpperCase();
-    final deviceLocked = devRow != null &&
-        (devStatus != 'ACTIVE' || number(devRow['is_active'] ?? 1) == 0);
+    final devStatus = (devRow?['status']?.toString() ?? 'missing')
+        .toUpperCase();
+    final deviceLocked = devRow == null || devStatus != 'ACTIVE';
 
-    // Active actor user (matches inventory_service.dart org_users + org_user_branches)
-    int? actorUserId = database.userId;
-    var actorRole = 'OWNER';
-    if (actorUserId != null && actorUserId > 0) {
-      final uRows = await db.rawQuery(
-        'SELECT u.user_id, ub.role_code '
-        'FROM org_users u '
-        'LEFT JOIN org_user_branches ub ON ub.user_id=u.user_id AND ub.branch_id=? '
-        'WHERE u.tenant_uid=? AND u.user_id=? LIMIT 1',
-        [branchId, tenantUid, actorUserId],
-      );
-      if (uRows.isNotEmpty) {
-        final role = (uRows.single['role_code']?.toString() ?? '').toUpperCase();
-        if (role.isNotEmpty) actorRole = role;
-      }
-    }
-
+    final now = DateTime.now().toUtc().millisecondsSinceEpoch;
+    final actorUserId = database.userId;
+    var actorRole = '';
+    final actors = await db.rawQuery(
+      'SELECT ub.role_code FROM org_users u JOIN org_user_branches ub USING(user_id) '
+      "WHERE u.tenant_uid=? AND u.user_id=? AND ub.branch_id=? AND u.status='ACTIVE' "
+      'AND u.deleted_at_ms IS NULL AND ub.deleted_at_ms IS NULL '
+      'AND (ub.valid_from_ms IS NULL OR ub.valid_from_ms<=?) '
+      'AND (ub.valid_to_ms IS NULL OR ub.valid_to_ms>?)',
+      [tenantUid, actorUserId, branchId, now, now],
+    );
+    if (actors.length == 1) actorRole = actors.single['role_code'] as String;
     // Module enabled check (app_modules)
     final modRows = await db.query(
       'app_modules',
       columns: ['module_id', 'enabled'],
       where: 'LOWER(module_key)=? AND deleted_at_ms IS NULL',
-      whereArgs: [moduleCode.toLowerCase()],
+      whereArgs: [
+        moduleCode == 'credit_dues' ? 'credit' : moduleCode.toLowerCase(),
+      ],
       limit: 1,
     );
     final moduleEnabled =
-        modRows.isEmpty || number(modRows.single['enabled'] ?? 1) == 1;
+        modRows.isNotEmpty && number(modRows.single['enabled']) == 1;
 
     // Feature keys (app_features — strictly honors disabled keys EVEN FOR OWNER!)
     final featRows = await db.rawQuery(
-      'SELECT f.feature_key, f.enabled '
-      'FROM app_features f '
+      'SELECT f.feature_key, f.enabled, m.enabled AS owner_enabled '
+      'FROM app_features f JOIN app_modules m ON m.module_id=f.module_id '
       'WHERE (f.branch_id=? OR f.branch_id IS NULL) AND f.deleted_at_ms IS NULL '
       'ORDER BY CASE WHEN f.branch_id IS NULL THEN 0 ELSE 1 END ASC',
       [branchId],
@@ -301,7 +300,7 @@ class ModuleFoundation {
     for (final f in featRows) {
       final code = (f['feature_key']?.toString() ?? '').trim().toLowerCase();
       if (code.isEmpty) continue;
-      final on = number(f['enabled'] ?? 1) == 1;
+      final on = f['enabled'] == 1 && f['owner_enabled'] == 1;
       if (on) {
         disabledFeatures.remove(code);
         enabledFeatures.add(code);
@@ -309,7 +308,10 @@ class ModuleFoundation {
         enabledFeatures.remove(code);
         disabledFeatures.add(code);
       }
-      if (code.startsWith('$moduleCode.') && code.split('.').length >= 3) {
+      if (code.startsWith(
+            '${moduleCode == 'credit_dues' ? 'credit' : moduleCode}.',
+          ) &&
+          code.split('.').length >= 3) {
         canonicalForModule++;
       }
     }
@@ -346,8 +348,8 @@ class ModuleFoundation {
     // Write lease check
     final leaseRows = await db.query(
       'sys_policy_leases',
-      where: "branch_id=? AND purpose='business_write' AND deleted_at_ms IS NULL",
-      whereArgs: [branchId],
+      where: "branch_id=? AND actor_uid=? AND purpose='business_write' AND deleted_at_ms IS NULL",
+      whereArgs: [branchId, actorUserId?.toString()],
       orderBy: 'expires_ms DESC',
       limit: 1,
     );
@@ -360,28 +362,35 @@ class ModuleFoundation {
       final lr = leaseRows.single;
       hasLease = true;
       final exp = number(lr['expires_ms']);
-      leaseExpired = exp > 0 && exp < DateTime.now().toUtc().millisecondsSinceEpoch;
+      leaseExpired = exp <= DateTime.now().toUtc().millisecondsSinceEpoch;
       leaseRev = lr['policy_revision']?.toString();
       leaseInst = lr['installation_uid']?.toString();
-      final fnJson = lr['functions_json']?.toString();
-      if (fnJson != null && fnJson.isNotEmpty) {
+      final parts = (lr['signed_envelope']?.toString() ?? '').split('.');
+      if (parts.length == 3) {
         try {
-          final decoded = jsonDecode(fnJson);
-          if (decoded is List) {
-            for (final item in decoded) {
-              leaseFns.add('$item');
-            }
+          final payload = jsonDecode(
+            utf8.decode(base64Url.decode(base64Url.normalize(parts[1]))),
+          );
+          if (payload is Map && payload['functions'] is List) {
+            leaseFns.addAll((payload['functions'] as List).whereType<String>());
           }
-        } catch (_) {}
+        } on FormatException {
+          // Actual writes validate the pinned signature in the controller.
+        }
       }
     }
 
     String? accessError;
     if (deviceLocked) {
-      accessError = 'This device is locked ($devStatus) in local branch policy.';
+      accessError =
+          'This device is locked ($devStatus) in local branch policy.';
     } else if (!moduleEnabled) {
       accessError = 'Module "$moduleCode" is disabled in local SQLite policy.';
-    } else if (branchId == 0) {
+    } else if (actorRole.isEmpty) {
+      accessError = 'Current user has no active branch assignment.';
+    } else if (branchId == 0 ||
+        branchRow?['is_active'] != 1 ||
+        branchRow?['deleted_at_ms'] != null) {
       accessError = 'No active branch found in local SQLite.';
     }
 
@@ -406,16 +415,15 @@ class ModuleFoundation {
       enabledFeatures: enabledFeatures,
       disabledFeatures: disabledFeatures,
       planLimits: planLimits,
-      hasCanonicalKeysSeeded: canonicalForModule >= 2,
+      hasCanonicalKeysSeeded: canonicalForModule > 0,
       accessError: accessError,
     );
   }
 
   /// Generates a random hex UID with [prefix].
   Future<String> newUid(DatabaseExecutor db, String prefix) async {
-    final hex = (await db.rawQuery(
-      'SELECT lower(hex(randomblob(16))) AS uid',
-    )).single['uid'];
+    final hex = (await db.rawQuery('SELECT lower(hex(randomblob(16))) AS uid'))
+        .single['uid'];
     return '$prefix-$hex';
   }
 
@@ -432,7 +440,7 @@ class ModuleFoundation {
     required String auditAction,
     required Map<String, Object?> commandBody,
     required Future<T> Function(Transaction txn, ModulePolicySnapshot policy)
-        writeLocal,
+    writeLocal,
   }) async {
     final policy = await loadPolicy();
     if (policy.deviceLocked) {
@@ -448,7 +456,8 @@ class ModuleFoundation {
     }
 
     final activeController = controller;
-    final canUseController = activeController != null &&
+    final canUseController =
+        activeController != null &&
         activeController.canCommitBusiness &&
         policy.hasWriteLease &&
         !policy.writeLeaseExpired &&
@@ -458,9 +467,12 @@ class ModuleFoundation {
     if (canUseController) {
       final leaseFn = policy.resolveLeaseFunction(canonicalKey, domain);
       if (leaseFn == null) {
-        throw StateError('Function $canonicalKey is outside signed write lease.');
+        throw StateError(
+          'Function $canonicalKey is outside signed write lease.',
+        );
       }
-      final instUid = activeController.replicaInstallationUid ??
+      final instUid =
+          activeController.replicaInstallationUid ??
           policy.writeLeaseInstallationUid ??
           '';
       final baseRev = await database.transaction((txn) async {
@@ -486,52 +498,85 @@ class ModuleFoundation {
         policyRevision: policy.writeLeasePolicyRevision!,
         canonicalBody: jsonEncode(commandBody),
         onCheckPermission: (txn, branchId) async {
-          if (policy.deviceLocked || !policy.can(canonicalKey)) {
+          final live = await loadPolicyInTransaction(txn);
+          if (live.branchId != branchId || !live.can(canonicalKey)) {
             throw StateError('Permission denied for $canonicalKey.');
           }
         },
         onWrite: (txn, branch) async {
-          output = await writeLocal(txn, policy);
-          await _writeAudit(txn, policy, auditAction, domain, aggregateUid, commandBody);
+          final live = await loadPolicyInTransaction(txn);
+          output = await writeLocal(txn, live);
+          await _writeAudit(
+            txn,
+            live,
+            auditAction,
+            domain,
+            aggregateUid,
+            commandBody,
+          );
         },
       );
       await activeController.commit(cmd);
       return output;
     }
 
-    // Local atomic fallback (when controller absent, e.g. unit tests / offline bootstrap)
-    return database.transaction((txn) async {
-      final result = await writeLocal(txn, policy);
-      await _writeAudit(txn, policy, auditAction, domain, aggregateUid, commandBody);
-      final nowMs = DateTime.now().toUtc().millisecondsSinceEpoch;
-      final opUid = await newUid(txn, 'op');
-      final cmdUid = await newUid(txn, 'cmd');
-      final bodyStr = jsonEncode(commandBody);
-      final instUid = policy.writeLeaseInstallationUid ?? 'local';
-      final revRows = await txn.query(
-        'syn_replica_identity',
-        columns: ['server_revision'],
-        where: 'branch_id=? AND entity_kind=? AND entity_uid=?',
-        whereArgs: [policy.branchId, domain, aggregateUid],
-        limit: 1,
+    if (controller != null) {
+      throw StateError(
+        'A verified business write lease and domain adapter are required.',
       );
-      final baseRev = revRows.isEmpty ? 0 : number(revRows.single['server_revision']);
+    }
+    // Local-only callers still validate current controls under the SQLite
+    // writer lock. Durable pending commands never claim a verified installation.
+    return database.transaction((txn) async {
+      final live = await loadPolicyInTransaction(txn);
+      if (!live.can(canonicalKey) ||
+          (live.hasWriteLease && live.writeLeaseExpired)) {
+        throw StateError('Permission or write lease changed before save.');
+      }
+      final marker = await newUid(txn, 'apply');
+      await txn.insert('syn_queue', {
+        'event_uid': marker,
+        'direction': 'PULL',
+        'table_name': 'syn_replica_commands',
+        'record_uid': aggregateUid,
+        'changes_json': '{}',
+        'device_uid': '${live.deviceId}',
+        'branch_uid': live.branchUid,
+        'created_at': DateTime.now().millisecondsSinceEpoch,
+        'status': 'APPLYING',
+      });
+      final result = await writeLocal(txn, live);
+      await txn.delete('syn_queue', where: 'event_uid=?', whereArgs: [marker]);
+      await _writeAudit(
+        txn,
+        live,
+        auditAction,
+        domain,
+        aggregateUid,
+        commandBody,
+      );
+      final uid = await newUid(txn, 'op');
+      final sequence = (await txn.rawQuery(
+        'SELECT COALESCE(MAX(local_seq),0)+1 AS seq FROM syn_replica_commands '
+        'WHERE branch_id=? AND installation_uid=?',
+        [live.branchId, 'local-unverified'],
+      )).single['seq'];
+      final body = jsonEncode(commandBody);
       await txn.insert('syn_replica_commands', {
-        'branch_id': policy.branchId,
-        'record_uid': cmdUid,
-        'installation_uid': instUid,
-        'operation_uid': opUid,
+        'branch_id': live.branchId,
+        'record_uid': uid,
+        'installation_uid': 'local-unverified',
+        'local_seq': sequence,
         'aggregate_kind': domain,
         'aggregate_uid': aggregateUid,
-        'base_revision': baseRev,
-        'actor_uid': '${policy.actorUserId ?? 0}',
-        'function_code': canonicalKey,
-        'policy_revision': policy.writeLeasePolicyRevision ?? 'local',
-        'command_body': bodyStr,
-        'body_sha256': '0' * 64,
-        'state': 'PENDING',
-        'created_at_ms': nowMs,
-        'modified_at_ms': nowMs,
+        'base_revision': 0,
+        'actor_uid': '${live.actorUserId}',
+        'policy_revision': 'unverified',
+        'function_key': canonicalKey,
+        'command_body': body,
+        'request_hash': KallahCrypto.sha256Hex(utf8.encode(body)),
+        'state': 'HELD',
+        'modified_at_ms': DateTime.now().toUtc().millisecondsSinceEpoch,
       });
       return result;
     });
@@ -570,14 +615,25 @@ class ModuleFoundation {
     final dir = Directory(p.join(docs.path, 'kallah_exports'));
     if (!await dir.exists()) await dir.create(recursive: true);
     final ts = DateTime.now().millisecondsSinceEpoch;
-    final file = File(p.join(dir.path, '${filePrefix}_$ts.csv'));
+    final safePrefix = filePrefix.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
+    final file = File(p.join(dir.path, '${safePrefix}_$ts.csv'));
     String esc(Object? v) {
-      final s = '${v ?? ''}';
-      if (s.contains(',') || s.contains('"') || s.contains('\n')) {
+      var s = '${v ?? ''}';
+      // Spreadsheet applications must treat exported business text as text.
+      if (s.trimLeft().startsWith(RegExp(r'[=+@-]')) ||
+          s.startsWith('\t') ||
+          s.startsWith('\r')) {
+        s = "'$s";
+      }
+      if (s.contains(',') ||
+          s.contains('"') ||
+          s.contains('\n') ||
+          s.contains('\r')) {
         return '"${s.replaceAll('"', '""')}"';
       }
       return s;
     }
+
     final buf = StringBuffer()..writeln(headers.map(esc).join(','));
     for (final row in rows) {
       buf.writeln(row.map(esc).join(','));
@@ -669,36 +725,36 @@ class ModuleBlockedView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                Icons.lock_outline,
-                size: 42,
-                color: Theme.of(context).colorScheme.error,
-              ),
-              const SizedBox(height: 12),
-              Text(
-                policy.deviceLocked
-                    ? 'Device Locked by Branch Policy'
-                    : 'Module Access Restricted',
-                style: Theme.of(context).textTheme.titleMedium,
-              ),
-              const SizedBox(height: 8),
-              Text(
-                policy.accessError ?? 'Disabled in local SQLite policy.',
-                textAlign: TextAlign.center,
-              ),
-              const SizedBox(height: 12),
-              FilledButton.icon(
-                onPressed: onRetry,
-                icon: const Icon(Icons.refresh),
-                label: const Text('Recheck SQLite Policy'),
-              ),
-            ],
+    child: Padding(
+      padding: const EdgeInsets.all(24),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            Icons.lock_outline,
+            size: 42,
+            color: Theme.of(context).colorScheme.error,
           ),
-        ),
-      );
+          const SizedBox(height: 12),
+          Text(
+            policy.deviceLocked
+                ? 'Device Locked by Branch Policy'
+                : 'Module Access Restricted',
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
+          const SizedBox(height: 8),
+          Text(
+            policy.accessError ?? 'Disabled in local SQLite policy.',
+            textAlign: TextAlign.center,
+          ),
+          const SizedBox(height: 12),
+          FilledButton.icon(
+            onPressed: onRetry,
+            icon: const Icon(Icons.refresh),
+            label: const Text('Recheck SQLite Policy'),
+          ),
+        ],
+      ),
+    ),
+  );
 }
