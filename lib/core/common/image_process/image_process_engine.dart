@@ -151,7 +151,9 @@ class ImageProcessEngine {
   Future<ProcessedEntityImage?> pickAndProcess({
     required String entityKind,
     required String entityUid,
+    Future<void> Function()? authorize,
   }) async {
+    await authorize?.call();
     final file = await FilePicker.pickFile(type: FileType.image);
     if (file == null) return null;
     if ((await file.length() ?? 0) > maxBytes) {
@@ -159,6 +161,7 @@ class ImageProcessEngine {
     }
     final bytes = await file.readAsBytes();
     if (bytes.isEmpty) return null;
+    await authorize?.call();
     final ext = p.extension(file.name).toLowerCase().replaceAll('.', '');
     return processBytes(
       entityKind: entityKind,
@@ -709,6 +712,7 @@ class EntityImagePickerField extends StatefulWidget {
     required this.entityUid,
     required this.label,
     this.initialPath,
+    this.authorize,
     required this.onChanged,
   });
 
@@ -716,6 +720,7 @@ class EntityImagePickerField extends StatefulWidget {
   final String entityUid;
   final String label;
   final String? initialPath;
+  final Future<void> Function()? authorize;
   final ValueChanged<ProcessedEntityImage?> onChanged;
 
   @override
@@ -753,9 +758,11 @@ class _EntityImagePickerFieldState extends State<EntityImagePickerField> {
   Future<void> _pick() async {
     setState(() => _busy = true);
     try {
+      await widget.authorize?.call();
       final result = await ImageProcessEngine.instance.pickAndProcess(
         entityKind: widget.entityKind,
         entityUid: widget.entityUid,
+        authorize: widget.authorize,
       );
       if (!mounted) return;
       if (result != null) {
@@ -777,6 +784,7 @@ class _EntityImagePickerFieldState extends State<EntityImagePickerField> {
     if (_busy) return;
     setState(() => _busy = true);
     try {
+      await widget.authorize?.call();
       await ImageProcessEngine.instance.clear(
         entityKind: widget.entityKind,
         entityUid: widget.entityUid,

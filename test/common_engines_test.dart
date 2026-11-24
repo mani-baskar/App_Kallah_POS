@@ -7,7 +7,11 @@ import 'package:app_kallah_pos/core/common/image_process/image_process_engine.da
 import 'package:app_kallah_pos/core/common/module_foundation/module_foundation.dart';
 import 'package:app_kallah_pos/core/common/print/print_engine.dart';
 import 'package:app_kallah_pos/core/common/scan/scan_engine.dart';
+import 'package:app_kallah_pos/core/common/sync/business_transaction/business_transaction_engine.dart';
 import 'package:app_kallah_pos/core/database/app_database.dart';
+import 'package:app_kallah_pos/features/customers/customers_service.dart';
+import 'package:app_kallah_pos/features/suppliers/suppliers_service.dart';
+import 'package:app_kallah_pos/features/expenses/expenses_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
@@ -220,4 +224,606 @@ void main() {
       expect((await foundation.loadPolicy()).accessError, isNotNull);
     },
   );
+  test(
+    'Relationship and expense registries match the approved owner catalog',
+    () {
+      final catalog = File('.ai/Function Backend & Database Mapping.md')
+          .readAsStringSync();
+      for (final entry in {
+        'customers': CustomersFunctionKeys.all,
+        'suppliers': SuppliersFunctionKeys.all,
+        'expenses': ExpensesFunctionKeys.all,
+      }.entries) {
+        final quote = String.fromCharCode(96);
+        final expected = RegExp(
+          '$quote(${entry.key}'
+          r'\.[a-z_]+\.[a-z_]+)'
+          '$quote',
+        ).allMatches(catalog).map((m) => m.group(1)!).toSet();
+        expect(entry.value.toSet(), expected, reason: entry.key);
+        expect(entry.value.length, expected.length);
+      }
+    },
+  );
+
+  test(
+    'Customer lifecycle, corrections and denied reads stay branch scoped',
+    () async {
+      final f = await _relationshipFixture();
+      final service = CustomersService(f.db);
+      final id = await service.saveCustomer(
+        name: 'Customer',
+        phone: '98765 43210',
+        newPartyUid: 'C',
+      );
+      expect((await service.load()).customers.single['phone'], '+919876543210');
+      await f.raw.update(
+        'mst_parties',
+        {'party_type': 'BOTH'},
+        where: 'party_id=?',
+        whereArgs: [id],
+      );
+      final original = (await f.raw.query(
+        'mst_parties',
+        where: 'party_id=?',
+        whereArgs: [id],
+      )).single;
+      await service.saveCustomer(
+        partyId: id,
+        name: 'Customer Updated',
+        phone: '+91 98765 43210',
+        expectedRowVersion: original['row_version'] as int,
+      );
+      expect((await service.load()).customers.single['party_type'], 'BOTH');
+      await expectLater(
+        service.saveCustomer(
+          partyId: id,
+          name: 'Stale',
+          phone: '9876543210',
+          expectedRowVersion: original['row_version'] as int,
+        ),
+        throwsStateError,
+      );
+      await expectLater(
+        service.saveCustomer(name: 'Duplicate', phone: '9876543210'),
+        throwsStateError,
+      );
+      await f.raw.insert('mst_parties', {
+        'party_uid': 'OTHER-C',
+        'tenant_uid': 'T',
+        'branch_id': f.otherBranch,
+        'party_type': 'CUSTOMER',
+        'party_name': 'Private',
+        'phone': '9000000000',
+      });
+      final other = (await f.raw.query(
+        'mst_parties',
+        where: 'party_uid=?',
+        whereArgs: ['OTHER-C'],
+      )).single;
+      await expectLater(
+        service.saveCustomer(
+          partyId: other['party_id'] as int,
+          name: 'Cross branch',
+        ),
+        throwsStateError,
+      );
+      await expectLater(
+        service.logInteraction(
+          partyUid: 'OTHER-C',
+          kind: 'FEEDBACK',
+          summary: 'Invalid',
+        ),
+        throwsStateError,
+      );
+      await expectLater(
+        service.logInteraction(
+          partyUid: 'C',
+          kind: 'FEEDBACK',
+          summary: 'Invalid rating',
+          rating: 6,
+        ),
+        throwsFormatException,
+      );
+      await service.logInteraction(
+        partyUid: 'C',
+        kind: 'FEEDBACK',
+        summary: 'Good service',
+        rating: 5,
+      );
+      await service.saveGroup(groupName: 'VIP');
+      await expectLater(
+        service.saveGroup(groupName: ' vip '),
+        throwsStateError,
+      );
+      await service.postRewardPoints(
+        partyUid: 'C',
+        pointsDelta: 10,
+        reason: 'Reviewed correction',
+        requestUid: 'ADJ',
+      );
+      await expectLater(
+        service.postRewardPoints(
+          partyUid: 'C',
+          pointsDelta: 10,
+          reason: 'Retry',
+          requestUid: 'ADJ',
+        ),
+        throwsStateError,
+      );
+      await expectLater(
+        service.postRewardPoints(
+          partyUid: 'C',
+          pointsDelta: -11,
+          reason: 'Too much',
+        ),
+        throwsStateError,
+      );
+      await service.postRewardPoints(
+        partyUid: 'C',
+        pointsDelta: -3,
+        reason: 'Correction',
+      );
+      final loaded = await service.load();
+      expect(loaded.customers, hasLength(1));
+      expect(loaded.customerCount, 1);
+      expect(loaded.totalLoyaltyPoints, 7);
+      expect(loaded.interactions.single['score'], 5);
+      final command = (await f.raw.query(
+        'syn_replica_commands',
+        where: 'function_key=?',
+        whereArgs: [CustomersFunctionKeys.recordCustomerFeedback],
+      )).single;
+      final row =
+          ((jsonDecode(command['command_body'] as String) as Map)['fields']
+                  as Map)['row']
+              as Map;
+      expect(row['actor_uid'], '1');
+      await _deny(f.raw, 'customers.customer_directory');
+      await _deny(f.raw, 'customers.feedback_insights');
+      final denied = await service.load();
+      expect(denied.customers, isEmpty);
+      expect(denied.interactions, isEmpty);
+      await expectLater(service.saveCustomer(name: 'Denied'), throwsStateError);
+      expect(await f.raw.rawQuery('PRAGMA foreign_key_check'), isEmpty);
+    },
+  );
+
+  test('Supplier offers validate parents, dates, composite permissions and credit owner gates', () async {
+    final f = await _relationshipFixture();
+    final supplier = SuppliersService(f.db);
+    await supplier.saveSupplier(name: 'Supplier', newPartyUid: 'S');
+    final unit = await f.raw.insert('mst_units', {
+      'unit_uid': 'U',
+      'unit_code': 'PCS',
+      'unit_name': 'Pieces',
+    });
+    final item = await f.raw.insert('mst_items', {
+      'item_uid': 'I',
+      'tenant_uid': 'T',
+      'item_code': 'I',
+      'item_type': 'PRODUCT',
+      'item_name': 'Item',
+      'unit_id': unit,
+    });
+    final hiddenItem = await f.raw.insert('mst_items', {
+      'item_uid': 'HIDDEN',
+      'tenant_uid': 'T',
+      'item_code': 'HIDDEN',
+      'item_type': 'PRODUCT',
+      'item_name': 'Not assigned',
+      'unit_id': unit,
+    });
+    expect(hiddenItem, isNot(item));
+    await f.raw.insert('mst_branch_items', {
+      'branch_item_uid': 'BI',
+      'branch_id': f.branch,
+      'item_id': item,
+    });
+    await expectLater(
+      supplier.saveCatalogOffer(
+        supplierUid: 'S',
+        itemUid: 'HIDDEN',
+        unitPricePaise: 500,
+      ),
+      throwsStateError,
+    );
+    await expectLater(
+      supplier.saveCatalogOffer(
+        supplierUid: 'S',
+        itemUid: 'I',
+        unitPricePaise: 500,
+        minMilli: 0,
+      ),
+      throwsFormatException,
+    );
+    await supplier.saveCatalogOffer(
+      supplierUid: 'S',
+      itemUid: 'I',
+      unitPricePaise: 500,
+    );
+    final loaded = await supplier.load();
+    expect(loaded.catalogLines, hasLength(1));
+    expect(loaded.catalogLines.single['valid_from_ms'], isA<int>());
+    expect(loaded.items, hasLength(1));
+    await f.raw.insert('crd_obligations', {
+      'branch_id': f.branch,
+      'record_uid': 'O',
+      'party_uid': 'S',
+      'side': 'PAYABLE',
+      'source_kind': 'PURCHASE',
+      'source_uid': 'INV',
+      'principal_paise': 10000,
+      'issue_ms': 1,
+      'currency': 'INR',
+      'state': 'OPEN',
+      'modified_at_ms': 1,
+    });
+    for (final leg in [('APPLY', 3000), ('REVERSE', 500)]) {
+      await f.raw.insert('crd_allocations', {
+        'branch_id': f.branch,
+        'record_uid': leg.$1,
+        'obligation_uid': 'O',
+        'evidence_kind': 'PAYMENT',
+        'evidence_uid': leg.$1,
+        'leg_no': 1,
+        'amount_paise': leg.$2,
+        'direction': leg.$1,
+        'effective_ms': 1,
+        'modified_at_ms': 1,
+      });
+    }
+    expect((await supplier.load()).totalPayablePaise, 7500);
+    await _deny(f.raw, 'credit.supplier_dues');
+    expect((await supplier.load()).creditAvailable, isFalse);
+    expect((await supplier.load()).payables, isEmpty);
+    await _deny(f.raw, SuppliersFunctionKeys.supplierPrice);
+    await expectLater(
+      supplier.saveCatalogOffer(
+        supplierUid: 'S',
+        itemUid: 'I',
+        unitPricePaise: 100,
+      ),
+      throwsStateError,
+    );
+    expect(await f.raw.query('sup_catalog_lines'), hasLength(1));
+    await _deny(f.raw, 'suppliers.supplier_directory');
+    expect((await supplier.load()).suppliers, isEmpty);
+    expect(await f.raw.rawQuery('PRAGMA foreign_key_check'), isEmpty);
+  });
+
+  test('Expense draft, independent approval and recognition never confirm a payment', () async {
+    final f = await _relationshipFixture();
+    final service = ExpensesService(f.db);
+    await service.saveBudget(categoryName: 'Rent', limitPaise: 50000);
+    await expectLater(
+      service.saveBudget(categoryName: ' rent ', limitPaise: 10000),
+      throwsStateError,
+    );
+    await expectLater(
+      service.saveExpense(
+        categoryName: 'Stock purchase',
+        sourceKind: 'PURCHASE',
+        amountPaise: 10000,
+      ),
+      throwsFormatException,
+    );
+    await service.saveExpense(
+      categoryName: 'Rent',
+      amountPaise: 12000,
+      method: 'UPI',
+      expenseUid: 'E',
+    );
+    expect((await service.load()).totalPaise, 0);
+    expect(await f.raw.query('fin_payments'), isEmpty);
+    final request = (await service.load()).approvals.single;
+    await expectLater(
+      service.reviewExpense(
+        requestUid: request['record_uid'] as String,
+        expectedVersion: 1,
+        approve: true,
+        reason: 'Self approve',
+      ),
+      throwsStateError,
+    );
+    await expectLater(service.recognizeExpense('E'), throwsStateError);
+    final reviewer = ExpensesService(f.reviewer);
+    await reviewer.reviewExpense(
+      requestUid: request['record_uid'] as String,
+      expectedVersion: 1,
+      approve: true,
+      reason: 'Verified operating bill',
+    );
+    await expectLater(
+      reviewer.reviewExpense(
+        requestUid: request['record_uid'] as String,
+        expectedVersion: 1,
+        approve: true,
+        reason: 'Repeated approval',
+      ),
+      throwsStateError,
+    );
+    await service.recognizeExpense('E');
+    await expectLater(service.recognizeExpense('E'), throwsStateError);
+    final loaded = await service.load();
+    expect(loaded.totalPaise, 12000);
+    expect(loaded.budgets.single['actual_paise'], 12000);
+    expect(loaded.expenses.single['status'], 'POSTED');
+    expect(await f.raw.query('fin_payments'), isEmpty);
+    expect(await f.raw.query('fin_cash_entries'), isEmpty);
+    final before = (await f.raw.query('syn_replica_commands')).length;
+    await f.raw.execute(
+      "CREATE TRIGGER fail_expense_audit BEFORE INSERT ON sys_audit_events "
+      "WHEN NEW.action='CREATE_EXPENSE_DRAFT' BEGIN SELECT RAISE(ABORT,'test rollback'); END",
+    );
+    await expectLater(
+      service.saveExpense(
+        categoryName: 'Rent',
+        amountPaise: 500,
+        expenseUid: 'ROLLBACK',
+      ),
+      throwsA(anything),
+    );
+    expect(
+      await f.raw.query(
+        'fin_expenses',
+        where: 'expense_uid=?',
+        whereArgs: ['ROLLBACK'],
+      ),
+      isEmpty,
+    );
+    expect(
+      await f.raw.query(
+        'ops_work_items',
+        where: 'source_uid=?',
+        whereArgs: ['ROLLBACK'],
+      ),
+      isEmpty,
+    );
+    expect(await f.raw.query('syn_replica_commands'), hasLength(before));
+    await f.raw.execute('DROP TRIGGER fail_expense_audit');
+    await _deny(f.raw, 'expenses.expense_entry');
+    await expectLater(
+      service.saveExpense(categoryName: 'Rent', amountPaise: 500),
+      throwsStateError,
+    );
+    expect((await service.load()).expenses, isEmpty);
+    expect(await f.raw.rawQuery('PRAGMA foreign_key_check'), isEmpty);
+    final path = f.db.databasePath;
+    await f.reviewer.close();
+    await f.db.close();
+    final reopened = AppDatabase(
+      databaseFactory: databaseFactoryFfiNoIsolate,
+      databasePath: path,
+      databaseKey: base64UrlEncode(List.generate(32, (i) => i + 1)),
+      tenantUid: 'T',
+      branchUid: 'B',
+      deviceId: 41,
+      userId: 1,
+    );
+    final reopenedRaw = await reopened.open();
+    expect(
+      await reopenedRaw.query(
+        'syn_queue',
+        where:
+            "table_name='fin_expenses' AND record_uid='E' AND direction='PUSH'",
+      ),
+      isEmpty,
+    );
+    expect(
+      await reopenedRaw.query(
+        'syn_replica_commands',
+        where: "aggregate_uid='E' AND state='HELD'",
+      ),
+      hasLength(2),
+    );
+    await reopened.close();
+  });
+  test(
+    'Selected replica domains use v7 columns and reject cross-branch mutation',
+    () async {
+      final f = await _relationshipFixture();
+      await SuppliersService(f.db)
+          .saveSupplier(name: 'Supplier', newPartyUid: 'S');
+      Future<void> apply(
+        String uid,
+        String table,
+        Map<String, Object?> row, {
+        String domain = 'supplier',
+        String tenant = 'T',
+        String branch = 'B',
+      }) => f.db.transaction(
+        (txn) => ModuleDomainAdapter.apply(txn, f.branch, (
+          sequence: 1,
+          domain: domain,
+          branchUid: branch,
+          tenantUid: tenant,
+          aggregateUid: uid,
+          baseRevision: 0,
+          revision: 1,
+          aggregate: {'table': table, 'row': row},
+        )),
+      );
+      await apply('S', 'mst_parties', {'party_name': 'Received Supplier'});
+      expect(
+        (await SuppliersService(f.db).load()).suppliers.single['party_name'],
+        'Received Supplier',
+      );
+      await f.raw.insert('mst_parties', {
+        'party_uid': 'OTHER-S',
+        'tenant_uid': 'T',
+        'branch_id': f.otherBranch,
+        'party_type': 'SUPPLIER',
+        'party_name': 'Private',
+      });
+      await expectLater(
+        apply('OTHER-S', 'mst_parties', {'party_name': 'Overwrite'}),
+        throwsStateError,
+      );
+      await expectLater(
+        apply('S', 'mst_parties', {'party_name': 'Wrong tenant'}, tenant: 'X'),
+        throwsStateError,
+      );
+      await expectLater(
+        apply('S', 'mst_parties', {'party_id': 100, 'party_name': 'Local ID'}),
+        throwsFormatException,
+      );
+      await apply('REMOTE-E', 'fin_expenses', {
+        'expense_no': 'REMOTE',
+        'category_name': 'Rent',
+        'amount_paise': 500,
+        'status': 'POSTED',
+        'occurred_at_ms': 1,
+      }, domain: 'expense_entry');
+      await expectLater(
+        apply('REMOTE-E', 'fin_expenses', {
+          'amount_paise': 100,
+        }, domain: 'expense_entry'),
+        throwsStateError,
+      );
+      expect(
+        (await f.raw.query(
+          'fin_expenses',
+          where: 'expense_uid=?',
+          whereArgs: ['REMOTE-E'],
+        )).single['amount_paise'],
+        500,
+      );
+      await expectLater(
+        apply('BAD', 'fin_payments', {
+          'amount_paise': 100,
+        }, domain: 'expense_entry'),
+        throwsFormatException,
+      );
+      expect(await f.raw.query('fin_payments'), isEmpty);
+      expect(await f.raw.rawQuery('PRAGMA foreign_key_check'), isEmpty);
+    },
+  );
+}
+
+Future<
+  ({
+    AppDatabase db,
+    AppDatabase reviewer,
+    Database raw,
+    int branch,
+    int otherBranch,
+  })
+>
+_relationshipFixture() async {
+  sqfliteFfiInit();
+  final root = await Directory.systemTemp.createTemp(
+    'kallah_relationship_check_',
+  );
+  final key = base64UrlEncode(List.generate(32, (i) => i + 1));
+  AppDatabase actor(int user) => AppDatabase(
+    databaseFactory: databaseFactoryFfiNoIsolate,
+    databasePath: '${root.path}/pos.db',
+    databaseKey: key,
+    tenantUid: 'T',
+    branchUid: 'B',
+    deviceId: 41,
+    userId: user,
+  );
+  final db = actor(1);
+  final reviewer = actor(2);
+  addTearDown(() async {
+    await reviewer.close();
+    await db.close();
+    await root.delete(recursive: true);
+  });
+  await db.upsertHostedBranch(
+    hostedTenantUid: 'T',
+    hostedBranchUid: 'B',
+    hostedBranchCode: 'B',
+    hostedBranchName: 'Branch',
+    hostedBusinessType: 'retail',
+  );
+  await db.applySystemRoster(
+    devices: [
+      {
+        'device_id': 41,
+        'label': 'Terminal',
+        'platform': 'windows',
+        'status': 'active',
+        'assigned_user_id': 1,
+      },
+    ],
+    users: [
+      {
+        'user_id': 1,
+        'display_name': 'Maker',
+        'role_code': 'owner',
+        'status': 'active',
+      },
+      {
+        'user_id': 2,
+        'display_name': 'Reviewer',
+        'role_code': 'manager',
+        'status': 'active',
+      },
+    ],
+  );
+  final keys = [
+    ...CustomersFunctionKeys.all,
+    ...SuppliersFunctionKeys.all,
+    ...ExpensesFunctionKeys.all,
+    'credit.accounts.customer_outstanding',
+    'credit.supplier_dues.supplier_outstanding',
+  ];
+  await db.applySystemCatalog(
+    modules: [
+      for (final m in ['customers', 'suppliers', 'expenses', 'credit'])
+        {'module_key': m, 'enabled': true},
+    ],
+    features: [
+      for (final k in keys)
+        {'module_key': k.split('.').first, 'feature_key': k, 'enabled': true},
+    ],
+    assetModules: [],
+  );
+  final raw = await db.open();
+  final branch = (await raw.query('org_branches')).single['branch_id'] as int;
+  final other = await raw.insert('org_branches', {
+    'tenant_uid': 'T',
+    'branch_uid': 'OTHER',
+    'branch_code': 'OTHER',
+    'name': 'Other',
+    'business_type': 'retail',
+  });
+  return (
+    db: db,
+    reviewer: reviewer,
+    raw: raw,
+    branch: branch,
+    otherBranch: other,
+  );
+}
+
+Future<void> _deny(Database raw, String key) async {
+  final module = (await raw.query(
+    'app_modules',
+    where: 'module_key=?',
+    whereArgs: [key.split('.').first],
+  )).single['module_id'];
+  final rows = await raw.query(
+    'app_features',
+    where: 'feature_key=?',
+    whereArgs: [key],
+  );
+  if (rows.isEmpty) {
+    await raw.insert('app_features', {
+      'feature_uid': 'deny-$key',
+      'module_id': module,
+      'feature_key': key,
+      'enabled': 0,
+    });
+  } else {
+    await raw.update(
+      'app_features',
+      {'enabled': 0},
+      where: 'feature_key=?',
+      whereArgs: [key],
+    );
+  }
 }

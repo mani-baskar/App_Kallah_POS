@@ -120,9 +120,19 @@ class HttpBusinessReplica implements BusinessReplica, SnapshotRecovery {
         'report_def': ModuleDomainAdapter.apply,
       },
       pages: const {
-        'customers': {'customer', 'crm_group', 'crm_engagement', 'credit_obligation'},
+        'customers': {
+          'customer',
+          'crm_group',
+          'crm_engagement',
+          'credit_obligation',
+        },
         'people': {'customer', 'supplier', 'staff_hr'},
-        'suppliers': {'supplier', 'supplier_catalog', 'purchase_document', 'credit_obligation'},
+        'suppliers': {
+          'supplier',
+          'supplier_catalog',
+          'purchase_document',
+          'credit_obligation',
+        },
         'sales': {
           'customer',
           'sales_document',
@@ -195,22 +205,14 @@ class HttpBusinessReplica implements BusinessReplica, SnapshotRecovery {
           'work_items',
           'branch_settings',
         },
-        'employees': {
-          'staff_hr',
-          'work_items',
-          'branch_settings',
-        },
+        'employees': {'staff_hr', 'work_items', 'branch_settings'},
         'branches': {
           'branch_ops',
           'branch_settings',
           'work_items',
           'inv_stock_movement',
         },
-        'assets': {
-          'asset_ops',
-          'work_items',
-          'branch_settings',
-        },
+        'assets': {'asset_ops', 'work_items', 'branch_settings'},
         'reports': {
           'report_def',
           'sales_document',
@@ -269,8 +271,10 @@ class HttpBusinessReplica implements BusinessReplica, SnapshotRecovery {
   static InstallationProof installationProof(String installation) =>
       (method, uri, body) async => {
         'X-Kallah-Installation': installation,
-        'X-Kallah-Timestamp':
-            DateTime.now().toUtc().millisecondsSinceEpoch.toString(),
+        'X-Kallah-Timestamp': DateTime.now()
+            .toUtc()
+            .millisecondsSinceEpoch
+            .toString(),
         'X-Kallah-Body-Sha256': KallahCrypto.sha256Hex(body),
       };
 
@@ -593,9 +597,10 @@ class BusinessTransactionEngine {
       )).single['seq'];
       // Suppress legacy v1 syn_queue capture during v2 aggregate writes so a
       // single business action emits only one immutable syn_replica_commands row.
-      final suppressMarker = (await txn.rawQuery(
-        'SELECT lower(hex(randomblob(16))) AS uid',
-      )).single['uid'] as String;
+      final suppressMarker =
+          (await txn.rawQuery('SELECT lower(hex(randomblob(16))) AS uid'))
+                  .single['uid']
+              as String;
       await txn.insert('syn_queue', {
         'event_uid': suppressMarker,
         'direction': 'PULL',
@@ -974,6 +979,13 @@ abstract final class CustomerDomainAdapter {
     required String partyUid,
     required Map<String, Object?> aggregate,
   }) async {
+    final scope = await txn.query(
+      'org_branches',
+      columns: ['branch_id'],
+      where: 'branch_id=? AND tenant_uid=?',
+      whereArgs: [branch, tenantUid],
+    );
+    if (scope.length != 1) throw StateError('Customer tenant/branch mismatch.');
     final name = aggregate['customer_name']?.toString().trim() ?? '';
     if (name.isEmpty) {
       throw const FormatException('Customer aggregate missing customer_name');
@@ -997,30 +1009,50 @@ abstract final class CustomerDomainAdapter {
       'party_name': name,
       'phone': aggregate['phone_e164']?.toString(),
       'tax_number': aggregate['gstin']?.toString(),
-      'address_json': addressPayload.isEmpty ? null : jsonEncode(addressPayload),
+      'address_json': addressPayload.isEmpty
+          ? null
+          : jsonEncode(addressPayload),
       'is_active': !deleted && status == 'active' ? 1 : 0,
       'deleted_at_ms': deleted ? nowMs : null,
       'sync_status': 'SYNCED',
     };
     final existing = await txn.query(
       'mst_parties',
-      columns: ['party_id', 'branch_id'],
+      columns: [
+        'party_id',
+        'branch_id',
+        'tenant_uid',
+        'party_type',
+        'row_version',
+      ],
       where: 'party_uid=?',
       whereArgs: [partyUid],
       limit: 1,
     );
+    values['last_updated'] = nowMs;
+    values['row_version'] = existing.isEmpty
+        ? 1
+        : (existing.single['row_version'] as int) + 1;
     if (existing.isEmpty) {
       await txn.insert('mst_parties', {'party_uid': partyUid, ...values});
     } else {
-      if (existing.single['branch_id'] != null &&
+      if (existing.single['tenant_uid'] != tenantUid ||
           existing.single['branch_id'] != branch) {
         throw StateError('Customer party belongs to another branch');
+      }
+      if (!{'CUSTOMER', 'BOTH'}.contains(existing.single['party_type'])) {
+        throw StateError(
+          'Customer replica cannot reclassify an existing supplier.',
+        );
+      }
+      if (existing.single['party_type'] == 'BOTH') {
+        values['party_type'] = 'BOTH';
       }
       await txn.update(
         'mst_parties',
         values,
-        where: 'party_id=?',
-        whereArgs: [existing.single['party_id']],
+        where: 'party_id=? AND tenant_uid=? AND branch_id=?',
+        whereArgs: [existing.single['party_id'], tenantUid, branch],
       );
     }
   }
@@ -1154,9 +1186,10 @@ abstract final class BranchSettingsDomainAdapter {
     if (!allowedKeys.contains(code) || value is! Map) {
       throw const FormatException('Invalid branch_settings aggregate');
     }
-    final markerUid = (await txn.rawQuery(
-      'SELECT lower(hex(randomblob(16))) AS uid',
-    )).single['uid'] as String;
+    final markerUid =
+        (await txn.rawQuery('SELECT lower(hex(randomblob(16))) AS uid'))
+                .single['uid']
+            as String;
     await txn.insert('syn_queue', {
       'event_uid': markerUid,
       'direction': 'PULL',
@@ -1226,7 +1259,8 @@ abstract final class WorkItemsDomainAdapter {
     final sourceUid = aggregate['source_uid']?.toString().trim() ?? '';
     final actionCode = aggregate['action_code']?.toString().trim() ?? '';
     final state = aggregate['state']?.toString().trim() ?? 'PENDING_REVIEW';
-    final requestedBy = aggregate['requested_by']?.toString().trim() ?? 'system';
+    final requestedBy =
+        aggregate['requested_by']?.toString().trim() ?? 'system';
     final requestKey =
         aggregate['request_key']?.toString().trim() ?? 'wi:$recordUid';
     if (sourceKind.isEmpty || sourceUid.isEmpty || actionCode.isEmpty) {
@@ -1264,7 +1298,8 @@ abstract final class WorkItemsDomainAdapter {
           'assignee_uid': aggregate['assignee_uid']?.toString(),
           'decided_by': aggregate['decided_by']?.toString(),
           'reason': aggregate['reason']?.toString(),
-          'record_version': ((existing.single['record_version'] as int?) ?? 1) + 1,
+          'record_version':
+              ((existing.single['record_version'] as int?) ?? 1) + 1,
           'modified_at_ms': nowMs,
           'deleted_at_ms': aggregate['deleted'] == true ? nowMs : null,
         },
@@ -1377,7 +1412,9 @@ class CustomerUpsertCommand implements LocalBusinessCommand {
       limit: 1,
     );
     if (rows.isEmpty || rows.single['enabled'] != 1) {
-      throw StateError('Feature $function is not enabled in local branch policy');
+      throw StateError(
+        'Feature $function is not enabled in local branch policy',
+      );
     }
   }
 
@@ -1712,7 +1749,9 @@ abstract final class InventoryDomainAdapter {
     final name = aggregate['unit_name']?.toString().trim() ?? '';
     final precision = _asInt(aggregate['decimal_precision'], 3).clamp(0, 3);
     final deleted = aggregate['deleted'] == true;
-    final isActive = deleted ? 0 : (_asInt(aggregate['is_active'], 1) == 0 ? 0 : 1);
+    final isActive = deleted
+        ? 0
+        : (_asInt(aggregate['is_active'], 1) == 0 ? 0 : 1);
     if (code.isEmpty || name.isEmpty) {
       throw const FormatException('Invalid inv_unit aggregate');
     }
@@ -1754,7 +1793,9 @@ abstract final class InventoryDomainAdapter {
     final name = aggregate['name']?.toString().trim() ?? '';
     final sortOrder = _asInt(aggregate['sort_order'], 0);
     final deleted = aggregate['deleted'] == true;
-    final isActive = deleted ? 0 : (_asInt(aggregate['is_active'], 1) == 0 ? 0 : 1);
+    final isActive = deleted
+        ? 0
+        : (_asInt(aggregate['is_active'], 1) == 0 ? 0 : 1);
     if (code.isEmpty || name.isEmpty) {
       throw const FormatException('Invalid inv_category aggregate');
     }
@@ -1766,7 +1807,9 @@ abstract final class InventoryDomainAdapter {
       whereArgs: [categoryUid, tenantUid, code],
       limit: 1,
     );
-    final selfId = existing.isEmpty ? null : existing.single['category_id'] as int;
+    final selfId = existing.isEmpty
+        ? null
+        : existing.single['category_id'] as int;
     int? parentId = await _resolveCategoryId(
       txn,
       tenantUid: tenantUid,
@@ -1787,7 +1830,10 @@ abstract final class InventoryDomainAdapter {
       'sync_status': 'SYNCED',
     };
     if (existing.isEmpty) {
-      await txn.insert('mst_categories', {'category_uid': categoryUid, ...values});
+      await txn.insert('mst_categories', {
+        'category_uid': categoryUid,
+        ...values,
+      });
     } else {
       await txn.update(
         'mst_categories',
@@ -1806,10 +1852,13 @@ abstract final class InventoryDomainAdapter {
   }) async {
     final code = aggregate['item_code']?.toString().trim() ?? '';
     final name = aggregate['item_name']?.toString().trim() ?? '';
-    final rawType = (aggregate['item_type']?.toString().trim() ?? 'PRODUCT').toUpperCase();
+    final rawType = (aggregate['item_type']?.toString().trim() ?? 'PRODUCT')
+        .toUpperCase();
     final itemType = rawType == 'SERVICE' ? 'SERVICE' : 'PRODUCT';
     final deleted = aggregate['deleted'] == true;
-    final isActive = deleted ? 0 : (_asInt(aggregate['is_active'], 1) == 0 ? 0 : 1);
+    final isActive = deleted
+        ? 0
+        : (_asInt(aggregate['is_active'], 1) == 0 ? 0 : 1);
     if (code.isEmpty || name.isEmpty) {
       throw const FormatException('Invalid inv_product aggregate');
     }
@@ -1823,7 +1872,8 @@ abstract final class InventoryDomainAdapter {
     }
     final catCode = aggregate['category_code']?.toString().trim();
     final catUid = aggregate['category_uid']?.toString().trim();
-    final categoryId = (catCode == 'UNCATEGORIZED' && (catUid == null || catUid.isEmpty))
+    final categoryId =
+        (catCode == 'UNCATEGORIZED' && (catUid == null || catUid.isEmpty))
         ? null
         : await _resolveCategoryId(
             txn,
@@ -1849,7 +1899,9 @@ abstract final class InventoryDomainAdapter {
       'category_id': categoryId,
       'unit_id': unitId,
       'barcode': (barcodeRaw == null || barcodeRaw.isEmpty) ? null : barcodeRaw,
-      'description': (descriptionRaw == null || descriptionRaw.isEmpty) ? null : descriptionRaw,
+      'description': (descriptionRaw == null || descriptionRaw.isEmpty)
+          ? null
+          : descriptionRaw,
       'is_active': isActive,
       'deleted_at_ms': deleted ? nowMs : null,
       'sync_status': 'SYNCED',
@@ -1887,7 +1939,9 @@ abstract final class InventoryDomainAdapter {
     final cost = _asInt(aggregate['cost_price_paise'], 0);
     final reorder = _asInt(aggregate['reorder_level_milli'], 0);
     final deleted = aggregate['deleted'] == true;
-    final isAvail = deleted ? 0 : (_asInt(aggregate['is_available'], 1) == 0 ? 0 : 1);
+    final isAvail = deleted
+        ? 0
+        : (_asInt(aggregate['is_available'], 1) == 0 ? 0 : 1);
     if (sell < 0 || cost < 0 || reorder < 0) {
       throw const FormatException('Invalid inv_branch_item amounts');
     }
@@ -1964,7 +2018,8 @@ abstract final class InventoryDomainAdapter {
     if (delta == 0) {
       throw const FormatException('Invalid inv_stock_movement zero delta');
     }
-    final rawReason = (aggregate['reason']?.toString().trim() ?? 'ADJUSTMENT').toUpperCase();
+    final rawReason = (aggregate['reason']?.toString().trim() ?? 'ADJUSTMENT')
+        .toUpperCase();
     final sourceLineUid = aggregate['source_line_uid']?.toString().trim();
     var localReason = rawReason;
     int? saleLineId;
@@ -1972,7 +2027,9 @@ abstract final class InventoryDomainAdapter {
     int? returnLineId;
     var notes = aggregate['notes']?.toString().trim();
 
-    if (rawReason == 'SALE' && sourceLineUid != null && sourceLineUid.isNotEmpty) {
+    if (rawReason == 'SALE' &&
+        sourceLineUid != null &&
+        sourceLineUid.isNotEmpty) {
       final rows = await txn.query(
         'pos_sale_lines',
         columns: ['sale_line_id'],
@@ -1981,7 +2038,9 @@ abstract final class InventoryDomainAdapter {
         limit: 1,
       );
       if (rows.isNotEmpty) saleLineId = rows.single['sale_line_id'] as int;
-    } else if (rawReason == 'PURCHASE' && sourceLineUid != null && sourceLineUid.isNotEmpty) {
+    } else if (rawReason == 'PURCHASE' &&
+        sourceLineUid != null &&
+        sourceLineUid.isNotEmpty) {
       final rows = await txn.query(
         'pos_purchase_lines',
         columns: ['purchase_line_id'],
@@ -1989,7 +2048,8 @@ abstract final class InventoryDomainAdapter {
         whereArgs: [sourceLineUid],
         limit: 1,
       );
-      if (rows.isNotEmpty) purchaseLineId = rows.single['purchase_line_id'] as int;
+      if (rows.isNotEmpty)
+        purchaseLineId = rows.single['purchase_line_id'] as int;
     } else if ((rawReason == 'SALE_RETURN' || rawReason == 'PURCHASE_RETURN') &&
         sourceLineUid != null &&
         sourceLineUid.isNotEmpty) {
@@ -2114,7 +2174,8 @@ abstract final class InventoryDomainAdapter {
           'numerator': numVal,
           'denominator': denVal,
           'effective_ms': effMs,
-          'record_version': ((existing.single['record_version'] as int?) ?? 1) + 1,
+          'record_version':
+              ((existing.single['record_version'] as int?) ?? 1) + 1,
           'modified_at_ms': nowMs,
           'deleted_at_ms': deleted ? nowMs : null,
         },
@@ -2141,9 +2202,11 @@ abstract final class InventoryDomainAdapter {
       throw const ReplicaHold('missing_product_parent');
     }
     final srcLine = aggregate['source_line_uid']?.toString().trim() ?? '';
-    final bucket = (aggregate['bucket']?.toString().trim() ?? 'ORDER_HOLD').toUpperCase();
+    final bucket = (aggregate['bucket']?.toString().trim() ?? 'ORDER_HOLD')
+        .toUpperCase();
     final qty = _asInt(aggregate['qty_milli'], 0);
-    final state = (aggregate['state']?.toString().trim() ?? 'ACTIVE').toUpperCase();
+    final state = (aggregate['state']?.toString().trim() ?? 'ACTIVE')
+        .toUpperCase();
     final expiresRaw = aggregate['expires_ms'];
     final expiresMs = expiresRaw == null ? null : _asInt(expiresRaw, 0);
     if (srcLine.isEmpty || bucket.isEmpty || qty <= 0) {
@@ -2154,7 +2217,8 @@ abstract final class InventoryDomainAdapter {
     final existing = await txn.query(
       'inv_stock_reservations',
       columns: ['record_uid', 'record_version'],
-      where: 'branch_id=? AND (record_uid=? OR (source_line_uid=? AND bucket=?))',
+      where:
+          'branch_id=? AND (record_uid=? OR (source_line_uid=? AND bucket=?))',
       whereArgs: [branch, recordUid, srcLine, bucket],
       limit: 1,
     );
@@ -2179,7 +2243,8 @@ abstract final class InventoryDomainAdapter {
           'qty_milli': qty,
           'state': state,
           'expires_ms': expiresMs,
-          'record_version': ((existing.single['record_version'] as int?) ?? 1) + 1,
+          'record_version':
+              ((existing.single['record_version'] as int?) ?? 1) + 1,
           'modified_at_ms': nowMs,
           'deleted_at_ms': deleted ? nowMs : null,
         },
@@ -2264,7 +2329,7 @@ class InventoryBusinessCommand implements LocalBusinessCommand {
     required this.baseRevision,
     required this.canonicalBody,
     required Future<void> Function(Transaction txn, int branch)
-        onCheckPermission,
+    onCheckPermission,
     required Future<void> Function(Transaction txn, int branch) onWrite,
   }) : _onCheckPermission = onCheckPermission,
        _onWrite = onWrite;
@@ -2309,6 +2374,254 @@ class InventoryBusinessCommand implements LocalBusinessCommand {
 /// Applies canonical aggregate payloads straight into their physical SQLite
 /// tables idempotently during Device B pull or snapshot recovery.
 abstract final class ModuleDomainAdapter {
+  static const _relationshipTables = <String, Set<String>>{
+    'supplier': {'mst_parties', 'mst_party_contacts', 'mst_party_terms'},
+    'supplier_catalog': {'sup_catalog_lines'},
+    'crm_group': {'crm_groups', 'crm_group_members'},
+    'crm_engagement': {'crm_interactions', 'crm_reward_entries'},
+    'expense_entry': {
+      'fin_expenses',
+      'fin_budgets',
+      'ops_schedules',
+      'ops_work_items',
+    },
+  };
+
+  /// Apply these reviewed domains through their real v7 dialect and scope.
+  /// Unknown tables/columns fail the page instead of silently advancing it.
+  static Future<void> _applyRelationship(
+    Transaction txn,
+    int branch,
+    ReplicaChange change,
+  ) async {
+    final scopes = await txn.query(
+      'org_branches',
+      columns: ['branch_id'],
+      where: 'branch_id=? AND tenant_uid=? AND branch_uid=?',
+      whereArgs: [branch, change.tenantUid, change.branchUid],
+    );
+    if (scopes.length != 1) {
+      throw StateError('Replica branch subject mismatch.');
+    }
+    final agg = change.aggregate;
+    final table = agg['table'];
+    final raw = agg['row'];
+    if (table is! String ||
+        !_relationshipTables[change.domain]!.contains(table) ||
+        raw is! Map) {
+      throw const FormatException(
+        'Unsupported relationship/expense aggregate.',
+      );
+    }
+    final uidCol = table == 'mst_parties'
+        ? 'party_uid'
+        : table == 'fin_expenses'
+        ? 'expense_uid'
+        : 'record_uid';
+    if ((agg['uid_col'] != null && agg['uid_col'] != uidCol) ||
+        (agg['uid_val'] != null && agg['uid_val'] != change.aggregateUid)) {
+      throw const FormatException('Replica identity mismatch.');
+    }
+    final columns = await txn.rawQuery('PRAGMA table_info($table)');
+    final names = columns.map((r) => r['name'] as String).toSet();
+    final localIds = columns
+        .where((r) => r['pk'] == 1 && r['type'] == 'INTEGER')
+        .map((r) => r['name'] as String)
+        .toSet();
+    final row = <String, Object?>{};
+    for (final e in raw.entries) {
+      final key = e.key.toString();
+      if (localIds.contains(key) ||
+          key == 'party_id' ||
+          key == 'branch_id' ||
+          key == 'tenant_uid') {
+        throw const FormatException(
+          'Replica must use stable references, not local IDs.',
+        );
+      }
+      if (!names.contains(key) &&
+          !(table == 'fin_expenses' && key == 'party_uid')) {
+        throw FormatException('Unsupported $table field: $key');
+      }
+      final value = e.value;
+      if (value != null &&
+          value is! String &&
+          value is! num &&
+          value is! bool) {
+        throw FormatException('Unsupported value for $key');
+      }
+      row[key] = value is bool ? (value ? 1 : 0) : value;
+    }
+    if (row[uidCol] != null && row[uidCol] != change.aggregateUid) {
+      throw const FormatException('Replica row UID mismatch.');
+    }
+    row[uidCol] = change.aggregateUid;
+    final legacy = table == 'mst_parties' || table == 'fin_expenses';
+    final existing = await txn.query(
+      table,
+      where: legacy ? '$uidCol=?' : 'branch_id=? AND $uidCol=?',
+      whereArgs: legacy ? [change.aggregateUid] : [branch, change.aggregateUid],
+      limit: 1,
+    );
+    if (existing.isNotEmpty &&
+        (existing.single['branch_id'] != branch ||
+            (table == 'mst_parties' &&
+                existing.single['tenant_uid'] != change.tenantUid))) {
+      throw StateError(
+        'Replica cannot move a master between branches or tenants.',
+      );
+    }
+    Future<Map<String, Object?>> party(String uid, {String? side}) async {
+      final parties = await txn.rawQuery(
+        'SELECT p.* FROM mst_parties p WHERE p.party_uid=? AND p.tenant_uid=? '
+        'AND (p.branch_id=? OR (p.branch_id IS NULL AND EXISTS '
+        '(SELECT 1 FROM mst_party_terms pt WHERE pt.party_uid=p.party_uid '
+        "AND pt.branch_id=? AND pt.state='ACTIVE' AND pt.deleted_at_ms IS NULL "
+        "AND pt.valid_from_ms<=? AND (? IS NULL OR pt.side=?))))",
+        [
+          uid,
+          change.tenantUid,
+          branch,
+          branch,
+          DateTime.now().millisecondsSinceEpoch,
+          side,
+          side,
+        ],
+      );
+      if (parties.length != 1 ||
+          (side != null &&
+              !{side, 'BOTH'}.contains(parties.single['party_type']))) {
+        throw StateError('Replica parent is outside this branch.');
+      }
+      return parties.single;
+    }
+
+    final parentUid = row['party_uid'] ?? existing.firstOrNull?['party_uid'];
+    if (table != 'mst_parties' && parentUid != null) {
+      final parent = await party(
+        parentUid as String,
+        side: change.domain == 'supplier_catalog' || change.domain == 'supplier'
+            ? 'SUPPLIER'
+            : change.domain.startsWith('crm_')
+            ? 'CUSTOMER'
+            : null,
+      );
+      if (table == 'fin_expenses') {
+        row.remove('party_uid');
+        row['party_id'] = parent['party_id'];
+      }
+    } else if (table == 'fin_expenses' && existing.isNotEmpty) {
+      row['party_id'] = existing.single['party_id'];
+    }
+    if (table == 'mst_parties') {
+      final type =
+          row['party_type'] ??
+          existing.firstOrNull?['party_type'] ??
+          'SUPPLIER';
+      if (!{'SUPPLIER', 'BOTH'}.contains(type)) {
+        throw const FormatException('Invalid supplier party type.');
+      }
+      row['party_type'] = existing.firstOrNull?['party_type'] == 'BOTH'
+          ? 'BOTH'
+          : type;
+      row['tenant_uid'] = change.tenantUid;
+    }
+    if (table == 'sup_catalog_lines') {
+      final items = await txn.rawQuery(
+        'SELECT i.item_uid FROM mst_items i JOIN mst_branch_items bi USING(item_id) '
+        'WHERE i.item_uid=? AND i.tenant_uid=? AND bi.branch_id=?',
+        [
+          row['item_uid'] ?? existing.firstOrNull?['item_uid'],
+          change.tenantUid,
+          branch,
+        ],
+      );
+      if (items.length != 1) {
+        throw StateError('Replica item is outside this branch.');
+      }
+    }
+    if (table == 'crm_group_members') {
+      final groups = await txn.query(
+        'crm_groups',
+        columns: ['record_uid'],
+        where: 'branch_id=? AND record_uid=?',
+        whereArgs: [
+          branch,
+          row['group_uid'] ?? existing.firstOrNull?['group_uid'],
+        ],
+      );
+      if (groups.length != 1) {
+        throw StateError('Replica group is outside this branch.');
+      }
+    }
+    if (table == 'ops_schedules' || table == 'ops_work_items') {
+      if ((row['source_kind'] ?? existing.firstOrNull?['source_kind']) !=
+          'EXPENSE') {
+        throw const FormatException(
+          'Expense replica cannot mutate another source owner.',
+        );
+      }
+    }
+    if (table == 'crm_reward_entries' &&
+        (agg['deleted'] == true || row['deleted_at_ms'] != null)) {
+      throw StateError('Reward entries require a compensating event.');
+    }
+    if (table == 'fin_expenses' &&
+        row['status'] == 'POSTED' &&
+        row['deleted_at_ms'] != null) {
+      throw StateError('Recognized costs cannot be tombstoned.');
+    }
+    if (table == 'crm_reward_entries' && existing.isNotEmpty) {
+      for (final e in row.entries) {
+        if (!{'record_version', 'modified_at_ms'}.contains(e.key) &&
+            e.value != existing.single[e.key]) {
+          throw StateError('Reward entries require a compensating event.');
+        }
+      }
+      return;
+    }
+    if (table == 'fin_expenses' &&
+        existing.firstOrNull?['status'] == 'POSTED') {
+      for (final e in row.entries) {
+        if (!{'row_version', 'last_updated', 'sync_status'}.contains(e.key) &&
+            e.value != existing.single[e.key]) {
+          throw StateError('Recognized costs require a compensating event.');
+        }
+      }
+    }
+    final now = DateTime.now().toUtc().millisecondsSinceEpoch;
+    if (agg['deleted'] == true) {
+      if (table == 'crm_reward_entries' ||
+          existing.firstOrNull?['status'] == 'POSTED') {
+        throw StateError(
+          'Posted entries cannot be deleted by a replica snapshot.',
+        );
+      }
+      row['deleted_at_ms'] = now;
+    }
+    row['branch_id'] = branch;
+    if (legacy) {
+      row['last_updated'] = now;
+      row['row_version'] = existing.isEmpty
+          ? 1
+          : (existing.single['row_version'] as int) + 1;
+      row['sync_status'] = 'SYNCED';
+    } else {
+      row['modified_at_ms'] = now;
+      row.putIfAbsent('record_version', () => change.revision);
+    }
+    if (existing.isEmpty) {
+      await txn.insert(table, row);
+    } else {
+      await txn.update(
+        table,
+        row,
+        where: 'branch_id=? AND $uidCol=?',
+        whereArgs: [branch, change.aggregateUid],
+      );
+    }
+  }
+
   static const Set<String> allowedTables = {
     'mst_parties',
     'mst_party_terms',
@@ -2353,6 +2666,9 @@ abstract final class ModuleDomainAdapter {
     int branch,
     ReplicaChange change,
   ) async {
+    if (_relationshipTables.containsKey(change.domain)) {
+      return _applyRelationship(txn, branch, change);
+    }
     final agg = change.aggregate;
     final table = agg['table']?.toString();
     final rawRow = agg['row'];
@@ -2396,12 +2712,7 @@ abstract final class ModuleDomainAdapter {
       );
     } else {
       row.remove(uidCol);
-      await txn.update(
-        table,
-        row,
-        where: '$uidCol=?',
-        whereArgs: [uidVal],
-      );
+      await txn.update(table, row, where: '$uidCol=?', whereArgs: [uidVal]);
     }
   }
 }

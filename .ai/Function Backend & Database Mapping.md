@@ -1411,3 +1411,32 @@ Product image sharing is a user-requested extension within the existing product 
 PDF/label creation and scan decoding have local processing boundaries. Printing uses installed OS print services. Windows barcode readers use keyboard input. Shared output callbacks recheck the caller's permission before handing material to the OS. Receipt images require one page, preserving the complete invoice through PDF for longer invoices.
 
 The selected Sales, Orders, Assets and Reports runtime constants were reconciled to this catalog. A source review found 158 additional runtime constants outside this approved catalog in nine other services. The exact list is recorded in PROJECT_CONTEXT.md. Their actions need semantic reconciliation, especially where existing simplified controls combine reads, approvals and financial writes. This checkpoint supplies no claim of complete coverage for all 460 functions.
+
+## Three-module runtime correction — 24 November 2026
+
+Customers, Suppliers and Expenses now use the exact 27, 25 and 25 owner keys
+above. Their existing local actions were reviewed semantically. Removed 63
+non-catalog runtime identifiers; 95 remain in Branches, Cash, Employees,
+Purchase, Returns and Credit & Dues. Registry membership does not implement
+each mapped capability.
+
+| Corrected current flow | Owner boundary |
+| --- | --- |
+| Customer profile lifecycle | add_customer plus addresses_and_preferred_address/tax_identity when those fields change; shown row_version, same branch, duplicates and BOTH identity protected |
+| Group, feedback and engagement note | create_group, record_customer_feedback, manual_whatsapp_sharing respectively; local NOTE is history only |
+| Manager points correction | redeem_points, supervisor, reason and stable request identity; never presented as an eligible-sale award or checkout redemption |
+| Linked receivable/payable | credit_linked_tab or supplier_credit_ledger.open AND exact Credit customer_outstanding/supplier_outstanding; accepted allocation netting |
+| Supplier commercial offer | link_product AND supplier_price AND minimum_order_quantity AND branch_eligibility; scoped parents and dated validity |
+| Expense capture/review/recognition | create_expense creates DRAFT plus review request; approve_expense checks another supervisor; recognize_cost posts exact approved amount once |
+| Category budget | create_category_budget; actual_vs_budget reads only matching recognized category/period costs |
+
+Expense capture and recognition do not confirm cash, bank or UPI payment.
+Existing customer pilot API field names remain. Legacy master/expense tables
+use last_updated/row_version, while extension tables use
+modified_at_ms/record_version. The selected replica domains validate their
+branch, parents and v7 table dialect.
+
+See PROJECT_CONTEXT.md for exact files, focused verification, external API/Admin
+approval requirements and the explicit list of advanced mapped flows still
+pending. No function row's historical Proposed/Future status is upgraded solely
+because the canonical constant is now present.

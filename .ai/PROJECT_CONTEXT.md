@@ -1354,16 +1354,15 @@ Basic verification
 
 Formatting, targeted analysis and essential common-engine tests are recorded in the delivery commit. The old Sales widget-test file contains constructor contracts predating current Antigravity widgets and needs fixture maintenance before it can serve as a regression gate.
 
-Remaining runtime function-key reconciliation
+Remaining runtime function-key reconciliation (updated after three-module correction)
+
+95 identifiers remain across six modules.
 
 - lib/features/branches/branches_service.dart — branches.branch_configuration.view, branches.branch_management.list, branches.branch_performance.summary, branches.overview.open, branches.staff_allocation.list, branches.stock_transfer.create, branches.stock_transfer.list
 - lib/features/cash/cash_service.dart — cash.audit.export, cash.audit.list, cash.overview.balance, cash.overview.kpis, cash.overview.quick_actions, cash.payments.confirm_upi, cash.payments.filter, cash.payments.list, cash.payments.record, cash.reconciliation.approve, cash.reconciliation.count, cash.reconciliation.variance, cash.register.cash_in, cash.register.cash_out, cash.register.close, cash.register.status, cash.shifts.handover, cash.shifts.list, cash.shifts.summary, cash.transfers.bank_deposit, cash.transfers.list, cash.transfers.safe_drop
-- lib/features/customers/customers_service.dart — customers.communication_engagement.follow_up, customers.communication_engagement.history, customers.communication_engagement.log, customers.credit_dues.handoff, customers.credit_dues.summary, customers.credit_dues.terms, customers.customer_directory.create, customers.customer_directory.edit, customers.customer_directory.lifecycle, customers.customer_directory.list, customers.customer_directory.lookup, customers.customer_directory.profile, customers.customer_groups.list, customers.customer_groups.manage, customers.customer_groups.membership, customers.feedback_insights.export, customers.feedback_insights.list, customers.feedback_insights.record, customers.feedback_insights.summary, customers.loyalty_rewards.earn, customers.loyalty_rewards.history, customers.loyalty_rewards.redeem, customers.loyalty_rewards.summary, customers.overview.kpis, customers.overview.open, customers.overview.quick_actions, customers.overview.top_customers
 - lib/features/employees/employees_service.dart — employees.attendance_shifts.list, employees.attendance_shifts.punch, employees.documents_history.list, employees.incentives_performance.list, employees.leave_management.apply, employees.leave_management.decide, employees.leave_management.list, employees.overview.open, employees.salary_payroll.list, employees.salary_payroll.post, employees.staff_directory.list, employees.staff_directory.profile
-- lib/features/expenses/expenses_service.dart — expenses.approvals_controls.list, expenses.bills_due_tracking.list, expenses.budget_reports.budgets, expenses.budget_reports.export, expenses.expense_entry.create, expenses.expense_entry.list, expenses.expense_entry.receipt, expenses.overview.by_category, expenses.overview.kpis, expenses.recurring_expenses.create, expenses.recurring_expenses.list, expenses.staff_reimbursements.list
 - lib/features/purchase/purchase_service.dart — purchase.history.detail, purchase.history.export, purchase.history.list, purchase.invoices.list, purchase.invoices.payable, purchase.invoices.post, purchase.orders.cancel, purchase.orders.create, purchase.orders.edit, purchase.orders.list, purchase.overview.kpis, purchase.overview.pending, purchase.overview.quick_actions, purchase.planning.approve, purchase.planning.draft, purchase.planning.suggestions, purchase.receipts.cost_layer, purchase.receipts.list, purchase.receipts.post
 - lib/features/returns/returns_service.dart — returns.approvals_disputes.decide, returns.approvals_disputes.dispute, returns.approvals_disputes.list, returns.damaged_items.list, returns.damaged_items.log, returns.damaged_items.quarantine, returns.damaged_items.write_off, returns.exchanges.create, returns.exchanges.list, returns.history.audit, returns.history.detail, returns.history.export, returns.history.list, returns.overview.kpis, returns.overview.quick_actions, returns.overview.recent, returns.refunds.credit_note, returns.refunds.history, returns.refunds.process, returns.sales_returns.create, returns.sales_returns.list, returns.sales_returns.restock
-- lib/features/suppliers/suppliers_service.dart — suppliers.overview.kpis, suppliers.overview.quick_actions, suppliers.overview.top_suppliers, suppliers.purchase_coordination.create_po, suppliers.purchase_coordination.open_pos, suppliers.purchase_coordination.track_delivery, suppliers.quotations_comparison.compare, suppliers.quotations_comparison.history, suppliers.quotations_comparison.select_best, suppliers.supplier_catalog.list, suppliers.supplier_catalog.manage, suppliers.supplier_catalog.price_update, suppliers.supplier_connect_performance.export, suppliers.supplier_connect_performance.log_note, suppliers.supplier_connect_performance.rating, suppliers.supplier_connect_performance.summary, suppliers.supplier_credit_ledger.ledger, suppliers.supplier_credit_ledger.settlement, suppliers.supplier_credit_ledger.terms, suppliers.supplier_directory.contacts, suppliers.supplier_directory.create, suppliers.supplier_directory.edit, suppliers.supplier_directory.lifecycle, suppliers.supplier_directory.list
 - lib/features/credit_dues/credit_dues_service.dart — credit.accounts.create, credit.accounts.limit, credit.accounts.list, credit.collections.list, credit.collections.record, credit.due_management.overdue, credit.follow_up.log, credit.overview.aging, credit.overview.kpis, credit.settlements.list, credit.settlements.post, credit.supplier_dues.list, credit.supplier_dues.pay
 
 
@@ -1376,3 +1375,142 @@ Final basic-check results for this checkpoint
 - The PDF library emits its general Helvetica Unicode diagnostic while constructing default themes. Non-ASCII document content is rendered through the bounded local Flutter text path. Native glyph/print acceptance remains a device check.
 - git diff --check passed at delivery.
 - Native Android/Windows builds, printer output, camera hardware and external composer delivery require separate acceptance. This task ran basic source and focused local checks.
+
+## 2026-11-24 — Three-module runtime reconciliation: Customers, Suppliers, Expenses
+
+Owner request: complete three of the nine services identified in the preceding
+runtime-key review. Selected the existing Customers, Suppliers and Expenses
+flows. This checkpoint reconciles their runtime registries and repairs the
+reachable local flows. A registry of 27/25/25 approved identifiers is not proof
+that all 77 mapped capabilities have shipped.
+
+Implemented and corrected
+
+- CustomersFunctionKeys now contains exactly the 27 existing catalog identifiers.
+  Supplier and Expense registries each contain their exact 25 identifiers.
+  Removed 63 invented identifiers (27 Customer, 24 Supplier, 12 Expense).
+  UI tabs, buttons, KPIs and services use the relevant owner action.
+- ModuleFoundation reuses one branch-party lifecycle. Normalize local Indian
+  phones to +91, validate supplied GSTIN, flag branch phone/GSTIN duplicates,
+  preserve BOTH identity, require the shown row_version for edits, and preserve
+  historical references through soft activation/deactivation. Only a master
+  physically owned by this branch can be edited here. A tenant-wide NULL-branch
+  party is readable only through an explicit active, effective branch/side term.
+- Legacy mst_parties/fin_expenses use last_updated and row_version. The old
+  Antigravity writers used nonexistent modified_at_ms, so both profile saves
+  and expense saves failed on the real v7 schema. No schema change was needed.
+  Extension tables retain their actual modified_at_ms/record_version dialect.
+- Party writes and expense command writes use the existing outbox transaction,
+  audit and APPLYING capture guard. Their legacy sync_status flag excludes
+  command-owned records from legacy reopen backfill. This flag is legacy
+  routing metadata; HELD/PENDING command state remains the delivery authority.
+  A normal controller refuses to move a profile or expense with an earlier
+  unacknowledged legacy event into command sync. Existing queued events are kept.
+- Each selected service reads policy and its permitted data in one transaction.
+  Missing/disabled reads return no protected rows. UI no longer keeps prior
+  sensitive results after an access/load failure. Overview measures have their
+  own gates. Forms avoid the tenant-wide autocomplete query for these masters.
+- Customer directory and group creation now save successfully. Groups reject
+  duplicate names and unsupported kinds. Feedback checks branch customer and
+  1–5 rating. Engagement records a local NOTE and supplies actor_uid in both
+  command and SQLite row; it makes no delivery claim.
+- Arbitrary positive points are no longer passed off as an eligible-sale award.
+  The current Points action is a supervisor-only, reasoned manager correction
+  under the approved redeem_points function. It writes ADJUSTMENT, uses a
+  stable request identity, rejects duplicates and overdraw, and refuses an
+  unallocated debit against expiring awards. It does not redeem a checkout bill.
+- Customer/Supplier linked credit requires both consuming and exact Credit
+  owner permission in the same snapshot. Outstanding equals original liability
+  less accepted APPLY allocations plus REVERSE allocations, excluding inactive
+  obligation states. Pending payment claims do not reduce the projection.
+- Supplier offers validate branch-eligible supplier and assigned Inventory
+  product, positive whole-pack MOQ, price, lead days and date range. Required
+  valid_from_ms is now supplied. Stable offer_ref replaces the five-digit clock
+  fragment. Composite price/MOQ/link/eligibility permissions are checked inside
+  the write, including price/MOQ write-lease membership with a live controller.
+  Current comparison lists active effective base-unit offers by product.
+- Expenses now saves DRAFT plus an independent review request atomically.
+  A different authorized supervisor approves/rejects at the expected request
+  version and exact amount. recognize_cost posts an approved draft once.
+  Neither step inserts fin_payments or fin_cash_entries. The UI shows review
+  state, pending reviews and an explicit Recognize cost action. Payment mode
+  is an intended route only. Wrong-domain costs route to their owner module.
+- Category budgets use calendar-month defaults, validate amounts/periods and
+  reject overlapping active budgets. Actuals use POSTED expense rows for the
+  same branch/category and half-open period; drafts are excluded.
+- Stable dialog UIDs associate new party/expense images with the saved record.
+  The existing image picker accepts an optional authorization callback checked
+  before selection, after selection and before removal. Expense receipt controls
+  use attach_receipt. This remains the existing local image storage workflow.
+- The Customer pilot pull preserves BOTH identity, checks tenant and branch,
+  increments local row_version and does not reclassify supplier-only masters.
+  Scoped replica handling for supplier, supplier_catalog, crm_group,
+  crm_engagement and expense_entry validates domain/table/column/UID bindings,
+  resolves branch parents, rejects transported local IDs and cross-branch
+  master overwrite, uses v7 metadata, avoids REPLACE, and protects posted
+  expense/reward facts from silent overwrite/deletion. Other module adapters
+  are outside this three-module reconciliation.
+
+Files and purpose
+
+- lib/core/common/module_foundation/module_foundation.dart — shared lifecycle,
+  scope/duplicate/revision validation, linked Credit query and actor consistency.
+- lib/core/common/image_process/image_process_engine.dart — optional picker gate.
+- lib/core/common/sync/business_transaction/business_transaction_engine.dart —
+  selected-domain replica validation and Customer pilot scope/identity repair.
+- lib/features/customers/customers_service.dart and customers_page.dart —
+  canonical keys, scoped service reads/writes and corrected existing UI actions.
+- lib/features/suppliers/suppliers_service.dart and suppliers_page.dart —
+  canonical keys, valid supplier offers, protected current comparison/payables.
+- lib/features/expenses/expenses_service.dart and expenses_page.dart — canonical
+  keys, draft/review/recognition, payment separation and period budgets.
+- test/common_engines_test.dart — retained three common tests and added five
+  essential catalog/domain/replica checks using temporary encrypted databases.
+- This context, Function Backend & Database Mapping.md and Database Sync &
+  Control Architecture.md — delivery evidence, remaining scope and external
+  approval handoff. No new path, dependency, physical table or migration.
+
+Basic verification
+
+- Flutter focused test/common_engines_test.dart passes all 8 checks after
+  repairing the real-schema failures found by the first run. Tests cover
+  canonical sets, profile save, BOTH/stale/duplicate handling, branch and
+  parent denial, group/reward/feedback rules, offer save, assigned products,
+  composite gates, Credit allocation projection, independent expense review,
+  one-time recognition, budget actuals, audit rollback, encrypted reopen without
+  duplicate legacy expense capture, and scoped replica apply.
+- Final targeted Dart analysis passed with zero errors and zero warnings.
+  Four pre-existing informational style findings remain in the shared business
+  transaction engine (initializing formals and one old braces suggestion).
+  dart format --output=none --set-exit-if-changed checked 10 Dart files with
+  zero changes. git diff --check passed.
+  SQLCipher foreign_key_check is clean in the three domain fixtures and replica
+  fixture. Only temporary local test databases were used.
+- No full regression, Android/Windows native build or connected-device install
+  was run. Existing Helvetica PDF-theme diagnostics remain in the common test.
+
+Remaining work and approval boundaries
+
+- The remaining runtime registry reconciliation is 95 identifiers across six
+  modules: Branches 7, Cash 22, Employees 12, Purchase 19, Returns 22, Credit 13.
+- The selected modules still have mapped capabilities beyond their current
+  reachable flows: reviewed profile merge, group membership/classification UI,
+  versioned loyalty programs, sale-bound earning/return reversal/checkout
+  allocation, consent/templates and outbound consented sharing, RFQ/PO
+  coordination, B2B/performance, recurring generation, reimbursement workflows,
+  bill-register/payment handoffs, budget revision and compensating corrections.
+  These were not present merely because the old registry comments said “all”.
+  This correction does not claim full implementation of those capabilities.
+- API Publish must separately approve canonical catalog/lease associations and
+  selected-domain codecs, source/revision/idempotency validation, atomic expense
+  draft+review replication, review/recognize commands, immutable ledger receipts
+  and held/legacy reconciliation. Existing customer pilot fields are retained.
+- Admin Dev_v01 must separately approve effective canonical grants and approval
+  policy/threshold controls. POS does not seed new live grants or bypass a
+  missing signed write lease. Independent expense review needs a second
+  authorized branch reviewer. Advanced policy thresholds remain an integration
+  dependency; this checkpoint does not define a new central approval policy.
+- Protected media replication, evidence retention and PDF-receipt handling need
+  their approved owner workflow. Local image files alone are not synchronized
+  evidence. Live server compatibility and multi-device acceptance remain
+  unverified. API/Admin repositories, Hosting SQL and deployment were untouched.

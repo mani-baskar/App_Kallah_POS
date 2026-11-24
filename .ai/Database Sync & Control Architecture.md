@@ -497,3 +497,46 @@ Normal controller writes require the exact permitted function in the verified wr
 Image byte validation and thumbnail generation complete before publication. A generation manifest selects the current set. Old image locations resolve through the compatibility reader. Media records still require their separately reviewed branch backup/hosting ownership workflow. Local paths are device details.
 
 Further integration dependencies remain the full per-function permission reconciliation, portable aggregate child/parent identities, immutable KOT versions, held-command reconciliation, installed printer drivers and device acceptance. Existing API Publish and Admin Dev_v01 contracts require separate authorization for changes.
+
+## Relationship and expense correction checkpoint — 24 November 2026
+
+The three selected services use one policy/data read transaction and one shared
+master lifecycle. Master visibility requires the active tenant and branch, or
+an explicit active effective relationship for a tenant-wide NULL-branch party.
+Editing such shared masters is withheld from these branch-owned editors.
+Profile writes compare local row_version under the writer lock and preserve
+BOTH identity. The shared committer also compares actor, device and activation
+scope between preflight and commit.
+
+mst_parties and fin_expenses are legacy v7 tables with last_updated/row_version,
+not modified_at_ms. Their command-owned writes exclude legacy capture/backfill
+using the existing legacy routing flag and durable command outbox. No receipt
+or successful Hosting replication is inferred from that flag. A live controller
+blocks mutation of an aggregate that still has an earlier legacy queued event.
+HELD reconciliation and existing queues remain intact.
+
+Supplier offers validate scoped party/product parents, pack/MOQ, price, dates
+and lead days. Composite writes check every relevant function, with additional
+price/MOQ write-lease membership. Credit-linked pages check consuming and owner
+permissions, then project remaining balance from obligations and accepted
+allocation/reversal entries. They do not post collections.
+
+Expense creation writes one DRAFT and review request. Another authorized
+supervisor decides at its expected version and exact source amount. Recognition
+posts an approved draft once, independently of Cash settlement. No confirmed
+payment is inserted by expense capture/review/recognition. Budget actuals use
+recognized costs matched by branch/category and half-open period.
+
+Customer pilot pull now rejects tenant/branch collisions, preserves BOTH and
+does not reclassify supplier-only records. Selected Supplier/CRM/Expense replica
+application validates domain/table/UID/columns, resolves branch parents and
+stable references, avoids REPLACE, uses each table's real metadata and rejects
+silent mutation/deletion of immutable recognized costs and reward entries.
+This does not assert that external Hosting codecs are already compatible.
+
+Approval handoff outside POS: canonical effective grants and signed leases;
+domain codec/atomic expense review command support; server revision and replay
+checks; immutable event receipts; held/legacy reconciliation; central approval
+threshold policy; protected media evidence replication. See PROJECT_CONTEXT.md
+for delivered local behavior and remaining advanced functions. API Publish,
+Admin Dev_v01, live Hosting SQL and deployment were outside this update.

@@ -427,6 +427,279 @@ class ModuleFoundation {
     return '$prefix-$hex';
   }
 
+  Future<void> authorize(String key) async {
+    if (!(await loadPolicy()).can(key)) {
+      throw StateError('Permission denied for $key.');
+    }
+  }
+
+  /// A tenant-wide master requires an explicit current-branch relationship.
+  static String partyScope(String side, {String alias = 'p'}) {
+    if (!{'CUSTOMER', 'SUPPLIER'}.contains(side) ||
+        !RegExp(r'^[a-z]+$').hasMatch(alias)) {
+      throw ArgumentError('Invalid party scope');
+    }
+    return "$alias.tenant_uid=? AND $alias.deleted_at_ms IS NULL "
+        "AND $alias.party_type IN ('$side','BOTH') "
+        "AND ($alias.branch_id=? OR ($alias.branch_id IS NULL AND EXISTS "
+        "(SELECT 1 FROM mst_party_terms pt WHERE pt.party_uid=$alias.party_uid "
+        "AND pt.branch_id=? AND pt.side='$side' AND pt.state='ACTIVE' "
+        "AND pt.valid_from_ms<=? AND pt.deleted_at_ms IS NULL)))";
+  }
+
+  static List<Object?> partyScopeArgs(ModulePolicySnapshot p) => [
+    p.tenantUid,
+    p.branchId,
+    p.branchId,
+    DateTime.now().toUtc().millisecondsSinceEpoch,
+  ];
+
+  static Future<Map<String, Object?>> requireParty(
+    DatabaseExecutor txn,
+    ModulePolicySnapshot p,
+    String uid,
+    String side, {
+    bool active = true,
+  }) async {
+    final rows = await txn.rawQuery(
+      'SELECT p.* FROM mst_parties p WHERE ${partyScope(side)} '
+      'AND p.party_uid=? ${active ? "AND p.is_active=1" : ""}',
+      [...partyScopeArgs(p), uid],
+    );
+    if (rows.length != 1) {
+      throw StateError('Party is unavailable in the active branch.');
+    }
+    return rows.single;
+  }
+
+  static String? normalizePhone(String? raw) {
+    final input = (raw ?? '').trim();
+    if (input.isEmpty) return null;
+    final phone = input.replaceAll(RegExp(r'[ ()-]'), '');
+    if (!RegExp(r'^\+?[0-9]{10,15}$').hasMatch(phone)) {
+      throw const FormatException(
+        'Enter a phone with 10–15 digits and optional + country code.',
+      );
+    }
+    final digits = phone.replaceFirst('+', '');
+    if (digits.startsWith('0')) {
+      throw const FormatException(
+        'Use the country code without a leading trunk zero.',
+      );
+    }
+    return phone.length == 10 ? '+91$phone' : '+$digits';
+  }
+
+  /// Shared lifecycle preserves history and BOTH identity. The shown revision
+  /// and duplicate candidates are checked under the actual writer lock.
+  Future<int> saveBranchParty({
+    required String side,
+    required String canonicalKey,
+    required String domain,
+    required String name,
+    required bool isActive,
+    String? phone,
+    String? taxNumber,
+    String? address,
+    int? partyId,
+    int? expectedRowVersion,
+    String? newPartyUid,
+    String? addressKey,
+    String? taxKey,
+  }) async {
+    final cleanName = name.trim();
+    if (cleanName.isEmpty || cleanName.length > 200) {
+      throw const FormatException('Name must contain 1–200 characters.');
+    }
+    final cleanPhone = normalizePhone(phone);
+    final tax = (taxNumber ?? '').trim().toUpperCase();
+    if (tax.isNotEmpty &&
+        !RegExp(r'^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$')
+            .hasMatch(tax)) {
+      throw const FormatException('Enter a valid 15-character GSTIN.');
+    }
+    final addr = (address ?? '').trim();
+    if (addr.length > 2000) throw const FormatException('Address is too long.');
+    final before = await database.transaction((txn) async {
+      final p = await loadPolicyInTransaction(txn);
+      if (!p.can(canonicalKey)) {
+        throw StateError('Permission denied for $canonicalKey.');
+      }
+      if (partyId == null) return (policy: p, row: <String, Object?>{});
+      final rows = await txn.rawQuery(
+        'SELECT p.* FROM mst_parties p WHERE ${partyScope(side)} AND p.party_id=?',
+        [...partyScopeArgs(p), partyId],
+      );
+      if (rows.length != 1 || rows.single['branch_id'] != p.branchId) {
+        throw StateError('Only a master owned by this branch can be edited.');
+      }
+      return (policy: p, row: rows.single);
+    });
+    final original = before.row;
+    final uid = partyId == null
+        ? newPartyUid ??
+              await newUid(
+                await database.open(),
+                side == 'CUSTOMER' ? 'cust' : 'sup',
+              )
+        : '${original['party_uid']}';
+    if (uid.isEmpty || uid.length > 128) {
+      throw const FormatException('Invalid party UID.');
+    }
+    final revision = expectedRowVersion ?? number(original['row_version']);
+    final now = DateTime.now().toUtc().millisecondsSinceEpoch;
+    final row = <String, Object?>{
+      'party_uid': uid,
+      'party_type': original['party_type'] ?? side,
+      'party_name': cleanName,
+      'phone': cleanPhone,
+      'tax_number': tax.isEmpty ? null : tax,
+      'address_json': addr.isEmpty ? null : addr,
+      'is_active': isActive ? 1 : 0,
+      'row_version': partyId == null ? 1 : revision + 1,
+      'last_updated': now,
+      // This row belongs to the command outbox; prevent legacy reopen backfill.
+      'sync_status': 'SYNCED',
+    };
+    void checkFields(ModulePolicySnapshot p, Map<String, Object?> old) {
+      for (final field in {
+        'address_json': addressKey,
+        'tax_number': taxKey,
+      }.entries) {
+        final key = field.value;
+        if (key != null &&
+            row[field.key] != old[field.key] &&
+            (!p.can(key) ||
+                (controller != null && !p.writeLeaseFunctions.contains(key)))) {
+          throw StateError('Permission or write lease denied for $key.');
+        }
+      }
+    }
+
+    checkFields(before.policy, original);
+    return commitEnvelope<int>(
+      canonicalKey: canonicalKey,
+      domain: domain,
+      aggregateUid: uid,
+      auditAction: partyId == null ? 'CREATE_$side' : 'UPDATE_$side',
+      commandBody: {
+        'action': isActive ? 'upsert' : 'archive',
+        'fields': {
+          'table': 'mst_parties',
+          'uid_col': 'party_uid',
+          'uid_val': uid,
+          if (side == 'CUSTOMER') ...{
+            'customer_name': cleanName,
+            'phone_e164': cleanPhone,
+            'gstin': row['tax_number'],
+            'address_line': row['address_json'],
+            'status': isActive ? 'active' : 'inactive',
+          },
+          'row': row,
+          'expected_row_version': revision,
+        },
+      },
+      writeLocal: (txn, p) async {
+        if (p.branchId != before.policy.branchId ||
+            p.actorUserId != before.policy.actorUserId) {
+          throw StateError(
+            'Active branch or actor changed. Reopen the editor.',
+          );
+        }
+        if (controller != null && partyId != null) {
+          final pending = await txn.query(
+            'syn_queue',
+            columns: ['event_uid'],
+            where: "table_name='mst_parties' AND record_uid=? AND direction='PUSH' AND status<>'SYNCED'",
+            whereArgs: [uid],
+            limit: 1,
+          );
+          if (pending.isNotEmpty) {
+            throw StateError(
+              'Reconcile the earlier legacy profile operation before switching this record to command sync.',
+            );
+          }
+        }
+        Map<String, Object?> old = {};
+        if (partyId != null) {
+          old = await requireParty(txn, p, uid, side, active: false);
+          if (old['party_id'] != partyId ||
+              old['branch_id'] != p.branchId ||
+              number(old['row_version']) != revision) {
+            throw StateError('Profile changed. Reload before saving.');
+          }
+        }
+        checkFields(p, old);
+        final candidates = await txn.rawQuery(
+          'SELECT p.party_uid,p.phone,p.tax_number FROM mst_parties p '
+          'WHERE ${partyScope(side)} AND p.party_uid<>?',
+          [...partyScopeArgs(p), uid],
+        );
+        for (final other in candidates) {
+          String? otherPhone;
+          try {
+            otherPhone = normalizePhone(other['phone'] as String?);
+          } on FormatException {
+            otherPhone = other['phone'] as String?;
+          }
+          if ((cleanPhone != null && cleanPhone == otherPhone) ||
+              (side == 'SUPPLIER' &&
+                  tax.isNotEmpty &&
+                  tax == '${other['tax_number'] ?? ''}'.trim().toUpperCase())) {
+            throw StateError(
+              'A branch profile already uses this phone or GSTIN. Review the existing profile.',
+            );
+          }
+        }
+        if (partyId == null) {
+          return txn.insert('mst_parties', {
+            ...row,
+            'tenant_uid': p.tenantUid,
+            'branch_id': p.branchId,
+          });
+        }
+        await txn.update(
+          'mst_parties',
+          row,
+          where: 'party_id=? AND tenant_uid=? AND branch_id=?',
+          whereArgs: [partyId, p.tenantUid, p.branchId],
+        );
+        return partyId;
+      },
+    );
+  }
+
+  /// Linked Credit projections require both consuming and exact owner gates.
+  static Future<List<Map<String, Object?>>> linkedOutstanding(
+    Transaction txn,
+    ModulePolicySnapshot consumer,
+    ModulePolicySnapshot owner, {
+    required String consumerKey,
+    required String ownerKey,
+    required String side,
+  }) async {
+    if (!consumer.can(consumerKey) ||
+        !owner.can(ownerKey) ||
+        owner.branchId != consumer.branchId ||
+        owner.tenantUid != consumer.tenantUid) {
+      return [];
+    }
+    final partySide = side == 'RECEIVABLE' ? 'CUSTOMER' : 'SUPPLIER';
+    return txn.rawQuery(
+      "SELECT * FROM (SELECT o.*,p.party_name, MAX(0,o.principal_paise-"
+      "COALESCE((SELECT SUM(CASE a.direction WHEN 'APPLY' THEN a.amount_paise "
+      "ELSE -a.amount_paise END) FROM crd_allocations a "
+      "WHERE a.branch_id=o.branch_id AND a.obligation_uid=o.record_uid "
+      "AND a.deleted_at_ms IS NULL),0)) AS outstanding_paise "
+      "FROM crd_obligations o JOIN mst_parties p ON p.party_uid=o.party_uid "
+      "WHERE o.branch_id=? AND o.side=? AND o.deleted_at_ms IS NULL "
+      "AND o.state IN ('OPEN','PARTIAL','OVERDUE','DISPUTED','HELD') "
+      "AND ${partyScope(partySide)}) WHERE outstanding_paise>0 "
+      "ORDER BY due_ms,record_uid",
+      [consumer.branchId, side, ...partyScopeArgs(consumer)],
+    );
+  }
+
   /// Atomic offline-first write envelope:
   /// 1. Verifies Control-First policy (device lock, module, exact feature key, lease).
   /// 2. Executes [writeLocal] inside SQLite transaction.
@@ -499,7 +772,12 @@ class ModuleFoundation {
         canonicalBody: jsonEncode(commandBody),
         onCheckPermission: (txn, branchId) async {
           final live = await loadPolicyInTransaction(txn);
-          if (live.branchId != branchId || !live.can(canonicalKey)) {
+          if (live.branchId != branchId ||
+              live.branchId != policy.branchId ||
+              live.tenantUid != policy.tenantUid ||
+              live.actorUserId != policy.actorUserId ||
+              live.deviceId != policy.deviceId ||
+              !live.can(canonicalKey)) {
             throw StateError('Permission denied for $canonicalKey.');
           }
         },
@@ -530,6 +808,10 @@ class ModuleFoundation {
     return database.transaction((txn) async {
       final live = await loadPolicyInTransaction(txn);
       if (!live.can(canonicalKey) ||
+          live.branchId != policy.branchId ||
+          live.tenantUid != policy.tenantUid ||
+          live.actorUserId != policy.actorUserId ||
+          live.deviceId != policy.deviceId ||
           (live.hasWriteLease && live.writeLeaseExpired)) {
         throw StateError('Permission or write lease changed before save.');
       }
