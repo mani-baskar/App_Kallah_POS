@@ -31,11 +31,22 @@ import 'core/common/sync/sync_policy.dart';
 import 'core/common/sync/system_sync/system_sync_engine.dart';
 import 'core/database/app_database.dart';
 import 'core/database/database_tables.dart';
+import 'features/administration/administration_page.dart';
+import 'features/assets/assets_page.dart';
+import 'features/branches/branches_page.dart';
+import 'features/cash/cash_page.dart';
+import 'features/credit_dues/credit_dues_page.dart';
+import 'features/customers/customers_page.dart';
 import 'features/dashboard/dashboard_page.dart';
+import 'features/employees/employees_page.dart';
+import 'features/expenses/expenses_page.dart';
 import 'features/inventory/inventory_page.dart';
 import 'features/orders/orders_page.dart';
-import 'features/administration/administration_page.dart';
+import 'features/purchase/purchase_page.dart';
+import 'features/reports/reports_page.dart';
+import 'features/returns/returns_page.dart';
 import 'features/sales/sales_page.dart';
+import 'features/suppliers/suppliers_page.dart';
 import 'menu/menu_drawer.dart';
 import 'menu/menu_style.dart';
 import 'menu/menu_style_preview.dart';
@@ -2363,6 +2374,62 @@ class _KallahAppState extends State<KallahApp>
                   ? SalesPage(database: _database!)
               : _selectedId == 'orders' && _database != null
                   ? OrdersPage(database: _database!)
+              : (_selectedId == 'customers' || _selectedId == 'people') &&
+                      _database != null
+                  ? CustomersPage(
+                      database: _database!,
+                      controller: _controller,
+                    )
+              : _selectedId == 'suppliers' && _database != null
+                  ? SuppliersPage(
+                      database: _database!,
+                      controller: _controller,
+                    )
+              : _selectedId == 'purchase' && _database != null
+                  ? PurchasePage(
+                      database: _database!,
+                      controller: _controller,
+                    )
+              : _selectedId == 'returns' && _database != null
+                  ? ReturnsPage(
+                      database: _database!,
+                      controller: _controller,
+                    )
+              : _selectedId == 'cash' && _database != null
+                  ? CashPage(
+                      database: _database!,
+                      controller: _controller,
+                    )
+              : _selectedId == 'credit_dues' && _database != null
+                  ? CreditDuesPage(
+                      database: _database!,
+                      controller: _controller,
+                    )
+              : _selectedId == 'expenses' && _database != null
+                  ? ExpensesPage(
+                      database: _database!,
+                      controller: _controller,
+                    )
+              : _selectedId == 'employees' && _database != null
+                  ? EmployeesPage(
+                      database: _database!,
+                      controller: _controller,
+                    )
+              : _selectedId == 'branches' && _database != null
+                  ? BranchesPage(
+                      database: _database!,
+                      controller: _controller,
+                    )
+              : _selectedId == 'assets' && _database != null
+                  ? AssetsPage(
+                      database: _database!,
+                      controller: _controller,
+                    )
+              : _selectedId == 'reports' && _database != null
+                  ? ReportsPage(
+                      database: _database!,
+                      controller: _controller,
+                    )
               : Center(
                   child: Column(
                     mainAxisSize: MainAxisSize.min,

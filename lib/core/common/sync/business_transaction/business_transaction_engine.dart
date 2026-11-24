@@ -103,12 +103,31 @@ class HttpBusinessReplica implements BusinessReplica, SnapshotRecovery {
         'inv_unit_conversion': InventoryDomainAdapter.applyUnitConversion,
         'inv_stock_reservation': InventoryDomainAdapter.applyStockReservation,
         'inv_stock_cost': InventoryDomainAdapter.applyStockCost,
+        'supplier': ModuleDomainAdapter.apply,
+        'supplier_catalog': ModuleDomainAdapter.apply,
+        'crm_group': ModuleDomainAdapter.apply,
+        'crm_engagement': ModuleDomainAdapter.apply,
+        'sales_document': ModuleDomainAdapter.apply,
+        'order_document': ModuleDomainAdapter.apply,
+        'purchase_document': ModuleDomainAdapter.apply,
+        'return_document': ModuleDomainAdapter.apply,
+        'cash_register': ModuleDomainAdapter.apply,
+        'credit_obligation': ModuleDomainAdapter.apply,
+        'expense_entry': ModuleDomainAdapter.apply,
+        'staff_hr': ModuleDomainAdapter.apply,
+        'branch_ops': ModuleDomainAdapter.apply,
+        'asset_ops': ModuleDomainAdapter.apply,
+        'report_def': ModuleDomainAdapter.apply,
       },
       pages: const {
-        'customers': {'customer'},
-        'people': {'customer'},
+        'customers': {'customer', 'crm_group', 'crm_engagement', 'credit_obligation'},
+        'people': {'customer', 'supplier', 'staff_hr'},
+        'suppliers': {'supplier', 'supplier_catalog', 'purchase_document', 'credit_obligation'},
         'sales': {
           'customer',
+          'sales_document',
+          'cash_register',
+          'credit_obligation',
           'branch_settings',
           'inv_unit',
           'inv_category',
@@ -118,6 +137,9 @@ class HttpBusinessReplica implements BusinessReplica, SnapshotRecovery {
           'inv_stock_reservation',
         },
         'orders': {
+          'customer',
+          'order_document',
+          'branch_settings',
           'inv_unit',
           'inv_category',
           'inv_product',
@@ -126,6 +148,11 @@ class HttpBusinessReplica implements BusinessReplica, SnapshotRecovery {
           'inv_stock_reservation',
         },
         'purchase': {
+          'supplier',
+          'supplier_catalog',
+          'purchase_document',
+          'work_items',
+          'branch_settings',
           'inv_unit',
           'inv_category',
           'inv_product',
@@ -135,6 +162,12 @@ class HttpBusinessReplica implements BusinessReplica, SnapshotRecovery {
           'inv_stock_cost',
         },
         'returns': {
+          'customer',
+          'supplier',
+          'return_document',
+          'sales_document',
+          'cash_register',
+          'work_items',
           'inv_unit',
           'inv_category',
           'inv_product',
@@ -142,7 +175,65 @@ class HttpBusinessReplica implements BusinessReplica, SnapshotRecovery {
           'inv_stock_movement',
           'inv_stock_cost',
         },
+        'cash': {
+          'cash_register',
+          'sales_document',
+          'expense_entry',
+          'credit_obligation',
+          'branch_settings',
+        },
+        'credit_dues': {
+          'customer',
+          'supplier',
+          'credit_obligation',
+          'cash_register',
+          'sales_document',
+        },
+        'expenses': {
+          'expense_entry',
+          'cash_register',
+          'work_items',
+          'branch_settings',
+        },
+        'employees': {
+          'staff_hr',
+          'work_items',
+          'branch_settings',
+        },
+        'branches': {
+          'branch_ops',
+          'branch_settings',
+          'work_items',
+          'inv_stock_movement',
+        },
+        'assets': {
+          'asset_ops',
+          'work_items',
+          'branch_settings',
+        },
+        'reports': {
+          'report_def',
+          'sales_document',
+          'purchase_document',
+          'expense_entry',
+          'cash_register',
+          'credit_obligation',
+          'inv_product',
+          'inv_branch_item',
+          'inv_stock_movement',
+          'inv_stock_cost',
+        },
         'dashboard': {
+          'customer',
+          'supplier',
+          'sales_document',
+          'order_document',
+          'purchase_document',
+          'cash_register',
+          'credit_obligation',
+          'expense_entry',
+          'branch_settings',
+          'work_items',
           'inv_unit',
           'inv_category',
           'inv_product',
@@ -2209,4 +2300,108 @@ class InventoryBusinessCommand implements LocalBusinessCommand {
   @override
   Future<void> writeAggregateAndAudit(Transaction txn, int branch) =>
       _onWrite(txn, branch);
+}
+
+/// Generic v2 domain adapter for the 14 business modules (Customers CRM,
+/// Suppliers, Sales, Orders, Purchase, Returns, Cash, Credit & Dues, Expenses,
+/// Employees, Branches, Assets, Reports, Dashboard).
+///
+/// Applies canonical aggregate payloads straight into their physical SQLite
+/// tables idempotently during Device B pull or snapshot recovery.
+abstract final class ModuleDomainAdapter {
+  static const Set<String> allowedTables = {
+    'mst_parties',
+    'mst_party_terms',
+    'mst_party_contacts',
+    'sup_catalog_lines',
+    'crm_groups',
+    'crm_group_members',
+    'crm_interactions',
+    'crm_reward_entries',
+    'pos_sales',
+    'pos_sale_lines',
+    'pos_purchases',
+    'pos_purchase_lines',
+    'pos_returns',
+    'pos_return_lines',
+    'biz_resources',
+    'ops_document_steps',
+    'ops_step_lines',
+    'ops_bookings',
+    'ops_schedules',
+    'fin_cash_sessions',
+    'fin_cash_entries',
+    'fin_payments',
+    'fin_expenses',
+    'fin_budgets',
+    'fin_standalone_settlements',
+    'crd_obligations',
+    'crd_allocations',
+    'hrm_staff_profiles',
+    'hrm_staff_shifts',
+    'hrm_staff_punches',
+    'hrm_staff_leave_entries',
+    'hrm_staff_pay_lines',
+    'ops_asset_jobs',
+    'ops_asset_agreements',
+    'ops_asset_events',
+    'rpt_definitions',
+  };
+
+  static Future<void> apply(
+    Transaction txn,
+    int branch,
+    ReplicaChange change,
+  ) async {
+    final agg = change.aggregate;
+    final table = agg['table']?.toString();
+    final rawRow = agg['row'];
+    if (table == null || !allowedTables.contains(table) || rawRow is! Map) {
+      return;
+    }
+    final uidCol = agg['uid_col']?.toString() ?? 'record_uid';
+    final uidVal = agg['uid_val']?.toString() ?? change.aggregateUid;
+    final nowMs = DateTime.now().toUtc().millisecondsSinceEpoch;
+    final row = <String, Object?>{};
+    rawRow.forEach((k, v) {
+      if (v is num || v is String || v == null) {
+        row['$k'] = v;
+      } else if (v is bool) {
+        row['$k'] = v ? 1 : 0;
+      } else {
+        row['$k'] = jsonEncode(v);
+      }
+    });
+    if (agg['deleted'] == true) {
+      row['deleted_at_ms'] = nowMs;
+    }
+    row['modified_at_ms'] = nowMs;
+
+    final existing = await txn.query(
+      table,
+      columns: [uidCol],
+      where: '$uidCol=?',
+      whereArgs: [uidVal],
+      limit: 1,
+    );
+    if (existing.isEmpty) {
+      row.putIfAbsent(uidCol, () => uidVal);
+      if (row.containsKey('branch_id')) {
+        row['branch_id'] = branch;
+      }
+      await txn.insert(
+        table,
+        row,
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+    } else {
+      row.remove(uidCol);
+      await txn.update(
+        table,
+        row,
+        where: '$uidCol=?',
+        whereArgs: [uidVal],
+      );
+    }
+  }
 }

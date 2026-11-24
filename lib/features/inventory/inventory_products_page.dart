@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../../core/common/dropdown_suggestion/dropdown_suggestion_engine.dart';
+import '../../core/common/image_process/image_process_engine.dart';
 import 'inventory_service.dart';
 
 /// Inventory Products covering all 6 canonical `inventory.products.*` functions:
@@ -626,10 +628,19 @@ class _ProductDialogState extends State<_ProductDialog> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            TextField(
+            SmartSuggestionField(
               controller: _name,
+              database: widget.service.database,
+              kind: 'product',
+              labelText: 'Product name *',
               autofocus: true,
-              decoration: const InputDecoration(labelText: 'Product name *'),
+            ),
+            const SizedBox(height: 10),
+            EntityImagePickerField(
+              entityKind: 'product',
+              entityUid: '${widget.product?['item_uid'] ?? 'draft_prd_${DateTime.now().millisecondsSinceEpoch}'}',
+              label: _name.text,
+              onChanged: (_) {},
             ),
             const SizedBox(height: 10),
             DropdownButtonFormField<String>(

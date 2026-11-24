@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../../core/common/dropdown_suggestion/dropdown_suggestion_engine.dart';
+import '../../core/common/image_process/image_process_engine.dart';
 import 'inventory_service.dart';
 
 /// Categories, Units & Rational Unit Conversions covering all 4 canonical
@@ -435,10 +437,19 @@ class _CategoryDialogState extends State<_CategoryDialog> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              TextField(
+              SmartSuggestionField(
                 controller: _nameField,
+                database: widget.service.database,
+                kind: 'category',
+                labelText: 'Category name *',
                 autofocus: true,
-                decoration: const InputDecoration(labelText: 'Category name *'),
+              ),
+              const SizedBox(height: 10),
+              EntityImagePickerField(
+                entityKind: 'category',
+                entityUid: '${widget.existing?['category_uid'] ?? 'draft_cat_${DateTime.now().millisecondsSinceEpoch}'}',
+                label: _nameField.text,
+                onChanged: (_) {},
               ),
               const SizedBox(height: 8),
               DropdownButtonFormField<int?>(
