@@ -246,7 +246,7 @@ class _InventoryCountAdjustmentPageState
             isExpanded: true,
             decoration: const InputDecoration(
               labelText: 'Select product *',
-               border: OutlineInputBorder(borderRadius: BorderRadius.circular(17)),
+              border: OutlineInputBorder(borderRadius: BorderRadius.all(Radius.circular(17))),
             ),
             items: [
               for (final item in products)
@@ -294,7 +294,7 @@ class _InventoryCountAdjustmentPageState
             decoration: const InputDecoration(
               labelText: 'Physically counted quantity *',
               helperText: 'Example: 12 or 12.500',
-               border: OutlineInputBorder(borderRadius: BorderRadius.circular(17)),
+              border: OutlineInputBorder(borderRadius: BorderRadius.all(Radius.circular(17))),
             ),
           ),
           const SizedBox(height: 12),
@@ -305,7 +305,7 @@ class _InventoryCountAdjustmentPageState
             decoration: const InputDecoration(
               labelText: 'Reason / notes *',
               hintText: 'Physical count, damaged stock, wastage...',
-               border: OutlineInputBorder(borderRadius: BorderRadius.circular(17)),
+              border: OutlineInputBorder(borderRadius: BorderRadius.all(Radius.circular(17))),
             ),
           ),
           if (canReview)

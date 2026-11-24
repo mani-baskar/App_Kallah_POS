@@ -41,7 +41,9 @@ class ControllingEngine {
          sessionProvider,
          replica: replica,
          writeLeases: writeLeases,
-         onDataApplied: provider.notifyCatalogChanged,
+         onDataApplied: () {
+           provider.notifyCatalogChanged();
+         },
        ),
        infrastructure = InfrastructureEngine(database, sessionProvider),
        _requests = DeviceDataRequestEngine(
@@ -60,13 +62,18 @@ class ControllingEngine {
   final DeviceDataRequestEngine _requests;
   late final StreamSubscription<void> _subscription;
   final _pending = <SyncChannel>{};
-  Timer? _hourly, _liveSync, _retry, _network;
+  Timer? _hourly, _pagePoll, _retry, _network;
   bool _active = false, _disposed = false, _checkingNetwork = false;
   int _generation = 0;
+  int _pagePollStep = 0;
   Future<void>? _cycle;
   String? _interfaces, _page;
   static const _interfaceInterval = Duration(minutes: 1);
-  static const _liveSyncInterval = Duration(seconds: 2);
+  static const _pageBackoff = <Duration>[
+    Duration(seconds: 15),
+    Duration(seconds: 30),
+    Duration(seconds: 60),
+  ];
 
   bool get canCommitBusiness => !_disposed && _active && _business.compatible;
   String? get replicaInstallationUid => _business.replica?.installation;
@@ -74,7 +81,31 @@ class ControllingEngine {
   Future<void> commit(LocalBusinessCommand command) async {
     if (_disposed || !_active) throw StateError('Inactive business session');
     await _business.commit(command);
+    _resetPagePoll();
     request({SyncChannel.outbox});
+  }
+
+  void _resetPagePoll() {
+    _pagePollStep = 0;
+    _schedulePagePoll();
+  }
+
+  void _schedulePagePoll() {
+    _pagePoll?.cancel();
+    _pagePoll = null;
+    if (!_active || _disposed || _page == null) return;
+    final delay = _pageBackoff[_pagePollStep];
+    _pagePoll = Timer(delay, () {
+      _pagePoll = null;
+      if (!_active || _disposed || _page == null) return;
+      if (_pagePollStep + 1 < _pageBackoff.length) {
+        _pagePollStep++;
+      }
+      if (_cycle == null && _retry?.isActive != true) {
+        request({SyncChannel.page});
+      }
+      _schedulePagePoll();
+    });
   }
 
   bool get updating => _system.updating;
@@ -99,16 +130,7 @@ class ControllingEngine {
       SystemSyncEngine.interval,
       (_) => request(SyncChannel.values.toSet()),
     );
-    _liveSync = Timer.periodic(_liveSyncInterval, (_) {
-      if (!_active || _disposed || _cycle != null || _retry?.isActive == true) {
-        return;
-      }
-      request({
-        SyncChannel.system,
-        SyncChannel.outbox,
-        if (_page != null) SyncChannel.page,
-      });
-    });
+    _resetPagePoll();
     _network = Timer.periodic(
       _interfaceInterval,
       (_) => unawaited(_checkInterfaces()),
@@ -159,6 +181,7 @@ class ControllingEngine {
   void selectPage(String? page) {
     if (_page == page) return;
     _page = page;
+    _resetPagePoll();
     if (page != null) request({SyncChannel.page});
   }
 
@@ -177,7 +200,10 @@ class ControllingEngine {
       if (cycle == null) break;
       await cycle;
     }
-    if (!_disposed) _provider.notifyCatalogChanged();
+    if (!_disposed) {
+      _resetPagePoll();
+      _provider.notifyCatalogChanged();
+    }
     return _pending.isEmpty && _retry?.isActive != true;
   }
 
@@ -325,7 +351,8 @@ class ControllingEngine {
     _generation++;
     _pending.clear();
     _hourly?.cancel();
-    _liveSync?.cancel();
+    _pagePoll?.cancel();
+    _pagePoll = null;
     _retry?.cancel();
     _network?.cancel();
     if (!_disposed) _system.pause();
