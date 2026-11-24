@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+
+import '../../core/common/image_process/image_process_engine.dart';
 import 'orders_service.dart';
 
 class OrdersNewOrderPage extends StatefulWidget {
@@ -158,6 +160,12 @@ class _OrdersNewOrderPageState extends State<OrdersNewOrderPage> {
       if (_loading) const LinearProgressIndicator(),
       for (final product in products)
         Card(child: ListTile(
+          leading: EntityImageAvatar(
+            entityKind: 'product',
+            entityUid: '${product['item_uid'] ?? ''}',
+            label: '${product['item_name'] ?? ''} ${product['category_name'] ?? ''}',
+            size: 42,
+          ),
           title: Text(product['item_name'].toString()),
           subtitle: Text(OrdersService.money(
               OrdersService.number(product['selling_price_paise'])) +

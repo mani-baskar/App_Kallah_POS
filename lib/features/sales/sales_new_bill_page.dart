@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../core/common/image_process/image_process_engine.dart';
 import 'sales_service.dart';
 
 class SalesNewBillPage extends StatefulWidget {
@@ -253,23 +254,42 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
         itemCount: products.length,
         gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
           crossAxisCount: (box.maxWidth / 170).floor().clamp(2, 6),
-          childAspectRatio: 1.5,
+          childAspectRatio: 1.15,
           mainAxisSpacing: 7, crossAxisSpacing: 7),
         itemBuilder: (_, i) {
           final item = products[i];
           return Card(clipBehavior: Clip.antiAlias, child: InkWell(
             onTap: () => _change(SalesService.integer(item['item_id']), 1000),
-            child: Column(mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Padding(padding: const EdgeInsets.symmetric(horizontal: 6),
-                  child: Text(item['item_name'].toString(),
-                    maxLines: 2, textAlign: TextAlign.center,
-                    overflow: TextOverflow.ellipsis)),
-                const SizedBox(height: 5),
-                Text(SalesService.money(
-                    SalesService.integer(item['selling_price_paise'])),
-                  style: TextStyle(color: theme.colorScheme.primary)),
-              ],
+            child: Padding(
+              padding: const EdgeInsets.all(6),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  EntityImageAvatar(
+                    entityKind: 'product',
+                    entityUid: '${item['item_uid'] ?? ''}',
+                    label: '${item['item_name'] ?? ''} ${item['category_name'] ?? ''}',
+                    size: 40,
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    item['item_name'].toString(),
+                    maxLines: 2,
+                    textAlign: TextAlign.center,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    SalesService.money(
+                      SalesService.integer(item['selling_price_paise']),
+                    ),
+                    style: TextStyle(
+                      color: theme.colorScheme.primary,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ],
+              ),
             ),
           ));
         },

@@ -2371,9 +2371,15 @@ class _KallahAppState extends State<KallahApp>
                       controller: _controller,
                     )
               : _selectedId == 'sales' && _database != null
-                  ? SalesPage(database: _database!)
+                  ? SalesPage(
+                      database: _database!,
+                      controller: _controller,
+                    )
               : _selectedId == 'orders' && _database != null
-                  ? OrdersPage(database: _database!)
+                  ? OrdersPage(
+                      database: _database!,
+                      controller: _controller,
+                    )
               : (_selectedId == 'customers' || _selectedId == 'people') &&
                       _database != null
                   ? CustomersPage(
