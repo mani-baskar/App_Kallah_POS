@@ -255,59 +255,58 @@ class ModuleFoundation {
       limit: 1,
     );
     final devRow = devRows.isEmpty ? null : devRows.single;
-    final devStatus = (devRow?['status']?.toString() ?? 'ACTIVE').toUpperCase();
+    final devStatus = (devRow?['status']?.toString() ?? 'active').toUpperCase();
     final deviceLocked = devRow != null &&
         (devStatus != 'ACTIVE' || number(devRow['is_active'] ?? 1) == 0);
 
-    // Active actor user
-    final actorId = devRow?['assigned_user_id'] as int?;
-    Map<String, Object?>? userRow;
-    if (actorId != null) {
-      final uRows = await db.query(
-        'org_users',
-        where: 'user_id=?',
-        whereArgs: [actorId],
-        limit: 1,
+    // Active actor user (matches inventory_service.dart org_users + org_user_branches)
+    int? actorUserId = database.userId;
+    var actorRole = 'OWNER';
+    if (actorUserId != null && actorUserId > 0) {
+      final uRows = await db.rawQuery(
+        'SELECT u.user_id, ub.role_code '
+        'FROM org_users u '
+        'LEFT JOIN org_user_branches ub ON ub.user_id=u.user_id AND ub.branch_id=? '
+        'WHERE u.tenant_uid=? AND u.user_id=? LIMIT 1',
+        [branchId, tenantUid, actorUserId],
       );
-      if (uRows.isNotEmpty) userRow = uRows.single;
+      if (uRows.isNotEmpty) {
+        final role = (uRows.single['role_code']?.toString() ?? '').toUpperCase();
+        if (role.isNotEmpty) actorRole = role;
+      }
     }
-    if (userRow == null) {
-      final uRows = await db.query(
-        'org_users',
-        where: 'is_active=1 AND deleted_at_ms IS NULL',
-        orderBy: 'user_id ASC',
-        limit: 1,
-      );
-      if (uRows.isNotEmpty) userRow = uRows.single;
-    }
-    final actorUserId = userRow?['user_id'] as int?;
-    final actorRole = (userRow?['role_code']?.toString() ?? 'OWNER').toUpperCase();
 
-    // Module enabled check
+    // Module enabled check (app_modules)
     final modRows = await db.query(
-      'org_modules',
-      where: 'module_code=?',
-      whereArgs: [moduleCode],
+      'app_modules',
+      columns: ['module_id', 'enabled'],
+      where: 'LOWER(module_key)=? AND deleted_at_ms IS NULL',
+      whereArgs: [moduleCode.toLowerCase()],
       limit: 1,
     );
-    final moduleEnabled = modRows.isEmpty ||
-        number(modRows.single['is_enabled'] ?? 1) == 1;
+    final moduleEnabled =
+        modRows.isEmpty || number(modRows.single['enabled'] ?? 1) == 1;
 
-    // Feature keys (strictly honors disabled keys EVEN FOR OWNER!)
-    final featRows = await db.query(
-      'org_features',
-      where: 'deleted_at_ms IS NULL',
+    // Feature keys (app_features — strictly honors disabled keys EVEN FOR OWNER!)
+    final featRows = await db.rawQuery(
+      'SELECT f.feature_key, f.enabled '
+      'FROM app_features f '
+      'WHERE (f.branch_id=? OR f.branch_id IS NULL) AND f.deleted_at_ms IS NULL '
+      'ORDER BY CASE WHEN f.branch_id IS NULL THEN 0 ELSE 1 END ASC',
+      [branchId],
     );
     final enabledFeatures = <String>{};
     final disabledFeatures = <String>{};
     var canonicalForModule = 0;
     for (final f in featRows) {
-      final code = (f['feature_code']?.toString() ?? '').trim().toLowerCase();
+      final code = (f['feature_key']?.toString() ?? '').trim().toLowerCase();
       if (code.isEmpty) continue;
-      final on = number(f['is_enabled'] ?? 1) == 1;
+      final on = number(f['enabled'] ?? 1) == 1;
       if (on) {
+        disabledFeatures.remove(code);
         enabledFeatures.add(code);
       } else {
+        enabledFeatures.remove(code);
         disabledFeatures.add(code);
       }
       if (code.startsWith('$moduleCode.') && code.split('.').length >= 3) {
@@ -315,27 +314,33 @@ class ModuleFoundation {
       }
     }
 
-    // Plan name & limits
+    // Plan name & limits (app_settings.value_json)
     String planName = 'Standard';
     final planLimits = <String, int>{};
     final settings = await db.query(
       'app_settings',
-      where: "setting_key IN ('plan.name','plan.import_limits')",
+      columns: ['setting_key', 'value_json'],
+      where:
+          "scope_type='BRANCH' AND scope_uid=? AND deleted_at_ms IS NULL "
+          "AND setting_key IN ('plan.current','plan.import_limits')",
+      whereArgs: [branchUid],
     );
     for (final s in settings) {
       final k = '${s['setting_key']}';
-      final v = '${s['setting_value'] ?? ''}';
-      if (k == 'plan.name' && v.isNotEmpty) planName = v;
-      if (k == 'plan.import_limits' && v.isNotEmpty) {
-        try {
-          final parsed = jsonDecode(v);
-          if (parsed is Map) {
-            parsed.forEach((mk, mv) {
-              if (mv is num) planLimits['$mk'] = mv.toInt();
-            });
-          }
-        } catch (_) {}
-      }
+      final v = '${s['value_json'] ?? ''}';
+      if (v.isEmpty) continue;
+      try {
+        final parsed = jsonDecode(v);
+        if (k == 'plan.current' && parsed is Map) {
+          final name = parsed['plan_name'] ?? parsed['name'];
+          if (name != null && '$name'.isNotEmpty) planName = '$name';
+        }
+        if (k == 'plan.import_limits' && parsed is Map) {
+          parsed.forEach((mk, mv) {
+            if (mv is num) planLimits['$mk'] = mv.toInt();
+          });
+        }
+      } catch (_) {}
     }
 
     // Write lease check

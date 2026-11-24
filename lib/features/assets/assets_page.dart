@@ -200,7 +200,7 @@ class _AssetsPageState extends State<AssetsPage> {
                 Card(
                   child: ListTile(
                     leading: const Icon(Icons.build_outlined),
-                    title: Text('${j['summary']} (${j['state']})'),
+                    title: Text('${j['note'] ?? j['job_kind']} (${j['state']})'),
                     subtitle: Text('Due ${ModuleFoundation.formatDate(ModuleFoundation.number(j['due_ms']))}'),
                     trailing: Text(ModuleFoundation.rupees(ModuleFoundation.number(j['cost_paise']))),
                   ),

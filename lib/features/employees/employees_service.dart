@@ -49,23 +49,26 @@ class EmployeesService {
   Future<EmployeesSnapshot> load() async {
     final policy = await foundation.loadPolicy();
     final db = await database.open();
-    final users = await db.query(
-      'org_users',
-      where: 'deleted_at_ms IS NULL',
-      orderBy: 'full_name ASC',
+    final users = await db.rawQuery(
+      'SELECT u.user_id, u.display_name AS full_name, u.status, ub.role_code '
+      'FROM org_users u '
+      'LEFT JOIN org_user_branches ub ON ub.user_id=u.user_id AND ub.branch_id=? '
+      'WHERE u.tenant_uid=? AND u.deleted_at_ms IS NULL '
+      'ORDER BY u.display_name ASC',
+      [policy.branchId, policy.tenantUid],
     );
     final punches = await db.query(
       'hrm_staff_punches',
       where: 'branch_id=? AND deleted_at_ms IS NULL',
       whereArgs: [policy.branchId],
-      orderBy: 'punched_ms DESC',
+      orderBy: 'clock_in_ms DESC',
       limit: 100,
     );
     final leaves = await db.query(
       'hrm_staff_leave_entries',
       where: 'branch_id=? AND deleted_at_ms IS NULL',
       whereArgs: [policy.branchId],
-      orderBy: 'from_ms DESC',
+      orderBy: 'start_ms DESC',
       limit: 100,
     );
     final payLines = await db.query(
@@ -104,9 +107,10 @@ class EmployeesService {
           'uid_val': uid,
           'row': {
             'record_uid': uid,
-            'staff_uid': staffUid,
-            'punch_kind': punchKind.toUpperCase(),
-            'punched_ms': nowMs,
+            'user_uid': staffUid,
+            'clock_in_ms': nowMs,
+            'method': punchKind.toUpperCase(),
+            'state': 'OPEN',
             'modified_at_ms': nowMs,
           },
         },
@@ -115,9 +119,10 @@ class EmployeesService {
         await txn.insert('hrm_staff_punches', {
           'branch_id': p.branchId,
           'record_uid': uid,
-          'staff_uid': staffUid,
-          'punch_kind': punchKind.toUpperCase(),
-          'punched_ms': nowMs,
+          'user_uid': staffUid,
+          'clock_in_ms': nowMs,
+          'method': punchKind.toUpperCase(),
+          'state': 'OPEN',
           'record_version': 1,
           'modified_at_ms': nowMs,
         });
@@ -146,12 +151,14 @@ class EmployeesService {
           'uid_val': uid,
           'row': {
             'record_uid': uid,
-            'staff_uid': staffUid,
+            'user_uid': staffUid,
             'leave_kind': leaveKind.toUpperCase(),
-            'from_ms': nowMs,
-            'to_ms': nowMs + 86400000,
+            'source_uid': reason.trim().isEmpty ? 'MANUAL' : reason.trim(),
+            'entry_kind': 'REQUEST',
+            'minutes_delta': 480,
+            'start_ms': nowMs,
+            'end_ms': nowMs + 86400000,
             'state': 'PENDING',
-            'reason': reason.trim(),
             'modified_at_ms': nowMs,
           },
         },
@@ -160,12 +167,14 @@ class EmployeesService {
         await txn.insert('hrm_staff_leave_entries', {
           'branch_id': p.branchId,
           'record_uid': uid,
-          'staff_uid': staffUid,
+          'user_uid': staffUid,
           'leave_kind': leaveKind.toUpperCase(),
-          'from_ms': nowMs,
-          'to_ms': nowMs + 86400000,
+          'source_uid': reason.trim().isEmpty ? 'MANUAL' : reason.trim(),
+          'entry_kind': 'REQUEST',
+          'minutes_delta': 480,
+          'start_ms': nowMs,
+          'end_ms': nowMs + 86400000,
           'state': 'PENDING',
-          'reason': reason.trim(),
           'record_version': 1,
           'modified_at_ms': nowMs,
         });
@@ -196,9 +205,12 @@ class EmployeesService {
           'uid_val': uid,
           'row': {
             'record_uid': uid,
-            'staff_uid': staffUid,
+            'user_uid': staffUid,
             'period_key': period,
-            'line_kind': payKind.toUpperCase(),
+            'component': payKind.toUpperCase(),
+            'effective_ms': nowMs,
+            'quantity_milli': 1000,
+            'rate_paise': amountPaise,
             'amount_paise': amountPaise,
             'state': 'POSTED',
             'modified_at_ms': nowMs,
@@ -209,9 +221,12 @@ class EmployeesService {
         await txn.insert('hrm_staff_pay_lines', {
           'branch_id': p.branchId,
           'record_uid': uid,
-          'staff_uid': staffUid,
+          'user_uid': staffUid,
           'period_key': period,
-          'line_kind': payKind.toUpperCase(),
+          'component': payKind.toUpperCase(),
+          'effective_ms': nowMs,
+          'quantity_milli': 1000,
+          'rate_paise': amountPaise,
           'amount_paise': amountPaise,
           'state': 'POSTED',
           'record_version': 1,

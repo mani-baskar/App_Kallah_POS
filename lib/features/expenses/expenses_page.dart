@@ -193,8 +193,8 @@ class _ExpensesPageState extends State<ExpensesPage> {
                 Card(
                   child: ListTile(
                     leading: const Icon(Icons.pie_chart_outline),
-                    title: Text('${b['category_name']} (${b['period_key']})'),
-                    trailing: Text(ModuleFoundation.rupees(ModuleFoundation.number(b['limit_paise']))),
+                    title: Text('${b['category_code']} (${b['state']})'),
+                    trailing: Text(ModuleFoundation.rupees(ModuleFoundation.number(b['amount_paise']))),
                   ),
                 ),
           ],

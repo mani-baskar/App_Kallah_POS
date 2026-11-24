@@ -72,12 +72,12 @@ class _CreditDuesPageState extends State<CreditDuesPage> {
   }
 
   Future<void> _settle(Map<String, Object?> ob) async {
-    final open = ModuleFoundation.number(ob['open_paise']);
+    final open = ModuleFoundation.number(ob['principal_paise']);
     if (open <= 0) return;
     await _service.settleObligation(
       obligationUid: '${ob['record_uid']}',
       partyUid: '${ob['party_uid']}',
-      direction: '${ob['direction']}',
+      direction: '${ob['side']}',
       amountPaise: open,
       method: 'CASH',
     );
@@ -183,8 +183,8 @@ class _CreditDuesPageState extends State<CreditDuesPage> {
                 Card(
                   child: ListTile(
                     title: Text('${ob['source_uid']} · ${ob['state']}'),
-                    subtitle: Text('Open: ${ModuleFoundation.rupees(ModuleFoundation.number(ob['open_paise']))} / ${ModuleFoundation.rupees(ModuleFoundation.number(ob['total_paise']))}'),
-                    trailing: ModuleFoundation.number(ob['open_paise']) > 0 && p.can(CreditDuesFunctionKeys.settlementsPost)
+                    subtitle: Text('Amount: ${ModuleFoundation.rupees(ModuleFoundation.number(ob['principal_paise']))}'),
+                    trailing: ModuleFoundation.number(ob['principal_paise']) > 0 && p.can(CreditDuesFunctionKeys.settlementsPost)
                         ? FilledButton.tonal(onPressed: () => _settle(ob), child: const Text('Settle'))
                         : const Icon(Icons.check_circle_outline),
                   ),
@@ -205,7 +205,7 @@ class _CreditDuesPageState extends State<CreditDuesPage> {
                   child: ListTile(
                     leading: const Icon(Icons.check_circle_outline),
                     title: Text('${s['method']} · ${s['direction']}'),
-                    subtitle: Text('${s['reference_code'] ?? ''} · ${ModuleFoundation.formatDate(ModuleFoundation.number(s['settled_ms']))}'),
+                    subtitle: Text('${s['reference_code'] ?? ''} · ${ModuleFoundation.formatDate(ModuleFoundation.number(s['confirmed_ms']))}'),
                     trailing: Text(ModuleFoundation.rupees(ModuleFoundation.number(s['amount_paise']))),
                   ),
                 ),

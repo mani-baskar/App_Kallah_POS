@@ -76,9 +76,9 @@ class ExpensesService {
     );
     final schedules = await db.query(
       'ops_schedules',
-      where: "branch_id=? AND schedule_kind='EXPENSE' AND deleted_at_ms IS NULL",
+      where: "branch_id=? AND source_kind='EXPENSE' AND deleted_at_ms IS NULL",
       whereArgs: [policy.branchId],
-      orderBy: 'next_run_ms ASC',
+      orderBy: 'next_due_ms ASC',
     );
     final total = expenses.fold<int>(
       0,
@@ -174,7 +174,7 @@ class ExpensesService {
     final db = await database.open();
     final uid = await foundation.newUid(db, 'bdg');
     final nowMs = DateTime.now().toUtc().millisecondsSinceEpoch;
-    final period = '${DateTime.now().year}-${DateTime.now().month.toString().padLeft(2, '0')}';
+    final endMs = nowMs + 30 * 86400000;
     await foundation.commitEnvelope<void>(
       canonicalKey: ExpensesFunctionKeys.budgetsManage,
       domain: 'expense_entry',
@@ -188,9 +188,10 @@ class ExpensesService {
           'uid_val': uid,
           'row': {
             'record_uid': uid,
-            'period_key': period,
-            'category_name': cat,
-            'limit_paise': limitPaise,
+            'category_code': cat.toUpperCase(),
+            'start_ms': nowMs,
+            'end_ms': endMs,
+            'amount_paise': limitPaise,
             'state': 'ACTIVE',
             'modified_at_ms': nowMs,
           },
@@ -200,9 +201,10 @@ class ExpensesService {
         await txn.insert('fin_budgets', {
           'branch_id': p.branchId,
           'record_uid': uid,
-          'period_key': period,
-          'category_name': cat,
-          'limit_paise': limitPaise,
+          'category_code': cat.toUpperCase(),
+          'start_ms': nowMs,
+          'end_ms': endMs,
+          'amount_paise': limitPaise,
           'state': 'ACTIVE',
           'record_version': 1,
           'modified_at_ms': nowMs,

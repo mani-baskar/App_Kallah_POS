@@ -46,17 +46,18 @@ class BranchesService {
       'org_branches',
       where: 'tenant_uid=? AND deleted_at_ms IS NULL',
       whereArgs: [policy.tenantUid],
-      orderBy: 'branch_name ASC',
+      orderBy: 'name ASC',
     );
     final transfers = await db.query(
       'ops_document_steps',
       where: "branch_id=? AND step_kind='TRANSFER' AND deleted_at_ms IS NULL",
       whereArgs: [policy.branchId],
-      orderBy: 'event_ms DESC',
+      orderBy: 'occurred_at_ms DESC',
       limit: 50,
     );
     final staffRow = (await db.rawQuery(
-      'SELECT COUNT(1) AS cnt FROM org_users WHERE is_active=1 AND deleted_at_ms IS NULL',
+      "SELECT COUNT(1) AS cnt FROM org_users WHERE tenant_uid=? AND LOWER(status)='active' AND deleted_at_ms IS NULL",
+      [policy.tenantUid],
     )).single;
     return BranchesSnapshot(
       policy: policy,
@@ -93,16 +94,16 @@ class BranchesService {
         'action': 'upsert',
         'fields': {
           'table': 'ops_document_steps',
-          'uid_col': 'step_uid',
+          'uid_col': 'record_uid',
           'uid_val': uid,
           'row': {
-            'step_uid': uid,
+            'record_uid': uid,
             'step_kind': 'TRANSFER',
             'document_no': docNo,
-            'party_uid': targetBranchCode.trim(),
+            'counterparty_ref': targetBranchCode.trim(),
             'state': 'OPEN',
-            'notes': notes.trim(),
-            'event_ms': nowMs,
+            'note': notes.trim(),
+            'occurred_at_ms': nowMs,
             'modified_at_ms': nowMs,
           },
         },
@@ -110,13 +111,13 @@ class BranchesService {
       writeLocal: (txn, p) async {
         await txn.insert('ops_document_steps', {
           'branch_id': p.branchId,
-          'step_uid': uid,
+          'record_uid': uid,
           'step_kind': 'TRANSFER',
           'document_no': docNo,
-          'party_uid': targetBranchCode.trim(),
+          'counterparty_ref': targetBranchCode.trim(),
           'state': 'OPEN',
-          'notes': notes.trim(),
-          'event_ms': nowMs,
+          'note': notes.trim(),
+          'occurred_at_ms': nowMs,
           'record_version': 1,
           'modified_at_ms': nowMs,
         });

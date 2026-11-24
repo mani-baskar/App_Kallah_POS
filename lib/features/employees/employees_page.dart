@@ -190,8 +190,8 @@ class _EmployeesPageState extends State<EmployeesPage> {
                 Card(
                   child: ListTile(
                     leading: const Icon(Icons.fingerprint_outlined),
-                    title: Text('Staff #${punch['staff_uid']} · ${punch['punch_kind']}'),
-                    subtitle: Text(ModuleFoundation.formatDate(ModuleFoundation.number(punch['punched_ms']))),
+                    title: Text('Staff #${punch['user_uid']} · ${punch['method']}'),
+                    subtitle: Text(ModuleFoundation.formatDate(ModuleFoundation.number(punch['clock_in_ms']))),
                   ),
                 ),
           ],
@@ -209,8 +209,8 @@ class _EmployeesPageState extends State<EmployeesPage> {
                 Card(
                   child: ListTile(
                     leading: const Icon(Icons.event_busy_outlined),
-                    title: Text('Staff #${l['staff_uid']} · ${l['leave_kind']} (${l['state']})'),
-                    subtitle: Text('${l['reason'] ?? ''}'),
+                    title: Text('Staff #${l['user_uid']} · ${l['leave_kind']} (${l['state']})'),
+                    subtitle: Text('${l['source_uid'] ?? ''}'),
                   ),
                 ),
           ],
@@ -238,7 +238,7 @@ class _EmployeesPageState extends State<EmployeesPage> {
                 Card(
                   child: ListTile(
                     leading: const Icon(Icons.payments_outlined),
-                    title: Text('Staff #${pl['staff_uid']} · ${pl['line_kind']} (${pl['period_key']})'),
+                    title: Text('Staff #${pl['user_uid']} · ${pl['component']} (${pl['period_key']})'),
                     trailing: Text(ModuleFoundation.rupees(ModuleFoundation.number(pl['amount_paise']))),
                   ),
                 ),

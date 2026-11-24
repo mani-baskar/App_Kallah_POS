@@ -288,7 +288,7 @@ class _SuppliersPageState extends State<SuppliersPage> {
                     title: Text('${pay['source_uid'] ?? pay['record_uid']}'),
                     subtitle: Text('State: ${pay['state']}'),
                     trailing: Text(
-                      ModuleFoundation.rupees(ModuleFoundation.number(pay['open_paise'])),
+                      ModuleFoundation.rupees(ModuleFoundation.number(pay['principal_paise'])),
                       style: const TextStyle(fontWeight: FontWeight.bold),
                     ),
                   ),

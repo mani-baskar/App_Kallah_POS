@@ -97,7 +97,7 @@ class CustomersService {
       'crm_groups',
       where: 'branch_id=? AND deleted_at_ms IS NULL',
       whereArgs: [policy.branchId],
-      orderBy: 'group_name ASC',
+      orderBy: 'name ASC',
     );
     final rewards = await db.query(
       'crm_reward_entries',
@@ -115,7 +115,7 @@ class CustomersService {
     );
     final obligations = await db.query(
       'crd_obligations',
-      where: "branch_id=? AND direction='RECEIVABLE' AND deleted_at_ms IS NULL",
+      where: "branch_id=? AND side='RECEIVABLE' AND deleted_at_ms IS NULL",
       whereArgs: [policy.branchId],
       orderBy: 'due_ms ASC',
       limit: 100,
@@ -126,7 +126,7 @@ class CustomersService {
     );
     final totalDue = obligations.fold<int>(
       0,
-      (sum, o) => sum + ModuleFoundation.number(o['open_paise']),
+      (sum, o) => sum + ModuleFoundation.number(o['principal_paise']),
     );
     return CustomersSnapshot(
       policy: policy,
@@ -216,7 +216,15 @@ class CustomersService {
     final clean = groupName.trim();
     if (clean.isEmpty) throw const FormatException('Group name is required.');
     final db = await database.open();
+    final policy = await foundation.loadPolicy();
     final uid = await foundation.newUid(db, 'grp');
+    final code = await foundation.nextCode(
+      db,
+      table: 'crm_groups',
+      column: 'group_code',
+      prefix: 'GRP',
+      branchId: policy.branchId,
+    );
     final nowMs = DateTime.now().toUtc().millisecondsSinceEpoch;
     await foundation.commitEnvelope<void>(
       canonicalKey: CustomersFunctionKeys.groupsManage,
@@ -231,7 +239,8 @@ class CustomersService {
           'uid_val': uid,
           'row': {
             'record_uid': uid,
-            'group_name': clean,
+            'group_code': code,
+            'name': clean,
             'group_kind': (groupType ?? 'SEGMENT').toUpperCase(),
             'state': 'ACTIVE',
             'modified_at_ms': nowMs,
@@ -242,7 +251,8 @@ class CustomersService {
         await txn.insert('crm_groups', {
           'branch_id': p.branchId,
           'record_uid': uid,
-          'group_name': clean,
+          'group_code': code,
+          'name': clean,
           'group_kind': (groupType ?? 'SEGMENT').toUpperCase(),
           'state': 'ACTIVE',
           'record_version': 1,
@@ -278,9 +288,10 @@ class CustomersService {
           'row': {
             'record_uid': uid,
             'party_uid': partyUid,
+            'program_uid': 'DEFAULT',
+            'source_uid': reason.trim().isEmpty ? 'MANUAL' : reason.trim(),
             'entry_kind': pointsDelta > 0 ? 'EARN' : 'REDEEM',
             'points_delta': pointsDelta,
-            'reason': reason.trim().isEmpty ? 'Manual adjustment' : reason.trim(),
             'event_ms': nowMs,
             'modified_at_ms': nowMs,
           },
@@ -291,9 +302,10 @@ class CustomersService {
           'branch_id': p.branchId,
           'record_uid': uid,
           'party_uid': partyUid,
+          'program_uid': 'DEFAULT',
+          'source_uid': reason.trim().isEmpty ? 'MANUAL' : reason.trim(),
           'entry_kind': pointsDelta > 0 ? 'EARN' : 'REDEEM',
           'points_delta': pointsDelta,
-          'reason': reason.trim().isEmpty ? 'Manual adjustment' : reason.trim(),
           'event_ms': nowMs,
           'record_version': 1,
           'modified_at_ms': nowMs,
@@ -329,9 +341,11 @@ class CustomersService {
           'row': {
             'record_uid': uid,
             'party_uid': partyUid,
+            'interaction_kind': isFeedback ? 'FEEDBACK' : 'NOTE',
             'channel': kind.toUpperCase(),
-            'summary': summary.trim(),
-            'rating': rating,
+            'state': 'LOGGED',
+            'note': summary.trim(),
+            'score': rating,
             'event_ms': nowMs,
             'modified_at_ms': nowMs,
           },
@@ -342,9 +356,12 @@ class CustomersService {
           'branch_id': p.branchId,
           'record_uid': uid,
           'party_uid': partyUid,
+          'interaction_kind': isFeedback ? 'FEEDBACK' : 'NOTE',
           'channel': kind.toUpperCase(),
-          'summary': summary.trim(),
-          'rating': rating,
+          'state': 'LOGGED',
+          'actor_uid': '${p.actorUserId ?? ''}',
+          'note': summary.trim(),
+          'score': rating,
           'event_ms': nowMs,
           'record_version': 1,
           'modified_at_ms': nowMs,

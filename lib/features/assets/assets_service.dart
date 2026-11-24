@@ -55,7 +55,7 @@ class AssetsService {
       'ops_asset_jobs',
       where: 'branch_id=? AND deleted_at_ms IS NULL',
       whereArgs: [policy.branchId],
-      orderBy: 'due_ms ASC',
+      orderBy: 'planned_ms ASC',
       limit: 100,
     );
     final agreements = await db.query(
@@ -150,11 +150,10 @@ class AssetsService {
           'uid_val': uid,
           'row': {
             'record_uid': uid,
-            'asset_uid': assetUid,
+            'resource_uid': assetUid,
             'job_kind': 'MAINTENANCE',
-            'summary': title.trim(),
-            'cost_paise': costPaise,
-            'due_ms': nowMs + 7 * 86400000,
+            'note': title.trim(),
+            'planned_ms': nowMs + 7 * 86400000,
             'state': 'OPEN',
             'modified_at_ms': nowMs,
           },
@@ -164,11 +163,10 @@ class AssetsService {
         await txn.insert('ops_asset_jobs', {
           'branch_id': p.branchId,
           'record_uid': uid,
-          'asset_uid': assetUid,
+          'resource_uid': assetUid,
           'job_kind': 'MAINTENANCE',
-          'summary': title.trim(),
-          'cost_paise': costPaise,
-          'due_ms': nowMs + 7 * 86400000,
+          'note': title.trim(),
+          'planned_ms': nowMs + 7 * 86400000,
           'state': 'OPEN',
           'record_version': 1,
           'modified_at_ms': nowMs,

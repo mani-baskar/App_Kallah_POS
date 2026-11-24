@@ -118,6 +118,9 @@ class _CustomersPageState extends State<CustomersPage> {
         builder: (context, result) {
           if (result.hasData) _lastData = result.requireData;
           final data = result.data ?? _lastData;
+          if (result.hasError && data == null) {
+            return Center(child: Text('Unable to load Customers: ${result.error}'));
+          }
           if (data == null) return const Center(child: CircularProgressIndicator());
           final p = data.policy;
           if (p.deviceLocked || !p.moduleEnabled || p.accessError != null) {
@@ -284,7 +287,7 @@ class _CustomersPageState extends State<CustomersPage> {
                 Card(
                   child: ListTile(
                     leading: const Icon(Icons.workspaces_outline),
-                    title: Text('${g['group_name']}'),
+                    title: Text('${g['name']}'),
                     subtitle: Text('${g['group_kind']} · ${g['state']}'),
                   ),
                 ),
@@ -317,7 +320,7 @@ class _CustomersPageState extends State<CustomersPage> {
                   child: ListTile(
                     leading: const Icon(Icons.card_giftcard_outlined),
                     title: Text('${r['entry_kind']} · ${r['points_delta']} pts'),
-                    subtitle: Text('${r['reason'] ?? ''} · ${ModuleFoundation.formatDate(ModuleFoundation.number(r['event_ms']))}'),
+                    subtitle: Text('${r['source_uid'] ?? ''} · ${ModuleFoundation.formatDate(ModuleFoundation.number(r['event_ms']))}'),
                   ),
                 ),
           ],
@@ -341,7 +344,7 @@ class _CustomersPageState extends State<CustomersPage> {
                     title: Text('${o['source_uid'] ?? o['record_uid']}'),
                     subtitle: Text('State: ${o['state']}'),
                     trailing: Text(
-                      ModuleFoundation.rupees(ModuleFoundation.number(o['open_paise'])),
+                      ModuleFoundation.rupees(ModuleFoundation.number(o['principal_paise'])),
                       style: const TextStyle(fontWeight: FontWeight.bold),
                     ),
                   ),
@@ -384,10 +387,10 @@ class _CustomersPageState extends State<CustomersPage> {
                 Card(
                   child: ListTile(
                     leading: Icon(isFeedback ? Icons.star_outline : Icons.forum_outlined),
-                    title: Text('${item['summary']}'),
+                    title: Text('${item['note'] ?? ''}'),
                     subtitle: Text(
                       '${item['channel']}'
-                      '${item['rating'] != null ? ' · Rating ${item['rating']}/5' : ''}'
+                      '${item['score'] != null ? ' · Rating ${item['score']}/5' : ''}'
                       ' · ${ModuleFoundation.formatDate(ModuleFoundation.number(item['event_ms']))}',
                     ),
                   ),

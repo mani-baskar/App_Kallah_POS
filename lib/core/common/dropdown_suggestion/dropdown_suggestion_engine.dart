@@ -285,20 +285,20 @@ class DropdownSuggestionEngine {
           case 'staff':
             final rows = await db.query(
               'org_users',
-              columns: ['user_id', 'full_name', 'username', 'role_code'],
-              where: 'deleted_at_ms IS NULL AND (LOWER(full_name) LIKE ? OR LOWER(username) LIKE ?)',
-              whereArgs: [like, like],
-              orderBy: 'full_name ASC',
+              columns: ['user_id', 'display_name', 'status'],
+              where: 'deleted_at_ms IS NULL AND LOWER(display_name) LIKE ?',
+              whereArgs: [like],
+              orderBy: 'display_name ASC',
               limit: limit,
             );
             for (final r in rows) {
-              final label = '${r['full_name'] ?? r['username'] ?? ''}';
+              final label = '${r['display_name'] ?? ''}';
               if (seen.add(label.toLowerCase())) {
                 results.add(SuggestionOption(
                   label: label,
-                  subtitle: '${r['role_code'] ?? ''}',
+                  subtitle: '${r['status'] ?? ''}',
                   valueId: r['user_id'] as int?,
-                  valueCode: r['username']?.toString(),
+                  valueCode: '${r['user_id'] ?? ''}',
                   icon: Icons.badge_outlined,
                   fromDatabase: true,
                 ));

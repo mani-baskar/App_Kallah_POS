@@ -89,7 +89,7 @@ class SuppliersService {
     final catalogLines = await db.rawQuery(
       'SELECT scl.*, p.party_name AS supplier_name, i.item_name '
       'FROM sup_catalog_lines scl '
-      'LEFT JOIN mst_parties p ON p.party_uid=scl.supplier_uid '
+      'LEFT JOIN mst_parties p ON p.party_uid=scl.party_uid '
       'LEFT JOIN mst_items i ON i.item_uid=scl.item_uid '
       'WHERE scl.branch_id=? AND scl.deleted_at_ms IS NULL '
       'ORDER BY scl.unit_price_paise ASC',
@@ -103,13 +103,13 @@ class SuppliersService {
     );
     final payables = await db.query(
       'crd_obligations',
-      where: "branch_id=? AND direction='PAYABLE' AND deleted_at_ms IS NULL",
+      where: "branch_id=? AND side='PAYABLE' AND deleted_at_ms IS NULL",
       whereArgs: [policy.branchId],
       orderBy: 'due_ms ASC',
     );
     final totalPayable = payables.fold<int>(
       0,
-      (s, r) => s + ModuleFoundation.number(r['open_paise']),
+      (s, r) => s + ModuleFoundation.number(r['principal_paise']),
     );
     return SuppliersSnapshot(
       policy: policy,
@@ -204,7 +204,7 @@ class SuppliersService {
           'uid_val': uid,
           'row': {
             'record_uid': uid,
-            'supplier_uid': supplierUid,
+            'party_uid': supplierUid,
             'item_uid': itemUid,
             'offer_ref': offerRef,
             'pack_milli': 1000,
@@ -220,7 +220,7 @@ class SuppliersService {
         await txn.insert('sup_catalog_lines', {
           'branch_id': p.branchId,
           'record_uid': uid,
-          'supplier_uid': supplierUid,
+          'party_uid': supplierUid,
           'item_uid': itemUid,
           'offer_ref': offerRef,
           'pack_milli': 1000,

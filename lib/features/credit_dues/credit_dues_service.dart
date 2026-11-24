@@ -71,13 +71,13 @@ class CreditDuesService {
     final db = await database.open();
     final receivables = await db.query(
       'crd_obligations',
-      where: "branch_id=? AND direction='RECEIVABLE' AND deleted_at_ms IS NULL",
+      where: "branch_id=? AND side='RECEIVABLE' AND deleted_at_ms IS NULL",
       whereArgs: [policy.branchId],
       orderBy: 'due_ms ASC',
     );
     final payables = await db.query(
       'crd_obligations',
-      where: "branch_id=? AND direction='PAYABLE' AND deleted_at_ms IS NULL",
+      where: "branch_id=? AND side='PAYABLE' AND deleted_at_ms IS NULL",
       whereArgs: [policy.branchId],
       orderBy: 'due_ms ASC',
     );
@@ -85,7 +85,7 @@ class CreditDuesService {
       'fin_standalone_settlements',
       where: 'branch_id=? AND deleted_at_ms IS NULL',
       whereArgs: [policy.branchId],
-      orderBy: 'settled_ms DESC',
+      orderBy: 'confirmed_ms DESC',
       limit: 100,
     );
     final parties = await db.query(
@@ -94,8 +94,8 @@ class CreditDuesService {
       whereArgs: [policy.tenantUid],
       orderBy: 'party_name ASC',
     );
-    final totRec = receivables.fold<int>(0, (s, r) => s + ModuleFoundation.number(r['open_paise']));
-    final totPay = payables.fold<int>(0, (s, r) => s + ModuleFoundation.number(r['open_paise']));
+    final totRec = receivables.fold<int>(0, (s, r) => s + ModuleFoundation.number(r['principal_paise']));
+    final totPay = payables.fold<int>(0, (s, r) => s + ModuleFoundation.number(r['principal_paise']));
     return CreditDuesSnapshot(
       policy: policy,
       receivables: receivables,
@@ -131,13 +131,15 @@ class CreditDuesService {
           'uid_val': uid,
           'row': {
             'record_uid': uid,
-            'direction': dir,
+            'side': dir,
             'party_uid': partyUid,
             'source_kind': 'MANUAL',
             'source_uid': sourceRef.trim().isEmpty ? uid : sourceRef.trim(),
-            'total_paise': totalPaise,
-            'open_paise': totalPaise,
+            'principal_paise': totalPaise,
+            'issue_ms': nowMs,
             'due_ms': nowMs + 7 * 86400000,
+            'original_due_ms': nowMs + 7 * 86400000,
+            'currency': 'INR',
             'state': 'OPEN',
             'modified_at_ms': nowMs,
           },
@@ -147,13 +149,15 @@ class CreditDuesService {
         await txn.insert('crd_obligations', {
           'branch_id': p.branchId,
           'record_uid': uid,
-          'direction': dir,
+          'side': dir,
           'party_uid': partyUid,
           'source_kind': 'MANUAL',
           'source_uid': sourceRef.trim().isEmpty ? uid : sourceRef.trim(),
-          'total_paise': totalPaise,
-          'open_paise': totalPaise,
+          'principal_paise': totalPaise,
+          'issue_ms': nowMs,
           'due_ms': nowMs + 7 * 86400000,
+          'original_due_ms': nowMs + 7 * 86400000,
+          'currency': 'INR',
           'state': 'OPEN',
           'record_version': 1,
           'modified_at_ms': nowMs,
@@ -186,12 +190,16 @@ class CreditDuesService {
           'uid_val': setUid,
           'row': {
             'record_uid': setUid,
+            'source_kind': 'OBLIGATION',
+            'source_uid': obligationUid,
+            'leg_no': 1,
             'party_uid': partyUid,
             'direction': direction.toUpperCase() == 'RECEIVABLE' ? 'IN' : 'OUT',
             'method': method.toUpperCase(),
             'amount_paise': amountPaise,
+            'state': 'CONFIRMED',
             'reference_code': obligationUid,
-            'settled_ms': nowMs,
+            'confirmed_ms': nowMs,
             'modified_at_ms': nowMs,
           },
         },
@@ -200,12 +208,17 @@ class CreditDuesService {
         await txn.insert('fin_standalone_settlements', {
           'branch_id': p.branchId,
           'record_uid': setUid,
+          'source_kind': 'OBLIGATION',
+          'source_uid': obligationUid,
+          'leg_no': 1,
           'party_uid': partyUid,
+          'user_uid': '${p.actorUserId ?? ''}',
           'direction': direction.toUpperCase() == 'RECEIVABLE' ? 'IN' : 'OUT',
           'method': method.toUpperCase(),
           'amount_paise': amountPaise,
+          'state': 'CONFIRMED',
           'reference_code': obligationUid,
-          'settled_ms': nowMs,
+          'confirmed_ms': nowMs,
           'record_version': 1,
           'modified_at_ms': nowMs,
         });
@@ -216,12 +229,12 @@ class CreditDuesService {
           limit: 1,
         );
         if (obRows.isNotEmpty) {
-          final open = ModuleFoundation.number(obRows.single['open_paise']);
+          final open = ModuleFoundation.number(obRows.single['principal_paise']);
           final nextOpen = (open - amountPaise).clamp(0, open);
           await txn.update(
             'crd_obligations',
             {
-              'open_paise': nextOpen,
+              'principal_paise': nextOpen,
               'state': nextOpen == 0 ? 'SETTLED' : 'PARTIAL',
               'modified_at_ms': nowMs,
             },

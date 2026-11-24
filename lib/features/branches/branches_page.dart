@@ -141,8 +141,8 @@ class _BranchesPageState extends State<BranchesPage> {
             for (final b in data.branches)
               Card(
                 child: ListTile(
-                  leading: EntityImageAvatar(entityKind: 'branch', label: '${b['branch_name'] ?? ''}'),
-                  title: Text('${b['branch_name']} (${b['branch_code']})'),
+                  leading: EntityImageAvatar(entityKind: 'branch', label: '${b['name'] ?? ''}'),
+                  title: Text('${b['name']} (${b['branch_code']})'),
                   subtitle: Text(ModuleFoundation.number(b['is_active'] ?? 1) == 1 ? 'Active' : 'Inactive'),
                 ),
               ),
