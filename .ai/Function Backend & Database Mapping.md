@@ -1440,3 +1440,25 @@ See PROJECT_CONTEXT.md for exact files, focused verification, external API/Admin
 approval requirements and the explicit list of advanced mapped flows still
 pending. No function row's historical Proposed/Future status is upgraded solely
 because the canonical constant is now present.
+
+## Six-module runtime correction — 24 November 2026
+
+Branches (18), Cash (38), Employees (34), Purchase (20), Returns (23) and
+Credit & Dues (37) now use their exact canonical catalog keys above. All 95
+remaining non-catalog runtime identifiers have been removed (**0 mismatches
+remaining across all modules**).
+
+| Corrected module flow | Owner boundary & validation |
+| --- | --- |
+| Branches | Current-branch read-only scope (`org_branches` + `TRANSFER` steps + cross-module staff count gate); no direct unaddressed transfer write |
+| Cash | Session-bound balance, duplicate open guard, available-cash check, sealed denomination count freezing drawer until independent `approveVariance` |
+| Employees | Branch roster (`user_uid`), paired clock-in/out guards, non-overlapping leave requests, protected payroll drafts finalized by an independent supervisor |
+| Purchase | PO draft → GRN draft → independent physical inspection (Inventory owner stock+cost in same txn) → invoice capture → independent post (Credit owner payable, no double stock) |
+| Returns | Original invoice remaining-line quote → return request (no premature payment/stock) → independent review → physical inspection (`SELLABLE` Inventory restock vs quarantine) |
+| Credit & Dues | Sales receivable capture, collection request reservation (`ops_work_items`), separate confirmed payment allocation (`crd_allocations`) preserving original `principal_paise` |
+
+Scoped v7 replica application in `ModuleDomainAdapter._applyOperational` covers
+`branch_ops`, `cash_register`, `staff_hr`, `purchase_document`,
+`return_document` and `credit_obligation` with strict branch isolation, legacy
+vs extension v7 dialects and posted-fact immutability. See `PROJECT_CONTEXT.md`
+for verification details.

@@ -433,6 +433,141 @@ class ModuleFoundation {
     }
   }
 
+  void requireFunctions(
+    ModulePolicySnapshot policy,
+    Iterable<String> keys, {
+    bool write = true,
+  }) {
+    for (final key in keys) {
+      if (!policy.can(key) ||
+          (write &&
+              controller != null &&
+              (!policy.hasWriteLease ||
+                  policy.writeLeaseExpired ||
+                  !policy.writeLeaseFunctions.contains(key)))) {
+        throw StateError('Permission or write lease denied for $key.');
+      }
+    }
+  }
+
+  Future<ModulePolicySnapshot> requireOwner(
+    Transaction txn,
+    String owner,
+    Iterable<String> keys, {
+    bool write = true,
+  }) async {
+    final policy = await ModuleFoundation(
+      database,
+      moduleCode: owner,
+      controller: controller,
+    ).loadPolicyInTransaction(txn);
+    requireFunctions(policy, keys, write: write);
+    return policy;
+  }
+
+  static String requiredNote(
+    String value, {
+    String label = 'Reason',
+    int max = 2000,
+  }) {
+    final clean = value.trim();
+    if (clean.isEmpty || clean.length > max) {
+      throw FormatException('$label must contain 1–$max characters.');
+    }
+    return clean;
+  }
+
+  static void positiveAmount(int value, {bool allowZero = false}) {
+    if (value < (allowZero ? 0 : 1) || value > 9007199254740991) {
+      throw const FormatException(
+        'Amount or quantity is outside the supported range.',
+      );
+    }
+  }
+
+  static int lineAmount(int qtyMilli, int unitPricePaise) {
+    positiveAmount(qtyMilli);
+    positiveAmount(unitPricePaise, allowZero: true);
+    final result =
+        (BigInt.from(qtyMilli) * BigInt.from(unitPricePaise) +
+            BigInt.from(500)) ~/
+        BigInt.from(1000);
+    if (result > BigInt.from(9007199254740991)) {
+      throw const FormatException('Line amount exceeds supported precision.');
+    }
+    return result.toInt();
+  }
+
+  static Future<List<Map<String, Object?>>> branchStaff(
+    DatabaseExecutor txn,
+    ModulePolicySnapshot p, {
+    String? uid,
+  }) => txn.rawQuery(
+    'SELECT u.user_id,u.user_uid,u.display_name AS full_name,u.status,ub.role_code '
+    'FROM org_users u JOIN org_user_branches ub USING(user_id) '
+    "WHERE u.tenant_uid=? AND ub.branch_id=? AND u.status='ACTIVE' "
+    'AND u.deleted_at_ms IS NULL AND ub.deleted_at_ms IS NULL '
+    'AND (ub.valid_from_ms IS NULL OR ub.valid_from_ms<=?) '
+    'AND (ub.valid_to_ms IS NULL OR ub.valid_to_ms>?) '
+    '${uid == null ? "" : "AND u.user_uid=?"} ORDER BY u.display_name,u.user_uid',
+    [
+      p.tenantUid,
+      p.branchId,
+      DateTime.now().millisecondsSinceEpoch,
+      DateTime.now().millisecondsSinceEpoch,
+      if (uid != null) uid,
+    ],
+  );
+
+  static Future<Map<String, Object?>> requireStaff(
+    DatabaseExecutor txn,
+    ModulePolicySnapshot p,
+    String uid,
+  ) async {
+    final rows = await branchStaff(txn, p, uid: uid);
+    if (rows.length != 1)
+      throw StateError('Staff member is not active in this branch.');
+    return rows.single;
+  }
+
+  static Future<Map<String, Object?>> requireItem(
+    DatabaseExecutor txn,
+    ModulePolicySnapshot p,
+    int id,
+  ) async {
+    final rows = await txn.rawQuery(
+      'SELECT i.*,u.decimal_precision,u.unit_code,bi.cost_price_paise,bi.branch_item_uid '
+      'FROM mst_items i JOIN mst_units u USING(unit_id) '
+      'JOIN mst_branch_items bi USING(item_id) WHERE i.item_id=? AND i.tenant_uid=? '
+      'AND bi.branch_id=? AND i.is_active=1 AND bi.is_available=1 AND u.is_active=1 '
+      'AND i.deleted_at_ms IS NULL AND u.deleted_at_ms IS NULL AND bi.deleted_at_ms IS NULL',
+      [id, p.tenantUid, p.branchId],
+    );
+    if (rows.length != 1)
+      throw StateError('Product is not available in this branch.');
+    return rows.single;
+  }
+
+  Future<void> requireLegacyReady(
+    Transaction txn,
+    String table,
+    String uid,
+  ) async {
+    if (controller == null) return;
+    final pending = await txn.query(
+      'syn_queue',
+      columns: ['event_uid'],
+      where: "table_name=? AND record_uid=? AND direction='PUSH' AND status<>'SYNCED'",
+      whereArgs: [table, uid],
+      limit: 1,
+    );
+    if (pending.isNotEmpty) {
+      throw StateError(
+        'Reconcile the earlier legacy operation before command sync.',
+      );
+    }
+  }
+
   /// A tenant-wide master requires an explicit current-branch relationship.
   static String partyScope(String side, {String alias = 'p'}) {
     if (!{'CUSTOMER', 'SUPPLIER'}.contains(side) ||
@@ -1038,5 +1173,102 @@ class ModuleBlockedView extends StatelessWidget {
         ],
       ),
     ),
+  );
+}
+
+class ModuleDecision {
+  const ModuleDecision(this.reason, this.physicallyVerified);
+  final String reason;
+  final bool physicallyVerified;
+}
+
+Future<ModuleDecision?> showModuleDecision(
+  BuildContext context, {
+  required String title,
+  required String confirmLabel,
+  bool physical = false,
+  String fieldLabel = 'Review reason *',
+}) => showDialog<ModuleDecision>(
+  context: context,
+  builder: (_) => _ModuleDecisionDialog(
+    title: title,
+    confirmLabel: confirmLabel,
+    physical: physical,
+    fieldLabel: fieldLabel,
+  ),
+);
+
+class _ModuleDecisionDialog extends StatefulWidget {
+  const _ModuleDecisionDialog({
+    required this.title,
+    required this.confirmLabel,
+    required this.physical,
+    required this.fieldLabel,
+  });
+  final String title, confirmLabel, fieldLabel;
+  final bool physical;
+  @override
+  State<_ModuleDecisionDialog> createState() => _ModuleDecisionDialogState();
+}
+
+class _ModuleDecisionDialogState extends State<_ModuleDecisionDialog> {
+  final _reason = TextEditingController();
+  bool _verified = false;
+  String? _error;
+  @override
+  void dispose() {
+    _reason.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: Text(widget.title),
+    content: Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        TextField(
+          controller: _reason,
+          maxLength: 2000,
+          decoration: InputDecoration(labelText: widget.fieldLabel),
+        ),
+        if (widget.physical)
+          CheckboxListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text(
+              'I physically received and inspected these goods',
+            ),
+            value: _verified,
+            onChanged: (value) => setState(() => _verified = value ?? false),
+          ),
+        if (_error != null)
+          Text(
+            _error!,
+            style: TextStyle(color: Theme.of(context).colorScheme.error),
+          ),
+      ],
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Cancel'),
+      ),
+      FilledButton(
+        onPressed: () {
+          if (_reason.text.trim().isEmpty || (widget.physical && !_verified)) {
+            setState(
+              () => _error =
+                  'A reason and required inspection confirmation are needed.',
+            );
+            return;
+          }
+          Navigator.pop(
+            context,
+            ModuleDecision(_reason.text.trim(), _verified),
+          );
+        },
+        child: Text(widget.confirmLabel),
+      ),
+    ],
   );
 }

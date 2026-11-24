@@ -540,3 +540,32 @@ checks; immutable event receipts; held/legacy reconciliation; central approval
 threshold policy; protected media evidence replication. See PROJECT_CONTEXT.md
 for delivered local behavior and remaining advanced functions. API Publish,
 Admin Dev_v01, live Hosting SQL and deployment were outside this update.
+
+## Operational six-module correction checkpoint — 24 November 2026
+
+Branches, Cash, Employees, Purchase, Returns and Credit & Dues now reconcile all
+95 remaining runtime identifiers to the canonical owner catalog and execute
+policy/data reads inside branch-scoped transactions.
+
+- **Owner boundaries:** Purchase accepted GRNs post stock + cost layers strictly
+  through `InventoryService` in the same transaction; posted Purchase invoices
+  originate supplier payables strictly through `CreditDuesService` without
+  re-adding stock. Returns never confirm cash refunds or restock on request;
+  sellable restock runs through `InventoryService` only after independent
+  approval and physical inspection. Credit & Dues preserves original
+  `crd_obligations.principal_paise` and derives remaining balance from
+  append-only `crd_allocations`.
+- **Independent review controls:** Cash sealed closing counts with variance
+  freeze drawer movements until an independent supervisor approves; Employees
+  payroll drafts, Purchase GRNs/invoices, and Returns requests all enforce
+  independent reviewer checks at expected versions.
+- **Scoped v7 replica replay:** `ModuleDomainAdapter._applyOperational` guards
+  `branch_ops`, `cash_register`, `staff_hr`, `purchase_document`,
+  `return_document` and `credit_obligation`: validates `org_branches` scope,
+  enforces legacy (`last_updated`/`row_version`/`sync_status='SYNCED'`) vs
+  extension (`modified_at_ms`/`record_version`) v7 dialects, resolves stable
+  UID references (rejecting transported local integer PKs/FKs), restricts
+  `ops_work_items.source_kind` and `ops_document_steps.step_kind` per domain,
+  avoids `ConflictAlgorithm.replace`, and blocks silent overwrite/tombstoning
+  of closed sessions, confirmed payments, posted purchases/returns/payroll,
+  append-only cash/allocation ledger rows, and obligation `principal_paise`.

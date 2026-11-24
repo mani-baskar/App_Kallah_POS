@@ -9,9 +9,16 @@ import 'package:app_kallah_pos/core/common/print/print_engine.dart';
 import 'package:app_kallah_pos/core/common/scan/scan_engine.dart';
 import 'package:app_kallah_pos/core/common/sync/business_transaction/business_transaction_engine.dart';
 import 'package:app_kallah_pos/core/database/app_database.dart';
+import 'package:app_kallah_pos/features/branches/branches_service.dart';
+import 'package:app_kallah_pos/features/cash/cash_service.dart';
+import 'package:app_kallah_pos/features/credit_dues/credit_dues_service.dart';
 import 'package:app_kallah_pos/features/customers/customers_service.dart';
-import 'package:app_kallah_pos/features/suppliers/suppliers_service.dart';
+import 'package:app_kallah_pos/features/employees/employees_service.dart';
 import 'package:app_kallah_pos/features/expenses/expenses_service.dart';
+import 'package:app_kallah_pos/features/inventory/inventory_service.dart';
+import 'package:app_kallah_pos/features/purchase/purchase_service.dart';
+import 'package:app_kallah_pos/features/returns/returns_service.dart';
+import 'package:app_kallah_pos/features/suppliers/suppliers_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
@@ -698,6 +705,1172 @@ void main() {
       expect(await f.raw.query('fin_payments'), isEmpty);
       expect(await f.raw.rawQuery('PRAGMA foreign_key_check'), isEmpty);
     },
+  );
+
+  test(
+    'Remaining six operational registries match the approved owner catalog',
+    () {
+      final catalog = File('.ai/Function Backend & Database Mapping.md')
+          .readAsStringSync();
+      for (final entry in {
+        'branches': BranchesFunctionKeys.all,
+        'cash': CashFunctionKeys.all,
+        'employees': EmployeesFunctionKeys.all,
+        'purchase': PurchaseFunctionKeys.all,
+        'returns': ReturnsFunctionKeys.all,
+        'credit': CreditDuesFunctionKeys.all,
+      }.entries) {
+        final quote = String.fromCharCode(96);
+        final expected = RegExp(
+          '$quote(${entry.key}'
+          r'\.[a-z0-9_]+\.[a-z0-9_]+)'
+          '$quote',
+        ).allMatches(catalog).map((m) => m.group(1)!).toSet();
+        expect(entry.value.toSet(), expected, reason: entry.key);
+        expect(entry.value.length, expected.length);
+      }
+    },
+  );
+
+  test('Branches stays read-only for current branch and Cash enforces sealed-count variance review', () async {
+    final f = await _operationalFixture();
+    final branches = BranchesService(f.db);
+    final bSnap = await branches.load();
+    expect(bSnap.branches, hasLength(1));
+    expect(bSnap.branches.single['branch_uid'], 'B');
+    expect(bSnap.staffCount, 2);
+    await expectLater(
+      branches.createTransferRequest(
+        targetBranchCode: 'OTHER',
+        notes: 'Direct',
+      ),
+      throwsUnsupportedError,
+    );
+
+    final cash = CashService(f.db);
+    final reviewerCash = CashService(f.reviewer);
+    await cash.openRegister(openingPaise: 100000, sessionUid: 'CS-1');
+    await expectLater(cash.openRegister(openingPaise: 50000), throwsStateError);
+    await cash.postCashEntry(
+      direction: 'IN',
+      entryKind: 'CASH_IN',
+      amountPaise: 20000,
+      notes: 'Float top up',
+      requestUid: 'CE-1',
+    );
+    await expectLater(
+      cash.postCashEntry(
+        direction: 'OUT',
+        entryKind: 'CASH_OUT',
+        amountPaise: 500000,
+        notes: 'Overdraw',
+      ),
+      throwsStateError,
+    );
+    final open = (await cash.load()).openSession!;
+    expect((await cash.load()).drawerBalancePaise, 120000);
+    // Close with variance (1100 vs expected 1200) -> freezes drawer for independent review.
+    await cash.closeRegister(
+      sessionId: ModuleFoundation.number(open['cash_session_id']),
+      sessionUid: 'CS-1',
+      closingPaise: 110000,
+      denominationCounts: {50000: 2, 10000: 1},
+    );
+    final frozenSnap = await cash.load();
+    expect(frozenSnap.countFrozen, isTrue);
+    expect(frozenSnap.pendingCounts, hasLength(1));
+    await expectLater(
+      cash.postCashEntry(
+        direction: 'IN',
+        entryKind: 'CASH_IN',
+        amountPaise: 1000,
+        notes: 'Blocked while frozen',
+      ),
+      throwsStateError,
+    );
+    final countReq = frozenSnap.pendingCounts.single;
+    // Self-approval blocked.
+    await expectLater(
+      cash.approveVariance(
+        countReq['record_uid'] as String,
+        expectedVersion: ModuleFoundation.number(countReq['record_version']),
+        reason: 'Self approve',
+      ),
+      throwsStateError,
+    );
+    await reviewerCash.approveVariance(
+      countReq['record_uid'] as String,
+      expectedVersion: ModuleFoundation.number(countReq['record_version']),
+      reason: 'Verified physical drawer count',
+    );
+    final closedSnap = await cash.load();
+    expect(closedSnap.openSession, isNull);
+    expect(closedSnap.countFrozen, isFalse);
+    expect(await f.raw.rawQuery('PRAGMA foreign_key_check'), isEmpty);
+  });
+
+  test('Employees enforces branch roster, attendance pairs, leave overlap and independent payroll finalize', () async {
+    final f = await _operationalFixture();
+    final emp = EmployeesService(f.db);
+    final reviewerEmp = EmployeesService(f.reviewer);
+    final snap = await emp.load();
+    expect(snap.staffCount, 2);
+    final staffUid = snap.users.first['user_uid'] as String;
+    await emp.recordPunch(staffUid: staffUid, punchKind: 'IN');
+    await expectLater(
+      emp.recordPunch(staffUid: staffUid, punchKind: 'IN'),
+      throwsStateError,
+    );
+    await emp.recordPunch(staffUid: staffUid, punchKind: 'OUT');
+    await expectLater(
+      emp.recordPunch(staffUid: staffUid, punchKind: 'OUT'),
+      throwsStateError,
+    );
+    final start = DateTime.now().millisecondsSinceEpoch;
+    await emp.applyLeave(
+      staffUid: staffUid,
+      leaveKind: 'CASUAL',
+      reason: 'Family event',
+      startMs: start,
+      endMs: start + 86400000,
+    );
+    await expectLater(
+      emp.applyLeave(
+        staffUid: staffUid,
+        leaveKind: 'CASUAL',
+        reason: 'Overlap',
+        startMs: start + 1000,
+        endMs: start + 86400000,
+      ),
+      throwsStateError,
+    );
+    await emp.postSalaryLine(
+      staffUid: staffUid,
+      amountPaise: 1500000,
+      payKind: 'SALARY',
+    );
+    final draft = (await emp.load()).payLines.single;
+    expect(draft['state'], 'DRAFT');
+    await expectLater(
+      emp.finalizeSalaryLine(
+        draft['record_uid'] as String,
+        expectedVersion: ModuleFoundation.number(draft['record_version']),
+        reason: 'Self finalize',
+      ),
+      throwsStateError,
+    );
+    await reviewerEmp.finalizeSalaryLine(
+      draft['record_uid'] as String,
+      expectedVersion: ModuleFoundation.number(draft['record_version']),
+      reason: 'Approved monthly payroll',
+    );
+    expect((await emp.load()).payLines.single['state'], 'POSTED');
+    expect(await f.raw.rawQuery('PRAGMA foreign_key_check'), isEmpty);
+  });
+
+  test('Purchase PO -> GRN inspect adds stock once -> Invoice approval creates Credit payable', () async {
+    final f = await _operationalFixture();
+    final supId = await SuppliersService(f.db)
+        .saveSupplier(name: 'Flour Mill', newPartyUid: 'SUP-1');
+    final unit = await f.raw.insert('mst_units', {
+      'unit_uid': 'U-KG',
+      'unit_code': 'KG',
+      'unit_name': 'Kilogram',
+      'decimal_precision': 3,
+    });
+    final itemId = await f.raw.insert('mst_items', {
+      'item_uid': 'ITEM-1',
+      'tenant_uid': 'T',
+      'item_code': 'PRD001',
+      'item_type': 'PRODUCT',
+      'item_name': 'Maida',
+      'unit_id': unit,
+    });
+    await f.raw.insert('mst_branch_items', {
+      'branch_item_uid': 'BI-1',
+      'branch_id': f.branch,
+      'item_id': itemId,
+      'selling_price_paise': 6000,
+      'cost_price_paise': 4000,
+    });
+
+    final pur = PurchaseService(f.db);
+    final reviewerPur = PurchaseService(f.reviewer);
+    await pur.createPurchaseOrder(
+      supplierUid: 'SUP-1',
+      notes: 'Weekly flour order',
+    );
+    await expectLater(
+      pur.postPurchaseReceipt(
+        supplierId: supId,
+        itemId: itemId,
+        qtyMilli: 10000,
+        unitCostPaise: 4000,
+        createPayable: true,
+      ),
+      throwsStateError,
+    );
+    await pur.postPurchaseReceipt(
+      supplierId: supId,
+      itemId: itemId,
+      qtyMilli: 10000,
+      unitCostPaise: 4000,
+      receiptUid: 'GRN-1',
+    );
+    // Stock is NOT added until physical inspection approval.
+    expect(await f.raw.query('inv_stock_movements'), isEmpty);
+    await reviewerPur.approveReceipt(
+      'GRN-1',
+      expectedVersion: 1,
+      physicallyReceived: true,
+      reason: 'Weighed 10kg on scale',
+    );
+    final movesAfterGrn = await f.raw.query('inv_stock_movements');
+    expect(movesAfterGrn, hasLength(1));
+    expect(movesAfterGrn.single['qty_delta_milli'], 10000);
+    expect(await f.raw.query('inv_stock_cost_entries'), hasLength(1));
+
+    await pur.captureInvoice('GRN-1', supplierBillNumber: 'MILL-INV-101');
+    final invDraft = (await pur.load()).purchases.single;
+    expect(invDraft['status'], 'DRAFT');
+    await reviewerPur.approveInvoice(
+      invDraft['purchase_uid'] as String,
+      expectedVersion: ModuleFoundation.number(invDraft['row_version']),
+      reason: 'Matched supplier bill against GRN',
+    );
+    // Stock must NOT double-add on invoice approval; Credit payable created.
+    expect(await f.raw.query('inv_stock_movements'), hasLength(1));
+    final payables = (await CreditDuesService(f.db).load()).payables;
+    expect(payables, hasLength(1));
+    expect(payables.single['principal_paise'], 40000);
+    expect(payables.single['outstanding_paise'], 40000);
+    expect(await f.raw.rawQuery('PRAGMA foreign_key_check'), isEmpty);
+  });
+
+  test('Returns quote -> approve -> sellable restock & Credit preserves principal across allocations', () async {
+    final f = await _operationalFixture();
+    final custId = await CustomersService(f.db)
+        .saveCustomer(name: 'Walkin Customer', newPartyUid: 'CUST-1');
+    final unit = await f.raw.insert('mst_units', {
+      'unit_uid': 'U-PCS',
+      'unit_code': 'PCS',
+      'unit_name': 'Piece',
+      'decimal_precision': 0,
+    });
+    final itemId = await f.raw.insert('mst_items', {
+      'item_uid': 'ITEM-R',
+      'tenant_uid': 'T',
+      'item_code': 'PRD002',
+      'item_type': 'PRODUCT',
+      'item_name': 'Cake Box',
+      'unit_id': unit,
+    });
+    await f.raw.insert('mst_branch_items', {
+      'branch_item_uid': 'BI-R',
+      'branch_id': f.branch,
+      'item_id': itemId,
+      'selling_price_paise': 25000,
+      'cost_price_paise': 15000,
+    });
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final saleId = await f.raw.insert('pos_sales', {
+      'sale_uid': 'SALE-1',
+      'branch_id': f.branch,
+      'customer_id': custId,
+      'sale_no': 'POS-1001',
+      'status': 'POSTED',
+      'sub_total_paise': 50000,
+      'discount_paise': 0,
+      'tax_paise': 0,
+      'total_paise': 50000,
+      'created_at_ms': now,
+      'posted_at_ms': now,
+    });
+    final saleLineId = await f.raw.insert('pos_sale_lines', {
+      'sale_line_uid': 'SL-1',
+      'sale_id': saleId,
+      'line_no': 1,
+      'item_id': itemId,
+      'item_name_snapshot': 'Cake Box',
+      'unit_code_snapshot': 'PCS',
+      'qty_milli': 2000,
+      'unit_price_paise': 25000,
+      'discount_paise': 0,
+      'tax_paise': 0,
+      'line_total_paise': 50000,
+    });
+
+    // Returns flow: quote -> request -> independent approve -> sellable restock
+    final ret = ReturnsService(f.db);
+    final reviewerRet = ReturnsService(f.reviewer);
+    final quote = await ret.quoteSaleReturn(
+      saleId,
+      quantities: {saleLineId: 1000},
+    );
+    expect(quote.single['return_value_paise'], 25000);
+    await ret.postSaleReturn(
+      saleId: saleId,
+      refundPaise: 25000,
+      method: 'CASH',
+      reason: 'Wrong flavour packed',
+      quantitiesBySaleLine: {saleLineId: 1000},
+      requestUid: 'RET-1',
+    );
+    expect(await f.raw.query('fin_payments'), isEmpty);
+    expect(await f.raw.query('inv_stock_movements'), isEmpty);
+    await reviewerRet.reviewReturn(
+      'RET-1',
+      approve: true,
+      expectedVersion: 1,
+      reason: 'Approved return',
+    );
+    expect(await f.raw.query('inv_stock_movements'), isEmpty);
+    await reviewerRet.inspectReturn(
+      'RET-1',
+      condition: 'SELLABLE',
+      physicallyReceived: true,
+      reason: 'Sealed box intact',
+    );
+    final retMoves = await f.raw.query('inv_stock_movements');
+    expect(retMoves, hasLength(1));
+    expect(retMoves.single['qty_delta_milli'], 1000);
+
+    // Credit & Dues flow: capture receivable -> request collection -> allocate confirmed payment
+    final credit = CreditDuesService(f.db);
+    await credit.createObligation(
+      partyUid: 'CUST-1',
+      direction: 'RECEIVABLE',
+      totalPaise: 50000,
+      sourceRef: 'POS-1001',
+    );
+    final rec = (await credit.load()).receivables.single;
+    final obUid = rec['record_uid'] as String;
+    await credit.settleObligation(
+      obligationUid: obUid,
+      partyUid: 'CUST-1',
+      direction: 'RECEIVABLE',
+      amountPaise: 20000,
+      method: 'CASH',
+    );
+    expect(
+      (await credit.load()).receivables.single['outstanding_paise'],
+      50000,
+    );
+    await f.raw.insert('fin_payments', {
+      'payment_uid': 'PAY-CONF-1',
+      'branch_id': f.branch,
+      'sale_id': saleId,
+      'method': 'CASH',
+      'direction': 'IN',
+      'amount_paise': 20000,
+      'payment_status': 'CONFIRMED',
+      'occurred_at_ms': now,
+    });
+    await credit.allocateConfirmedPayment(
+      obligationUid: obUid,
+      paymentUid: 'PAY-CONF-1',
+      amountPaise: 20000,
+      supplier: false,
+    );
+    final afterAlloc = (await credit.load()).receivables.single;
+    // Original principal is preserved; outstanding reduced by allocation.
+    expect(afterAlloc['principal_paise'], 50000);
+    expect(afterAlloc['outstanding_paise'], 30000);
+    await expectLater(
+      credit.allocateConfirmedPayment(
+        obligationUid: obUid,
+        paymentUid: 'PAY-CONF-1',
+        amountPaise: 1000,
+        supplier: false,
+      ),
+      throwsStateError,
+    );
+    expect(await f.raw.rawQuery('PRAGMA foreign_key_check'), isEmpty);
+  });
+
+  test('Six operational replica domains enforce v7 dialects, scope and posted immutability', () async {
+    final f = await _operationalFixture();
+    await SuppliersService(f.db)
+        .saveSupplier(name: 'Remote Supplier', newPartyUid: 'RSUP-1');
+    final now = DateTime.now().millisecondsSinceEpoch;
+    Future<void> apply(
+      String domain,
+      String uid,
+      String table,
+      Map<String, Object?> row, {
+      String tenant = 'T',
+      String branch = 'B',
+      bool deleted = false,
+    }) => f.db.transaction(
+      (txn) => ModuleDomainAdapter.apply(txn, f.branch, (
+        sequence: 1,
+        domain: domain,
+        branchUid: branch,
+        tenantUid: tenant,
+        aggregateUid: uid,
+        baseRevision: 0,
+        revision: 1,
+        aggregate: {'table': table, 'row': row, 'deleted': deleted},
+      )),
+    );
+
+    // 1. cash_register: legacy fin_cash_sessions + append-only fin_cash_entries
+    await apply('cash_register', 'REM-CS', 'fin_cash_sessions', {
+      'opening_paise': 10000,
+      'opened_at_ms': now,
+      'status': 'CLOSED',
+      'closing_paise': 10000,
+      'closed_at_ms': now,
+    });
+    await expectLater(
+      apply('cash_register', 'REM-CS', 'fin_cash_sessions', {
+        'closing_paise': 99999,
+      }),
+      throwsStateError,
+    );
+    await apply('cash_register', 'REM-CE', 'fin_cash_entries', {
+      'session_uid': 'REM-CS',
+      'source_kind': 'MANUAL',
+      'source_uid': 'REM-CE',
+      'leg_no': 1,
+      'direction': 'IN',
+      'amount_paise': 500,
+      'actor_uid': '1',
+      'event_ms': now,
+    });
+    await expectLater(
+      apply('cash_register', 'REM-CE', 'fin_cash_entries', {
+        'amount_paise': 999,
+      }),
+      throwsStateError,
+    );
+
+    // 2. purchase_document: legacy pos_purchases via supplier_uid + posted immutability
+    await apply('purchase_document', 'REM-PUR', 'pos_purchases', {
+      'supplier_uid': 'RSUP-1',
+      'purchase_no': 'PUR-REM-1',
+      'status': 'POSTED',
+      'total_paise': 10000,
+      'created_at_ms': now,
+      'received_at_ms': now,
+    });
+    await expectLater(
+      apply('purchase_document', 'REM-PUR', 'pos_purchases', {
+        'total_paise': 1,
+      }),
+      throwsStateError,
+    );
+    // Reject transported local integer FK
+    await expectLater(
+      apply('purchase_document', 'BAD-PUR', 'pos_purchases', {
+        'supplier_id': 1,
+        'purchase_no': 'BAD',
+        'created_at_ms': now,
+      }),
+      throwsFormatException,
+    );
+
+    // 3. credit_obligation: protects principal_paise from overwrite
+    await apply('credit_obligation', 'REM-OB', 'crd_obligations', {
+      'party_uid': 'RSUP-1',
+      'side': 'PAYABLE',
+      'source_kind': 'PURCHASE',
+      'source_uid': 'REM-PUR',
+      'principal_paise': 10000,
+      'issue_ms': now,
+      'due_ms': now,
+      'original_due_ms': now,
+      'currency': 'INR',
+      'state': 'OPEN',
+    });
+    await expectLater(
+      apply('credit_obligation', 'REM-OB', 'crd_obligations', {
+        'principal_paise': 100,
+      }),
+      throwsStateError,
+    );
+
+    // 4. Cross-domain ops_work_items protection
+    await expectLater(
+      apply('cash_register', 'BAD-WI', 'ops_work_items', {
+        'source_kind': 'PAYROLL',
+        'source_uid': 'X',
+        'action_code': 'FINALIZE_PAYROLL',
+        'state': 'REQUESTED',
+        'requested_by': '1',
+      }),
+      throwsFormatException,
+    );
+
+    // 5. branch_ops step_kind guard
+    await apply('branch_ops', 'REM-TR', 'ops_document_steps', {
+      'step_kind': 'TRANSFER',
+      'state': 'OPEN',
+      'document_no': 'TR-1',
+      'request_key': 'transfer:REM-TR',
+      'occurred_at_ms': now,
+    });
+    await expectLater(
+      apply('branch_ops', 'BAD-PO', 'ops_document_steps', {
+        'step_kind': 'PO',
+        'state': 'DRAFT',
+        'occurred_at_ms': now,
+      }),
+      throwsFormatException,
+    );
+
+    expect(await f.raw.rawQuery('PRAGMA foreign_key_check'), isEmpty);
+  });
+
+  test(
+    'Remaining six operational registries match the approved owner catalog',
+    () {
+      final catalog = File('.ai/Function Backend & Database Mapping.md')
+          .readAsStringSync();
+      for (final entry in {
+        'branches': BranchesFunctionKeys.all,
+        'cash': CashFunctionKeys.all,
+        'employees': EmployeesFunctionKeys.all,
+        'purchase': PurchaseFunctionKeys.all,
+        'returns': ReturnsFunctionKeys.all,
+        'credit': CreditDuesFunctionKeys.all,
+      }.entries) {
+        final quote = String.fromCharCode(96);
+        final expected = RegExp(
+          '$quote(${entry.key}'
+          r'\.[a-z0-9_]+\.[a-z0-9_]+)'
+          '$quote',
+        ).allMatches(catalog).map((m) => m.group(1)!).toSet();
+        expect(entry.value.toSet(), expected, reason: entry.key);
+        expect(entry.value.length, expected.length);
+      }
+    },
+  );
+
+  test(
+    'Branches stays read-only for current branch and Cash enforces sealed-count variance review',
+    () async {
+      final f = await _operationalFixture();
+      final branches = BranchesService(f.db);
+      final bSnap = await branches.load();
+      expect(bSnap.branches, hasLength(1));
+      expect(bSnap.branches.single['branch_uid'], 'B');
+      expect(bSnap.staffCount, 2);
+      await expectLater(
+        branches.createTransferRequest(
+          targetBranchCode: 'OTHER',
+          notes: 'Direct',
+        ),
+        throwsUnsupportedError,
+      );
+
+      final cash = CashService(f.db);
+      final reviewerCash = CashService(f.reviewer);
+      await cash.openRegister(openingPaise: 100000, sessionUid: 'CS-1');
+      await expectLater(
+        cash.openRegister(openingPaise: 50000),
+        throwsStateError,
+      );
+      await cash.postCashEntry(
+        direction: 'IN',
+        entryKind: 'CASH_IN',
+        amountPaise: 20000,
+        notes: 'Float top up',
+        requestUid: 'CE-1',
+      );
+      await expectLater(
+        cash.postCashEntry(
+          direction: 'OUT',
+          entryKind: 'CASH_OUT',
+          amountPaise: 500000,
+          notes: 'Overdraw',
+        ),
+        throwsStateError,
+      );
+      final open = (await cash.load()).openSession!;
+      expect((await cash.load()).drawerBalancePaise, 120000);
+      // Close with variance (1100 vs expected 1200) -> freezes drawer for independent review.
+      await cash.closeRegister(
+        sessionId: ModuleFoundation.number(open['cash_session_id']),
+        sessionUid: 'CS-1',
+        closingPaise: 110000,
+        denominationCounts: {50000: 2, 10000: 1},
+      );
+      final frozenSnap = await cash.load();
+      expect(frozenSnap.countFrozen, isTrue);
+      expect(frozenSnap.pendingCounts, hasLength(1));
+      await expectLater(
+        cash.postCashEntry(
+          direction: 'IN',
+          entryKind: 'CASH_IN',
+          amountPaise: 1000,
+          notes: 'Blocked while frozen',
+        ),
+        throwsStateError,
+      );
+      final countReq = frozenSnap.pendingCounts.single;
+      // Self-approval blocked.
+      await expectLater(
+        cash.approveVariance(
+          countReq['record_uid'] as String,
+          expectedVersion: ModuleFoundation.number(countReq['record_version']),
+          reason: 'Self approve',
+        ),
+        throwsStateError,
+      );
+      await reviewerCash.approveVariance(
+        countReq['record_uid'] as String,
+        expectedVersion: ModuleFoundation.number(countReq['record_version']),
+        reason: 'Verified physical drawer count',
+      );
+      final closedSnap = await cash.load();
+      expect(closedSnap.openSession, isNull);
+      expect(closedSnap.countFrozen, isFalse);
+      expect(await f.raw.rawQuery('PRAGMA foreign_key_check'), isEmpty);
+    },
+  );
+
+  test(
+    'Employees enforces branch roster, attendance pairs, leave overlap and independent payroll finalize',
+    () async {
+      final f = await _operationalFixture();
+      final emp = EmployeesService(f.db);
+      final reviewerEmp = EmployeesService(f.reviewer);
+      final snap = await emp.load();
+      expect(snap.staffCount, 2);
+      final staffUid = snap.users.first['user_uid'] as String;
+      await emp.recordPunch(staffUid: staffUid, punchKind: 'IN');
+      await expectLater(
+        emp.recordPunch(staffUid: staffUid, punchKind: 'IN'),
+        throwsStateError,
+      );
+      await emp.recordPunch(staffUid: staffUid, punchKind: 'OUT');
+      await expectLater(
+        emp.recordPunch(staffUid: staffUid, punchKind: 'OUT'),
+        throwsStateError,
+      );
+      final start = DateTime.now().millisecondsSinceEpoch;
+      await emp.applyLeave(
+        staffUid: staffUid,
+        leaveKind: 'CASUAL',
+        reason: 'Family event',
+        startMs: start,
+        endMs: start + 86400000,
+      );
+      await expectLater(
+        emp.applyLeave(
+          staffUid: staffUid,
+          leaveKind: 'CASUAL',
+          reason: 'Overlap',
+          startMs: start + 1000,
+          endMs: start + 86400000,
+        ),
+        throwsStateError,
+      );
+      await emp.postSalaryLine(
+        staffUid: staffUid,
+        amountPaise: 1500000,
+        payKind: 'SALARY',
+      );
+      final draft = (await emp.load()).payLines.single;
+      expect(draft['state'], 'DRAFT');
+      await expectLater(
+        emp.finalizeSalaryLine(
+          draft['record_uid'] as String,
+          expectedVersion: ModuleFoundation.number(draft['record_version']),
+          reason: 'Self finalize',
+        ),
+        throwsStateError,
+      );
+      await reviewerEmp.finalizeSalaryLine(
+        draft['record_uid'] as String,
+        expectedVersion: ModuleFoundation.number(draft['record_version']),
+        reason: 'Approved monthly payroll',
+      );
+      expect((await emp.load()).payLines.single['state'], 'POSTED');
+      expect(await f.raw.rawQuery('PRAGMA foreign_key_check'), isEmpty);
+    },
+  );
+
+  test(
+    'Purchase PO -> GRN inspect adds stock once -> Invoice approval creates Credit payable',
+    () async {
+      final f = await _operationalFixture();
+      final supId = await SuppliersService(
+        f.db,
+      ).saveSupplier(name: 'Flour Mill', newPartyUid: 'SUP-1');
+      final unit = await f.raw.insert('mst_units', {
+        'unit_uid': 'U-KG',
+        'unit_code': 'KG',
+        'unit_name': 'Kilogram',
+        'decimal_precision': 3,
+      });
+      final itemId = await f.raw.insert('mst_items', {
+        'item_uid': 'ITEM-1',
+        'tenant_uid': 'T',
+        'item_code': 'PRD001',
+        'item_type': 'PRODUCT',
+        'item_name': 'Maida',
+        'unit_id': unit,
+      });
+      await f.raw.insert('mst_branch_items', {
+        'branch_item_uid': 'BI-1',
+        'branch_id': f.branch,
+        'item_id': itemId,
+        'selling_price_paise': 6000,
+        'cost_price_paise': 4000,
+      });
+
+      final pur = PurchaseService(f.db);
+      final reviewerPur = PurchaseService(f.reviewer);
+      await pur.createPurchaseOrder(
+        supplierUid: 'SUP-1',
+        notes: 'Weekly flour order',
+      );
+      await expectLater(
+        pur.postPurchaseReceipt(
+          supplierId: supId,
+          itemId: itemId,
+          qtyMilli: 10000,
+          unitCostPaise: 4000,
+          createPayable: true,
+        ),
+        throwsStateError,
+      );
+      await pur.postPurchaseReceipt(
+        supplierId: supId,
+        itemId: itemId,
+        qtyMilli: 10000,
+        unitCostPaise: 4000,
+        receiptUid: 'GRN-1',
+      );
+      // Stock is NOT added until physical inspection approval.
+      expect(await f.raw.query('inv_stock_movements'), isEmpty);
+      await reviewerPur.approveReceipt(
+        'GRN-1',
+        expectedVersion: 1,
+        physicallyReceived: true,
+        reason: 'Weighed 10kg on scale',
+      );
+      final movesAfterGrn = await f.raw.query('inv_stock_movements');
+      expect(movesAfterGrn, hasLength(1));
+      expect(movesAfterGrn.single['qty_delta_milli'], 10000);
+      expect(await f.raw.query('inv_stock_cost_entries'), hasLength(1));
+
+      await pur.captureInvoice('GRN-1', supplierBillNumber: 'MILL-INV-101');
+      final invDraft = (await pur.load()).purchases.single;
+      expect(invDraft['status'], 'DRAFT');
+      await reviewerPur.approveInvoice(
+        invDraft['purchase_uid'] as String,
+        expectedVersion: ModuleFoundation.number(invDraft['row_version']),
+        reason: 'Matched supplier bill against GRN',
+      );
+      // Stock must NOT double-add on invoice approval; Credit payable created.
+      expect(await f.raw.query('inv_stock_movements'), hasLength(1));
+      final payables = (await CreditDuesService(f.db).load()).payables;
+      expect(payables, hasLength(1));
+      expect(payables.single['principal_paise'], 40000);
+      expect(payables.single['outstanding_paise'], 40000);
+      expect(await f.raw.rawQuery('PRAGMA foreign_key_check'), isEmpty);
+    },
+  );
+
+  test(
+    'Returns quote -> approve -> sellable restock & Credit preserves principal across allocations',
+    () async {
+      final f = await _operationalFixture();
+      final custId = await CustomersService(
+        f.db,
+      ).saveCustomer(name: 'Walkin Customer', newPartyUid: 'CUST-1');
+      final unit = await f.raw.insert('mst_units', {
+        'unit_uid': 'U-PCS',
+        'unit_code': 'PCS',
+        'unit_name': 'Piece',
+        'decimal_precision': 0,
+      });
+      final itemId = await f.raw.insert('mst_items', {
+        'item_uid': 'ITEM-R',
+        'tenant_uid': 'T',
+        'item_code': 'PRD002',
+        'item_type': 'PRODUCT',
+        'item_name': 'Cake Box',
+        'unit_id': unit,
+      });
+      await f.raw.insert('mst_branch_items', {
+        'branch_item_uid': 'BI-R',
+        'branch_id': f.branch,
+        'item_id': itemId,
+        'selling_price_paise': 25000,
+        'cost_price_paise': 15000,
+      });
+      final now = DateTime.now().millisecondsSinceEpoch;
+      final saleId = await f.raw.insert('pos_sales', {
+        'sale_uid': 'SALE-1',
+        'branch_id': f.branch,
+        'customer_id': custId,
+        'sale_no': 'POS-1001',
+        'status': 'POSTED',
+        'sub_total_paise': 50000,
+        'discount_paise': 0,
+        'tax_paise': 0,
+        'total_paise': 50000,
+        'created_at_ms': now,
+        'posted_at_ms': now,
+      });
+      final saleLineId = await f.raw.insert('pos_sale_lines', {
+        'sale_line_uid': 'SL-1',
+        'sale_id': saleId,
+        'line_no': 1,
+        'item_id': itemId,
+        'item_name_snapshot': 'Cake Box',
+        'unit_code_snapshot': 'PCS',
+        'qty_milli': 2000,
+        'unit_price_paise': 25000,
+        'discount_paise': 0,
+        'tax_paise': 0,
+        'line_total_paise': 50000,
+      });
+
+      // Returns flow: quote -> request -> independent approve -> sellable restock
+      final ret = ReturnsService(f.db);
+      final reviewerRet = ReturnsService(f.reviewer);
+      final quote = await ret.quoteSaleReturn(
+        saleId,
+        quantities: {saleLineId: 1000},
+      );
+      expect(quote.single['return_value_paise'], 25000);
+      await ret.postSaleReturn(
+        saleId: saleId,
+        refundPaise: 25000,
+        method: 'CASH',
+        reason: 'Wrong flavour packed',
+        quantitiesBySaleLine: {saleLineId: 1000},
+        requestUid: 'RET-1',
+      );
+      expect(await f.raw.query('fin_payments'), isEmpty);
+      expect(await f.raw.query('inv_stock_movements'), isEmpty);
+      await reviewerRet.reviewReturn(
+        'RET-1',
+        approve: true,
+        expectedVersion: 1,
+        reason: 'Approved return',
+      );
+      expect(await f.raw.query('inv_stock_movements'), isEmpty);
+      await reviewerRet.inspectReturn(
+        'RET-1',
+        condition: 'SELLABLE',
+        physicallyReceived: true,
+        reason: 'Sealed box intact',
+      );
+      final retMoves = await f.raw.query('inv_stock_movements');
+      expect(retMoves, hasLength(1));
+      expect(retMoves.single['qty_delta_milli'], 1000);
+
+      // Credit & Dues flow: capture receivable -> request collection -> allocate confirmed payment
+      final credit = CreditDuesService(f.db);
+      await credit.createObligation(
+        partyUid: 'CUST-1',
+        direction: 'RECEIVABLE',
+        totalPaise: 50000,
+        sourceRef: 'POS-1001',
+      );
+      final rec = (await credit.load()).receivables.single;
+      final obUid = rec['record_uid'] as String;
+      await credit.settleObligation(
+        obligationUid: obUid,
+        partyUid: 'CUST-1',
+        direction: 'RECEIVABLE',
+        amountPaise: 20000,
+        method: 'CASH',
+      );
+      expect((await credit.load()).receivables.single['outstanding_paise'], 50000);
+      await f.raw.insert('fin_payments', {
+        'payment_uid': 'PAY-CONF-1',
+        'branch_id': f.branch,
+        'sale_id': saleId,
+        'method': 'CASH',
+        'direction': 'IN',
+        'amount_paise': 20000,
+        'payment_status': 'CONFIRMED',
+        'occurred_at_ms': now,
+      });
+      await credit.allocateConfirmedPayment(
+        obligationUid: obUid,
+        paymentUid: 'PAY-CONF-1',
+        amountPaise: 20000,
+        supplier: false,
+      );
+      final afterAlloc = (await credit.load()).receivables.single;
+      // Original principal is preserved; outstanding reduced by allocation.
+      expect(afterAlloc['principal_paise'], 50000);
+      expect(afterAlloc['outstanding_paise'], 30000);
+      await expectLater(
+        credit.allocateConfirmedPayment(
+          obligationUid: obUid,
+          paymentUid: 'PAY-CONF-1',
+          amountPaise: 1000,
+          supplier: false,
+        ),
+        throwsStateError,
+      );
+      expect(await f.raw.rawQuery('PRAGMA foreign_key_check'), isEmpty);
+    },
+  );
+
+  test(
+    'Six operational replica domains enforce v7 dialects, scope and posted immutability',
+    () async {
+      final f = await _operationalFixture();
+      await SuppliersService(
+        f.db,
+      ).saveSupplier(name: 'Remote Supplier', newPartyUid: 'RSUP-1');
+      final now = DateTime.now().millisecondsSinceEpoch;
+      Future<void> apply(
+        String domain,
+        String uid,
+        String table,
+        Map<String, Object?> row, {
+        String tenant = 'T',
+        String branch = 'B',
+        bool deleted = false,
+      }) => f.db.transaction(
+        (txn) => ModuleDomainAdapter.apply(txn, f.branch, (
+          sequence: 1,
+          domain: domain,
+          branchUid: branch,
+          tenantUid: tenant,
+          aggregateUid: uid,
+          baseRevision: 0,
+          revision: 1,
+          aggregate: {'table': table, 'row': row, 'deleted': deleted},
+        )),
+      );
+
+      // 1. cash_register: legacy fin_cash_sessions + append-only fin_cash_entries
+      await apply('cash_register', 'REM-CS', 'fin_cash_sessions', {
+        'opening_paise': 10000,
+        'opened_at_ms': now,
+        'status': 'CLOSED',
+        'closing_paise': 10000,
+        'closed_at_ms': now,
+      });
+      await expectLater(
+        apply('cash_register', 'REM-CS', 'fin_cash_sessions', {
+          'closing_paise': 99999,
+        }),
+        throwsStateError,
+      );
+      await apply('cash_register', 'REM-CE', 'fin_cash_entries', {
+        'session_uid': 'REM-CS',
+        'source_kind': 'MANUAL',
+        'source_uid': 'REM-CE',
+        'leg_no': 1,
+        'direction': 'IN',
+        'amount_paise': 500,
+        'actor_uid': '1',
+        'event_ms': now,
+      });
+      await expectLater(
+        apply(
+          'cash_register',
+          'REM-CE',
+          'fin_cash_entries',
+          {'amount_paise': 999},
+        ),
+        throwsStateError,
+      );
+
+      // 2. purchase_document: legacy pos_purchases via supplier_uid + posted immutability
+      await apply('purchase_document', 'REM-PUR', 'pos_purchases', {
+        'supplier_uid': 'RSUP-1',
+        'purchase_no': 'PUR-REM-1',
+        'status': 'POSTED',
+        'total_paise': 10000,
+        'created_at_ms': now,
+        'received_at_ms': now,
+      });
+      await expectLater(
+        apply('purchase_document', 'REM-PUR', 'pos_purchases', {
+          'total_paise': 1,
+        }),
+        throwsStateError,
+      );
+      // Reject transported local integer FK
+      await expectLater(
+        apply('purchase_document', 'BAD-PUR', 'pos_purchases', {
+          'supplier_id': 1,
+          'purchase_no': 'BAD',
+          'created_at_ms': now,
+        }),
+        throwsFormatException,
+      );
+
+      // 3. credit_obligation: protects principal_paise from overwrite
+      await apply('credit_obligation', 'REM-OB', 'crd_obligations', {
+        'party_uid': 'RSUP-1',
+        'side': 'PAYABLE',
+        'source_kind': 'PURCHASE',
+        'source_uid': 'REM-PUR',
+        'principal_paise': 10000,
+        'issue_ms': now,
+        'due_ms': now,
+        'original_due_ms': now,
+        'currency': 'INR',
+        'state': 'OPEN',
+      });
+      await expectLater(
+        apply('credit_obligation', 'REM-OB', 'crd_obligations', {
+          'principal_paise': 100,
+        }),
+        throwsStateError,
+      );
+
+      // 4. Cross-domain ops_work_items protection
+      await expectLater(
+        apply('cash_register', 'BAD-WI', 'ops_work_items', {
+          'source_kind': 'PAYROLL',
+          'source_uid': 'X',
+          'action_code': 'FINALIZE_PAYROLL',
+          'state': 'REQUESTED',
+          'requested_by': '1',
+        }),
+        throwsFormatException,
+      );
+
+      // 5. branch_ops step_kind guard
+      await apply('branch_ops', 'REM-TR', 'ops_document_steps', {
+        'step_kind': 'TRANSFER',
+        'state': 'OPEN',
+        'document_no': 'TR-1',
+        'request_key': 'transfer:REM-TR',
+        'occurred_at_ms': now,
+      });
+      await expectLater(
+        apply('branch_ops', 'BAD-PO', 'ops_document_steps', {
+          'step_kind': 'PO',
+          'state': 'DRAFT',
+          'occurred_at_ms': now,
+        }),
+        throwsFormatException,
+      );
+
+      expect(await f.raw.rawQuery('PRAGMA foreign_key_check'), isEmpty);
+    },
+  );
+}
+
+Future<
+  ({
+    AppDatabase db,
+    AppDatabase reviewer,
+    Database raw,
+    int branch,
+    int otherBranch,
+  })
+>
+_operationalFixture() async {
+  sqfliteFfiInit();
+  final root = await Directory.systemTemp.createTemp(
+    'kallah_operational_check_',
+  );
+  final key = base64UrlEncode(List.generate(32, (i) => i + 1));
+  AppDatabase actor(int user) => AppDatabase(
+    databaseFactory: databaseFactoryFfiNoIsolate,
+    databasePath: '${root.path}/pos.db',
+    databaseKey: key,
+    tenantUid: 'T',
+    branchUid: 'B',
+    deviceId: 41,
+    userId: user,
+  );
+  final db = actor(1);
+  final reviewer = actor(2);
+  addTearDown(() async {
+    await reviewer.close();
+    await db.close();
+    await root.delete(recursive: true);
+  });
+  await db.upsertHostedBranch(
+    hostedTenantUid: 'T',
+    hostedBranchUid: 'B',
+    hostedBranchCode: 'B',
+    hostedBranchName: 'Branch',
+    hostedBusinessType: 'retail',
+  );
+  await db.applySystemRoster(
+    devices: [
+      {
+        'device_id': 41,
+        'label': 'Terminal',
+        'platform': 'windows',
+        'status': 'active',
+        'assigned_user_id': 1,
+      },
+    ],
+    users: [
+      {
+        'user_id': 1,
+        'display_name': 'Maker',
+        'role_code': 'owner',
+        'status': 'active',
+      },
+      {
+        'user_id': 2,
+        'display_name': 'Reviewer',
+        'role_code': 'manager',
+        'status': 'active',
+      },
+    ],
+  );
+  final keys = [
+    ...BranchesFunctionKeys.all,
+    ...CashFunctionKeys.all,
+    ...EmployeesFunctionKeys.all,
+    ...PurchaseFunctionKeys.all,
+    ...ReturnsFunctionKeys.all,
+    ...CreditDuesFunctionKeys.all,
+    ...CustomersFunctionKeys.all,
+    ...SuppliersFunctionKeys.all,
+    ...InventoryFunctionKeys.all,
+    'sales.history.preserve_invoice_snapshot',
+  ];
+  await db.applySystemCatalog(
+    modules: [
+      for (final m in [
+        'branches',
+        'cash',
+        'employees',
+        'purchase',
+        'returns',
+        'credit',
+        'customers',
+        'suppliers',
+        'inventory',
+        'sales',
+      ])
+        {'module_key': m, 'enabled': true},
+    ],
+    features: [
+      for (final k in keys)
+        {'module_key': k.split('.').first, 'feature_key': k, 'enabled': true},
+    ],
+    assetModules: [],
+  );
+  final raw = await db.open();
+  final branch = (await raw.query('org_branches')).single['branch_id'] as int;
+  final other = await raw.insert('org_branches', {
+    'tenant_uid': 'T',
+    'branch_uid': 'OTHER',
+    'branch_code': 'OTHER',
+    'name': 'Other',
+    'business_type': 'retail',
+  });
+  return (
+    db: db,
+    reviewer: reviewer,
+    raw: raw,
+    branch: branch,
+    otherBranch: other,
   );
 }
 

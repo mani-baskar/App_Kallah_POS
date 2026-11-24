@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:sqflite_common/sqlite_api.dart';
 
 import '../../core/common/controlling/controlling_engine.dart';
+import '../../core/common/module_foundation/module_foundation.dart';
 import '../../core/common/sync/business_transaction/business_transaction_engine.dart';
 import '../../core/common/sync/sync_policy.dart';
 import '../../core/database/app_database.dart';
@@ -16,7 +17,8 @@ abstract final class InventoryFunctionKeys {
   static const overviewProductCount = 'inventory.overview.product_count';
   static const overviewStockValuation = 'inventory.overview.stock_valuation';
   static const overviewLowStockCount = 'inventory.overview.low_stock_count';
-  static const overviewOutOfStockCount = 'inventory.overview.out_of_stock_count';
+  static const overviewOutOfStockCount =
+      'inventory.overview.out_of_stock_count';
   static const overviewRecentActivity = 'inventory.overview.recent_activity';
   static const overviewPermissionFilteredCards =
       'inventory.overview.permission_filtered_cards';
@@ -53,7 +55,8 @@ abstract final class InventoryFunctionKeys {
       'inventory.count_adjust.concurrency_and_permission_review';
 
   // 6. Stock Ledger (9)
-  static const ledgerRecentMovements = 'inventory.stock_ledger.recent_movements';
+  static const ledgerRecentMovements =
+      'inventory.stock_ledger.recent_movements';
   static const ledgerRecordSalePost = 'inventory.stock_ledger.record_sale_post';
   static const ledgerRecordPurchaseReceipt =
       'inventory.stock_ledger.record_purchase_receipt';
@@ -155,8 +158,9 @@ class InventoryStockPolicy {
       InventoryStockPolicy(
         allowNegativeStock: map['allow_negative_stock'] == true,
         requireAdjustmentApproval: map['require_adjustment_approval'] == true,
-        approvalThresholdMilli:
-            InventoryService.number(map['approval_threshold_milli']),
+        approvalThresholdMilli: InventoryService.number(
+          map['approval_threshold_milli'],
+        ),
         barcodeLabelProfile:
             (map['barcode_label_profile']?.toString().trim().isNotEmpty == true)
             ? map['barcode_label_profile'].toString().trim()
@@ -309,7 +313,8 @@ class InventoryPolicySnapshot {
       final subKey = 'inventory.${parts[1]}';
       if (leaseFunctions.contains(subKey)) return subKey;
     }
-    final legacy = (domain == 'inv_stock_movement' ||
+    final legacy =
+        (domain == 'inv_stock_movement' ||
             domain == 'inv_stock_cost' ||
             domain == 'inv_stock_reservation')
         ? 'inventory.adjust'
@@ -580,7 +585,9 @@ class InventorySnapshot {
       .fold<int>(0, (sum, r) => sum + InventoryService.number(r['qty_milli']));
 
   int get pendingAdjustmentReviews => workItems
-      .where((w) => (w['state']?.toString().toUpperCase() ?? '') == 'PENDING_REVIEW')
+      .where(
+        (w) => (w['state']?.toString().toUpperCase() ?? '') == 'PENDING_REVIEW',
+      )
       .length;
 }
 
@@ -592,8 +599,11 @@ class InventoryService {
   final AppDatabase database;
   final ControllingEngine? controller;
 
-  static int number(Object? value) =>
-      value is int ? value : value is num ? value.toInt() : 0;
+  static int number(Object? value) => value is int
+      ? value
+      : value is num
+      ? value.toInt()
+      : 0;
 
   static String quantity(int milli) {
     final sign = milli < 0 ? '-' : '';
@@ -660,7 +670,8 @@ class InventoryService {
     if (numerator <= 0 || denominator <= 0) {
       throw const FormatException('Conversion ratio must be positive.');
     }
-    final result = (BigInt.from(qtyMilli) * BigInt.from(numerator)) ~/
+    final result =
+        (BigInt.from(qtyMilli) * BigInt.from(numerator)) ~/
         BigInt.from(denominator);
     return result.toInt();
   }
@@ -685,7 +696,13 @@ class InventoryService {
     final nowMs = DateTime.now().toUtc().millisecondsSinceEpoch;
     final branches = await txn.query(
       'org_branches',
-      columns: ['branch_id', 'branch_code', 'name', 'is_active', 'deleted_at_ms'],
+      columns: [
+        'branch_id',
+        'branch_code',
+        'name',
+        'is_active',
+        'deleted_at_ms',
+      ],
       where: 'tenant_uid=? AND branch_uid=?',
       whereArgs: [tenant, branch],
       limit: 1,
@@ -737,7 +754,8 @@ class InventoryService {
             .where((d) => d['device_id'] == currentDeviceId)
             .firstOrNull;
         if (selfDevice == null ||
-            (selfDevice['status']?.toString().toLowerCase() ?? '') != 'active') {
+            (selfDevice['status']?.toString().toLowerCase() ?? '') !=
+                'active') {
           deviceLocked = true;
           accessError =
               'This device is locked or disabled by System Sync policy. '
@@ -776,7 +794,8 @@ class InventoryService {
         final role = (ur['role_code']?.toString() ?? '').toUpperCase();
         final validFrom = ur['valid_from_ms'] as int?;
         final validTo = ur['valid_to_ms'] as int?;
-        actorDisplayName = ur['display_name']?.toString() ?? 'User $currentUserId';
+        actorDisplayName =
+            ur['display_name']?.toString() ?? 'User $currentUserId';
         actorRole = role.isEmpty ? 'EMPLOYEE' : role;
         if (uStatus != 'ACTIVE' ||
             ur['u_del'] != null ||
@@ -784,8 +803,7 @@ class InventoryService {
             role.isEmpty ||
             (validFrom != null && nowMs < validFrom) ||
             (validTo != null && nowMs > validTo)) {
-          accessError ??=
-              'Your user account or branch assignment is disabled/expired in local SQLite.';
+          accessError ??= 'Your user account or branch assignment is disabled/expired in local SQLite.';
         }
       }
     }
@@ -833,7 +851,8 @@ class InventoryService {
     final settingRows = await txn.query(
       'app_settings',
       columns: ['setting_key', 'value_json'],
-      where: "scope_type='BRANCH' AND scope_uid=? AND deleted_at_ms IS NULL "
+      where:
+          "scope_type='BRANCH' AND scope_uid=? AND deleted_at_ms IS NULL "
           "AND setting_key IN ('plan.current','plan.import_limits','inventory.stock_policy')",
       whereArgs: [branch],
     );
@@ -960,7 +979,8 @@ class InventoryService {
       }
       final branchId = policy.branchId;
 
-      final rawProducts = await txn.rawQuery('''
+      final rawProducts = await txn.rawQuery(
+        '''
 SELECT i.item_id, i.item_uid, i.item_code, i.item_name, i.barcode,
        i.description, i.item_type, i.is_active, i.category_id, i.unit_id,
        u.unit_uid, u.unit_code, u.unit_name, u.decimal_precision,
@@ -993,7 +1013,9 @@ LEFT JOIN mst_branch_items bi ON bi.item_id=i.item_id
 WHERE i.tenant_uid=? AND i.deleted_at_ms IS NULL
   AND i.item_type='PRODUCT'
 ORDER BY i.is_active DESC, i.item_name COLLATE NOCASE
-''', [branchId, branchId, branchId, branchId, branchId, tenant]);
+''',
+        [branchId, branchId, branchId, branchId, branchId, tenant],
+      );
 
       final products = <Map<String, Object?>>[
         for (final row in rawProducts)
@@ -1013,7 +1035,8 @@ ORDER BY i.is_active DESC, i.item_name COLLATE NOCASE
           }(),
       ];
 
-      final categories = await txn.rawQuery('''
+      final categories = await txn.rawQuery(
+        '''
 SELECT c.category_id, c.category_uid, c.category_code, c.name,
        c.parent_category_id, c.sort_order, c.is_active,
        p.name AS parent_name, p.category_code AS parent_code
@@ -1022,7 +1045,9 @@ LEFT JOIN mst_categories p ON p.category_id=c.parent_category_id
   AND p.tenant_uid=c.tenant_uid AND p.deleted_at_ms IS NULL
 WHERE c.tenant_uid=? AND c.deleted_at_ms IS NULL
 ORDER BY COALESCE(c.parent_category_id, 0) ASC, c.sort_order ASC, c.name COLLATE NOCASE
-''', [tenant]);
+''',
+        [tenant],
+      );
 
       final units = await txn.query(
         'mst_units',
@@ -1038,7 +1063,8 @@ ORDER BY COALESCE(c.parent_category_id, 0) ASC, c.sort_order ASC, c.name COLLATE
         orderBy: 'is_active DESC, unit_name COLLATE NOCASE',
       );
 
-      final unitConversions = await txn.rawQuery('''
+      final unitConversions = await txn.rawQuery(
+        '''
 SELECT uc.record_uid, uc.item_uid, uc.from_unit_uid, uc.to_unit_uid,
        uc.numerator, uc.denominator, uc.effective_ms,
        i.item_id, i.item_code, i.item_name,
@@ -1050,9 +1076,12 @@ JOIN mst_units fu ON fu.unit_uid=uc.from_unit_uid
 JOIN mst_units tu ON tu.unit_uid=uc.to_unit_uid
 WHERE uc.branch_id=? AND uc.deleted_at_ms IS NULL
 ORDER BY i.item_name COLLATE NOCASE, uc.effective_ms DESC
-''', [tenant, branchId]);
+''',
+        [tenant, branchId],
+      );
 
-      final reservations = await txn.rawQuery('''
+      final reservations = await txn.rawQuery(
+        '''
 SELECT r.record_uid, r.item_uid, r.source_line_uid, r.bucket,
        r.qty_milli, r.state, r.expires_ms, r.modified_at_ms,
        i.item_id, i.item_code, i.item_name, u.unit_code
@@ -1062,11 +1091,14 @@ JOIN mst_units u ON u.unit_id=i.unit_id
 WHERE r.branch_id=? AND r.deleted_at_ms IS NULL
 ORDER BY CASE WHEN r.state='ACTIVE' THEN 0 ELSE 1 END, r.modified_at_ms DESC
 LIMIT 200
-''', [tenant, branchId]);
+''',
+        [tenant, branchId],
+      );
 
       final workItems = await txn.query(
         'ops_work_items',
-        where: "branch_id=? AND deleted_at_ms IS NULL "
+        where:
+            "branch_id=? AND deleted_at_ms IS NULL "
             "AND source_kind IN ('INV_ADJUSTMENT','INV_COUNT','STOCK_ADJUSTMENT')",
         whereArgs: [branchId],
         orderBy: 'modified_at_ms DESC',
@@ -1103,7 +1135,8 @@ ORDER BY m.movement_at_ms DESC, m.movement_id DESC LIMIT 200
       );
 
       // Enrich reorder alerts with supplier offers (sup_catalog_lines + mst_parties)
-      final supplierRows = await txn.rawQuery('''
+      final supplierRows = await txn.rawQuery(
+        '''
 SELECT scl.record_uid, scl.item_uid, scl.party_uid, scl.offer_ref,
        scl.pack_milli, scl.min_milli, scl.unit_price_paise, scl.lead_days,
        scl.state, i.item_id, p.party_name AS supplier_name, p.phone AS supplier_phone
@@ -1113,7 +1146,9 @@ JOIN mst_parties p ON p.party_uid=scl.party_uid AND p.tenant_uid=?
 WHERE scl.branch_id=? AND scl.deleted_at_ms IS NULL AND p.deleted_at_ms IS NULL
   AND scl.state='ACTIVE'
 ORDER BY scl.unit_price_paise ASC
-''', [tenant, tenant, branchId]);
+''',
+        [tenant, tenant, branchId],
+      );
       final supplierOffersByItemId = <int, List<Map<String, Object?>>>{};
       for (final r in supplierRows) {
         final iid = number(r['item_id']);
@@ -1121,7 +1156,8 @@ ORDER BY scl.unit_price_paise ASC
       }
 
       // Open replenishment/purchase steps (ops_document_steps + ops_step_lines)
-      final stepRows = await txn.rawQuery('''
+      final stepRows = await txn.rawQuery(
+        '''
 SELECT ds.record_uid AS step_uid, ds.step_kind, ds.state, ds.document_no,
        ds.due_at_ms, sl.qty_milli, sl.unit_price_paise, i.item_id
 FROM ops_document_steps ds
@@ -1130,7 +1166,9 @@ JOIN mst_items i ON i.item_uid=sl.item_uid AND i.tenant_uid=?
 WHERE ds.branch_id=? AND ds.deleted_at_ms IS NULL AND sl.deleted_at_ms IS NULL
   AND ds.state NOT IN ('COMPLETED','CANCELLED','VOID','CLOSED')
 ORDER BY ds.occurred_at_ms DESC
-''', [tenant, branchId]);
+''',
+        [tenant, branchId],
+      );
       final openStepsByItemId = <int, List<Map<String, Object?>>>{};
       for (final r in stepRows) {
         final iid = number(r['item_id']);
@@ -1225,9 +1263,10 @@ ORDER BY ds.occurred_at_ms DESC
   // ---------------------------------------------------------------------------
 
   Future<String> _randomUid(Transaction txn, String prefix) async {
-    final hex = (await txn.rawQuery(
-      'SELECT lower(hex(randomblob(16))) AS uid',
-    )).single['uid'] as String;
+    final hex =
+        (await txn.rawQuery('SELECT lower(hex(randomblob(16))) AS uid'))
+                .single['uid']
+            as String;
     return '$prefix-$hex';
   }
 
@@ -1297,11 +1336,13 @@ ORDER BY ds.occurred_at_ms DESC
 
     final canonicalJson = _canonicalJsonEncode(commandBody);
     final db = await database.open();
-    final opUid = explicitOperationUid ??
+    final opUid =
+        explicitOperationUid ??
         'inv-${(await db.rawQuery('SELECT lower(hex(randomblob(16))) AS uid')).single['uid']}';
 
     final activeController = controller;
-    final canUseController = activeController != null &&
+    final canUseController =
+        activeController != null &&
         activeController.canCommitBusiness &&
         policy.hasWriteLease &&
         !policy.writeLeaseExpired &&
@@ -1315,11 +1356,13 @@ ORDER BY ds.occurred_at_ms DESC
           'Function $canonicalKey is outside the signed offline write lease.',
         );
       }
-      final instUid = activeController.replicaInstallationUid ??
+      final instUid =
+          activeController.replicaInstallationUid ??
           policy.writeLeaseInstallationUid ??
           '';
       final baseRev = await database.transaction(
-        (txn) => _currentServerRevision(txn, policy.branchId, domain, aggregateUid),
+        (txn) =>
+            _currentServerRevision(txn, policy.branchId, domain, aggregateUid),
       );
       late T output;
       final cmd = InventoryBusinessCommand(
@@ -1364,9 +1407,10 @@ ORDER BY ds.occurred_at_ms DESC
       final suppressV1 = live.hasWriteLease && !live.writeLeaseExpired;
       String? marker;
       if (suppressV1) {
-        marker = (await txn.rawQuery(
-          'SELECT lower(hex(randomblob(16))) AS uid',
-        )).single['uid'] as String;
+        marker =
+            (await txn.rawQuery('SELECT lower(hex(randomblob(16))) AS uid'))
+                    .single['uid']
+                as String;
         await txn.insert('syn_queue', {
           'event_uid': marker,
           'direction': 'PULL',
@@ -1383,7 +1427,11 @@ ORDER BY ds.occurred_at_ms DESC
       final output = await writeLocal(txn, live);
 
       if (marker != null) {
-        await txn.delete('syn_queue', where: 'event_uid=?', whereArgs: [marker]);
+        await txn.delete(
+          'syn_queue',
+          where: 'event_uid=?',
+          whereArgs: [marker],
+        );
       }
 
       await _insertLocalAudit(
@@ -1516,7 +1564,8 @@ ORDER BY ds.occurred_at_ms DESC
       if (q.isNotEmpty) {
         final hay =
             '${p['item_code']} ${p['item_name']} ${p['barcode'] ?? ''} '
-            '${p['category_name'] ?? ''}'.toLowerCase();
+                    '${p['category_name'] ?? ''}'
+                .toLowerCase();
         if (!hay.contains(q)) continue;
       }
       out.add(p);
@@ -1544,7 +1593,10 @@ ORDER BY ds.occurred_at_ms DESC
           );
     final existing = <String>{};
     var maxNum = 0;
-    final regex = RegExp('^${RegExp.escape(prefix)}(\\d+)\$', caseSensitive: false);
+    final regex = RegExp(
+      '^${RegExp.escape(prefix)}(\\d+)\$',
+      caseSensitive: false,
+    );
     for (final row in rows) {
       final val = (row[column]?.toString() ?? '').trim();
       if (val.isEmpty) continue;
@@ -1602,9 +1654,7 @@ ORDER BY ds.occurred_at_ms DESC
         limit: 1,
       );
       if (existing.isEmpty) throw StateError('Product not found.');
-      code = rawCode.isEmpty
-          ? '${existing.single['item_code']}'
-          : rawCode;
+      code = rawCode.isEmpty ? '${existing.single['item_code']}' : rawCode;
     } else {
       code = rawCode.isEmpty
           ? await _nextSequentialCode(
@@ -1709,7 +1759,9 @@ ORDER BY ds.occurred_at_ms DESC
             limit: 1,
           );
           if (dup.isNotEmpty) {
-            throw StateError('Barcode "$bc" is already assigned to another product.');
+            throw StateError(
+              'Barcode "$bc" is already assigned to another product.',
+            );
           }
         }
         final values = <String, Object?>{
@@ -1731,7 +1783,12 @@ ORDER BY ds.occurred_at_ms DESC
           });
         }
         final id = existing.single['item_id'] as int;
-        await txn.update('mst_items', values, where: 'item_id=?', whereArgs: [id]);
+        await txn.update(
+          'mst_items',
+          values,
+          where: 'item_id=?',
+          whereArgs: [id],
+        );
         return id;
       },
     );
@@ -1798,18 +1855,23 @@ ORDER BY ds.occurred_at_ms DESC
     final biUid = isNew
         ? 'bi-${(await db.rawQuery('SELECT lower(hex(randomblob(16))) AS uid')).single['uid']}'
         : existingBi.single['branch_item_uid'] as String;
-    final finalSell = sellingPricePaise ??
+    final finalSell =
+        sellingPricePaise ??
         (isNew ? 0 : number(existingBi.single['selling_price_paise']));
-    final finalCost = costPricePaise ??
+    final finalCost =
+        costPricePaise ??
         (isNew ? 0 : number(existingBi.single['cost_price_paise']));
-    final finalReorder = reorderLevelMilli ??
+    final finalReorder =
+        reorderLevelMilli ??
         (isNew ? 0 : number(existingBi.single['reorder_level_milli']));
     final finalAvail = isAvailable != null
         ? (isAvailable ? 1 : 0)
         : (isNew ? 1 : number(existingBi.single['is_available']));
 
     if (finalSell < 0 || finalCost < 0 || finalReorder < 0) {
-      throw const FormatException('Prices and reorder threshold must be non-negative.');
+      throw const FormatException(
+        'Prices and reorder threshold must be non-negative.',
+      );
     }
     if (openingQtyMilli != null && openingQtyMilli > 0) {
       validateQtyForUnit(openingQtyMilli, precision);
@@ -1988,9 +2050,7 @@ ORDER BY ds.occurred_at_ms DESC
         limit: 1,
       );
       if (existing.isEmpty) throw StateError('Category not found.');
-      code = rawCode.isEmpty
-          ? '${existing.single['category_code']}'
-          : rawCode;
+      code = rawCode.isEmpty ? '${existing.single['category_code']}' : rawCode;
     } else {
       code = rawCode.isEmpty
           ? await _nextSequentialCode(
@@ -2040,7 +2100,12 @@ ORDER BY ds.occurred_at_ms DESC
       }
       final parentRows = await db.query(
         'mst_categories',
-        columns: ['category_id', 'category_uid', 'category_code', 'parent_category_id'],
+        columns: [
+          'category_id',
+          'category_uid',
+          'category_code',
+          'parent_category_id',
+        ],
         where: 'tenant_uid=? AND category_id=? AND deleted_at_ms IS NULL',
         whereArgs: [tenant, parentCategoryId],
         limit: 1,
@@ -2223,7 +2288,12 @@ ORDER BY ds.occurred_at_ms DESC
           return txn.insert('mst_units', {'unit_uid': unitUid, ...values});
         }
         final id = existing.single['unit_id'] as int;
-        await txn.update('mst_units', values, where: 'unit_id=?', whereArgs: [id]);
+        await txn.update(
+          'mst_units',
+          values,
+          where: 'unit_id=?',
+          whereArgs: [id],
+        );
         return id;
       },
     );
@@ -2231,11 +2301,14 @@ ORDER BY ds.occurred_at_ms DESC
 
   /// Canonical cross-module category & unit lookup
   /// (`inventory.categories_units.master_lookup`).
-  Future<({
-    List<Map<String, Object?>> categories,
-    List<Map<String, Object?>> units,
-    List<Map<String, Object?>> conversions,
-  })> lookupCategoriesAndUnits() async {
+  Future<
+    ({
+      List<Map<String, Object?>> categories,
+      List<Map<String, Object?>> units,
+      List<Map<String, Object?>> conversions,
+    })
+  >
+  lookupCategoriesAndUnits() async {
     final snapshot = await load();
     if (!snapshot.policy.can(InventoryFunctionKeys.masterLookup) &&
         !snapshot.policy.can(InventoryFunctionKeys.categoriesList) &&
@@ -2264,7 +2337,9 @@ ORDER BY ds.occurred_at_ms DESC
       throw const FormatException('From unit and To unit must be different.');
     }
     if (numerator <= 0 || denominator <= 0) {
-      throw const FormatException('Numerator and denominator must be positive.');
+      throw const FormatException(
+        'Numerator and denominator must be positive.',
+      );
     }
     final tenant = database.tenantUid!;
     final db = await database.open();
@@ -2278,14 +2353,17 @@ ORDER BY ds.occurred_at_ms DESC
     if (itemRows.isEmpty) throw StateError('Product not found.');
     final itemUid = itemRows.single['item_uid'] as String;
     final nowMs = DateTime.now().toUtc().millisecondsSinceEpoch;
-    final uid = recordUid ??
+    final uid =
+        recordUid ??
         'uc-${(await db.rawQuery('SELECT lower(hex(randomblob(16))) AS uid')).single['uid']}';
 
     await _commitEnvelope<void>(
       canonicalKey: InventoryFunctionKeys.unitConversion,
       domain: 'inv_unit_conversion',
       aggregateUid: uid,
-      auditAction: archive ? 'ARCHIVE_UNIT_CONVERSION' : 'UPSERT_UNIT_CONVERSION',
+      auditAction: archive
+          ? 'ARCHIVE_UNIT_CONVERSION'
+          : 'UPSERT_UNIT_CONVERSION',
       commandBody: {
         'action': archive ? 'archive' : 'upsert',
         'fields': {
@@ -2388,7 +2466,7 @@ ORDER BY ds.occurred_at_ms DESC
                 ? 'Allowed under negative-stock policy (short by ${quantity(shortage)}).'
                 : 'Available to sell (${quantity(sellable)} sellable).')
           : 'Insufficient sellable stock: requested ${quantity(requestedQtyMilli)}, '
-              'available ${quantity(sellable)} (short by ${quantity(shortage)}).',
+                'available ${quantity(sellable)} (short by ${quantity(shortage)}).',
     );
   }
 
@@ -2401,7 +2479,9 @@ ORDER BY ds.occurred_at_ms DESC
       throw const FormatException('Transfer quantity must be positive.');
     }
     final snapshot = await load();
-    if (!snapshot.policy.can(InventoryFunctionKeys.balanceAvailableToTransfer) &&
+    if (!snapshot.policy.can(
+          InventoryFunctionKeys.balanceAvailableToTransfer,
+        ) &&
         !snapshot.policy.can(InventoryFunctionKeys.balanceOnHand)) {
       throw StateError('Permission denied for transfer availability check.');
     }
@@ -2434,7 +2514,7 @@ ORDER BY ds.occurred_at_ms DESC
       message: allowed
           ? 'Ready to transfer (${quantity(sellable)} unreserved available).'
           : 'Cannot transfer ${quantity(requestedQtyMilli)}: only '
-              '${quantity(sellable)} unreserved stock available.',
+                '${quantity(sellable)} unreserved stock available.',
     );
   }
 
@@ -2468,9 +2548,7 @@ ORDER BY ds.occurred_at_ms DESC
         : rawSrc;
     final bkt = bucket.trim().toUpperCase();
     if (bkt.isEmpty || qtyMilli <= 0) {
-      throw const FormatException(
-        'Bucket and positive quantity are required.',
-      );
+      throw const FormatException('Bucket and positive quantity are required.');
     }
     final tenant = database.tenantUid!;
     final db = await database.open();
@@ -2529,7 +2607,9 @@ ORDER BY ds.occurred_at_ms DESC
   }) async {
     final targetState = state.trim().toUpperCase();
     if (!const {'RELEASED', 'CONSUMED', 'EXPIRED'}.contains(targetState)) {
-      throw const FormatException('State must be RELEASED, CONSUMED, or EXPIRED.');
+      throw const FormatException(
+        'State must be RELEASED, CONSUMED, or EXPIRED.',
+      );
     }
     final policy = await loadPolicy();
     final db = await database.open();
@@ -2607,7 +2687,8 @@ ORDER BY ds.occurred_at_ms DESC
 
     final tenant = database.tenantUid!;
     final db = await database.open();
-    final rows = await db.rawQuery('''
+    final rows = await db.rawQuery(
+      '''
 SELECT bi.branch_id, bi.cost_price_paise, i.item_uid, i.item_code, i.item_name,
        u.decimal_precision,
        COALESCE((
@@ -2622,9 +2703,13 @@ WHERE bi.branch_id=? AND bi.item_id=? AND i.tenant_uid=?
   AND i.item_type='PRODUCT' AND i.is_active=1
   AND bi.deleted_at_ms IS NULL AND i.deleted_at_ms IS NULL
 LIMIT 1
-''', [policy.branchId, itemId, tenant]);
+''',
+      [policy.branchId, itemId, tenant],
+    );
     if (rows.isEmpty) {
-      throw StateError("Set this product's branch price before adjusting stock.");
+      throw StateError(
+        "Set this product's branch price before adjusting stock.",
+      );
     }
     final info = rows.single;
     validateQtyForUnit(countedMilli, number(info['decimal_precision']));
@@ -2639,7 +2724,8 @@ LIMIT 1
     if (delta == 0) return 0;
 
     final threshold = policy.stockPolicy.approvalThresholdMilli;
-    final needsApproval = stageForApproval ||
+    final needsApproval =
+        stageForApproval ||
         (policy.stockPolicy.requireAdjustmentApproval &&
             !policy.isSupervisor &&
             (threshold <= 0 || delta.abs() >= threshold));
@@ -2797,9 +2883,11 @@ LIMIT 1
         qtyDeltaMilli: delta,
         expectedBalanceMilli: expectedBal,
         movementUid: 'mv-wi-$workItemUid',
-        notes: 'Approved count ($workItemUid): $note | ${decisionReason.trim()}',
-        unitCostPaise:
-            biRows.isEmpty ? 0 : number(biRows.single['cost_price_paise']),
+        notes:
+            'Approved count ($workItemUid): $note | ${decisionReason.trim()}',
+        unitCostPaise: biRows.isEmpty
+            ? 0
+            : number(biRows.single['cost_price_paise']),
       );
       postedDelta = delta;
     }
@@ -2876,7 +2964,9 @@ LIMIT 1
       [policy.branchId, tenant, itemId],
     );
     if (itemRows.isEmpty) {
-      throw StateError('Product must have a branch price record before stock posting.');
+      throw StateError(
+        'Product must have a branch price record before stock posting.',
+      );
     }
     final item = itemRows.single;
     validateQtyForUnit(qtyDeltaMilli, number(item['decimal_precision']));
@@ -3076,6 +3166,130 @@ LIMIT 1
     );
   }
 
+  /// Compose an accepted GRN or inspected sale return into its owner's existing
+  /// writer transaction. The caller commits the source, all legs, audit/outbox.
+  Future<void> recordReviewedSourceInTransaction(
+    Transaction txn,
+    ModulePolicySnapshot consumer, {
+    required String sourceUid,
+    required String sourceLineUid,
+    required bool saleReturn,
+  }) async {
+    final owner = ModuleFoundation(
+      database,
+      moduleCode: 'inventory',
+      controller: controller,
+    );
+    final p = await owner.loadPolicyInTransaction(txn);
+    final key = saleReturn
+        ? InventoryFunctionKeys.ledgerRecordSaleReturn
+        : InventoryFunctionKeys.ledgerRecordPurchaseReceipt;
+    owner.requireFunctions(p, [key]);
+    if (p.branchId != consumer.branchId ||
+        p.tenantUid != consumer.tenantUid ||
+        p.actorUserId != consumer.actorUserId) {
+      throw StateError('Inventory source scope changed.');
+    }
+    if (saleReturn) {
+      final inspected = await txn.query(
+        'ops_document_steps',
+        columns: ['record_uid'],
+        where: "branch_id=? AND step_kind='RETURN_INSPECTION' AND source_uid=? AND state='SELLABLE' AND deleted_at_ms IS NULL",
+        whereArgs: [p.branchId, sourceUid],
+        limit: 1,
+      );
+      if (inspected.isEmpty)
+        throw StateError(
+          'A physical sellable inspection is required for restock.',
+        );
+    }
+    final rows = saleReturn
+        ? await txn.rawQuery(
+            'SELECT l.*,i.item_uid FROM pos_return_lines l JOIN pos_returns r USING(return_id) '
+            'JOIN mst_items i USING(item_id) '
+            "WHERE r.branch_id=? AND r.return_uid=? AND r.status='POSTED' AND l.return_line_uid=? "
+            'AND r.deleted_at_ms IS NULL AND l.deleted_at_ms IS NULL',
+            [p.branchId, sourceUid, sourceLineUid],
+          )
+        : await txn.rawQuery(
+            'SELECT l.*,i.item_id FROM ops_step_lines l JOIN ops_document_steps d '
+            'ON d.branch_id=l.branch_id AND d.record_uid=l.step_uid JOIN mst_items i USING(item_uid) '
+            "WHERE d.branch_id=? AND d.record_uid=? AND d.step_kind='GRN' AND d.state='ACCEPTED' "
+            "AND l.record_uid=? AND l.line_state='ACCEPTED' AND d.deleted_at_ms IS NULL AND l.deleted_at_ms IS NULL",
+            [p.branchId, sourceUid, sourceLineUid],
+          );
+    if (rows.length != 1)
+      throw StateError('An accepted scoped source line is required for stock.');
+    final source = rows.single;
+    final item = await ModuleFoundation.requireItem(
+      txn,
+      p,
+      source['item_id'] as int,
+    );
+    final qty = number(
+      saleReturn ? source['qty_milli'] : source['accepted_milli'],
+    );
+    if (qty <= 0) throw StateError('Accepted stock quantity must be positive.');
+    validateQtyForUnit(qty, number(item['decimal_precision']));
+    final unitCost = number(
+      saleReturn ? item['cost_price_paise'] : source['unit_price_paise'],
+    );
+    final value = ModuleFoundation.lineAmount(qty, unitCost);
+    final mvUid = (saleReturn ? 'return-' : 'grn-') + sourceLineUid;
+    final costUid = 'cost-$mvUid';
+    final existing = await txn.query(
+      'inv_stock_movements',
+      where: 'movement_uid=?',
+      whereArgs: [mvUid],
+    );
+    if (existing.isNotEmpty) {
+      final r = existing.single;
+      if (r['branch_id'] != p.branchId ||
+          r['item_id'] != source['item_id'] ||
+          r['qty_delta_milli'] != qty) {
+        throw StateError('Source movement identity collision.');
+      }
+      final cost = await txn.query(
+        'inv_stock_cost_entries',
+        where: 'branch_id=? AND record_uid=?',
+        whereArgs: [p.branchId, costUid],
+      );
+      if (cost.length != 1)
+        throw StateError('Source valuation requires reconciliation.');
+      return;
+    }
+    final now = DateTime.now().millisecondsSinceEpoch;
+    await txn.insert('inv_stock_movements', {
+      'movement_uid': mvUid,
+      'branch_id': p.branchId,
+      'item_id': source['item_id'],
+      if (saleReturn) 'return_line_id': source['return_line_id'],
+      'reason': saleReturn ? 'SALE_RETURN' : 'ADJUSTMENT',
+      'qty_delta_milli': qty,
+      'movement_at_ms': now,
+      'notes': (saleReturn ? '[SALE_RETURN] ' : '[PURCHASE] ') + sourceUid,
+      'last_updated': now,
+      'row_version': 1,
+      'sync_status': 'SYNCED',
+    });
+    await txn.insert('inv_stock_cost_entries', {
+      'branch_id': p.branchId,
+      'record_uid': costUid,
+      'movement_uid': mvUid,
+      'layer_ref':
+          (saleReturn ? 'SALE_RETURN:' : 'GRN:') +
+          sourceUid +
+          ':' +
+          sourceLineUid,
+      'item_uid': item['item_uid'],
+      'qty_delta_milli': qty,
+      'value_delta_paise': value,
+      'event_ms': now,
+      'record_version': 1,
+      'modified_at_ms': now,
+    });
+  }
+
   /// Purchase receipt stock-in contract (`inventory.stock_ledger.record_purchase_receipt`).
   Future<String> recordPurchaseReceipt({
     required int itemId,
@@ -3180,7 +3394,8 @@ LIMIT 1
       reason: 'TRANSFER_OUT',
       qtyDeltaMilli: -qtyMilli,
       movementUid: movementUid,
-      notes: 'Transfer to ${targetBranchRef.trim()}'
+      notes:
+          'Transfer to ${targetBranchRef.trim()}'
           '${notes == null || notes.trim().isEmpty ? '' : ': ${notes.trim()}'}',
     );
   }
@@ -3206,7 +3421,8 @@ LIMIT 1
       qtyDeltaMilli: qtyMilli,
       movementUid: movementUid,
       unitCostPaise: unitCostPaise,
-      notes: 'Transfer from ${sourceBranchRef.trim()}'
+      notes:
+          'Transfer from ${sourceBranchRef.trim()}'
           '${notes == null || notes.trim().isEmpty ? '' : ': ${notes.trim()}'}',
     );
   }
@@ -3254,7 +3470,8 @@ LIMIT 1
         args,
       )).single['cnt'],
     );
-    final rows = await db.rawQuery('''
+    final rows = await db.rawQuery(
+      '''
 SELECT m.movement_id, m.movement_uid, m.item_id, m.reason, m.qty_delta_milli,
        m.movement_at_ms, m.notes, m.sale_line_id, m.purchase_line_id,
        m.return_line_id, i.item_name, i.item_code, u.unit_code
@@ -3264,7 +3481,9 @@ JOIN mst_units u ON u.unit_id=i.unit_id
 WHERE $where
 ORDER BY m.movement_at_ms DESC, m.movement_id DESC
 LIMIT ? OFFSET ?
-''', [policy.tenantUid, ...args, limit, offset]);
+''',
+      [policy.tenantUid, ...args, limit, offset],
+    );
     return LedgerPageResult(
       rows: rows,
       totalCount: total,
@@ -3281,17 +3500,22 @@ LIMIT ? OFFSET ?
     final policy = await loadPolicy();
     if (!policy.can(InventoryFunctionKeys.ledgerOpenSourceDocument) &&
         !policy.can(InventoryFunctionKeys.ledgerRecentMovements)) {
-      throw StateError('Permission denied for opening movement source document.');
+      throw StateError(
+        'Permission denied for opening movement source document.',
+      );
     }
     final db = await database.open();
-    final rows = await db.rawQuery('''
+    final rows = await db.rawQuery(
+      '''
 SELECT m.*, i.item_code, i.item_name, i.item_uid, u.unit_code
 FROM inv_stock_movements m
 JOIN mst_items i ON i.item_id=m.item_id
 JOIN mst_units u ON u.unit_id=i.unit_id
 WHERE m.branch_id=? AND m.movement_uid=? AND m.deleted_at_ms IS NULL
 LIMIT 1
-''', [policy.branchId, movementUid]);
+''',
+      [policy.branchId, movementUid],
+    );
     if (rows.isEmpty) throw StateError('Stock movement not found.');
     final mv = rows.single;
 
@@ -3431,7 +3655,9 @@ LIMIT 1
       reservedMilli: reserved,
       sellableMilli: sellable,
       reorderLevelMilli: reorder,
-      suggestedQtyMilli: deficit > 0 ? deficit : (onHand < 0 ? onHand.abs() : 1000),
+      suggestedQtyMilli: deficit > 0
+          ? deficit
+          : (onHand < 0 ? onHand.abs() : 1000),
       supplierOffers: snapshot.supplierOffersByItemId[itemId] ?? const [],
       openSteps: snapshot.openStepsByItemId[itemId] ?? const [],
     );
@@ -3469,7 +3695,8 @@ LIMIT 1
         };
         if (existing.isEmpty) {
           await txn.insert('app_settings', {
-            'setting_uid': 'system:branch:${livePolicy.branchUid}:inventory.stock_policy',
+            'setting_uid':
+                'system:branch:${livePolicy.branchUid}:inventory.stock_policy',
             'scope_type': 'BRANCH',
             'scope_uid': livePolicy.branchUid,
             'setting_key': 'inventory.stock_policy',

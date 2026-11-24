@@ -1514,3 +1514,89 @@ Remaining work and approval boundaries
   their approved owner workflow. Local image files alone are not synchronized
   evidence. Live server compatibility and multi-device acceptance remain
   unverified. API/Admin repositories, Hosting SQL and deployment were untouched.
+
+## 2026-11-24 — Six-module runtime reconciliation: Branches, Cash, Employees, Purchase, Returns, Credit & Dues
+
+Owner request: complete the remaining six modules (95 runtime key mismatches)
+left after the three-module reconciliation (`668142f3`), preserving existing
+folder structure, v7 SQLite schema and unrelated `pubspec.lock` / Windows
+generated plugin files.
+
+Implemented and corrected
+
+- **All 95 remaining non-canonical keys reconciled (0 remaining across all 9 modules):**
+  - `BranchesFunctionKeys`: exact 18 catalog keys (7 mismatches fixed).
+  - `CashFunctionKeys`: exact 38 catalog keys (22 mismatches fixed).
+  - `EmployeesFunctionKeys`: exact 34 catalog keys (12 mismatches fixed).
+  - `PurchaseFunctionKeys`: exact 20 catalog keys (19 mismatches fixed).
+  - `ReturnsFunctionKeys`: exact 23 catalog keys (22 mismatches fixed).
+  - `CreditDuesFunctionKeys`: exact 37 catalog keys (13 mismatches fixed).
+- **Branches (`branches_service.dart`, `branches_page.dart`):** Enforced
+  approved current-branch read-only scope (`org_branches` filtered by active
+  `branch_id` + `tenant_uid`, `ops_document_steps` `step_kind='TRANSFER'`,
+  cross-module staff count requires `employees.overview.branch_staff_count`).
+  Direct unaddressed `createTransferRequest` rejects with `UnsupportedError`.
+- **Cash (`cash_service.dart`, `cash_page.dart`):** Session-bound expected
+  balance, duplicate-open session guard, available-cash check before cash-out,
+  sealed denomination close count (`ops_work_items` `source_kind='CASH_SESSION'`,
+  `action_code='CLOSE_COUNT'`) that freezes drawer movements on variance until
+  an independent supervisor approves via `approveVariance`.
+- **Employees (`employees_service.dart`, `employees_page.dart`):** Branch-scoped
+  roster using real `user_uid`, duplicate clock-in/clock-out interval guards,
+  leave request overlap validation + `Request Leave` UI dialog, protected
+  payroll drafts (`DRAFT`) requiring an independent supervisor to finalize
+  (`finalizeSalaryLine`), and fixed Staff tab ID (`case 'staff':`).
+- **Purchase (`purchase_service.dart`, `purchase_page.dart`, `inventory_service.dart`):**
+  Separated PO draft, GRN draft, independent physical GRN inspection
+  (`approveReceipt` -> atomic stock-in + cost layer via Inventory owner
+  `recordPurchaseReceiptInTransaction`), supplier invoice capture
+  (`captureInvoice`), and independent invoice posting (`approveInvoice` ->
+  creates one `crd_obligations` PAYABLE via Credit owner
+  `originatePurchaseInTransaction` without double-adding stock).
+- **Returns (`returns_service.dart`, `returns_page.dart`):** Quotes remaining
+  unreserved quantities and line valuations against posted original invoice
+  lines (`quoteSaleReturn`), submits return request without premature payment
+  confirmation or stock addition, requires independent supervisor approval
+  (`reviewReturn`) and separate physical inspection (`inspectReturn` ->
+  `SELLABLE` restocks via Inventory owner; `DAMAGED`/`EXPIRED` quarantines).
+- **Credit & Dues (`credit_dues_service.dart`, `credit_dues_page.dart`):**
+  Captures posted Sales receivables (`createObligation`), separates customer
+  collection request (`settleObligation` -> `ops_work_items` reservation, no
+  fake payment) from confirmed payment allocation (`allocateConfirmedPayment`
+  -> append-only `crd_allocations` preserving original `principal_paise` and
+  validating remaining due & receipt balance). UI shows `outstanding_paise` /
+  `principal_paise` with Collect & Allocate actions.
+- **Scoped v7 Replica Replay (`business_transaction_engine.dart`):** Extended
+  `ModuleDomainAdapter` with `_applyOperational` for `branch_ops`,
+  `cash_register`, `staff_hr`, `purchase_document`, `return_document` and
+  `credit_obligation` enforcing branch/tenant scope, real v7 legacy vs
+  extension column dialects, stable UID resolution (rejecting transported local
+  integer PKs/FKs), per-domain `ops_work_items`/`ops_document_steps` ownership,
+  and immutability of posted/closed/confirmed/append-only ledger rows.
+
+Files modified in this checkpoint
+
+- `lib/core/common/module_foundation/module_foundation.dart`
+- `lib/core/common/sync/business_transaction/business_transaction_engine.dart`
+- `lib/features/inventory/inventory_service.dart`
+- `lib/features/branches/branches_service.dart`, `branches_page.dart`
+- `lib/features/cash/cash_service.dart`, `cash_page.dart`
+- `lib/features/employees/employees_service.dart`, `employees_page.dart`
+- `lib/features/purchase/purchase_service.dart`, `purchase_page.dart`
+- `lib/features/returns/returns_service.dart`, `returns_page.dart`
+- `lib/features/credit_dues/credit_dues_service.dart`, `credit_dues_page.dart`
+- `test/common_engines_test.dart`
+- `.ai/PROJECT_CONTEXT.md`, `.ai/Function Backend & Database Mapping.md`,
+  `.ai/Database Sync & Control Architecture.md`
+
+Verification & boundaries
+
+- Focused test suite (`test/common_engines_test.dart`, 14 tests) plus existing
+  `inventory_module_test.dart`, `sqlite_system_sync_test.dart` and
+  `device_data_request_engine_test.dart` executed against encrypted SQLite v7
+  with clean `PRAGMA foreign_key_check`.
+- Targeted `flutter analyze --no-fatal-infos` on all modified files: 0 errors,
+  0 warnings. Pre-existing `pubspec.lock` and Windows generated plugin files
+  were left untouched/unstaged.
+- API Publish, Admin Dev_v01, Hosting SQL and physical device builds were
+  outside this checkpoint's scope.

@@ -24,15 +24,26 @@ class _CreditDuesPageState extends State<CreditDuesPage> {
     controller: widget.controller,
   );
   late Future<CreditDuesSnapshot> _snapshot = _service.load();
-  CreditDuesSnapshot? _lastData;
   String _selectedId = 'overview';
   StreamSubscription<void>? _sub;
 
   static const _tabs = <UiItem<void>>[
     UiItem(id: 'overview', title: 'Overview', icon: Icons.dashboard_outlined),
-    UiItem(id: 'receivables', title: 'Customer Dues', icon: Icons.call_received_outlined),
-    UiItem(id: 'payables', title: 'Supplier Dues', icon: Icons.call_made_outlined),
-    UiItem(id: 'settlements', title: 'Settlements', icon: Icons.check_circle_outline),
+    UiItem(
+      id: 'receivables',
+      title: 'Customer Dues',
+      icon: Icons.call_received_outlined,
+    ),
+    UiItem(
+      id: 'payables',
+      title: 'Supplier Dues',
+      icon: Icons.call_made_outlined,
+    ),
+    UiItem(
+      id: 'settlements',
+      title: 'Settlement History',
+      icon: Icons.check_circle_outline,
+    ),
   ];
 
   @override
@@ -42,7 +53,10 @@ class _CreditDuesPageState extends State<CreditDuesPage> {
   }
 
   @override
-  void dispose() { _sub?.cancel(); super.dispose(); }
+  void dispose() {
+    _sub?.cancel();
+    super.dispose();
+  }
 
   void _refresh() {
     if (!mounted) return;
@@ -52,13 +66,27 @@ class _CreditDuesPageState extends State<CreditDuesPage> {
   }
 
   List<UiItem<void>> _visibleTabs(ModulePolicySnapshot p) => [
-        if (p.can(CreditDuesFunctionKeys.overviewOpen)) _tabs[0],
-        if (p.can(CreditDuesFunctionKeys.accountsList)) _tabs[1],
-        if (p.can(CreditDuesFunctionKeys.supplierDuesList)) _tabs[2],
-        if (p.can(CreditDuesFunctionKeys.settlementsList)) _tabs[3],
-      ];
-
-  Future<void> _openCreateDialog(CreditDuesSnapshot data, String direction) async {
+    if (p.can(CreditDuesFunctionKeys.overviewOpen)) _tabs[0],
+    if (p.canAny([
+      CreditDuesFunctionKeys.accountsOpen,
+      CreditDuesFunctionKeys.customerOutstanding,
+    ]))
+      _tabs[1],
+    if (p.canAny([
+      CreditDuesFunctionKeys.supplierDuesOpen,
+      CreditDuesFunctionKeys.supplierOutstanding,
+    ]))
+      _tabs[2],
+    if (p.canAny([
+      CreditDuesFunctionKeys.settlementsOpen,
+      CreditDuesFunctionKeys.collectionsOpen,
+    ]))
+      _tabs[3],
+  ];
+  Future<void> _openCreateDialog(
+    CreditDuesSnapshot data,
+    String direction,
+  ) async {
     if (data.parties.isEmpty) return;
     final saved = await showDialog<bool>(
       context: context,
@@ -71,48 +99,106 @@ class _CreditDuesPageState extends State<CreditDuesPage> {
     if (saved == true && mounted) _refresh();
   }
 
-  Future<void> _settle(Map<String, Object?> ob) async {
-    final open = ModuleFoundation.number(ob['principal_paise']);
+  Future<void> _requestCollection(Map<String, Object?> ob) async {
+    final open = ModuleFoundation.number(ob['outstanding_paise']);
     if (open <= 0) return;
-    await _service.settleObligation(
-      obligationUid: '${ob['record_uid']}',
-      partyUid: '${ob['party_uid']}',
-      direction: '${ob['side']}',
-      amountPaise: open,
-      method: 'CASH',
+    try {
+      await _service.settleObligation(
+        obligationUid: '${ob['record_uid']}',
+        partyUid: '${ob['party_uid']}',
+        direction: '${ob['side']}',
+        amountPaise: open,
+        method: 'CASH',
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Collection request saved. Confirm payment in Cash/Sales, then allocate.',
+          ),
+        ),
+      );
+      _refresh();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('$e')));
+      }
+    }
+  }
+
+  Future<void> _allocatePayment(Map<String, Object?> ob) async {
+    final open = ModuleFoundation.number(ob['outstanding_paise']);
+    if (open <= 0) return;
+    final decision = await showModuleDecision(
+      context,
+      title: 'Allocate confirmed payment',
+      confirmLabel: 'Allocate',
+      fieldLabel: 'Confirmed payment UID *',
     );
-    _refresh();
+    if (decision == null || !mounted) return;
+    try {
+      await _service.allocateConfirmedPayment(
+        obligationUid: '${ob['record_uid']}',
+        paymentUid: decision.reason.trim(),
+        amountPaise: open,
+        supplier: ob['side'] == 'PAYABLE',
+      );
+      _refresh();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('$e')));
+      }
+    }
   }
 
   @override
   Widget build(BuildContext context) => FutureBuilder<CreditDuesSnapshot>(
-        future: _snapshot,
-        builder: (context, result) {
-          if (result.hasData) _lastData = result.requireData;
-          final data = result.data ?? _lastData;
-          if (data == null) return const Center(child: CircularProgressIndicator());
-          final p = data.policy;
-          if (p.deviceLocked || !p.moduleEnabled || p.accessError != null) {
-            return ModuleBlockedView(policy: p, onRetry: _refresh);
-          }
-          final visible = _visibleTabs(p);
-          if (visible.isEmpty) return const Center(child: Text('No Credit & Dues submodules enabled.'));
-          final activeId = visible.any((t) => t.id == _selectedId) ? _selectedId : visible.first.id;
-          return LayoutBuilder(
-            builder: (context, c) => UiSubModuleNavigation<void>(
-              key: const ValueKey('credit-submodules'),
-              items: visible,
-              style: UiSubModuleStyle.iconLabelTabs,
-              selectedId: activeId,
-              contentHeight: c.maxHeight.isFinite
-                  ? (c.maxHeight - 56).clamp(1.0, 3000.0).toDouble()
-                  : 480.0,
-              onChanged: (tab) => setState(() => _selectedId = tab.id),
-              pageBuilder: (_, tab) => _buildTab(data, tab.id),
-            ),
-          );
-        },
+    future: _snapshot,
+    builder: (context, result) {
+      if (result.hasError) {
+        return Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text('Unable to load workspace: ${result.error}'),
+              TextButton(onPressed: _refresh, child: const Text('Retry')),
+            ],
+          ),
+        );
+      }
+      if (result.connectionState != ConnectionState.done || !result.hasData) {
+        return const Center(child: CircularProgressIndicator());
+      }
+      final data = result.requireData;
+      final p = data.policy;
+      if (p.deviceLocked || !p.moduleEnabled || p.accessError != null) {
+        return ModuleBlockedView(policy: p, onRetry: _refresh);
+      }
+      final visible = _visibleTabs(p);
+      if (visible.isEmpty)
+        return const Center(
+          child: Text('No Credit & Dues submodules enabled.'),
+        );
+      final activeId = visible.any((t) => t.id == _selectedId)
+          ? _selectedId
+          : visible.first.id;
+      return LayoutBuilder(
+        builder: (context, c) => UiSubModuleNavigation<void>(
+          key: const ValueKey('credit-submodules'),
+          items: visible,
+          style: UiSubModuleStyle.iconLabelTabs,
+          selectedId: activeId,
+          contentHeight: c.maxHeight.isFinite
+              ? (c.maxHeight - 56).clamp(1.0, 3000.0).toDouble()
+              : 480.0,
+          onChanged: (tab) => setState(() => _selectedId = tab.id),
+          pageBuilder: (_, tab) => _buildTab(data, tab.id),
+        ),
       );
+    },
+  );
 
   Widget _buildTab(CreditDuesSnapshot data, String id) {
     final p = data.policy;
@@ -121,7 +207,10 @@ class _CreditDuesPageState extends State<CreditDuesPage> {
         return ListView(
           padding: const EdgeInsets.all(14),
           children: [
-            Text('Credit & Dues Overview', style: Theme.of(context).textTheme.titleLarge),
+            Text(
+              'Credit & Dues Overview',
+              style: Theme.of(context).textTheme.titleLarge,
+            ),
             const SizedBox(height: 10),
             Wrap(
               spacing: 10,
@@ -163,15 +252,19 @@ class _CreditDuesPageState extends State<CreditDuesPage> {
               children: [
                 Expanded(
                   child: Text(
-                    isRec ? 'Customer Receivables (${list.length})' : 'Supplier Payables (${list.length})',
+                    isRec
+                        ? 'Customer Receivables (${list.length})'
+                        : 'Supplier Payables (${list.length})',
                     style: Theme.of(context).textTheme.titleMedium,
                   ),
                 ),
-                if (p.can(CreditDuesFunctionKeys.accountsCreate))
+                if (isRec &&
+                    p.can(CreditDuesFunctionKeys.accountsOpen) &&
+                    data.parties.isNotEmpty)
                   FilledButton.tonalIcon(
-                    onPressed: () => _openCreateDialog(data, isRec ? 'RECEIVABLE' : 'PAYABLE'),
+                    onPressed: () => _openCreateDialog(data, 'RECEIVABLE'),
                     icon: const Icon(Icons.add),
-                    label: const Text('Add Due'),
+                    label: const Text('Capture Due'),
                   ),
               ],
             ),
@@ -180,14 +273,48 @@ class _CreditDuesPageState extends State<CreditDuesPage> {
               const ListTile(title: Text('No dues recorded.'))
             else
               for (final ob in list)
-                Card(
-                  child: ListTile(
-                    title: Text('${ob['source_uid']} · ${ob['state']}'),
-                    subtitle: Text('Amount: ${ModuleFoundation.rupees(ModuleFoundation.number(ob['principal_paise']))}'),
-                    trailing: ModuleFoundation.number(ob['principal_paise']) > 0 && p.can(CreditDuesFunctionKeys.settlementsPost)
-                        ? FilledButton.tonal(onPressed: () => _settle(ob), child: const Text('Settle'))
-                        : const Icon(Icons.check_circle_outline),
-                  ),
+                Builder(
+                  builder: (_) {
+                    final open = ModuleFoundation.number(
+                      ob['outstanding_paise'],
+                    );
+                    final principal = ModuleFoundation.number(
+                      ob['principal_paise'],
+                    );
+                    final canAllocate = isRec
+                        ? p.can(CreditDuesFunctionKeys.allocateCustomerPayment)
+                        : p.can(CreditDuesFunctionKeys.allocateSupplierPayment);
+                    return Card(
+                      child: ListTile(
+                        title: Text('${ob['source_uid']} · ${ob['state']}'),
+                        subtitle: Text(
+                          'Outstanding: ${ModuleFoundation.rupees(open)} · '
+                          'Original: ${ModuleFoundation.rupees(principal)}',
+                        ),
+                        trailing: open > 0
+                            ? Wrap(
+                                spacing: 6,
+                                children: [
+                                  if (isRec &&
+                                      p.can(
+                                        CreditDuesFunctionKeys
+                                            .recordCustomerCollection,
+                                      ))
+                                    OutlinedButton(
+                                      onPressed: () => _requestCollection(ob),
+                                      child: const Text('Collect'),
+                                    ),
+                                  if (canAllocate)
+                                    FilledButton.tonal(
+                                      onPressed: () => _allocatePayment(ob),
+                                      child: const Text('Allocate'),
+                                    ),
+                                ],
+                              )
+                            : const Icon(Icons.check_circle_outline),
+                      ),
+                    );
+                  },
                 ),
           ],
         );
@@ -195,7 +322,10 @@ class _CreditDuesPageState extends State<CreditDuesPage> {
         return ListView(
           padding: const EdgeInsets.all(14),
           children: [
-            Text('Settlement History (${data.settlements.length})', style: Theme.of(context).textTheme.titleMedium),
+            Text(
+              'Settlement History (${data.settlements.length})',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
             const SizedBox(height: 8),
             if (data.settlements.isEmpty)
               const ListTile(title: Text('No settlements yet.'))
@@ -205,8 +335,14 @@ class _CreditDuesPageState extends State<CreditDuesPage> {
                   child: ListTile(
                     leading: const Icon(Icons.check_circle_outline),
                     title: Text('${s['method']} · ${s['direction']}'),
-                    subtitle: Text('${s['reference_code'] ?? ''} · ${ModuleFoundation.formatDate(ModuleFoundation.number(s['confirmed_ms']))}'),
-                    trailing: Text(ModuleFoundation.rupees(ModuleFoundation.number(s['amount_paise']))),
+                    subtitle: Text(
+                      '${s['reference_code'] ?? ''} · ${ModuleFoundation.formatDate(ModuleFoundation.number(s['confirmed_ms']))}',
+                    ),
+                    trailing: Text(
+                      ModuleFoundation.rupees(
+                        ModuleFoundation.number(s['amount_paise']),
+                      ),
+                    ),
                   ),
                 ),
           ],
@@ -218,7 +354,11 @@ class _CreditDuesPageState extends State<CreditDuesPage> {
 }
 
 class _ObligationDialog extends StatefulWidget {
-  const _ObligationDialog({required this.parties, required this.direction, required this.service});
+  const _ObligationDialog({
+    required this.parties,
+    required this.direction,
+    required this.service,
+  });
   final List<Map<String, Object?>> parties;
   final String direction;
   final CreditDuesService service;
@@ -234,45 +374,86 @@ class _ObligationDialogState extends State<_ObligationDialog> {
   String? _error;
 
   @override
-  void dispose() { _amt.dispose(); _ref.dispose(); super.dispose(); }
+  void dispose() {
+    _amt.dispose();
+    _ref.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-        title: Text(widget.direction == 'RECEIVABLE' ? 'Add Customer Due' : 'Add Supplier Payable'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            DropdownButtonFormField<String>(
-              initialValue: _partyUid,
-              isExpanded: true,
-              decoration: const InputDecoration(labelText: 'Party *'),
-              items: [for (final p in widget.parties) DropdownMenuItem(value: '${p['party_uid']}', child: Text('${p['party_name']}'))],
-              onChanged: (v) { if (v != null) setState(() => _partyUid = v); },
-            ),
-            TextField(controller: _amt, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Amount ₹ *')),
-            TextField(controller: _ref, decoration: const InputDecoration(labelText: 'Bill / Reference (optional)')),
-            if (_error != null) Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+    title: Text(
+      widget.direction == 'RECEIVABLE'
+          ? 'Add Customer Due'
+          : 'Add Supplier Payable',
+    ),
+    content: Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        DropdownButtonFormField<String>(
+          initialValue: _partyUid,
+          isExpanded: true,
+          decoration: const InputDecoration(labelText: 'Party *'),
+          items: [
+            for (final p in widget.parties)
+              DropdownMenuItem(
+                value: '${p['party_uid']}',
+                child: Text('${p['party_name']}'),
+              ),
           ],
+          onChanged: (v) {
+            if (v != null) setState(() => _partyUid = v);
+          },
         ),
-        actions: [
-          TextButton(onPressed: _saving ? null : () => Navigator.pop(context, false), child: const Text('Cancel')),
-          FilledButton(
-            onPressed: _saving ? null : () async {
-              setState(() { _saving = true; _error = null; });
-              try {
-                await widget.service.createObligation(
-                  partyUid: _partyUid,
-                  direction: widget.direction,
-                  totalPaise: ModuleFoundation.parsePaise(_amt.text),
-                  sourceRef: _ref.text,
-                );
-                if (context.mounted) Navigator.pop(context, true);
-              } catch (e) {
-                if (mounted) setState(() { _error = '$e'; _saving = false; });
-              }
-            },
-            child: const Text('Save'),
+        TextField(
+          controller: _amt,
+          keyboardType: TextInputType.number,
+          decoration: const InputDecoration(labelText: 'Amount ₹ *'),
+        ),
+        TextField(
+          controller: _ref,
+          decoration: const InputDecoration(
+            labelText: 'Bill / Reference (optional)',
           ),
-        ],
-      );
+        ),
+        if (_error != null)
+          Text(
+            _error!,
+            style: TextStyle(color: Theme.of(context).colorScheme.error),
+          ),
+      ],
+    ),
+    actions: [
+      TextButton(
+        onPressed: _saving ? null : () => Navigator.pop(context, false),
+        child: const Text('Cancel'),
+      ),
+      FilledButton(
+        onPressed: _saving
+            ? null
+            : () async {
+                setState(() {
+                  _saving = true;
+                  _error = null;
+                });
+                try {
+                  await widget.service.createObligation(
+                    partyUid: _partyUid,
+                    direction: widget.direction,
+                    totalPaise: ModuleFoundation.parsePaise(_amt.text),
+                    sourceRef: _ref.text,
+                  );
+                  if (context.mounted) Navigator.pop(context, true);
+                } catch (e) {
+                  if (mounted)
+                    setState(() {
+                      _error = '$e';
+                      _saving = false;
+                    });
+                }
+              },
+        child: const Text('Save'),
+      ),
+    ],
+  );
 }

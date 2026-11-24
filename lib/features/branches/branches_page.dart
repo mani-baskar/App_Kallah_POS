@@ -25,14 +25,17 @@ class _BranchesPageState extends State<BranchesPage> {
     controller: widget.controller,
   );
   late Future<BranchesSnapshot> _snapshot = _service.load();
-  BranchesSnapshot? _lastData;
   String _selectedId = 'overview';
   StreamSubscription<void>? _sub;
 
   static const _tabs = <UiItem<void>>[
     UiItem(id: 'overview', title: 'Overview', icon: Icons.dashboard_outlined),
-    UiItem(id: 'branches', title: 'Branches', icon: Icons.storefront_outlined),
-    UiItem(id: 'transfers', title: 'Stock Transfers', icon: Icons.local_shipping_outlined),
+    UiItem(id: 'branches', title: 'Current Branch', icon: Icons.store_outlined),
+    UiItem(
+      id: 'transfers',
+      title: 'Transfers',
+      icon: Icons.local_shipping_outlined,
+    ),
   ];
 
   @override
@@ -42,7 +45,10 @@ class _BranchesPageState extends State<BranchesPage> {
   }
 
   @override
-  void dispose() { _sub?.cancel(); super.dispose(); }
+  void dispose() {
+    _sub?.cancel();
+    super.dispose();
+  }
 
   void _refresh() {
     if (!mounted) return;
@@ -52,48 +58,63 @@ class _BranchesPageState extends State<BranchesPage> {
   }
 
   List<UiItem<void>> _visibleTabs(ModulePolicySnapshot p) => [
-        if (p.can(BranchesFunctionKeys.overviewOpen)) _tabs[0],
-        if (p.can(BranchesFunctionKeys.mgmtList)) _tabs[1],
-        if (p.can(BranchesFunctionKeys.transferList)) _tabs[2],
-      ];
-
-  Future<void> _openTransferDialog() async {
-    final saved = await showDialog<bool>(
-      context: context,
-      builder: (_) => _TransferDialog(service: _service),
-    );
-    if (saved == true && mounted) _refresh();
-  }
-
+    if (p.can(BranchesFunctionKeys.currentBranchIdentity)) _tabs[0],
+    if (p.canAny([
+      BranchesFunctionKeys.profileView,
+      BranchesFunctionKeys.contactSummary,
+    ]))
+      _tabs[1],
+    if (p.canAny([
+      BranchesFunctionKeys.statusTimeline,
+      BranchesFunctionKeys.inboundInbox,
+      BranchesFunctionKeys.receiptDiscrepancy,
+    ]))
+      _tabs[2],
+  ];
   @override
   Widget build(BuildContext context) => FutureBuilder<BranchesSnapshot>(
-        future: _snapshot,
-        builder: (context, result) {
-          if (result.hasData) _lastData = result.requireData;
-          final data = result.data ?? _lastData;
-          if (data == null) return const Center(child: CircularProgressIndicator());
-          final p = data.policy;
-          if (p.deviceLocked || !p.moduleEnabled || p.accessError != null) {
-            return ModuleBlockedView(policy: p, onRetry: _refresh);
-          }
-          final visible = _visibleTabs(p);
-          if (visible.isEmpty) return const Center(child: Text('No Branches submodules enabled.'));
-          final activeId = visible.any((t) => t.id == _selectedId) ? _selectedId : visible.first.id;
-          return LayoutBuilder(
-            builder: (context, c) => UiSubModuleNavigation<void>(
-              key: const ValueKey('branches-submodules'),
-              items: visible,
-              style: UiSubModuleStyle.iconLabelTabs,
-              selectedId: activeId,
-              contentHeight: c.maxHeight.isFinite
-                  ? (c.maxHeight - 56).clamp(1.0, 3000.0).toDouble()
-                  : 480.0,
-              onChanged: (tab) => setState(() => _selectedId = tab.id),
-              pageBuilder: (_, tab) => _buildTab(data, tab.id),
-            ),
-          );
-        },
+    future: _snapshot,
+    builder: (context, result) {
+      if (result.hasError) {
+        return Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text('Unable to load workspace: ${result.error}'),
+              TextButton(onPressed: _refresh, child: const Text('Retry')),
+            ],
+          ),
+        );
+      }
+      if (result.connectionState != ConnectionState.done || !result.hasData) {
+        return const Center(child: CircularProgressIndicator());
+      }
+      final data = result.requireData;
+      final p = data.policy;
+      if (p.deviceLocked || !p.moduleEnabled || p.accessError != null) {
+        return ModuleBlockedView(policy: p, onRetry: _refresh);
+      }
+      final visible = _visibleTabs(p);
+      if (visible.isEmpty)
+        return const Center(child: Text('No Branches submodules enabled.'));
+      final activeId = visible.any((t) => t.id == _selectedId)
+          ? _selectedId
+          : visible.first.id;
+      return LayoutBuilder(
+        builder: (context, c) => UiSubModuleNavigation<void>(
+          key: const ValueKey('branches-submodules'),
+          items: visible,
+          style: UiSubModuleStyle.iconLabelTabs,
+          selectedId: activeId,
+          contentHeight: c.maxHeight.isFinite
+              ? (c.maxHeight - 56).clamp(1.0, 3000.0).toDouble()
+              : 480.0,
+          onChanged: (tab) => setState(() => _selectedId = tab.id),
+          pageBuilder: (_, tab) => _buildTab(data, tab.id),
+        ),
       );
+    },
+  );
 
   Widget _buildTab(BranchesSnapshot data, String id) {
     final p = data.policy;
@@ -102,32 +123,37 @@ class _BranchesPageState extends State<BranchesPage> {
         return ListView(
           padding: const EdgeInsets.all(14),
           children: [
-            Text('Branches Overview', style: Theme.of(context).textTheme.titleLarge),
+            Text(
+              'Branches Overview',
+              style: Theme.of(context).textTheme.titleLarge,
+            ),
             const SizedBox(height: 10),
             Wrap(
               spacing: 10,
               runSpacing: 10,
               children: [
                 ModuleKpiCard(
-                  title: 'Branches',
-                  value: '${data.branches.length}',
+                  title: 'Active Branch',
+                  value: p.branchName,
                   subtitle: 'Active: ${p.branchName}',
                   icon: Icons.storefront_outlined,
                   onTap: () => setState(() => _selectedId = 'branches'),
                 ),
-                ModuleKpiCard(
-                  title: 'Staff Allocated',
-                  value: '${data.staffCount}',
-                  subtitle: p.planName,
-                  icon: Icons.badge_outlined,
-                ),
-                ModuleKpiCard(
-                  title: 'Stock Transfers',
-                  value: '${data.transfers.length}',
-                  subtitle: 'Inter-branch',
-                  icon: Icons.local_shipping_outlined,
-                  onTap: () => setState(() => _selectedId = 'transfers'),
-                ),
+                if (p.can(BranchesFunctionKeys.currentRoster))
+                  ModuleKpiCard(
+                    title: 'Staff Allocated',
+                    value: '${data.staffCount}',
+                    subtitle: p.planName,
+                    icon: Icons.badge_outlined,
+                  ),
+                if (p.can(BranchesFunctionKeys.statusTimeline))
+                  ModuleKpiCard(
+                    title: 'Stock Transfers',
+                    value: '${data.transfers.length}',
+                    subtitle: 'Inter-branch',
+                    icon: Icons.local_shipping_outlined,
+                    onTap: () => setState(() => _selectedId = 'transfers'),
+                  ),
               ],
             ),
           ],
@@ -136,14 +162,24 @@ class _BranchesPageState extends State<BranchesPage> {
         return ListView(
           padding: const EdgeInsets.all(14),
           children: [
-            Text('Tenant Branches (${data.branches.length})', style: Theme.of(context).textTheme.titleMedium),
+            Text(
+              'Current Branch (${data.branches.length})',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
             const SizedBox(height: 8),
             for (final b in data.branches)
               Card(
                 child: ListTile(
-                  leading: EntityImageAvatar(entityKind: 'branch', label: '${b['name'] ?? ''}'),
+                  leading: EntityImageAvatar(
+                    entityKind: 'branch',
+                    label: '${b['name'] ?? ''}',
+                  ),
                   title: Text('${b['name']} (${b['branch_code']})'),
-                  subtitle: Text(ModuleFoundation.number(b['is_active'] ?? 1) == 1 ? 'Active' : 'Inactive'),
+                  subtitle: Text(
+                    ModuleFoundation.number(b['is_active'] ?? 1) == 1
+                        ? 'Active'
+                        : 'Inactive',
+                  ),
                 ),
               ),
           ],
@@ -154,25 +190,28 @@ class _BranchesPageState extends State<BranchesPage> {
           children: [
             Row(
               children: [
-                Expanded(child: Text('Branch Transfers (${data.transfers.length})', style: Theme.of(context).textTheme.titleMedium)),
-                if (p.can(BranchesFunctionKeys.transferCreate))
-                  FilledButton.tonalIcon(
-                    onPressed: _openTransferDialog,
-                    icon: const Icon(Icons.add),
-                    label: const Text('Transfer'),
+                Expanded(
+                  child: Text(
+                    'Branch Transfers (${data.transfers.length})',
+                    style: Theme.of(context).textTheme.titleMedium,
                   ),
+                ),
               ],
             ),
             const SizedBox(height: 8),
             if (data.transfers.isEmpty)
-              const ListTile(title: Text('No inter-branch stock transfers yet.'))
+              const ListTile(
+                title: Text('No inter-branch stock transfers yet.'),
+              )
             else
               for (final t in data.transfers)
                 Card(
                   child: ListTile(
                     leading: const Icon(Icons.local_shipping_outlined),
-                    title: Text('${t['document_no']} → ${t['party_uid']} (${t['state']})'),
-                    subtitle: Text('${t['notes'] ?? ''}'),
+                    title: Text(
+                      '${t['document_no']} → ${t['counterparty_ref']} (${t['state']})',
+                    ),
+                    subtitle: Text('${t['note'] ?? ''}'),
                   ),
                 ),
           ],
@@ -181,52 +220,4 @@ class _BranchesPageState extends State<BranchesPage> {
         return const SizedBox.shrink();
     }
   }
-}
-
-class _TransferDialog extends StatefulWidget {
-  const _TransferDialog({required this.service});
-  final BranchesService service;
-  @override
-  State<_TransferDialog> createState() => _TransferDialogState();
-}
-
-class _TransferDialogState extends State<_TransferDialog> {
-  final _target = TextEditingController(text: 'BR-2');
-  final _notes = TextEditingController();
-  bool _saving = false;
-  String? _error;
-
-  @override
-  void dispose() { _target.dispose(); _notes.dispose(); super.dispose(); }
-
-  @override
-  Widget build(BuildContext context) => AlertDialog(
-        title: const Text('Create Branch Stock Transfer'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(controller: _target, autofocus: true, decoration: const InputDecoration(labelText: 'Destination Branch Code *')),
-            TextField(controller: _notes, decoration: const InputDecoration(labelText: 'Items & notes')),
-            if (_error != null) Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
-          ],
-        ),
-        actions: [
-          TextButton(onPressed: _saving ? null : () => Navigator.pop(context, false), child: const Text('Cancel')),
-          FilledButton(
-            onPressed: _saving ? null : () async {
-              setState(() { _saving = true; _error = null; });
-              try {
-                await widget.service.createTransferRequest(
-                  targetBranchCode: _target.text,
-                  notes: _notes.text,
-                );
-                if (context.mounted) Navigator.pop(context, true);
-              } catch (e) {
-                if (mounted) setState(() { _error = '$e'; _saving = false; });
-              }
-            },
-            child: const Text('Create'),
-          ),
-        ],
-      );
 }
