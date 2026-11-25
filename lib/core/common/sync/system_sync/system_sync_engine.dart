@@ -12,6 +12,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../../activation/secure_device_store.dart';
+import '../../../config/app_environment.dart';
 import '../../app_data_provider.dart';
 import '../sync_policy.dart';
 import '../../../database/app_database.dart';
@@ -270,10 +271,9 @@ class SystemSyncEngine {
   }
 
   Uri _apiUri(String path, Map<String, String> queryParameters) {
-    return Uri.parse(const String.fromEnvironment(
-      'KALLAH_API_BASE_URL',
-      defaultValue: 'https://api.kallah.in',
-    )).resolve(path).replace(queryParameters: queryParameters);
+    return AppEnvironment.apiBaseUri
+        .resolve(path)
+        .replace(queryParameters: queryParameters);
   }
 
   Future<void> _syncR2AppUpdate() async {
@@ -284,8 +284,9 @@ class SystemSyncEngine {
         'app': 'kallah-pos',
         'platform': 'android',
       });
-      final reply = await _client.get(endpoint, headers: const {
+      final reply = await _client.get(endpoint, headers: {
         'Accept': 'application/json',
+        ...AppEnvironment.envHeader,
       }).timeout(_timeout);
       if (reply.statusCode == 404) {
         _cached.removeWhere((n) => n.id.startsWith('r2-app-update:'));

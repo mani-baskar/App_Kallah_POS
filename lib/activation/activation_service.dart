@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:http/http.dart' as http;
 
+import '../core/config/app_environment.dart';
 import 'secure_device_store.dart';
 
 class ActivationException implements Exception {
@@ -43,11 +44,7 @@ class ActivationService {
     Uri? baseUri,
   })  : _secureStore = secureStore ?? SecureDeviceStore(),
         _client = client ?? http.Client(),
-        _baseUri = baseUri ??
-            Uri.parse(const String.fromEnvironment(
-              'KALLAH_API_BASE_URL',
-              defaultValue: 'https://api.kallah.in',
-            ));
+        _baseUri = baseUri ?? AppEnvironment.apiBaseUri;
 
   static const String _activationPath = '/api/v1/devices/activate';
   static const String _deviceStatusPath = '/api/v1/devices/status';
@@ -110,9 +107,10 @@ class ActivationService {
     final response = await _client
         .post(
           _baseUri.resolve(_activationPath),
-          headers: const {
+          headers: {
             'Accept': 'application/json',
             'Content-Type': 'application/json',
+            ...AppEnvironment.envHeader,
           },
           body: jsonEncode({
             'email': username.trim(),
@@ -448,6 +446,7 @@ class ActivationService {
       headers: {
         'Accept': 'application/json',
         'Authorization': 'Bearer $token',
+        ...AppEnvironment.envHeader,
       },
     ).timeout(const Duration(seconds: 15));
   }
@@ -499,9 +498,10 @@ class ActivationService {
 
     final response = await _client.post(
       _baseUri.resolve(_refreshPath),
-      headers: const {
+      headers: {
         'Accept': 'application/json',
         'Content-Type': 'application/json',
+        ...AppEnvironment.envHeader,
       },
       body: jsonEncode({
         'refresh_token': refreshToken,
@@ -587,6 +587,7 @@ class ActivationService {
             'Accept': 'application/json',
             'Content-Type': 'application/json',
             'Authorization': 'Bearer ${identity.session.accessToken}',
+            ...AppEnvironment.envHeader,
           },
           body: jsonEncode({
             'purpose': 'secret_page',
@@ -629,6 +630,7 @@ class ActivationService {
             'Accept': 'application/json',
             'Content-Type': 'application/json',
             'Authorization': 'Bearer ${identity.session.accessToken}',
+            ...AppEnvironment.envHeader,
           },
           body: jsonEncode({
             'request_id': requestId,
@@ -665,6 +667,7 @@ class ActivationService {
       final headers = <String, String>{
         'Accept': 'application/json',
         'Authorization': 'Bearer ${current.accessToken}',
+        ...AppEnvironment.envHeader,
         if (body != null) 'Content-Type': 'application/json',
       };
       final encoded = body == null ? null : jsonEncode(body);

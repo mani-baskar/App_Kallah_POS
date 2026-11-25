@@ -5,6 +5,7 @@ import 'dart:math';
 import 'package:http/http.dart' as http;
 
 import '../../../../activation/secure_device_store.dart';
+import '../../../config/app_environment.dart';
 
 import '../../../database/app_database.dart';
 import '../../../database/database_tables.dart';
@@ -22,14 +23,7 @@ class BackendTransport {
   BackendTransport({http.Client? client, Uri? base})
     : _client = client ?? http.Client(),
       _ownsClient = client == null,
-      base =
-          base ??
-          Uri.parse(
-            const String.fromEnvironment(
-              'KALLAH_API_BASE_URL',
-              defaultValue: 'https://api.kallah.in',
-            ),
-          );
+      base = base ?? AppEnvironment.apiBaseUri;
   final http.Client _client;
   final bool _ownsClient;
   final Uri base;
@@ -64,6 +58,7 @@ class BackendTransport {
     request.headers.addAll({
       'Accept': 'application/json',
       'Authorization': 'Bearer ${session.accessToken}',
+      ...AppEnvironment.envHeader,
     });
     if (payload != null) {
       request.headers['Content-Type'] = 'application/json';

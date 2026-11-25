@@ -2,16 +2,48 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:path/path.dart' as path;
 import 'package:path_provider/path_provider.dart';
 import 'package:sqflite_ffi/sqflite_ffi.dart' show sqfliteDatabaseFactoryFfi;
 
 import '../Secret Page/secret_page.dart';
 import '../Secret Page/secret_db_service.dart';
+import '../core/config/app_environment.dart';
 import '../core/database/app_database.dart';
 import '../core/database/database_tables.dart';
 import 'activation_service.dart';
 import 'secure_device_store.dart';
+
+/// Formats 8 alphanumeric characters as uppercase XXXX-XXXX after a fixed LC-/DA- prefix.
+class _PrefixedKeyInputFormatter extends TextInputFormatter {
+  const _PrefixedKeyInputFormatter(this.prefix);
+
+  final String prefix;
+
+  @override
+  TextEditingValue formatEditUpdate(
+    TextEditingValue oldValue,
+    TextEditingValue newValue,
+  ) {
+    var upper = newValue.text.toUpperCase();
+    final pWithDash = '$prefix-';
+    if (upper.startsWith(pWithDash)) {
+      upper = upper.substring(pWithDash.length);
+    } else if (upper.startsWith(prefix) && upper.length > 8) {
+      upper = upper.substring(prefix.length);
+    }
+    final clean = upper.replaceAll(RegExp(r'[^A-Z0-9]'), '');
+    final clipped = clean.length > 8 ? clean.substring(0, 8) : clean;
+    final formatted = clipped.length > 4
+        ? '${clipped.substring(0, 4)}-${clipped.substring(4)}'
+        : clipped;
+    return TextEditingValue(
+      text: formatted,
+      selection: TextSelection.collapsed(offset: formatted.length),
+    );
+  }
+}
 
 class ActivationPage extends StatefulWidget {
   const ActivationPage({
@@ -72,7 +104,102 @@ class _ActivationPageState extends State<ActivationPage> {
     if (_secretTapCount < 10) return;
     _secretTapCount = 0;
     _secretTapResetTimer?.cancel();
-    unawaited(_requestSecretRecovery());
+    unawaited(_openSecretOptionsSheet());
+  }
+
+  Future<void> _openSecretOptionsSheet() async {
+    if (!mounted) return;
+    await showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheetContext) {
+        return ValueListenableBuilder<KallahDbEnv>(
+          valueListenable: AppEnvironment.current,
+          builder: (context, activeEnv, _) {
+            final colors = Theme.of(context).colorScheme;
+            return SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      'Secret Settings — Database Environment',
+                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      'Select target database for API sync (same API endpoint).',
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: colors.onSurfaceVariant,
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    for (final env in KallahDbEnv.values)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: ListTile(
+                          key: ValueKey('secret-env-${env.headerValue}'),
+                          selected: activeEnv == env,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                            side: BorderSide(
+                              color: activeEnv == env
+                                  ? colors.primary
+                                  : Theme.of(context).dividerColor,
+                            ),
+                          ),
+                          leading: Icon(
+                            activeEnv == env
+                                ? Icons.radio_button_checked
+                                : Icons.radio_button_off,
+                            color: activeEnv == env
+                                ? colors.primary
+                                : colors.onSurfaceVariant,
+                          ),
+                          title: Text(
+                            env.shortLabel,
+                            style: const TextStyle(fontWeight: FontWeight.w700),
+                          ),
+                          subtitle: Text(env.databaseName),
+                          onTap: () async {
+                            await AppEnvironment.setEnv(env);
+                            if (sheetContext.mounted) {
+                              Navigator.of(sheetContext).pop();
+                            }
+                            if (mounted) {
+                              ScaffoldMessenger.of(this.context).showSnackBar(
+                                SnackBar(
+                                  content: Text(
+                                    'Environment set to ${env.shortLabel} (${env.databaseName})',
+                                  ),
+                                ),
+                              );
+                            }
+                          },
+                        ),
+                      ),
+                    const Divider(height: 20),
+                    OutlinedButton.icon(
+                      key: const ValueKey('secret-open-recovery'),
+                      onPressed: () {
+                        Navigator.of(sheetContext).pop();
+                        unawaited(_requestSecretRecovery());
+                      },
+                      icon: const Icon(Icons.admin_panel_settings_outlined),
+                      label: const Text('Secret DB Recovery (Admin OTP)'),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
   }
 
   void _closeRecoveryDatabase() {
@@ -189,12 +316,18 @@ class _ActivationPageState extends State<ActivationPage> {
       _error = null;
     });
 
+    String formatKey(String prefix, String raw) {
+      final clean = raw.trim().toUpperCase();
+      if (clean.startsWith('$prefix-')) return clean;
+      return '$prefix-$clean';
+    }
+
     try {
       final session = await widget.service.activate(
         username: _username.text,
         password: _password.text,
-        licenseKey: _licenseKey.text,
-        deviceKey: _deviceKey.text,
+        licenseKey: formatKey('LC', _licenseKey.text),
+        deviceKey: formatKey('DA', _deviceKey.text),
       );
       await widget.onActivated(session);
     } catch (error) {
@@ -210,14 +343,29 @@ class _ActivationPageState extends State<ActivationPage> {
     return null;
   }
 
+  String? _validateKey(String? value) {
+    final clean = (value ?? '').replaceAll(RegExp(r'[^A-Za-z0-9]'), '');
+    if (clean.isEmpty) return 'Required';
+    if (clean.length != 8) return 'Enter 8 characters (XXXX-XXXX)';
+    return null;
+  }
+
   InputDecoration _decoration({
     required String label,
     required IconData icon,
     Widget? suffix,
+    String? prefixText,
+    String? hintText,
   }) {
     return InputDecoration(
       labelText: label,
       prefixIcon: Icon(icon),
+      prefixText: prefixText,
+      prefixStyle: const TextStyle(
+        fontWeight: FontWeight.w800,
+        letterSpacing: 1.2,
+      ),
+      hintText: hintText,
       suffixIcon: suffix,
       border: OutlineInputBorder(
         borderRadius: BorderRadius.circular(14),
@@ -347,27 +495,47 @@ class _ActivationPageState extends State<ActivationPage> {
                         TextFormField(
                           key: const ValueKey('activation-license-key'),
                           controller: _licenseKey,
-                          validator: _required,
+                          validator: _validateKey,
                           autocorrect: false,
                           enableSuggestions: false,
+                          textCapitalization: TextCapitalization.characters,
+                          inputFormatters: const [
+                            _PrefixedKeyInputFormatter('LC'),
+                          ],
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 1.2,
+                          ),
                           textInputAction: TextInputAction.next,
                           decoration: _decoration(
                             label: 'License Key',
                             icon: Icons.vpn_key_outlined,
+                            prefixText: 'LC-',
+                            hintText: '____-____',
                           ),
                         ),
                         const SizedBox(height: 13),
                         TextFormField(
                           key: const ValueKey('activation-device-key'),
                           controller: _deviceKey,
-                          validator: _required,
+                          validator: _validateKey,
                           autocorrect: false,
                           enableSuggestions: false,
+                          textCapitalization: TextCapitalization.characters,
+                          inputFormatters: const [
+                            _PrefixedKeyInputFormatter('DA'),
+                          ],
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 1.2,
+                          ),
                           textInputAction: TextInputAction.done,
                           onFieldSubmitted: (_) => _submit(),
                           decoration: _decoration(
                             label: 'Device Key',
                             icon: Icons.phonelink_lock_outlined,
+                            prefixText: 'DA-',
+                            hintText: '____-____',
                           ),
                         ),
                         if (_error != null) ...[

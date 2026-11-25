@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../core/config/app_environment.dart';
 import 'secret_db_editor_tab.dart';
 import 'secret_db_export_tab.dart';
 import 'secret_db_service.dart';
@@ -231,6 +232,46 @@ class _SecretDbConsoleState extends State<SecretDbConsole>
                   ],
                 ),
                 actions: [
+                  Center(
+                    child: ValueListenableBuilder<KallahDbEnv>(
+                      valueListenable: AppEnvironment.current,
+                      builder: (context, activeEnv, _) => Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: PopupMenuButton<KallahDbEnv>(
+                          key: const ValueKey('secret-console-env-switch'),
+                          tooltip: 'Switch API Database (DEV / TST / PRD)',
+                          initialValue: activeEnv,
+                          onSelected: (picked) async {
+                            _activity();
+                            await AppEnvironment.setEnv(picked);
+                            if (context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text(
+                                    'API Database switched to ${picked.shortLabel} (${picked.databaseName})',
+                                  ),
+                                ),
+                              );
+                            }
+                          },
+                          itemBuilder: (_) => [
+                            for (final env in KallahDbEnv.values)
+                              PopupMenuItem<KallahDbEnv>(
+                                value: env,
+                                child: Text('${env.shortLabel} — ${env.databaseName}'),
+                              ),
+                          ],
+                          child: Chip(
+                            avatar: const Icon(Icons.storage_outlined, size: 16),
+                            label: Text(
+                              activeEnv.shortLabel,
+                              style: const TextStyle(fontWeight: FontWeight.w800),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
                   Center(
                     child: Container(
                       key: const ValueKey('secret-console-countdown'),
