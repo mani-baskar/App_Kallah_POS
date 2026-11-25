@@ -1,16 +1,60 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:app_kallah_pos/core/common/module_foundation/module_foundation.dart';
 import 'package:app_kallah_pos/core/database/app_database.dart';
 import 'package:app_kallah_pos/features/administration/data_import_service.dart';
-import 'package:app_kallah_pos/features/sales/sales_service.dart';
+import 'package:app_kallah_pos/features/cash/cash_service.dart';
+import 'package:app_kallah_pos/features/credit_dues/credit_dues_service.dart';
+import 'package:app_kallah_pos/features/customers/customers_service.dart';
+import 'package:app_kallah_pos/features/inventory/inventory_service.dart';
+import 'package:app_kallah_pos/features/sales/sales_new_bill_page.dart';
 import 'package:app_kallah_pos/features/sales/sales_overview_page.dart';
 import 'package:app_kallah_pos/features/sales/sales_quotation_orders_page.dart';
+import 'package:app_kallah_pos/features/sales/sales_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as path;
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
+ModulePolicySnapshot _testPolicy() => const ModulePolicySnapshot(
+  moduleCode: 'sales',
+  tenantUid: 'tenant-test',
+  branchId: 1,
+  branchUid: 'branch-test',
+  branchName: 'Main Branch',
+  branchCode: 'B01',
+  deviceId: 1,
+  deviceLocked: false,
+  moduleEnabled: true,
+  actorUserId: 1,
+  actorRoleCode: 'OWNER',
+  planName: 'PRO',
+  hasWriteLease: true,
+  writeLeaseExpired: false,
+  writeLeasePolicyRevision: 'v1',
+  writeLeaseInstallationUid: 'inst-1',
+  writeLeaseFunctions: <String>{},
+  enabledFeatures: <String>{
+    'sales.overview.open',
+    'sales.billing.open',
+    'sales.billing.post_bill',
+    'sales.hold.resume_held_bill',
+    'sales.quotation.create_quotation',
+    'sales.quotation.convert_proforma_to_invoice',
+  },
+  disabledFeatures: <String>{},
+  planLimits: <String, int>{},
+  hasCanonicalKeysSeeded: true,
+);
+
 void main() {
+  setUp(() {
+    SharedPreferences.setMockInitialValues(<String, Object>{});
+  });
+
   test('paise and thousandths avoid floating point money quantities', () {
     expect(SalesService.parsePaise('10'), 1000);
     expect(SalesService.parsePaise('10.05'), 1005);
@@ -31,28 +75,80 @@ void main() {
     );
     final parser = DataImportService(db);
     final valid = parser.inspectSalesHistory(
-      'Sales_History.csv', parser.salesHistoryCsvSample());
+      'Sales_History.csv',
+      parser.salesHistoryCsvSample(),
+    );
     expect(valid.valid, true);
     expect(valid.rows.length, 1);
     expect(valid.rows.first['sale_no'], 'BILL-001');
     expect(valid.rows.first['posted_date'], '2026-01-10');
 
-    final invalid = parser.inspectSalesHistory('bad.csv',
-      Uint8List.fromList(utf8.encode('sale_no,other\nA,B')));
+    final invalid = parser.inspectSalesHistory(
+      'bad.csv',
+      Uint8List.fromList(utf8.encode('sale_no,other\nA,B')),
+    );
     expect(invalid.valid, false);
     expect(invalid.errors, isNotEmpty);
 
-    final noncash = parser.inspectSalesHistory('history.csv',
-      Uint8List.fromList(utf8.encode(
-        'sale_no,posted_date,item_code,qty,unit_price,discount,tax,customer_phone,payment_method,paid_amount\n'
-        'BILL-002,2026-01-10,ITEM,1,15.00,0,0,,UPI,15.00\n',
-      )));
+    final sampleText = utf8.decode(parser.salesHistoryCsvSample());
+    final noncash = parser.inspectSalesHistory(
+      'history.csv',
+      Uint8List.fromList(utf8.encode(sampleText.replaceAll('CASH', 'UPI'))),
+    );
     expect(noncash.valid, false);
     expect(noncash.errors.first, contains('CASH'));
   });
 
   final sales = SalesSnapshot(
-    products: const [],
+    policy: _testPolicy(),
+    products: const [
+      <String, Object?>{
+        'item_id': 101,
+        'item_uid': 'uid-101',
+        'item_code': 'PRD000101',
+        'item_name': 'Plastic Bucket 10 L',
+        'item_type': 'PRODUCT',
+        'unit_code': 'PCS',
+        'decimal_precision': 3,
+        'selling_price_paise': 21100,
+        'is_available': 1,
+        'branch_item_id': 1,
+        'category_id': 10,
+        'category_uid': 'cat-10',
+        'category_name': 'Home Cleaning Tools',
+        'stock_milli': 15000,
+      },
+      <String, Object?>{
+        'item_id': 102,
+        'item_uid': 'uid-102',
+        'item_code': 'PRD000102',
+        'item_name': 'Steel Dinner Plate',
+        'item_type': 'PRODUCT',
+        'unit_code': 'PCS',
+        'decimal_precision': 3,
+        'selling_price_paise': 14100,
+        'is_available': 0,
+        'branch_item_id': 2,
+        'category_id': 11,
+        'category_uid': 'cat-11',
+        'category_name': 'Dining and Tableware',
+        'stock_milli': 0,
+      },
+    ],
+    categories: const [
+      <String, Object?>{
+        'category_id': 10,
+        'category_uid': 'cat-10',
+        'category_code': 'CAT0010',
+        'name': 'Home Cleaning Tools',
+      },
+      <String, Object?>{
+        'category_id': 11,
+        'category_uid': 'cat-11',
+        'category_code': 'CAT0011',
+        'name': 'Dining and Tableware',
+      },
+    ],
     bills: [
       <String, Object?>{
         'sale_id': 1,
@@ -63,8 +159,10 @@ void main() {
         'paid_paise': 1000,
       },
       <String, Object?>{
-        'sale_id': 2, 'sale_no': 'DRAFT-1',
-        'status': 'DRAFT', 'total_paise': 9999,
+        'sale_id': 2,
+        'sale_no': 'DRAFT-1',
+        'status': 'DRAFT',
+        'total_paise': 9999,
         'paid_paise': 0,
       },
     ],
@@ -78,26 +176,406 @@ void main() {
     expect(sales.outstanding, 1500);
   });
 
-  testWidgets('sales overview only displays branch snapshot KPIs',
-      (tester) async {
-    await tester.pumpWidget(MaterialApp(
-      home: Scaffold(body: SalesOverviewPage(
-        snapshot: sales, onOpen: (_) {})),
-    ));
+  testWidgets('sales overview only displays branch snapshot KPIs', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SalesOverviewPage(snapshot: sales, onOpen: (_) {}),
+        ),
+      ),
+    );
     expect(find.text('Sales overview'), findsOneWidget);
     expect(find.text("Today's Sales"), findsOneWidget);
     expect(find.text('₹25.00'), findsWidgets);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('quotation page never suggests quotes were posted',
-      (tester) async {
-    await tester.pumpWidget(const MaterialApp(
-      home: Scaffold(body: SalesQuotationOrdersPage()),
-    ));
-    expect(find.text('Quotations & Orders'), findsOneWidget);
-    expect(find.text('Quotation / Estimate'), findsOneWidget);
-    expect(find.textContaining('Not available for saving yet'), findsOneWidget);
+  testWidgets('quotation page renders empty branch state cleanly', (
+    tester,
+  ) async {
+    final db = AppDatabase(
+      databaseFactory: databaseFactoryFfi,
+      databasePath: 'unused-in-quote-test',
+      databaseKey: 'unused-in-quote-test',
+    );
+    final service = SalesService(db);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SalesQuotationOrdersPage(
+            service: service,
+            snapshot: sales,
+            onSaved: () {},
+            onOpenBilling: () {},
+          ),
+        ),
+      ),
+    );
+    expect(find.text('Quotations & Proforma Invoices'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'New Bill workspace renders split pane, SQLite catalog, cart math, and mobile max-4 grid selector',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final db = AppDatabase(
+        databaseFactory: databaseFactoryFfi,
+        databasePath: 'unused-in-new-bill-test',
+        databaseKey: 'unused-in-new-bill-test',
+      );
+      final service = SalesService(db);
+      var fullscreenToggled = false;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SalesNewBillPage(
+              service: service,
+              snapshot: sales,
+              onSaved: () {},
+              onToggleFullscreen: () => fullscreenToggled = !fullscreenToggled,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Core workspace elements (header now displays live summary instead of "New bill")
+      expect(find.text('New bill'), findsNothing);
+      expect(find.byKey(const ValueKey('bill-summary')), findsOneWidget);
+      expect(find.byKey(const ValueKey('bill-workspace')), findsOneWidget);
+      expect(find.byKey(const ValueKey('bill-resize-handle')), findsOneWidget);
+      expect(find.text('Product'), findsOneWidget);
+      expect(find.text('Qty'), findsOneWidget);
+      expect(find.text('Unit Price'), findsOneWidget);
+      expect(find.text('Total Price'), findsOneWidget);
+      expect(find.text('No items'), findsOneWidget);
+      expect(find.text('0 Items'), findsOneWidget);
+      expect(find.text('0.000 Quantity'), findsOneWidget);
+      expect(find.text('₹ 0.00'), findsOneWidget);
+      expect(find.text('Hold'), findsOneWidget);
+      expect(find.text('Cash'), findsOneWidget);
+      expect(find.text('UPI'), findsOneWidget);
+      expect(find.text('Credit'), findsOneWidget);
+
+      // Fullscreen toggle button triggers shell callback
+      await tester.tap(find.byKey(const ValueKey('bill-fullscreen-toggle')));
+      await tester.pump();
+      expect(fullscreenToggled, isTrue);
+
+      // Frozen catalog tabs + Grid Column Selector + Collapse/Expand
+      expect(find.byKey(const ValueKey('picker-tab-quick')), findsOneWidget);
+      expect(find.byKey(const ValueKey('picker-tab-products')), findsOneWidget);
+      expect(find.byKey(const ValueKey('picker-tab-search')), findsOneWidget);
+      expect(find.byKey(const ValueKey('picker-tab-add')), findsOneWidget);
+      expect(find.byKey(const ValueKey('picker-grid-columns')), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('picker-result-density')),
+        findsOneWidget,
+      );
+
+      // SQLite products rendered with Available / Not available badges
+      expect(find.text('Plastic Bucket 10 L'), findsOneWidget);
+      expect(find.text('Available'), findsOneWidget);
+      expect(find.text('Steel Dinner Plate'), findsOneWidget);
+      expect(find.text('Not available'), findsOneWidget);
+
+      // Tap available product -> added to bill table & updates total
+      await tester.tap(find.byKey(const ValueKey('picker-product-101')));
+      await tester.pumpAndSettle();
+      expect(find.text('1 Items'), findsOneWidget);
+      expect(find.text('1.000 Quantity'), findsOneWidget);
+      expect(find.text('₹ 211.00'), findsOneWidget);
+
+      // Open Grid Column Selector on mobile (<600px) -> max 4 columns
+      await tester.tap(find.byKey(const ValueKey('picker-grid-columns')));
+      await tester.pumpAndSettle();
+      expect(find.text('1 Column'), findsOneWidget);
+      expect(find.text('2 Columns'), findsOneWidget);
+      expect(find.text('3 Columns'), findsOneWidget);
+      expect(find.text('4 Columns'), findsOneWidget);
+      expect(find.text('5 Columns'), findsNothing);
+
+      // Select 4 columns on mobile -> renders cleanly with zero overflow
+      await tester.tap(find.text('4 Columns'));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+
+      // Open Add tab -> Edit branch price dialog -> Cancel closes cleanly without controller-dispose error
+      final addTab = find.byKey(const ValueKey('picker-tab-add'));
+      await tester.ensureVisible(addTab);
+      await tester.pumpAndSettle();
+      await tester.tap(addTab);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Edit branch selling price').first);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Branch price'), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'New Bill grid column popup offers up to 8 columns on desktop layout',
+    (tester) async {
+      tester.view.physicalSize = const Size(1280, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final db = AppDatabase(
+        databaseFactory: databaseFactoryFfi,
+        databasePath: 'unused-in-desktop-bill-test',
+        databaseKey: 'unused-in-desktop-bill-test',
+      );
+      final service = SalesService(db);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SalesNewBillPage(
+              service: service,
+              snapshot: sales,
+              onSaved: () {},
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('picker-grid-columns')));
+      await tester.pumpAndSettle();
+      expect(find.text('2 Columns'), findsOneWidget);
+      expect(find.text('6 Columns'), findsOneWidget);
+      expect(find.text('8 Columns'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  test(
+    'End-to-end SQLite checkout: Hold, Cash (drawer link), UPI (pending -> confirm), and Credit (receivable -> collect)',
+    () async {
+      final dir = await Directory.systemTemp.createTemp('kallah_sales_e2e_');
+      final db = AppDatabase(
+        databaseFactory: databaseFactoryFfiNoIsolate,
+        databasePath: path.join(dir.path, 'pos_e2e.db'),
+        databaseKey: base64UrlEncode(List<int>.generate(32, (i) => i + 1)),
+        tenantUid: 'tenant-sales',
+        branchUid: 'branch-sales',
+        deviceId: 11,
+        userId: 21,
+      );
+      addTearDown(() async {
+        await db.close();
+        if (await dir.exists()) await dir.delete(recursive: true);
+      });
+
+      await db.open();
+      await db.upsertHostedBranch(
+        hostedTenantUid: 'tenant-sales',
+        hostedBranchUid: 'branch-sales',
+        hostedBranchCode: 'B01',
+        hostedBranchName: 'Main Counter',
+        hostedBusinessType: 'retail',
+      );
+      await db.applySystemRoster(
+        devices: const [
+          {
+            'device_id': 11,
+            'label': 'POS Counter 1',
+            'platform': 'android',
+            'status': 'active',
+            'assigned_user_id': 21,
+          },
+        ],
+        users: const [
+          {
+            'user_id': 21,
+            'display_name': 'Owner',
+            'role_code': 'owner',
+            'status': 'active',
+          },
+        ],
+      );
+      await db.applySystemCatalog(
+        modules: const [
+          {'module_key': 'sales', 'title': 'Sales & Billing', 'enabled': true},
+          {
+            'module_key': 'inventory',
+            'title': 'Inventory & Stock',
+            'enabled': true,
+          },
+          {'module_key': 'cash', 'title': 'Cash Handling', 'enabled': true},
+          {
+            'module_key': 'credit',
+            'title': 'Credit & Dues',
+            'enabled': true,
+          },
+          {'module_key': 'customers', 'title': 'Customers', 'enabled': true},
+        ],
+        features: [
+          for (final k in SalesFunctionKeys.all.toSet())
+            {'module_key': 'sales', 'feature_key': k, 'enabled': true},
+          for (final k in InventoryFunctionKeys.all.toSet())
+            {'module_key': 'inventory', 'feature_key': k, 'enabled': true},
+          for (final k in CashFunctionKeys.all.toSet())
+            {'module_key': 'cash', 'feature_key': k, 'enabled': true},
+          for (final k in CreditDuesFunctionKeys.all.toSet())
+            {'module_key': 'credit', 'feature_key': k, 'enabled': true},
+          for (final k in CustomersFunctionKeys.all.toSet())
+            {'module_key': 'customers', 'feature_key': k, 'enabled': true},
+        ],
+        assetModules: const [
+          {
+            'id': 'sales',
+            'title': 'Sales & Billing',
+            'group': 'DAILY OPERATIONS',
+            'icon': 'point_of_sale',
+            'order': 1,
+          },
+          {
+            'id': 'inventory',
+            'title': 'Inventory & Stock',
+            'group': 'YOUR SHOP',
+            'icon': 'inventory',
+            'order': 2,
+          },
+          {
+            'id': 'cash',
+            'title': 'Cash Handling',
+            'group': 'DAILY OPERATIONS',
+            'icon': 'account_balance_wallet',
+            'order': 3,
+          },
+          {
+            'id': 'credit',
+            'title': 'Credit & Dues',
+            'group': 'DAILY OPERATIONS',
+            'icon': 'receipt_long',
+            'order': 4,
+          },
+          {
+            'id': 'customers',
+            'title': 'Customers',
+            'group': 'PEOPLE & PARTNERS',
+            'icon': 'groups',
+            'order': 5,
+          },
+        ],
+      );
+
+      final invService = InventoryService(db);
+      final salesService = SalesService(db);
+      final cashService = CashService(db);
+      final creditService = CreditDuesService(db);
+      final customerService = CustomersService(db);
+
+      // Seed unit + category + product (₹200.00, 10 PCS opening stock) + open Cash Register (₹500.00) + Customer
+      await invService.saveUnit(
+        unitCode: 'PCS',
+        unitName: 'Pieces',
+        decimalPrecision: 3,
+      );
+      await invService.saveCategory(categoryCode: 'CAT0001', name: 'Hardware');
+      final itemId = await invService.saveProduct(
+        itemName: 'Steel Hammer',
+        itemType: 'PRODUCT',
+        unitCode: 'PCS',
+        categoryCode: 'CAT0001',
+      );
+      await invService.saveBranchPricing(
+        itemId: itemId,
+        sellingPricePaise: 20000,
+        costPricePaise: 14000,
+        isAvailable: true,
+        openingQtyMilli: 10000,
+      );
+      await cashService.openRegister(openingPaise: 50000);
+      final customerId = await customerService.saveCustomer(
+        name: 'Ramesh Kumar',
+        phone: '9876543210',
+      );
+
+      // 1. HOLD BILL (2 PCS = ₹400.00) -> DRAFT only, stock untouched, cash drawer untouched
+      final heldSaleId = await salesService.saveBill(
+        lines: [SalesLineInput(itemId: itemId, qtyMilli: 2000)],
+        post: false,
+      );
+      var snap = await salesService.load();
+      expect(snap.drafts, hasLength(1));
+      expect(snap.posted, isEmpty);
+      expect(SalesService.integer(snap.products.single['stock_milli']), 10000);
+      expect((await cashService.load()).drawerBalancePaise, 50000);
+
+      // 2. RESUME HELD BILL -> CASH CHECKOUT (2 PCS = ₹400.00) -> POSTED, stock 8 PCS, drawer ₹900.00
+      final postedCashId = await salesService.saveBill(
+        lines: [SalesLineInput(itemId: itemId, qtyMilli: 2000)],
+        post: true,
+        draftSaleId: heldSaleId,
+        payments: const [
+          SalesPaymentInput(method: 'CASH', amountPaise: 40000),
+        ],
+      );
+      expect(postedCashId, heldSaleId);
+      snap = await salesService.load();
+      expect(snap.drafts, isEmpty);
+      expect(snap.posted, hasLength(1));
+      expect(SalesService.integer(snap.products.single['stock_milli']), 8000);
+      expect((await cashService.load()).drawerBalancePaise, 90000);
+
+      // 3. UPI CHECKOUT (1 PCS = ₹200.00) -> PENDING first, then Confirm UPI -> CONFIRMED
+      await salesService.saveBill(
+        lines: [SalesLineInput(itemId: itemId, qtyMilli: 1000)],
+        post: true,
+        payments: const [SalesPaymentInput(method: 'UPI', amountPaise: 20000)],
+      );
+      snap = await salesService.load();
+      expect(SalesService.integer(snap.products.single['stock_milli']), 7000);
+      expect(snap.pendingPayments, hasLength(1));
+      expect((await cashService.load()).drawerBalancePaise, 90000);
+
+      final pendingPaymentId = SalesService.integer(
+        snap.pendingPayments.single['payment_id'],
+      );
+      await salesService.confirmPendingPayment(
+        pendingPaymentId,
+        referenceCode: 'UTR-778899',
+      );
+      snap = await salesService.load();
+      expect(snap.pendingPayments, isEmpty);
+      expect(snap.outstanding, 0);
+
+      // 4. CREDIT CHECKOUT (3 PCS = ₹600.00) -> Creates Customer Receivable in Credit & Dues + Customers
+      final creditSaleId = await salesService.saveBill(
+        lines: [SalesLineInput(itemId: itemId, qtyMilli: 3000)],
+        post: true,
+        payments: const [],
+        customerId: customerId,
+      );
+      snap = await salesService.load();
+      expect(SalesService.integer(snap.products.single['stock_milli']), 4000);
+      expect(snap.outstanding, 60000);
+
+      var creditSnap = await creditService.load();
+      expect(creditSnap.receivables, hasLength(1));
+      expect(creditSnap.totalReceivablePaise, 60000);
+      expect((await customerService.load()).totalReceivablePaise, 60000);
+
+      // 5. COLLECT CREDIT BILL IN CASH -> Settles Customer Receivable & updates Cash Drawer to ₹1,500.00!
+      await salesService.collect(
+        creditSaleId,
+        const SalesPaymentInput(method: 'CASH', amountPaise: 60000),
+      );
+      creditSnap = await creditService.load();
+      expect(creditSnap.totalReceivablePaise, 0);
+      expect((await cashService.load()).drawerBalancePaise, 150000);
+      expect((await salesService.load()).outstanding, 0);
+    },
+  );
 }

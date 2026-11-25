@@ -3,6 +3,7 @@ import 'dart:math';
 
 import 'package:sqflite_common/sqlite_api.dart';
 
+import '../../core/common/app_data_provider.dart';
 import '../../core/common/controlling/controlling_engine.dart';
 import '../../core/common/module_foundation/module_foundation.dart';
 import '../../core/database/app_database.dart';
@@ -35,14 +36,14 @@ abstract final class SalesFunctionKeys {
 
   static const all = <String>[
     overviewOpen,
+    billingOpen,
+    sharePdf,
+    shareReceipt,
     billingCreate,
     billingHold,
     billingDiscount,
-    quotationsList,
     quotationsCreate,
     quotationsConvert,
-    holdList,
-    holdVoid,
     recurringManage,
     historyList,
     paymentsList,
@@ -81,17 +82,21 @@ class SalesSnapshot {
     required this.policy,
     required this.products,
     required this.bills,
+    this.categories = const [],
     this.quotations = const [],
     this.recurringSchedules = const [],
     this.customers = const [],
+    this.pendingPayments = const [],
   });
 
   final ModulePolicySnapshot policy;
   final List<Map<String, Object?>> products;
   final List<Map<String, Object?>> bills;
+  final List<Map<String, Object?>> categories;
   final List<Map<String, Object?>> quotations;
   final List<Map<String, Object?>> recurringSchedules;
   final List<Map<String, Object?>> customers;
+  final List<Map<String, Object?>> pendingPayments;
 
   List<Map<String, Object?>> get posted =>
       bills.where((row) => row['status'] == 'POSTED').toList(growable: false);
@@ -223,13 +228,16 @@ class SalesService {
       final branchId = policy.branchId;
       final products = await txn.rawQuery(
         'SELECT i.item_id, i.item_uid, i.item_code, i.item_name, i.item_type, '
-        'i.barcode, u.unit_code, bi.selling_price_paise, '
-        'c.name AS category_name, '
-        'COALESCE(v.balance_milli,0) AS stock_milli '
+        'i.barcode, i.category_id, u.unit_code, u.decimal_precision, '
+        'COALESCE(bi.selling_price_paise, 0) AS selling_price_paise, '
+        'COALESCE(bi.is_available, 0) AS is_available, '
+        'bi.branch_item_id, '
+        'c.category_uid, c.category_code, c.name AS category_name, '
+        'COALESCE(v.balance_milli, 0) AS stock_milli '
         'FROM mst_items i '
         'JOIN mst_units u ON u.unit_id=i.unit_id AND u.deleted_at_ms IS NULL '
-        'JOIN mst_branch_items bi ON bi.item_id=i.item_id '
-        'AND bi.branch_id=? AND bi.is_available=1 AND bi.deleted_at_ms IS NULL '
+        'LEFT JOIN mst_branch_items bi ON bi.item_id=i.item_id '
+        'AND bi.branch_id=? AND bi.deleted_at_ms IS NULL '
         'LEFT JOIN mst_categories c ON c.category_id=i.category_id AND c.deleted_at_ms IS NULL '
         'LEFT JOIN vw_branch_stock_balance v ON v.item_id=i.item_id '
         'AND v.branch_id=? '
@@ -237,17 +245,41 @@ class SalesService {
         'ORDER BY i.item_name COLLATE NOCASE',
         [branchId, branchId, policy.tenantUid],
       );
+      final categories = await txn.rawQuery(
+        'SELECT c.category_id, c.category_uid, c.category_code, c.name, '
+        'c.parent_category_id, c.sort_order '
+        'FROM mst_categories c '
+        'WHERE c.tenant_uid=? AND c.is_active=1 AND c.deleted_at_ms IS NULL '
+        'ORDER BY c.sort_order ASC, c.name COLLATE NOCASE',
+        [policy.tenantUid],
+      );
       final bills = await txn.rawQuery(
         'SELECT s.sale_id, s.sale_uid, s.sale_no, s.customer_id, s.status, '
         's.created_at_ms, s.posted_at_ms, s.total_paise, s.sub_total_paise, '
         's.discount_paise, s.tax_paise, '
+        '(SELECT mp.party_name FROM mst_parties mp WHERE mp.party_id=s.customer_id) AS customer_name, '
         '(SELECT COALESCE(SUM(p.amount_paise),0) FROM fin_payments p '
         "WHERE p.sale_id=s.sale_id AND p.payment_status='CONFIRMED' "
-        "AND p.direction='IN' AND p.deleted_at_ms IS NULL) AS paid_paise "
+        "AND p.direction='IN' AND p.deleted_at_ms IS NULL) AS paid_paise, "
+        '(SELECT COALESCE(SUM(p.amount_paise),0) FROM fin_payments p '
+        "WHERE p.sale_id=s.sale_id AND p.payment_status='PENDING' "
+        "AND p.direction='IN' AND p.deleted_at_ms IS NULL) AS pending_paise "
         'FROM pos_sales s '
         'WHERE s.branch_id=? AND s.deleted_at_ms IS NULL '
         "AND s.status IN ('DRAFT','POSTED') "
         'ORDER BY s.created_at_ms DESC LIMIT 500',
+        [branchId],
+      );
+      final pendingPayments = await txn.rawQuery(
+        'SELECT p.payment_id, p.payment_uid, p.sale_id, p.method, '
+        'p.amount_paise, p.reference_code, p.occurred_at_ms, '
+        's.sale_no, s.total_paise, '
+        '(SELECT mp.party_name FROM mst_parties mp WHERE mp.party_id=s.customer_id) AS customer_name '
+        'FROM fin_payments p '
+        'JOIN pos_sales s ON s.sale_id=p.sale_id AND s.deleted_at_ms IS NULL '
+        "WHERE p.branch_id=? AND p.direction='IN' AND p.payment_status='PENDING' "
+        'AND p.deleted_at_ms IS NULL '
+        'ORDER BY p.occurred_at_ms DESC LIMIT 200',
         [branchId],
       );
       final quotations = await txn.query(
@@ -279,9 +311,11 @@ class SalesService {
         policy: policy,
         products: products,
         bills: bills,
+        categories: categories,
         quotations: quotations,
         recurringSchedules: recurringSchedules,
         customers: customerRows,
+        pendingPayments: pendingPayments,
       );
     });
   }
@@ -363,11 +397,15 @@ class SalesService {
     return rows.single;
   }
 
-  Future<void> _customer(Transaction txn, int? id, int branchId) async {
-    if (id == null) return;
+  Future<Map<String, Object?>?> _customerRecord(
+    Transaction txn,
+    int? id,
+    int branchId,
+  ) async {
+    if (id == null) return null;
     final rows = await txn.query(
       'mst_parties',
-      columns: ['party_id'],
+      columns: ['party_id', 'party_uid', 'party_name', 'branch_id'],
       where:
           "party_id=? AND tenant_uid=? AND party_type IN ('CUSTOMER','BOTH') "
           'AND (branch_id IS NULL OR branch_id=?) AND is_active=1 '
@@ -378,6 +416,93 @@ class SalesService {
     if (rows.length != 1) {
       throw StateError('Customer is not valid for this branch.');
     }
+    return rows.single;
+  }
+
+  Future<int?> _activeCashSessionId(Transaction txn, int branchId) async {
+    final sessions = await txn.query(
+      'fin_cash_sessions',
+      columns: ['cash_session_id', 'cash_session_uid'],
+      where: "branch_id=? AND status='OPEN' AND deleted_at_ms IS NULL",
+      whereArgs: [branchId],
+      orderBy: 'opened_at_ms DESC',
+      limit: 1,
+    );
+    if (sessions.isEmpty) return null;
+    final session = sessions.single;
+    final frozen = await txn.query(
+      'ops_work_items',
+      columns: ['record_uid'],
+      where:
+          "branch_id=? AND source_kind='CASH_SESSION' AND source_uid=? "
+          "AND action_code='CLOSE_COUNT' AND state='REQUESTED' AND deleted_at_ms IS NULL",
+      whereArgs: [branchId, session['cash_session_uid']],
+      limit: 1,
+    );
+    if (frozen.isNotEmpty) {
+      throw StateError(
+        'Active cash register is frozen for blind closing count. Complete reconciliation in Cash module first.',
+      );
+    }
+    return session['cash_session_id'] as int;
+  }
+
+  Future<void> _applyPaymentToSaleReceivable(
+    Transaction txn, {
+    required int branchId,
+    required String saleUid,
+    required String paymentUid,
+    required int amountPaise,
+    required int effectiveMs,
+  }) async {
+    final obligations = await txn.query(
+      'crd_obligations',
+      where:
+          "branch_id=? AND side='RECEIVABLE' AND source_kind='SALE' "
+          'AND source_uid=? AND deleted_at_ms IS NULL',
+      whereArgs: [branchId, saleUid],
+      limit: 1,
+    );
+    if (obligations.isEmpty) return;
+    final ob = obligations.single;
+    final obUid = '${ob['record_uid']}';
+    final alreadyApplied = integer(
+      (await txn.rawQuery(
+        "SELECT COALESCE(SUM(CASE direction WHEN 'APPLY' THEN amount_paise ELSE -amount_paise END),0) AS n "
+        'FROM crd_allocations WHERE branch_id=? AND obligation_uid=? AND deleted_at_ms IS NULL',
+        [branchId, obUid],
+      )).single['n'],
+    );
+    final principal = integer(ob['principal_paise']);
+    final openBefore = (principal - alreadyApplied).clamp(0, principal);
+    final applyAmount = amountPaise < openBefore ? amountPaise : openBefore;
+    if (applyAmount <= 0) return;
+    await txn.insert('crd_allocations', {
+      'branch_id': branchId,
+      'record_uid': _uid(),
+      'obligation_uid': obUid,
+      'evidence_kind': 'PAYMENT',
+      'evidence_uid': paymentUid,
+      'leg_no': 1,
+      'amount_paise': applyAmount,
+      'direction': 'APPLY',
+      'effective_ms': effectiveMs,
+      'record_version': 1,
+      'modified_at_ms': effectiveMs,
+    });
+    final nextState = (alreadyApplied + applyAmount) >= principal
+        ? 'SETTLED'
+        : 'PARTIAL';
+    await txn.update(
+      'crd_obligations',
+      {
+        'state': nextState,
+        'record_version': integer(ob['record_version']) + 1,
+        'modified_at_ms': effectiveMs,
+      },
+      where: 'branch_id=? AND record_uid=?',
+      whereArgs: [branchId, obUid],
+    );
   }
 
   Future<int> saveBill({
@@ -394,29 +519,42 @@ class SalesService {
       throw StateError('Hold bills cannot collect payment.');
     }
     final now = DateTime.now().toUtc().millisecondsSinceEpoch;
-    final newSaleUid = _uid();
-    final newSaleNo = _saleNumber();
+    var targetSaleUid = _uid();
+    var targetSaleNo = _saleNumber();
+    if (draftSaleId != null) {
+      final db = await database.open();
+      final existingDraft = await db.query(
+        'pos_sales',
+        columns: ['sale_uid', 'sale_no'],
+        where: 'sale_id=? AND deleted_at_ms IS NULL',
+        whereArgs: [draftSaleId],
+        limit: 1,
+      );
+      if (existingDraft.length == 1) {
+        final uid = '${existingDraft.single['sale_uid'] ?? ''}'.trim();
+        final no = '${existingDraft.single['sale_no'] ?? ''}'.trim();
+        if (uid.isNotEmpty) targetSaleUid = uid;
+        if (no.isNotEmpty) targetSaleNo = no;
+      }
+    }
     final key = post
         ? SalesFunctionKeys.billingCreate
         : SalesFunctionKeys.billingHold;
-    var aggregateUid = newSaleUid;
-    var finalSaleNo = newSaleNo;
-    var finalTotal = 0;
 
-    return foundation.commitEnvelope<int>(
+    final savedSaleId = await foundation.commitEnvelope<int>(
       canonicalKey: key,
       domain: 'sales_document',
-      aggregateUid: newSaleUid,
+      aggregateUid: targetSaleUid,
       auditAction: post ? 'POST_SALE_BILL' : 'HOLD_SALE_DRAFT',
       commandBody: {
         'action': post ? 'post' : 'upsert',
         'fields': {
           'table': 'pos_sales',
           'uid_col': 'sale_uid',
-          'uid_val': newSaleUid,
+          'uid_val': targetSaleUid,
           'row': {
-            'sale_uid': newSaleUid,
-            'sale_no': newSaleNo,
+            'sale_uid': targetSaleUid,
+            'sale_no': targetSaleNo,
             'status': post ? 'POSTED' : 'DRAFT',
             'created_at_ms': now,
             'posted_at_ms': post ? now : null,
@@ -426,9 +564,10 @@ class SalesService {
       },
       writeLocal: (txn, policy) async {
         final branchId = policy.branchId;
-        await _customer(txn, customerId, branchId);
+        final customerRow = await _customerRecord(txn, customerId, branchId);
         final resolved = <Map<String, Object?>>[];
         final requiredStock = <int, int>{};
+        final itemMeta = <int, (String, String)>{};
         var subtotal = 0, discount = 0, tax = 0;
         for (final line in lines) {
           if (line.itemId <= 0 ||
@@ -473,6 +612,10 @@ class SalesService {
             'line_total_paise': total,
           });
           if (post && item['item_type'] == 'PRODUCT') {
+            itemMeta[line.itemId] = (
+              '${item['item_name']}',
+              '${item['unit_code']}',
+            );
             requiredStock.update(
               line.itemId,
               (value) => value + line.qtyMilli,
@@ -481,15 +624,78 @@ class SalesService {
           }
         }
         final grandTotal = subtotal - discount + tax;
-        finalTotal = grandTotal;
         var paymentTotal = 0;
+        var confirmedPaid = 0;
         for (final payment in payments) {
           _validatePayment(payment);
           paymentTotal += payment.amountPaise;
+          if (payment.method == 'CASH') {
+            confirmedPaid += payment.amountPaise;
+          }
         }
         if (paymentTotal > grandTotal) {
           throw StateError('Payments cannot exceed bill amount.');
         }
+        final unpaidCreditPaise = grandTotal - paymentTotal;
+        if (post && unpaidCreditPaise > 0 && customerRow == null) {
+          throw StateError(
+            'Select a customer before posting a Credit bill, or use Hold.',
+          );
+        }
+
+        // Enforce customer credit limit (if configured in mst_party_terms) & resolve due date.
+        var dueMs = now;
+        if (post && unpaidCreditPaise > 0 && customerRow != null) {
+          final partyUid = '${customerRow['party_uid']}';
+          final termsRows = await txn.query(
+            'mst_party_terms',
+            where:
+                "branch_id=? AND party_uid=? AND side='CUSTOMER' AND state='ACTIVE' "
+                'AND valid_from_ms<=? AND deleted_at_ms IS NULL',
+            whereArgs: [branchId, partyUid, now],
+            orderBy: 'valid_from_ms DESC',
+            limit: 1,
+          );
+          if (termsRows.isNotEmpty) {
+            final term = termsRows.single;
+            final days = integer(term['terms_days']);
+            if (days > 0) dueMs = now + days * 86400000;
+            final limitPaise = term['limit_paise'] as int?;
+            if (limitPaise != null && limitPaise > 0) {
+              final existingDue = integer(
+                (await txn.rawQuery(
+                  "SELECT COALESCE(SUM(MAX(0, o.principal_paise - COALESCE(("
+                  "SELECT SUM(CASE a.direction WHEN 'APPLY' THEN a.amount_paise ELSE -a.amount_paise END) "
+                  'FROM crd_allocations a WHERE a.branch_id=o.branch_id AND a.obligation_uid=o.record_uid '
+                  'AND a.deleted_at_ms IS NULL), 0))), 0) AS due '
+                  "FROM crd_obligations o WHERE o.branch_id=? AND o.party_uid=? AND o.side='RECEIVABLE' "
+                  "AND o.state IN ('OPEN','PARTIAL','OVERDUE','DISPUTED','HELD') AND o.deleted_at_ms IS NULL",
+                  [branchId, partyUid],
+                )).single['due'],
+              );
+              if (existingDue + unpaidCreditPaise > limitPaise) {
+                throw StateError(
+                  'Credit limit exceeded for ${customerRow['party_name']} '
+                  '(limit ${money(limitPaise)}, current due ${money(existingDue)}).',
+                );
+              }
+            }
+          } else if (customerRow['branch_id'] == null) {
+            // Ensure tenant-wide customer has an active branch relationship so Credit & Dues lists it.
+            await txn.insert('mst_party_terms', {
+              'branch_id': branchId,
+              'record_uid': _uid(),
+              'party_uid': partyUid,
+              'side': 'CUSTOMER',
+              'valid_from_ms': now,
+              'terms_days': 0,
+              'state': 'ACTIVE',
+              'record_version': 1,
+              'modified_at_ms': now,
+            });
+          }
+        }
+
         if (post) {
           for (final entry in requiredStock.entries) {
             final quantity = await txn.rawQuery(
@@ -498,21 +704,27 @@ class SalesService {
               'WHERE branch_id=? AND item_id=? AND deleted_at_ms IS NULL',
               [branchId, entry.key],
             );
-            if (integer(quantity.single['qty']) < entry.value) {
+            final availableMilli = integer(quantity.single['qty']);
+            if (availableMilli < entry.value) {
+              final meta = itemMeta[entry.key];
+              final label = meta?.$1 ?? 'item #${entry.key}';
+              final unit = meta?.$2 ?? '';
               throw StateError(
-                'Not enough stock for item ID ${entry.key}. Update Inventory first.',
+                'Not enough stock for $label (available: ${qty(availableMilli)} $unit, '
+                'required: ${qty(entry.value)} $unit). Update Inventory first.',
               );
             }
           }
         }
         int saleId;
+        var effectiveSaleUid = targetSaleUid;
         var nextLine = 1;
         if (draftSaleId == null) {
           saleId = await txn.insert('pos_sales', {
-            'sale_uid': newSaleUid,
+            'sale_uid': targetSaleUid,
             'branch_id': branchId,
             'customer_id': customerId,
-            'sale_no': newSaleNo,
+            'sale_no': targetSaleNo,
             'status': post ? 'POSTED' : 'DRAFT',
             'sub_total_paise': subtotal,
             'discount_paise': discount,
@@ -526,8 +738,7 @@ class SalesService {
           if (old['status'] != 'DRAFT') {
             throw StateError('Only held draft bills can be resumed.');
           }
-          aggregateUid = '${old['sale_uid'] ?? newSaleUid}';
-          finalSaleNo = '${old['sale_no'] ?? newSaleNo}';
+          effectiveSaleUid = '${old['sale_uid'] ?? targetSaleUid}';
           saleId = draftSaleId;
           final n = await txn.rawQuery(
             'SELECT COALESCE(MAX(line_no),0) AS n '
@@ -575,20 +786,64 @@ class SalesService {
             });
           }
         }
+
+        final insertedCashPayments = <(String, int)>[];
         if (post) {
           for (final payment in payments) {
-            await _insertPayment(txn, branchId, saleId, now, payment);
+            final payUid = await _insertPayment(
+              txn,
+              branchId,
+              saleId,
+              now,
+              payment,
+            );
+            if (payment.method == 'CASH') {
+              insertedCashPayments.add((payUid, payment.amountPaise));
+            }
           }
-        }
-        // Keep the latest snapshot fields attached for downstream replication.
-        if (aggregateUid.isNotEmpty &&
-            finalSaleNo.isNotEmpty &&
-            finalTotal >= 0) {
-          // Recorded via commitEnvelope v2 command.
+
+          // Automatically record Customer Receivable in crd_obligations for Credit / partial-credit bills
+          if (unpaidCreditPaise > 0 && customerRow != null && grandTotal > 0) {
+            final partyUid = '${customerRow['party_uid']}';
+            final obUid = _uid();
+            await txn.insert('crd_obligations', {
+              'branch_id': branchId,
+              'record_uid': obUid,
+              'party_uid': partyUid,
+              'side': 'RECEIVABLE',
+              'source_kind': 'SALE',
+              'source_uid': effectiveSaleUid,
+              'principal_paise': grandTotal,
+              'issue_ms': now,
+              'due_ms': dueMs,
+              'original_due_ms': dueMs,
+              'currency': 'INR',
+              'state': confirmedPaid == 0 ? 'OPEN' : 'PARTIAL',
+              'record_version': 1,
+              'modified_at_ms': now,
+            });
+            for (final cp in insertedCashPayments) {
+              await txn.insert('crd_allocations', {
+                'branch_id': branchId,
+                'record_uid': _uid(),
+                'obligation_uid': obUid,
+                'evidence_kind': 'PAYMENT',
+                'evidence_uid': cp.$1,
+                'leg_no': 1,
+                'amount_paise': cp.$2,
+                'direction': 'APPLY',
+                'effective_ms': now,
+                'record_version': 1,
+                'modified_at_ms': now,
+              });
+            }
+          }
         }
         return saleId;
       },
     );
+    AppDataProvider.shared.notifyCatalogChanged();
+    return savedSaleId;
   }
 
   void _validatePayment(SalesPaymentInput payment) {
@@ -607,17 +862,22 @@ class SalesService {
     }
   }
 
-  Future<void> _insertPayment(
+  Future<String> _insertPayment(
     Transaction txn,
     int branchId,
     int saleId,
     int atMs,
     SalesPaymentInput payment,
   ) async {
+    final payUid = _uid();
+    final cashSessionId = payment.method == 'CASH'
+        ? await _activeCashSessionId(txn, branchId)
+        : null;
     await txn.insert('fin_payments', {
-      'payment_uid': _uid(),
+      'payment_uid': payUid,
       'branch_id': branchId,
       'sale_id': saleId,
+      'cash_session_id': cashSessionId,
       'method': payment.method,
       'direction': 'IN',
       'amount_paise': payment.amountPaise,
@@ -625,6 +885,7 @@ class SalesService {
       'reference_code': payment.referenceCode,
       'occurred_at_ms': atMs,
     });
+    return payUid;
   }
 
   Future<void> collect(int saleId, SalesPaymentInput payment) async {
@@ -673,10 +934,14 @@ class SalesService {
         if (payment.amountPaise > remaining) {
           throw StateError('Payment exceeds available unpaid amount.');
         }
+        final cashSessionId = payment.method == 'CASH'
+            ? await _activeCashSessionId(txn, branchId)
+            : null;
         await txn.insert('fin_payments', {
           'payment_uid': payUid,
           'branch_id': branchId,
           'sale_id': saleId,
+          'cash_session_id': cashSessionId,
           'method': payment.method,
           'direction': 'IN',
           'amount_paise': payment.amountPaise,
@@ -684,8 +949,155 @@ class SalesService {
           'reference_code': payment.referenceCode,
           'occurred_at_ms': now,
         });
+        if (payment.method == 'CASH') {
+          await _applyPaymentToSaleReceivable(
+            txn,
+            branchId: branchId,
+            saleUid: '${sale['sale_uid']}',
+            paymentUid: payUid,
+            amountPaise: payment.amountPaise,
+            effectiveMs: now,
+          );
+        }
       },
     );
+    AppDataProvider.shared.notifyCatalogChanged();
+  }
+
+  /// Confirms a pending digital payment (e.g. UPI / Card / Bank) after verification.
+  Future<void> confirmPendingPayment(
+    int paymentId, {
+    String? referenceCode,
+  }) async {
+    final cleanRef = (referenceCode ?? '').trim();
+    if (cleanRef.length > 150) {
+      throw const FormatException('Payment reference must be <= 150 chars.');
+    }
+    final db = await database.open();
+    final rows = await db.query(
+      'fin_payments',
+      columns: ['payment_uid'],
+      where: 'payment_id=? AND deleted_at_ms IS NULL',
+      whereArgs: [paymentId],
+      limit: 1,
+    );
+    if (rows.length != 1) throw StateError('Pending payment not found.');
+    final payUid = '${rows.single['payment_uid']}';
+    final now = DateTime.now().toUtc().millisecondsSinceEpoch;
+
+    await foundation.commitEnvelope<void>(
+      canonicalKey: SalesFunctionKeys.paymentsCollect,
+      domain: 'sales_document',
+      aggregateUid: payUid,
+      auditAction: 'CONFIRM_SALE_PAYMENT',
+      commandBody: {
+        'action': 'upsert',
+        'fields': {
+          'table': 'fin_payments',
+          'uid_col': 'payment_uid',
+          'uid_val': payUid,
+          'row': {
+            'payment_uid': payUid,
+            'payment_status': 'CONFIRMED',
+            if (cleanRef.isNotEmpty) 'reference_code': cleanRef,
+            'modified_at_ms': now,
+          },
+        },
+      },
+      writeLocal: (txn, policy) async {
+        final branchId = policy.branchId;
+        final found = await txn.query(
+          'fin_payments',
+          where:
+              "payment_id=? AND branch_id=? AND direction='IN' "
+              'AND sale_id IS NOT NULL AND deleted_at_ms IS NULL',
+          whereArgs: [paymentId, branchId],
+          limit: 1,
+        );
+        if (found.length != 1) throw StateError('Payment not found in branch.');
+        final pay = found.single;
+        if (pay['payment_status'] != 'PENDING') {
+          throw StateError('Only PENDING payments can be confirmed.');
+        }
+        final sale = await _sale(txn, integer(pay['sale_id']), branchId);
+        await txn.update(
+          'fin_payments',
+          {
+            'payment_status': 'CONFIRMED',
+            if (cleanRef.isNotEmpty) 'reference_code': cleanRef,
+          },
+          where: 'payment_id=?',
+          whereArgs: [paymentId],
+        );
+        await _applyPaymentToSaleReceivable(
+          txn,
+          branchId: branchId,
+          saleUid: '${sale['sale_uid']}',
+          paymentUid: payUid,
+          amountPaise: integer(pay['amount_paise']),
+          effectiveMs: now,
+        );
+      },
+    );
+    AppDataProvider.shared.notifyCatalogChanged();
+  }
+
+  /// Cancels an unreceived pending digital payment so another method can be collected.
+  Future<void> cancelPendingPayment(int paymentId) async {
+    final db = await database.open();
+    final rows = await db.query(
+      'fin_payments',
+      columns: ['payment_uid'],
+      where: 'payment_id=? AND deleted_at_ms IS NULL',
+      whereArgs: [paymentId],
+      limit: 1,
+    );
+    if (rows.length != 1) throw StateError('Pending payment not found.');
+    final payUid = '${rows.single['payment_uid']}';
+    final now = DateTime.now().toUtc().millisecondsSinceEpoch;
+
+    await foundation.commitEnvelope<void>(
+      canonicalKey: SalesFunctionKeys.paymentsCollect,
+      domain: 'sales_document',
+      aggregateUid: payUid,
+      auditAction: 'CANCEL_PENDING_SALE_PAYMENT',
+      commandBody: {
+        'action': 'upsert',
+        'fields': {
+          'table': 'fin_payments',
+          'uid_col': 'payment_uid',
+          'uid_val': payUid,
+          'row': {
+            'payment_uid': payUid,
+            'payment_status': 'CANCELLED',
+            'modified_at_ms': now,
+          },
+        },
+      },
+      writeLocal: (txn, policy) async {
+        final branchId = policy.branchId;
+        final found = await txn.query(
+          'fin_payments',
+          where:
+              "payment_id=? AND branch_id=? AND direction='IN' "
+              'AND sale_id IS NOT NULL AND deleted_at_ms IS NULL',
+          whereArgs: [paymentId, branchId],
+          limit: 1,
+        );
+        if (found.length != 1) throw StateError('Payment not found in branch.');
+        final pay = found.single;
+        if (pay['payment_status'] != 'PENDING') {
+          throw StateError('Only PENDING payments can be cancelled.');
+        }
+        await txn.update(
+          'fin_payments',
+          {'payment_status': 'CANCELLED'},
+          where: 'payment_id=?',
+          whereArgs: [paymentId],
+        );
+      },
+    );
+    AppDataProvider.shared.notifyCatalogChanged();
   }
 
   Future<void> voidDraft(int saleId) async {

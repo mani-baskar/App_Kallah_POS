@@ -17,9 +17,17 @@ import 'sales_quotation_orders_page.dart';
 import 'sales_service.dart';
 
 class SalesPage extends StatefulWidget {
-  const SalesPage({super.key, required this.database, this.controller});
+  const SalesPage({
+    super.key,
+    required this.database,
+    this.controller,
+    this.isFullscreen = false,
+    this.onFullscreenChanged,
+  });
   final AppDatabase database;
   final ControllingEngine? controller;
+  final bool isFullscreen;
+  final ValueChanged<bool>? onFullscreenChanged;
 
   @override
   State<SalesPage> createState() => _SalesPageState();
@@ -35,6 +43,7 @@ class _SalesPageState extends State<SalesPage> {
   String _selected = 'overview';
   int? _resumeId;
   int _billRevision = 0;
+  bool _billingFullscreen = false;
 
   static const _tabs = <UiItem<void>>[
     UiItem(id: 'overview', title: 'Overview', icon: Icons.dashboard_outlined),
@@ -75,6 +84,18 @@ class _SalesPageState extends State<SalesPage> {
       (_) => _refresh(),
     );
     _restoreOrder();
+  }
+
+  bool get _effectiveFullscreen => widget.onFullscreenChanged != null
+      ? widget.isFullscreen
+      : _billingFullscreen;
+
+  void _setFullscreen(bool value) {
+    if (widget.onFullscreenChanged != null) {
+      widget.onFullscreenChanged!(value);
+    } else {
+      setState(() => _billingFullscreen = value);
+    }
   }
 
   @override
@@ -146,8 +167,10 @@ class _SalesPageState extends State<SalesPage> {
   }
 
   void _billSaved() => setState(() {
-    _resumeId = null;
-    _billRevision++;
+    if (_resumeId != null) {
+      _resumeId = null;
+      _billRevision++;
+    }
     _snapshot = _service.load();
   });
 
@@ -168,6 +191,14 @@ class _SalesPageState extends State<SalesPage> {
       snapshot: data,
       draftSaleId: _resumeId,
       onSaved: _billSaved,
+      isFullscreen: _effectiveFullscreen,
+      onToggleFullscreen: () => _setFullscreen(!_effectiveFullscreen),
+      onResetDraft: _resumeId == null
+          ? null
+          : () => setState(() {
+              _resumeId = null;
+              _billRevision++;
+            }),
     ),
     'quotation' => SalesQuotationOrdersPage(
       service: _service,
@@ -236,6 +267,10 @@ class _SalesPageState extends State<SalesPage> {
       final activeId = visibleTabs.any((t) => t.id == _selected)
           ? _selected
           : visibleTabs.first.id;
+      if (_effectiveFullscreen && activeId == 'billing') {
+        final billingTab = visibleTabs.firstWhere((t) => t.id == 'billing');
+        return _content(data, billingTab);
+      }
       return LayoutBuilder(
         builder: (context, box) => UiSubModuleNavigation<void>(
           key: const ValueKey('sales-submodules'),
@@ -245,7 +280,12 @@ class _SalesPageState extends State<SalesPage> {
               ? (box.maxHeight - 56).clamp(160.0, 3000.0).toDouble()
               : 480.0,
           selectedId: activeId,
-          onChanged: (item) => setState(() => _selected = item.id),
+          onChanged: (item) {
+            setState(() => _selected = item.id);
+            if (item.id != 'billing' && _effectiveFullscreen) {
+              _setFullscreen(false);
+            }
+          },
           onReorder: (items) => _reorder(items, visibleTabs),
           pageBuilder: (_, tab) => _content(data, tab),
         ),

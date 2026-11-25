@@ -398,6 +398,7 @@ class _KallahAppState extends State<KallahApp>
   final ActivationService _activationService = ActivationService();
   final LocalAuthentication _localAuthentication = LocalAuthentication();
   bool _desktopSidebarExpanded = false;
+  bool _workspaceFullscreen = false;
   static const MethodChannel _windowThemeChannel = MethodChannel('kallah/window_theme');
   Timer? _dashboardPrivacyIdleTimer;
   bool _dashboardPrivacyUnlocked = false;
@@ -962,7 +963,10 @@ class _KallahAppState extends State<KallahApp>
     if (id == 'people' && !_peopleEnabled) return;
     if (id != 'dashboard') _lockDashboardPrivacy();
     _lastBackPressedAt = null;
-    setState(() => _selectedId = id);
+    setState(() {
+      _selectedId = id;
+      _workspaceFullscreen = false;
+    });
     _controller?.selectPage(id);
   }
 
@@ -1202,6 +1206,11 @@ class _KallahAppState extends State<KallahApp>
   void _handleRootBack() {
     if (_scaffoldKey.currentState?.isDrawerOpen ?? false) {
       _scaffoldKey.currentState?.closeDrawer();
+      _lastBackPressedAt = null;
+      return;
+    }
+    if (_workspaceFullscreen) {
+      setState(() => _workspaceFullscreen = false);
       _lastBackPressedAt = null;
       return;
     }
@@ -2142,7 +2151,7 @@ class _KallahAppState extends State<KallahApp>
           child: Scaffold(
           key: _scaffoldKey,
           drawerScrimColor: Colors.black.withValues(alpha: 0.58),
-          drawer: mobile
+          drawer: !_workspaceFullscreen && mobile
               ? Drawer(
                   key: const ValueKey('menu-drawer'),
                   width: 300,
@@ -2205,8 +2214,10 @@ class _KallahAppState extends State<KallahApp>
                   ),
                 )
               : null,
-          endDrawer: _notificationsDrawer(p),
-          appBar: AppBar(
+          endDrawer: _workspaceFullscreen ? null : _notificationsDrawer(p),
+          appBar: _workspaceFullscreen
+              ? null
+              : AppBar(
             // The AppBar paints behind its top system/status-bar inset.
             // Use the same palette gradient as the Overall Sales hero.
             backgroundColor: p.primary,
@@ -2309,9 +2320,12 @@ class _KallahAppState extends State<KallahApp>
           ),
           // Dashboard மட்டும் JSON-ல் உள்ள KPI/chart data-வை render செய்யும்.
           // மற்ற 14 modules தொடர்ந்து placeholder-ஆகவே இருக்கும்.
-          body: Row(
+          body: SafeArea(
+            top: _workspaceFullscreen,
+            bottom: _workspaceFullscreen,
+            child: Row(
             children: [
-              if (!mobile) _desktopSidebar(),
+              if (!mobile && !_workspaceFullscreen) _desktopSidebar(),
               Expanded(
                 child: Column(
                   children: [
@@ -2374,6 +2388,12 @@ class _KallahAppState extends State<KallahApp>
                   ? SalesPage(
                       database: _database!,
                       controller: _controller,
+                      isFullscreen: _workspaceFullscreen,
+                      onFullscreenChanged: (fs) {
+                        if (_workspaceFullscreen != fs && mounted) {
+                          setState(() => _workspaceFullscreen = fs);
+                        }
+                      },
                     )
               : _selectedId == 'orders' && _database != null
                   ? OrdersPage(
@@ -2457,8 +2477,10 @@ class _KallahAppState extends State<KallahApp>
                 ),
               ),
             ],
+            ),
           ),
-          bottomNavigationBar: mobile ? _bottomNavigation() : null,
+          bottomNavigationBar:
+              !_workspaceFullscreen && mobile ? _bottomNavigation() : null,
           ),
         );
         },
