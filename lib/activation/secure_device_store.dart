@@ -203,4 +203,11 @@ class SecureDeviceStore {
       value: jsonEncode(session.toJson()),
     );
   }
+
+  /// Clears stored activation credentials & installation instance ID when
+  /// intentionally resetting a device for a brand-new tenant/branch setup.
+  Future<void> clearForFreshSetup() async {
+    await _storage.delete(key: _activationRecordKey);
+    await _storage.delete(key: _installationInstanceKey);
+  }
 }

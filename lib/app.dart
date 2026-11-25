@@ -2552,6 +2552,14 @@ class _KallahAppState extends State<KallahApp>
                     service: _activationService,
                     initialError: _activationError,
                     onActivated: _completeActivation,
+                    onEnvironmentChanged: () async {
+                      if (!mounted) return;
+                      setState(() {
+                        _checkingActivation = true;
+                        _activationError = null;
+                      });
+                      await _restoreActivation();
+                    },
                   )
                 : _loading
                     ? _startupSplash()

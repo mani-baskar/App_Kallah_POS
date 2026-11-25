@@ -50,11 +50,13 @@ class ActivationPage extends StatefulWidget {
     super.key,
     required this.service,
     required this.onActivated,
+    this.onEnvironmentChanged,
     this.initialError,
   });
 
   final ActivationService service;
   final Future<void> Function(ActivationSession session) onActivated;
+  final Future<void> Function()? onEnvironmentChanged;
   final String? initialError;
 
   @override
@@ -179,6 +181,9 @@ class _ActivationPageState extends State<ActivationPage> {
                                 ),
                               );
                             }
+                            if (widget.onEnvironmentChanged != null) {
+                              await widget.onEnvironmentChanged!();
+                            }
                           },
                         ),
                       ),
@@ -191,6 +196,24 @@ class _ActivationPageState extends State<ActivationPage> {
                       },
                       icon: const Icon(Icons.admin_panel_settings_outlined),
                       label: const Text('Secret DB Recovery (Admin OTP)'),
+                    ),
+                    const SizedBox(height: 8),
+                    OutlinedButton.icon(
+                      key: const ValueKey('secret-reset-local-device'),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: colors.error,
+                        side: BorderSide(
+                          color: colors.error.withValues(alpha: 0.55),
+                        ),
+                      ),
+                      onPressed: () {
+                        Navigator.of(sheetContext).pop();
+                        unawaited(_confirmResetLocalDevice());
+                      },
+                      icon: const Icon(Icons.restart_alt_rounded),
+                      label: const Text(
+                        'Reset Local Device Data (Fresh Setup)',
+                      ),
                     ),
                   ],
                 ),
@@ -208,6 +231,70 @@ class _ActivationPageState extends State<ActivationPage> {
     _recoveryDatabase = null;
     if (database != null) {
       unawaited(database.close());
+    }
+  }
+
+  Future<void> _confirmResetLocalDevice() async {
+    if (_loading || _requestingSecretRecovery) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Reset Local Device Data?'),
+        content: const Text(
+          'This clears the old cached activation session and archives any old local kallah.db on this device so you can activate a brand-new Tenant / Branch / Device key.\n\nUse this after cleaning the hosting database or switching this device to a new store.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(ctx).colorScheme.error,
+              foregroundColor: Theme.of(ctx).colorScheme.onError,
+            ),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Reset & Prepare Fresh Setup'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      _closeRecoveryDatabase();
+      final support = await getApplicationSupportDirectory();
+      final dbPath = path.join(support.path, DatabaseTables.suggestedFileName);
+      final ts = DateTime.now().millisecondsSinceEpoch;
+      final archiveDir = Directory(
+        path.join(support.path, 'kallah_reset_archive_$ts'),
+      );
+      for (final suffix in const ['', '-wal', '-shm', '-journal']) {
+        final f = File('$dbPath$suffix');
+        if (await f.exists()) {
+          if (!await archiveDir.exists()) {
+            await archiveDir.create(recursive: true);
+          }
+          await f.rename(path.join(archiveDir.path, path.basename(f.path)));
+        }
+      }
+      await SecureDeviceStore().clearForFreshSetup();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Old local device session cleared (previous DB archived safely). You can now enter new activation keys.',
+          ),
+        ),
+      );
+    } catch (e) {
+      if (mounted) setState(() => _error = 'Local reset failed: $e');
+    } finally {
+      if (mounted) setState(() => _loading = false);
     }
   }
 
