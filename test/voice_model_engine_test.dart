@@ -48,7 +48,7 @@ void main() {
 
     final features = VoiceDsp.extractFeatures(raw, noiseCancel: true);
     expect(features, isNotEmpty);
-    expect(features.first.length, VoiceDsp.numMfcc * 2);
+    expect(features.first.length, VoiceDsp.featureDims);
   });
 
   test('VoiceModelStore trains incrementally (existing + new) and matches via DTW', () async {

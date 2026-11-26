@@ -384,6 +384,19 @@ final class VoiceModelStore {
     await _writeSamplesIndex(kept);
   }
 
+  /// Deletes all saved local voice clips and the trained model for a fresh start.
+  Future<void> clearAllSamples() async {
+    final base = await _baseDir();
+    final samplesDir = Directory(p.join(base.path, 'samples'));
+    if (await samplesDir.exists()) {
+      await samplesDir.delete(recursive: true);
+    }
+    final idx = await _indexFile();
+    if (await idx.exists()) await idx.delete();
+    final mdl = await _modelFile();
+    if (await mdl.exists()) await mdl.delete();
+  }
+
   /// Trains (or re-trains) the unified model by combining ALL existing + newly
   /// recorded local WAV clips across every product.
   Future<TrainedVoiceModel> trainModel() async {

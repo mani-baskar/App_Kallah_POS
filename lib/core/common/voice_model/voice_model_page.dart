@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:math' as math;
 
 import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/material.dart';
@@ -48,8 +47,10 @@ class _VoiceModelPageState extends State<VoiceModelPage> {
   // Live amplitude visualizer state
   double _currentAmp = 0.0;
   double _currentDb = -120.0;
+  double _noiseFloorDb = -48.0;
+  bool _calibrating = false;
   bool _isSpeaking = false;
-  final List<double> _waveBars = List<double>.filled(28, 0.04, growable: true);
+  final List<double> _waveBars = List<double>.filled(28, 0.0, growable: true);
 
   // Saved data & test results
   List<VoiceSampleRecord> _samples = const [];
@@ -128,10 +129,11 @@ class _VoiceModelPageState extends State<VoiceModelPage> {
   void _resetAmplitude() {
     _currentAmp = 0.0;
     _currentDb = -120.0;
+    _calibrating = false;
     _isSpeaking = false;
     _waveBars
       ..clear()
-      ..addAll(List<double>.filled(28, 0.04));
+      ..addAll(List<double>.filled(28, 0.0));
   }
 
   void _pushAmplitude(VoiceAmplitudeFrame frame) {
@@ -139,9 +141,11 @@ class _VoiceModelPageState extends State<VoiceModelPage> {
     setState(() {
       _currentAmp = frame.normalized;
       _currentDb = frame.db;
+      _noiseFloorDb = frame.noiseFloorDb;
+      _calibrating = frame.calibrating;
       _isSpeaking = frame.speaking;
       if (_waveBars.length >= 28) _waveBars.removeAt(0);
-      _waveBars.add(math.max(0.04, frame.normalized));
+      _waveBars.add(frame.normalized);
     });
   }
 
@@ -364,9 +368,16 @@ class _VoiceModelPageState extends State<VoiceModelPage> {
       } else {
         final top = matches.first;
         final pct = (top.confidence * 100).round();
-        _setStatus(
-          'Matched "${top.productName}" ($pct% confidence · ${sw.elapsedMilliseconds} ms).',
-        );
+        if (top.confidence < 0.38) {
+          _setStatus(
+            'Low confidence ($pct% · closest: "${top.productName}"). Speak clearly or add 1 more voice clip.',
+            error: true,
+          );
+        } else {
+          _setStatus(
+            'Matched "${top.productName}" ($pct% confidence · ${sw.elapsedMilliseconds} ms).',
+          );
+        }
       }
     } catch (e) {
       if (!mounted) return;
@@ -426,6 +437,41 @@ class _VoiceModelPageState extends State<VoiceModelPage> {
     );
   }
 
+  Future<void> _clearAllClips() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Clear all saved voice clips?'),
+        content: const Text(
+          'This removes all locally recorded product clips and resets the trained voice model so you can record fresh clips cleanly.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Clear All'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    _activeCapture?.cancel();
+    await _player.stop();
+    await _store.clearAllSamples();
+    await _reloadStore();
+    if (!mounted) return;
+    setState(() {
+      _sessionActive = false;
+      _recording = false;
+      _testMatches = const [];
+      _resetAmplitude();
+    });
+    _setStatus('Cleared all old clips. Tap Start to record fresh clean voice clips.');
+  }
+
   Widget _buildAmplitudeVisualizer(ColorScheme colors) {
     final active = _recording || _testingVoice;
     final barColor = _isSpeaking ? colors.primary : colors.outline;
@@ -455,9 +501,11 @@ class _VoiceModelPageState extends State<VoiceModelPage> {
                 child: Text(
                   !active
                       ? 'Amplitude Monitor (Idle)'
-                      : _isSpeaking
-                          ? 'Capturing Voice...'
-                          : 'Silent — waiting for speech / pause...',
+                      : _calibrating
+                          ? 'Calibrating room noise — stay quiet...'
+                          : _isSpeaking
+                              ? 'Capturing Voice...'
+                              : 'Silent (0%) — ready, speak product name...',
                   style: TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.w700,
@@ -466,7 +514,9 @@ class _VoiceModelPageState extends State<VoiceModelPage> {
                 ),
               ),
               Text(
-                active ? '${_currentDb.toStringAsFixed(0)} dB' : '-- dB',
+                active
+                    ? 'Mic ${_currentDb.toStringAsFixed(0)} dB · Room ${_noiseFloorDb.toStringAsFixed(0)} dB'
+                    : '-- dB',
                 style: TextStyle(
                   fontSize: 11,
                   fontFamily: 'monospace',
@@ -487,12 +537,14 @@ class _VoiceModelPageState extends State<VoiceModelPage> {
                       padding: const EdgeInsets.symmetric(horizontal: 1.5),
                       child: AnimatedContainer(
                         duration: const Duration(milliseconds: 50),
-                        height: (v * 40).clamp(4.0, 40.0),
+                        height: active && v > 0.01
+                            ? (v * 40).clamp(4.0, 40.0)
+                            : 3.0,
                         decoration: BoxDecoration(
-                          color: active
-                              ? (v > 0.35
+                          color: active && v > 0.01
+                              ? (v > 0.30
                                     ? colors.primary
-                                    : colors.primary.withValues(alpha: 0.45))
+                                    : colors.primary.withValues(alpha: 0.55))
                               : colors.outlineVariant,
                           borderRadius: BorderRadius.circular(3),
                         ),
@@ -752,6 +804,12 @@ class _VoiceModelPageState extends State<VoiceModelPage> {
                               _testingVoice ? 'Listening...' : 'Test Voice',
                             ),
                           ),
+                          if (_samples.isNotEmpty)
+                            TextButton.icon(
+                              onPressed: _busy ? null : _clearAllClips,
+                              icon: const Icon(Icons.delete_sweep_outlined, size: 18),
+                              label: const Text('Clear All Clips'),
+                            ),
                         ],
                       ),
                     ],

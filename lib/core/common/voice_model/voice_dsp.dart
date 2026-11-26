@@ -1,8 +1,12 @@
 import 'dart:math' as math;
 import 'dart:typed_data';
 
-/// Pure-Dart offline audio DSP + MFCC/Delta feature extraction + Banded DTW
-/// acoustic matcher for closed-set POS product voice recognition.
+/// Pure-Dart offline audio DSP:
+/// - 100 Hz high-pass filter
+/// - True FFT Spectral Noise Subtraction (using room-noise profile)
+/// - Tight speech-only VAD trimming + peak normalization
+/// - 36-dim CMVN-normalized MFCC + Delta + Delta-Delta extraction
+/// - Sakoe-Chiba banded DTW matcher
 abstract final class VoiceDsp {
   static const int sampleRate = 16000;
   static const int frameSize = 400; // 25 ms @ 16 kHz
@@ -10,7 +14,8 @@ abstract final class VoiceDsp {
   static const int fftSize = 512;
   static const int numMelFilters = 26;
   static const int numMfcc = 12; // c1..c12 (c0 dropped for volume invariance)
-  static const int maxFrames = 70;
+  static const int featureDims = numMfcc * 3; // 12 MFCC + 12 Delta + 12 Delta-Delta
+  static const int maxFrames = 75;
 
   static final List<double> _hamming = List<double>.generate(
     frameSize,
@@ -18,10 +23,15 @@ abstract final class VoiceDsp {
     growable: false,
   );
 
+  static final List<double> _hann512 = List<double>.generate(
+    fftSize,
+    (i) => 0.5 * (1.0 - math.cos(2 * math.pi * i / (fftSize - 1))),
+    growable: false,
+  );
+
   static final List<List<double>> _melBank = _buildMelFilterBank();
   static final List<List<double>> _dctMatrix = _buildDctMatrix();
 
-  /// Converts 16-bit little-endian PCM bytes into normalized [-1, 1] floats.
   static Float32List pcm16ToFloat(Uint8List pcm) {
     final count = pcm.length ~/ 2;
     final data = ByteData.sublistView(pcm);
@@ -32,7 +42,6 @@ abstract final class VoiceDsp {
     return out;
   }
 
-  /// Converts normalized [-1, 1] float samples back to 16-bit LE PCM bytes.
   static Uint8List floatToPcm16(Float32List samples) {
     final out = Uint8List(samples.length * 2);
     final data = ByteData.sublistView(out);
@@ -44,7 +53,6 @@ abstract final class VoiceDsp {
     return out;
   }
 
-  /// Wraps 16 kHz, 16-bit mono PCM bytes with a standard 44-byte RIFF WAV header.
   static Uint8List encodeWav(Uint8List pcm) {
     final out = Uint8List(44 + pcm.length);
     final h = ByteData.sublistView(out);
@@ -52,8 +60,8 @@ abstract final class VoiceDsp {
     h.setUint32(4, 36 + pcm.length, Endian.little);
     out.setRange(8, 16, 'WAVEfmt '.codeUnits);
     h.setUint32(16, 16, Endian.little);
-    h.setUint16(20, 1, Endian.little); // PCM
-    h.setUint16(22, 1, Endian.little); // Mono
+    h.setUint16(20, 1, Endian.little);
+    h.setUint16(22, 1, Endian.little);
     h.setUint32(24, sampleRate, Endian.little);
     h.setUint32(28, sampleRate * 2, Endian.little);
     h.setUint16(32, 2, Endian.little);
@@ -64,10 +72,8 @@ abstract final class VoiceDsp {
     return out;
   }
 
-  /// Extracts raw PCM16 payload from a standard WAV byte buffer.
   static Uint8List decodeWavPcm(Uint8List wav) {
     if (wav.length <= 44) return Uint8List(0);
-    // Find 'data' chunk defensively in case extra headers exist.
     final data = ByteData.sublistView(wav);
     var offset = 12;
     while (offset + 8 <= wav.length) {
@@ -84,62 +90,49 @@ abstract final class VoiceDsp {
   }
 
   /// Cleans captured audio:
-  /// 1. 100 Hz high-pass filter (removes fan/AC/DC hum)
-  /// 2. Adaptive noise-floor gating & gentle spectral suppression (when [noiseCancel] is true)
-  /// 3. Leading/trailing silence trim with 80ms natural padding
+  /// 1. 100 Hz high-pass filter (removes DC offset & fan/AC rumble)
+  /// 2. True FFT Spectral Noise Subtraction (when [noiseCancel] is true)
+  /// 3. Tight speech-only VAD trim (60 ms natural margin)
   /// 4. Peak normalization to -1 dB (0.89)
   static Float32List preprocess(
     Float32List input, {
     required bool noiseCancel,
+    Float32List? noiseProfile,
   }) {
     if (input.isEmpty) return Float32List(0);
-    // 1. High-pass filter (~100 Hz @ 16 kHz)
-    final hp = Float32List(input.length);
-    const alpha = 0.96;
-    hp[0] = input[0];
-    for (var i = 1; i < input.length; i++) {
-      hp[i] = alpha * (hp[i - 1] + input[i] - input[i - 1]);
-    }
 
-    // 2. Compute 20 ms frame energies
-    const win = 320; // 20 ms
-    final numWins = math.max(1, hp.length ~/ win);
+    // 1. High-pass filter (~100 Hz @ 16 kHz)
+    final hp = _highPass(input);
+    final hpNoise = noiseProfile != null && noiseProfile.length >= fftSize
+        ? _highPass(noiseProfile)
+        : null;
+
+    // 2. FFT Spectral Subtraction (removes steady laptop fan / AC / room hum)
+    final denoised = noiseCancel
+        ? _spectralSubtract(hp, noiseProfile: hpNoise)
+        : hp;
+
+    // 3. Compute 20 ms frame RMS energies on denoised signal
+    const win = 320;
+    final numWins = math.max(1, denoised.length ~/ win);
     final rmsList = List<double>.filled(numWins, 0);
     for (var w = 0; w < numWins; w++) {
       double sumSq = 0;
       final start = w * win;
       for (var i = 0; i < win; i++) {
-        final s = hp[start + i];
+        final s = denoised[start + i];
         sumSq += s * s;
       }
       rmsList[w] = math.sqrt(sumSq / win);
     }
 
     final sortedRms = List<double>.from(rmsList)..sort();
-    final noiseFloor = sortedRms[(sortedRms.length * 0.2).floor()];
+    final noiseFloor = sortedRms[(sortedRms.length * 0.20).floor()];
     final peakRms = sortedRms.last;
     if (peakRms <= 1e-6) return Float32List(0);
 
-    // 3. Soft noise-gate attenuation when noiseCancel is enabled
-    final cleaned = Float32List.fromList(hp);
-    if (noiseCancel && noiseFloor > 1e-6) {
-      final gateThreshold = math.max(noiseFloor * 1.8, peakRms * 0.08);
-      for (var w = 0; w < numWins; w++) {
-        final rms = rmsList[w];
-        final gain = rms >= gateThreshold
-            ? 1.0
-            : (rms / gateThreshold).clamp(0.05, 1.0);
-        if (gain < 0.99) {
-          final start = w * win;
-          for (var i = 0; i < win; i++) {
-            cleaned[start + i] *= gain;
-          }
-        }
-      }
-    }
-
-    // 4. Trim leading/trailing silence (VAD) with 80ms (4 frames) margin
-    final speechThreshold = math.max(noiseFloor * 2.2, peakRms * 0.12);
+    // 4. Tight VAD trim around actual speech (60 ms = 3 frames padding)
+    final speechThreshold = math.max(noiseFloor * 2.5, peakRms * 0.16);
     var firstSpeech = 0;
     var lastSpeech = numWins - 1;
     while (firstSpeech < numWins && rmsList[firstSpeech] < speechThreshold) {
@@ -152,9 +145,9 @@ abstract final class VoiceDsp {
       firstSpeech = 0;
       lastSpeech = numWins - 1;
     }
-    final trimStart = math.max(0, (firstSpeech - 4) * win);
-    final trimEnd = math.min(cleaned.length, (lastSpeech + 5) * win);
-    final trimmed = Float32List.sublistView(cleaned, trimStart, trimEnd);
+    final trimStart = math.max(0, (firstSpeech - 3) * win);
+    final trimEnd = math.min(denoised.length, (lastSpeech + 4) * win);
+    final trimmed = Float32List.sublistView(denoised, trimStart, trimEnd);
 
     // 5. Peak normalize to 0.89 (-1 dB)
     double maxAbs = 0;
@@ -170,7 +163,122 @@ abstract final class VoiceDsp {
     return out;
   }
 
-  /// Extracts CMVN-normalized 24-dim (12 MFCC + 12 Delta) feature frames.
+  static Float32List _highPass(Float32List input) {
+    final hp = Float32List(input.length);
+    const alpha = 0.96;
+    hp[0] = input[0];
+    for (var i = 1; i < input.length; i++) {
+      hp[i] = alpha * (hp[i - 1] + input[i] - input[i - 1]);
+    }
+    return hp;
+  }
+
+  /// Overlap-add 512-point FFT spectral subtraction with gentle spectral floor.
+  static Float32List _spectralSubtract(
+    Float32List signal, {
+    Float32List? noiseProfile,
+  }) {
+    if (signal.length < fftSize) return Float32List.fromList(signal);
+    const hop = fftSize ~/ 2; // 256 samples (50% overlap)
+    const halfBins = fftSize ~/ 2 + 1;
+
+    final re = Float64List(fftSize);
+    final im = Float64List(fftSize);
+    final noiseMag = Float64List(halfBins);
+    var noiseFrames = 0;
+
+    if (noiseProfile != null && noiseProfile.length >= fftSize) {
+      for (var start = 0; start + fftSize <= noiseProfile.length; start += hop) {
+        for (var i = 0; i < fftSize; i++) {
+          re[i] = noiseProfile[start + i] * _hann512[i];
+          im[i] = 0;
+        }
+        _fft(re, im);
+        for (var k = 0; k < halfBins; k++) {
+          noiseMag[k] += math.sqrt(re[k] * re[k] + im[k] * im[k]);
+        }
+        noiseFrames++;
+      }
+    } else {
+      // Estimate noise spectrum from the quietest 20% of frames in signal
+      final frameStarts = <int>[];
+      final frameEnergies = <double>[];
+      for (var start = 0; start + fftSize <= signal.length; start += hop) {
+        double e = 0;
+        for (var i = 0; i < fftSize; i++) {
+          final v = signal[start + i];
+          e += v * v;
+        }
+        frameStarts.add(start);
+        frameEnergies.add(e);
+      }
+      final order = List<int>.generate(frameStarts.length, (i) => i)
+        ..sort((a, b) => frameEnergies[a].compareTo(frameEnergies[b]));
+      final takeCount = math.max(1, (order.length * 0.2).floor());
+      for (var idx = 0; idx < takeCount; idx++) {
+        final start = frameStarts[order[idx]];
+        for (var i = 0; i < fftSize; i++) {
+          re[i] = signal[start + i] * _hann512[i];
+          im[i] = 0;
+        }
+        _fft(re, im);
+        for (var k = 0; k < halfBins; k++) {
+          noiseMag[k] += math.sqrt(re[k] * re[k] + im[k] * im[k]);
+        }
+        noiseFrames++;
+      }
+    }
+
+    if (noiseFrames > 0) {
+      for (var k = 0; k < halfBins; k++) {
+        noiseMag[k] /= noiseFrames;
+      }
+    }
+
+    final out = Float64List(signal.length);
+    final norm = Float64List(signal.length);
+    const overSub = 1.65;
+    const spectralFloor = 0.08;
+
+    for (var start = 0; start + fftSize <= signal.length; start += hop) {
+      for (var i = 0; i < fftSize; i++) {
+        re[i] = signal[start + i] * _hann512[i];
+        im[i] = 0;
+      }
+      _fft(re, im);
+
+      for (var k = 0; k < halfBins; k++) {
+        final mag = math.sqrt(re[k] * re[k] + im[k] * im[k]);
+        if (mag <= 1e-12) continue;
+        final cleanMag = math.max(
+          mag - overSub * noiseMag[k],
+          spectralFloor * mag,
+        );
+        final gain = cleanMag / mag;
+        re[k] *= gain;
+        im[k] *= gain;
+        if (k > 0 && k < fftSize ~/ 2) {
+          re[fftSize - k] = re[k];
+          im[fftSize - k] = -im[k];
+        }
+      }
+
+      _ifft(re, im);
+      for (var i = 0; i < fftSize; i++) {
+        final w = _hann512[i];
+        out[start + i] += re[i] * w;
+        norm[start + i] += w * w;
+      }
+    }
+
+    final result = Float32List(signal.length);
+    for (var i = 0; i < signal.length; i++) {
+      result[i] = norm[i] > 1e-6 ? (out[i] / norm[i]) : signal[i];
+    }
+    return result;
+  }
+
+  /// Extracts CMVN-normalized 36-dim (12 MFCC + 12 Delta + 12 Delta-Delta) frames.
   static List<List<double>> extractFeatures(
     Float32List samples, {
     bool noiseCancel = true,
@@ -178,7 +286,7 @@ abstract final class VoiceDsp {
     final cleaned = preprocess(samples, noiseCancel: noiseCancel);
     if (cleaned.length < frameSize) return const [];
 
-    // Pre-emphasis (boosts consonant clarity for Tamil/English product names)
+    // Pre-emphasis boosts Tamil/English consonant discrimination
     final emph = Float32List(cleaned.length);
     emph[0] = cleaned[0];
     for (var i = 1; i < cleaned.length; i++) {
@@ -209,7 +317,6 @@ abstract final class VoiceDsp {
         }
         logMel[m] = math.log(math.max(e, 1e-10));
       }
-      // DCT-II -> c1..c12
       final mfcc = List<double>.filled(numMfcc, 0);
       for (var c = 0; c < numMfcc; c++) {
         double sum = 0;
@@ -224,55 +331,47 @@ abstract final class VoiceDsp {
 
     if (rawMfccs.isEmpty) return const [];
 
-    // Compute Delta coefficients (first derivative over +-2 frames)
     final n = rawMfccs.length;
+    final deltas = _computeDeltas(rawMfccs);
+    final deltaDeltas = _computeDeltas(deltas);
+
     final combined = List<List<double>>.generate(n, (t) {
-      final vec = List<double>.filled(numMfcc * 2, 0);
-      final cur = rawMfccs[t];
+      final vec = List<double>.filled(featureDims, 0);
       for (var c = 0; c < numMfcc; c++) {
-        vec[c] = cur[c];
-        double num = 0;
-        double den = 0;
-        for (var d = 1; d <= 2; d++) {
-          final prev = rawMfccs[math.max(0, t - d)][c];
-          final next = rawMfccs[math.min(n - 1, t + d)][c];
-          num += d * (next - prev);
-          den += 2 * d * d;
-        }
-        vec[numMfcc + c] = num / den;
+        vec[c] = rawMfccs[t][c];
+        vec[numMfcc + c] = deltas[t][c];
+        vec[numMfcc * 2 + c] = deltaDeltas[t][c];
       }
       return vec;
     });
 
-    // Cepstral Mean & Variance Normalization (CMVN) for mic/volume invariance
-    final dims = numMfcc * 2;
-    final mean = List<double>.filled(dims, 0);
+    // CMVN across utterance
+    final mean = List<double>.filled(featureDims, 0);
     for (final frame in combined) {
-      for (var d = 0; d < dims; d++) {
+      for (var d = 0; d < featureDims; d++) {
         mean[d] += frame[d];
       }
     }
-    for (var d = 0; d < dims; d++) {
+    for (var d = 0; d < featureDims; d++) {
       mean[d] /= n;
     }
-    final std = List<double>.filled(dims, 0);
+    final std = List<double>.filled(featureDims, 0);
     for (final frame in combined) {
-      for (var d = 0; d < dims; d++) {
+      for (var d = 0; d < featureDims; d++) {
         final diff = frame[d] - mean[d];
         std[d] += diff * diff;
       }
     }
-    for (var d = 0; d < dims; d++) {
+    for (var d = 0; d < featureDims; d++) {
       std[d] = math.sqrt(std[d] / n);
       if (std[d] < 1e-5) std[d] = 1.0;
     }
     for (final frame in combined) {
-      for (var d = 0; d < dims; d++) {
+      for (var d = 0; d < featureDims; d++) {
         frame[d] = ((frame[d] - mean[d]) / std[d] * 1000).round() / 1000.0;
       }
     }
 
-    // Uniformly downsample long utterances to <= maxFrames for <10ms DTW
     if (combined.length <= maxFrames) return combined;
     final step = combined.length / maxFrames;
     return List<List<double>>.generate(
@@ -281,8 +380,27 @@ abstract final class VoiceDsp {
     );
   }
 
-  /// Sakoe-Chiba banded DTW using cosine distance between normalized MFCC+Delta frames.
-  /// Returns average per-step distance in [0.0, 2.0] (lower = closer match).
+  static List<List<double>> _computeDeltas(List<List<double>> seq) {
+    final n = seq.length;
+    final dims = seq.first.length;
+    return List<List<double>>.generate(n, (t) {
+      final out = List<double>.filled(dims, 0);
+      for (var c = 0; c < dims; c++) {
+        double num = 0;
+        double den = 0;
+        for (var d = 1; d <= 2; d++) {
+          final prev = seq[math.max(0, t - d)][c];
+          final next = seq[math.min(n - 1, t + d)][c];
+          num += d * (next - prev);
+          den += 2 * d * d;
+        }
+        out[c] = num / den;
+      }
+      return out;
+    });
+  }
+
+  /// Sakoe-Chiba banded DTW using cosine distance + mild length-ratio penalty.
   static double dtwDistance(
     List<List<double>> a,
     List<List<double>> b,
@@ -291,11 +409,10 @@ abstract final class VoiceDsp {
     final m = b.length;
     if (n == 0 || m == 0) return 2.0;
 
-    // Reject extreme length ratios (> 3x) early
     final ratio = n > m ? n / m : m / n;
-    if (ratio > 3.2) return 2.0;
+    if (ratio > 2.8) return 2.0;
 
-    final band = math.max((n - m).abs() + 4, (math.max(n, m) * 0.35).ceil());
+    final band = math.max((n - m).abs() + 4, (math.max(n, m) * 0.30).ceil());
     const inf = 1e12;
     var prev = List<double>.filled(m + 1, inf);
     var curr = List<double>.filled(m + 1, inf);
@@ -316,14 +433,13 @@ abstract final class VoiceDsp {
       curr = tmp;
     }
 
-    return prev[m] / (n + m);
+    final baseDist = prev[m] / (n + m);
+    final lengthPenalty = (ratio - 1.0) * 0.04;
+    return baseDist + lengthPenalty;
   }
 
-  /// Converts a DTW distance into an intuitive [0.0, 1.0] match confidence.
   static double distanceToConfidence(double distance) {
-    // Typical same-word cosine DTW distance sits around 0.14 - 0.34,
-    // different words around 0.42 - 0.65.
-    final score = 1.0 - (distance / 0.58);
+    final score = 1.0 - (distance / 0.56);
     return score.clamp(0.0, 1.0);
   }
 
@@ -385,6 +501,18 @@ abstract final class VoiceDsp {
     }
   }
 
+  static void _ifft(Float64List re, Float64List im) {
+    final n = re.length;
+    for (var i = 0; i < n; i++) {
+      im[i] = -im[i];
+    }
+    _fft(re, im);
+    for (var i = 0; i < n; i++) {
+      re[i] /= n;
+      im[i] = -im[i] / n;
+    }
+  }
+
   static double _hzToMel(double hz) => 2595.0 * math.log(1.0 + hz / 700.0) / math.ln10;
   static double _melToHz(double mel) => 700.0 * (math.pow(10.0, mel / 2595.0) - 1.0);
 
@@ -416,7 +544,6 @@ abstract final class VoiceDsp {
   }
 
   static List<List<double>> _buildDctMatrix() {
-    // Rows for c = 1..numMfcc (skipping c=0 DC energy term)
     return List<List<double>>.generate(numMfcc, (idx) {
       final c = idx + 1;
       return List<double>.generate(
