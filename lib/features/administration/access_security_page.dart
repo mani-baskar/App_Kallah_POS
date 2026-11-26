@@ -159,11 +159,8 @@ class _AccessSecurityPageState extends State<AccessSecurityPage> {
             'feature_name': f.featureName,
             'module_key': f.moduleKey,
             'enabled': f.enabled,
-            'ceiling_allowed':
-                f.enabled ||
-                (!AdminPolicySnapshot.isPlanReason(f.reasonCode) &&
-                    f.reasonCode != 'BRANCH_DISABLED' &&
-                    f.reasonCode != 'MODULE_DISABLED'),
+            // Owner can only grant/modify features that Owner themselves can access.
+            'ceiling_allowed': f.enabled,
             'reason_code': f.reasonCode,
           },
       ];
@@ -251,7 +248,11 @@ class _AccessSecurityPageState extends State<AccessSecurityPage> {
               Future.microtask(() => loadRemoteMatrix(setDialogState));
             }
           }
-          final visibleItems = matrixItems.where((item) {
+          // Only expose features within Owner's own effective access.
+          final ownerAccessibleItems = matrixItems
+              .where((item) => item['ceiling_allowed'] == true)
+              .toList();
+          final visibleItems = ownerAccessibleItems.where((item) {
             if (dialogFilter.trim().isEmpty) return true;
             final q = dialogFilter.trim().toLowerCase();
             return (item['feature_key']?.toString().toLowerCase() ?? '')
@@ -263,6 +264,40 @@ class _AccessSecurityPageState extends State<AccessSecurityPage> {
                   q,
                 );
           }).toList();
+
+          // Group into Module -> Submodule -> Functions
+          final modTree =
+              <String, Map<String, List<Map<String, Object?>>>>{};
+          for (final item in visibleItems) {
+            final fk = item['feature_key']?.toString() ?? '';
+            final parts = fk.split('.');
+            final mod = (item['module_key']?.toString() ?? '').isNotEmpty
+                ? item['module_key']!.toString()
+                : (parts.isNotEmpty ? parts.first : 'other');
+            final sub = parts.length >= 2 ? '${parts[0]}.${parts[1]}' : fk;
+            modTree
+                .putIfAbsent(mod, () => {})
+                .putIfAbsent(sub, () => [])
+                .add(item);
+          }
+
+          void setGroupState(
+            List<Map<String, Object?>> groupItems,
+            bool next,
+          ) {
+            setDialogState(() {
+              for (final it in groupItems) {
+                final k = it['feature_key']?.toString() ?? '';
+                if (k.isEmpty) continue;
+                final base = it['enabled'] == true;
+                if (next == base) {
+                  changes.remove(k);
+                } else {
+                  changes[k] = next;
+                }
+              }
+            });
+          }
 
           return AlertDialog(
             title: Text(
@@ -376,7 +411,7 @@ class _AccessSecurityPageState extends State<AccessSecurityPage> {
                         ),
                       ),
                     Text(
-                      'Toggle Functions (${changes.length} pending change(s), plan-blocked locked):',
+                      'Module → Submodule → Functions (${changes.length} pending, within Owner access only):',
                       style: const TextStyle(
                         fontWeight: FontWeight.w600,
                         fontSize: 12,
@@ -384,46 +419,201 @@ class _AccessSecurityPageState extends State<AccessSecurityPage> {
                     ),
                     const SizedBox(height: 4),
                     SizedBox(
-                      height: 220,
-                      child: ListView.builder(
-                        itemCount: visibleItems.length,
-                        itemBuilder: (_, idx) {
-                          final item = visibleItems[idx];
-                          final key = item['feature_key']?.toString() ?? '';
-                          final name = item['feature_name']?.toString() ?? key;
-                          final mod = item['module_key']?.toString() ?? '';
-                          final baseEnabled = item['enabled'] == true;
-                          final ceilingAllowed =
-                              item['ceiling_allowed'] != false;
-                          final reasonCode =
-                              item['reason_code']?.toString() ?? '';
-                          final effective = changes[key] ?? baseEnabled;
-                          return CheckboxListTile(
-                            dense: true,
-                            value: effective,
-                            onChanged: !ceilingAllowed
-                                ? null
-                                : (v) => setDialogState(() {
-                                    final next = v == true;
-                                    if (next == baseEnabled) {
-                                      changes.remove(key);
-                                    } else {
-                                      changes[key] = next;
-                                    }
-                                  }),
-                            title: Text(
-                              key,
-                              style: const TextStyle(fontSize: 12),
+                      height: 280,
+                      child: modTree.isEmpty
+                          ? const Center(
+                              child: Text(
+                                'No accessible features match this filter.',
+                                style: TextStyle(fontSize: 12),
+                              ),
+                            )
+                          : ListView(
+                              children: [
+                                for (final modEntry in modTree.entries)
+                                  Builder(
+                                    builder: (_) {
+                                      final modItems = [
+                                        for (final list
+                                            in modEntry.value.values)
+                                          ...list,
+                                      ];
+                                      final modAllOn =
+                                          modItems.isNotEmpty &&
+                                          modItems.every(
+                                            (it) =>
+                                                changes[it['feature_key']
+                                                        ?.toString() ??
+                                                    ''] ??
+                                                (it['enabled'] == true),
+                                          );
+                                      return ExpansionTile(
+                                        dense: true,
+                                        tilePadding: const EdgeInsets.symmetric(
+                                          horizontal: 6,
+                                        ),
+                                        title: Row(
+                                          children: [
+                                            Checkbox(
+                                              value: modAllOn,
+                                              onChanged: (v) => setGroupState(
+                                                modItems,
+                                                v == true,
+                                              ),
+                                            ),
+                                            Expanded(
+                                              child: Text(
+                                                '${modEntry.key.toUpperCase()} (${modEntry.value.length} sub)',
+                                                style: const TextStyle(
+                                                  fontWeight: FontWeight.w700,
+                                                  fontSize: 12,
+                                                ),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                        children: [
+                                          for (final subEntry
+                                              in modEntry.value.entries)
+                                            Builder(
+                                              builder: (_) {
+                                                final subItems = subEntry.value;
+                                                final subAllOn =
+                                                    subItems.isNotEmpty &&
+                                                    subItems.every(
+                                                      (it) =>
+                                                          changes[it['feature_key']
+                                                                  ?.toString() ??
+                                                              ''] ??
+                                                          (it['enabled'] ==
+                                                              true),
+                                                    );
+                                                final subLeafs = subItems
+                                                    .where(
+                                                      (it) =>
+                                                          it['feature_key']
+                                                              ?.toString() !=
+                                                          subEntry.key,
+                                                    )
+                                                    .toList();
+                                                final displayLeafs =
+                                                    subLeafs.isNotEmpty
+                                                    ? subLeafs
+                                                    : subItems;
+                                                return Padding(
+                                                  padding:
+                                                      const EdgeInsets.only(
+                                                        left: 12,
+                                                      ),
+                                                  child: ExpansionTile(
+                                                    dense: true,
+                                                    tilePadding:
+                                                        const EdgeInsets.symmetric(
+                                                          horizontal: 6,
+                                                        ),
+                                                    title: Row(
+                                                      children: [
+                                                        Checkbox(
+                                                          value: subAllOn,
+                                                          onChanged: (v) =>
+                                                              setGroupState(
+                                                                subItems,
+                                                                v == true,
+                                                              ),
+                                                        ),
+                                                        Expanded(
+                                                          child: Text(
+                                                            subEntry.key
+                                                                .split('.')
+                                                                .last
+                                                                .replaceAll(
+                                                                  '_',
+                                                                  ' ',
+                                                                ),
+                                                            style:
+                                                                const TextStyle(
+                                                                  fontWeight:
+                                                                      FontWeight
+                                                                          .w600,
+                                                                  fontSize: 12,
+                                                                ),
+                                                          ),
+                                                        ),
+                                                      ],
+                                                    ),
+                                                    children: [
+                                                      for (final item
+                                                          in displayLeafs)
+                                                        Builder(
+                                                          builder: (_) {
+                                                            final key =
+                                                                item['feature_key']
+                                                                    ?.toString() ??
+                                                                '';
+                                                            final name =
+                                                                item['feature_name']
+                                                                    ?.toString() ??
+                                                                key;
+                                                            final baseEnabled =
+                                                                item['enabled'] ==
+                                                                true;
+                                                            final effective =
+                                                                changes[key] ??
+                                                                baseEnabled;
+                                                            return CheckboxListTile(
+                                                              dense: true,
+                                                              contentPadding:
+                                                                  const EdgeInsets.only(
+                                                                    left: 24,
+                                                                    right: 8,
+                                                                  ),
+                                                              value: effective,
+                                                              onChanged: (v) =>
+                                                                  setDialogState(
+                                                                    () {
+                                                                      final next =
+                                                                          v ==
+                                                                          true;
+                                                                      if (next ==
+                                                                          baseEnabled) {
+                                                                        changes.remove(
+                                                                          key,
+                                                                        );
+                                                                      } else {
+                                                                        changes[key] =
+                                                                            next;
+                                                                      }
+                                                                    },
+                                                                  ),
+                                                              title: Text(
+                                                                name,
+                                                                style:
+                                                                    const TextStyle(
+                                                                      fontSize:
+                                                                          12,
+                                                                    ),
+                                                              ),
+                                                              subtitle: Text(
+                                                                key,
+                                                                style:
+                                                                    const TextStyle(
+                                                                      fontSize:
+                                                                          10,
+                                                                    ),
+                                                              ),
+                                                            );
+                                                          },
+                                                        ),
+                                                    ],
+                                                  ),
+                                                );
+                                              },
+                                            ),
+                                        ],
+                                      );
+                                    },
+                                  ),
+                              ],
                             ),
-                            subtitle: Text(
-                              !ceilingAllowed
-                                  ? 'Blocked by plan/branch ($reasonCode)'
-                                  : '$mod · $name',
-                              style: const TextStyle(fontSize: 11),
-                            ),
-                          );
-                        },
-                      ),
                     ),
                   ],
                 ),
