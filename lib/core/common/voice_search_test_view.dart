@@ -100,14 +100,12 @@ class _VoiceSearchTestViewState extends State<VoiceSearchTestView> {
     required List<String> extensions,
   }) async {
     try {
-      final picked = await FilePicker.platform.pickFiles(
+      final picked = await FilePicker.pickFiles(
         type: FileType.custom,
         allowedExtensions: extensions,
-        allowMultiple: false,
-        withData: false,
       );
-      if (picked == null || picked.files.isEmpty) return;
-      final path = picked.files.single.path;
+      if (picked.isEmpty) return;
+      final path = picked.first.path;
       if (path == null || path.trim().isEmpty) {
         throw StateError('The selected file path is not accessible.');
       }
