@@ -4,6 +4,7 @@ import 'horizontal_scroll_template_view.dart';
 import 'print/print_test_view.dart';
 import 'vertical_scroll_template_view.dart';
 import 'sub_module_template_view.dart';
+import 'voice_search_test_view.dart';
 
 /// Developer-only template playground, separate from customer POS screens.
 /// Preview switching happens inside this page and never changes main menus,
@@ -92,6 +93,12 @@ class _TestPageState extends State<TestPage> {
                       title: 'Print Test',
                       icon: Icons.print_outlined,
                     ),
+                    const SizedBox(width: 8),
+                    _button(
+                      index: 5,
+                      title: 'Voice Search Test',
+                      icon: Icons.mic_none_outlined,
+                    ),
                   ],
                 ),
               ),
@@ -103,6 +110,7 @@ class _TestPageState extends State<TestPage> {
               1 => const VerticalScrollTemplateView(),
               2 => const SubModuleTemplateView(),
               4 => const PrintTestView(),
+              5 => const VoiceSearchTestView(),
               _ => widget.shareTestBuilder?.call(context) ??
                   const Center(child: Text('Share test unavailable')),
             },

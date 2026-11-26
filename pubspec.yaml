@@ -49,6 +49,7 @@ dependencies:
   record: 7.2.0
   sherpa_onnx: 2.0.3
   cryptography: 2.9.0
+  audioplayers: ^6.8.1
   excel: ^4.0.6
   csv: ^6.0.0
   local_auth: ^3.0.2

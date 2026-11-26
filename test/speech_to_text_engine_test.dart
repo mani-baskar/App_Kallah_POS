@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:app_kallah_pos/core/common/speech_to_text/voice_recording.dart';
 import 'package:app_kallah_pos/core/common/speech_to_text/voice_search.dart';
 import 'package:app_kallah_pos/core/common/speech_to_text/voice_training.dart';
+import 'package:app_kallah_pos/core/common/voice_search_test_view.dart';
 
 void main() {
   test('normalization preserves Tamil and applies explicit corrections', () {
@@ -53,5 +54,15 @@ void main() {
   test('training scope rejects path traversal', () {
     expect(() => VoiceTrainingScope(tenantUid: '../x', branchUid: 'b'),
         throwsArgumentError);
+  });
+  test('five voice test products resolve from their Tamil names', () {
+    for (final product in voiceSearchTestProducts) {
+      final result = VoiceSearch.rank(
+        query: product.aliases.first,
+        candidates: voiceSearchTestProducts,
+        limit: 5,
+      );
+      expect(result.first.id, product.id, reason: product.name);
+    }
   });
 }

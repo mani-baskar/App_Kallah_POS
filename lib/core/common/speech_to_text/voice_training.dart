@@ -20,6 +20,29 @@ final class VoiceTrainingScope {
   final String branchUid;
 }
 
+
+final class VoiceTrainingSessionSummary {
+  const VoiceTrainingSessionSummary({
+    required this.sessionId,
+    required this.metadata,
+  });
+
+  final String sessionId;
+  final Map<String, dynamic> metadata;
+}
+
+final class VoiceTrainingSample {
+  const VoiceTrainingSample({
+    required this.sessionId,
+    required this.metadata,
+    required this.wavBytes,
+  });
+
+  final String sessionId;
+  final Map<String, dynamic> metadata;
+  final Uint8List wavBytes;
+}
+
 /// Encrypted single-file session envelope. No plaintext audio or JSON on disk.
 /// AAD binds the envelope to its tenant, branch and session.
 final class VoiceTrainingStore {
@@ -147,6 +170,120 @@ final class VoiceTrainingStore {
     payload['metadata'] = metadata;
     await _write(file, scope, sessionId, payload, key);
   });
+
+
+  /// Lists sessions only inside the supplied tenant/branch scope.
+  /// Audio remains encrypted on disk and is not returned by this method.
+  Future<List<VoiceTrainingSessionSummary>> listSessions(
+    VoiceTrainingScope scope,
+  ) =>
+      _serialize(() async {
+        final root = await _scopeDir(scope);
+        if (!await root.exists()) {
+          return const <VoiceTrainingSessionSummary>[];
+        }
+        final files = await root
+            .list(followLinks: false)
+            .where((item) => item is File && item.path.endsWith('.voice.enc'))
+            .cast<File>()
+            .toList();
+        if (files.isEmpty) {
+          return const <VoiceTrainingSessionSummary>[];
+        }
+        final key = await _key(scope);
+        final sessions = <VoiceTrainingSessionSummary>[];
+        for (final file in files) {
+          final filename = p.basename(file.path);
+          final id = filename.substring(
+            0,
+            filename.length - '.voice.enc'.length,
+          );
+          if (!RegExp(r'^[a-f0-9]{32}$').hasMatch(id)) continue;
+          final payload = await _read(file, scope, id, key);
+          final rawMetadata = payload['metadata'];
+          if (rawMetadata is! Map) {
+            throw StateError('voice_training_metadata_invalid');
+          }
+          sessions.add(VoiceTrainingSessionSummary(
+            sessionId: id,
+            metadata: Map<String, dynamic>.from(rawMetadata),
+          ));
+        }
+        sessions.sort((a, b) {
+          final aDate = DateTime.tryParse(
+                a.metadata['created_at_utc']?.toString() ?? '',
+              ) ??
+              DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
+          final bDate = DateTime.tryParse(
+                b.metadata['created_at_utc']?.toString() ?? '',
+              ) ??
+              DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
+          return bDate.compareTo(aDate);
+        });
+        return List.unmodifiable(sessions);
+      });
+
+  /// Decrypts a recording only into memory for playback; no plaintext file is
+  /// written to the application directory or shared storage.
+  Future<VoiceTrainingSample> readSession({
+    required VoiceTrainingScope scope,
+    required String sessionId,
+  }) =>
+      _serialize(() async {
+        final file = await _file(scope, sessionId);
+        if (!await file.exists()) throw StateError('voice_session_not_found');
+        final key = await _key(scope);
+        final payload = await _read(file, scope, sessionId, key);
+        if (payload['audio_format'] != 'wav_pcm16_mono_16000') {
+          throw StateError('voice_audio_format_unsupported');
+        }
+        final encoded = payload['audio_base64'];
+        final rawMetadata = payload['metadata'];
+        if (encoded is! String || rawMetadata is! Map) {
+          throw StateError('voice_training_payload_invalid');
+        }
+        return VoiceTrainingSample(
+          sessionId: sessionId,
+          metadata: Map<String, dynamic>.from(rawMetadata),
+          wavBytes: Uint8List.fromList(base64Decode(encoded)),
+        );
+      });
+
+  /// Test-only ground-truth label, restricted to the fixed product test flow.
+  /// It cannot annotate customer, supplier or live business sessions.
+  Future<void> confirmTestSelection({
+    required VoiceTrainingScope scope,
+    required String sessionId,
+    required String entityId,
+    required String entityName,
+    String? correctedTranscript,
+  }) =>
+      _serialize(() async {
+        if (entityId.trim().isEmpty || entityName.trim().isEmpty) {
+          throw ArgumentError('Test product selection is required');
+        }
+        final file = await _file(scope, sessionId);
+        final key = await _key(scope);
+        final payload = await _read(file, scope, sessionId, key);
+        final metadata = Map<String, dynamic>.from(payload['metadata'] as Map);
+        if (metadata['source_module'] != 'test_page' ||
+            metadata['entity_type'] != 'product' ||
+            metadata['training_consent'] != true) {
+          throw StateError('voice_test_selection_not_allowed');
+        }
+        if (metadata['selection_status'] != 'unconfirmed') {
+          throw StateError('voice_selection_already_confirmed');
+        }
+        metadata['selected_entity_id'] = entityId;
+        metadata['selected_entity_name'] = entityName;
+        metadata['corrected_transcript'] = correctedTranscript;
+        metadata['selection_status'] = 'confirmed';
+        metadata['selection_source'] = 'test_expected_product';
+        metadata['confirmed_at_utc'] = DateTime.now().toUtc().toIso8601String();
+        metadata['sync_status'] = 'Not Synced';
+        payload['metadata'] = metadata;
+        await _write(file, scope, sessionId, payload, key);
+      });
 
   Future<void> delete(VoiceTrainingScope scope, String id) =>
       _serialize(() async {
