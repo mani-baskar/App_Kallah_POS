@@ -257,7 +257,7 @@ void main() {
       expect(find.text('Total Price'), findsOneWidget);
       expect(find.text('No items'), findsOneWidget);
       expect(find.text('0 Items'), findsOneWidget);
-      expect(find.text('0.000 Quantity'), findsOneWidget);
+      expect(find.text('0.000 Qty'), findsOneWidget);
       expect(find.text('₹ 0.00'), findsOneWidget);
       expect(find.text('Hold'), findsOneWidget);
       expect(find.text('Cash'), findsOneWidget);
@@ -290,7 +290,7 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('picker-product-101')));
       await tester.pumpAndSettle();
       expect(find.text('1 Items'), findsOneWidget);
-      expect(find.text('1.000 Quantity'), findsOneWidget);
+      expect(find.text('1.000 Qty'), findsOneWidget);
       expect(find.text('₹ 211.00'), findsOneWidget);
 
       // Open Grid Column Selector on mobile (<600px) -> max 4 columns

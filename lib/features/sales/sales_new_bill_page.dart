@@ -907,25 +907,31 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
       for (final line in _lines) line.itemId: line.controller.text,
     };
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        _buildTopWorkspaceStrip(context),
-        if (_busy || _restoring) const LinearProgressIndicator(minHeight: 2),
-        Expanded(
-          child: _BillSplitWorkspace(
-            storageKey: '$_prefsPrefix.split.$_scopeKey',
-            minBillHeight:
-                148 *
-                (MediaQuery.textScalerOf(context).scale(13) / 13).clamp(
-                  1.0,
-                  2.5,
-                ),
-            bill: _buildBillPane(context, editable),
-            products: _buildCatalogPane(context, editable, quantities),
-          ),
-        ),
-      ],
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final wide =
+            constraints.maxWidth >= 900 &&
+            constraints.maxWidth > constraints.maxHeight;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (_busy || _restoring) const LinearProgressIndicator(minHeight: 2),
+            Expanded(
+              child: _BillSplitWorkspace(
+                storageKey: '$_prefsPrefix.split.$_scopeKey',
+                minBillHeight:
+                    196 *
+                    (MediaQuery.textScalerOf(context).scale(13) / 13).clamp(
+                      1.0,
+                      2.5,
+                    ),
+                bill: _buildBillPane(context, editable, wide: wide),
+                products: _buildCatalogPane(context, editable, quantities),
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
 
@@ -946,7 +952,7 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
             bottom: BorderSide(color: colors.outlineVariant, width: 1),
           ),
         ),
-        padding: const EdgeInsets.only(left: 8, right: 4),
+        padding: const EdgeInsets.symmetric(horizontal: 8),
         height: 46,
         child: Row(
           children: [
@@ -959,35 +965,11 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
                   children: [
                     Container(
                       padding: const EdgeInsets.symmetric(
-                        horizontal: 9,
-                        vertical: 4,
-                      ),
-                      decoration: BoxDecoration(
-                        color: totalBg,
-                        borderRadius: BorderRadius.circular(8),
-                        border: Border.all(
-                          color: totalColor.withValues(alpha: 0.30),
-                        ),
-                      ),
-                      child: Text(
-                        _totalFormatted,
-                        key: const ValueKey('bill-summary-total'),
-                        style: TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w800,
-                          color: totalColor,
-                          height: 1.1,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 7),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
                         horizontal: 8,
                         vertical: 4,
                       ),
                       decoration: BoxDecoration(
-                        color: colors.surface.withValues(alpha: 0.78),
+                        color: colors.surface.withValues(alpha: 0.82),
                         borderRadius: BorderRadius.circular(7),
                         border: Border.all(
                           color: colors.outlineVariant.withValues(alpha: 0.7),
@@ -1004,6 +986,7 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
                           const SizedBox(width: 4),
                           Text(
                             '${_lines.length} Items',
+                            key: const ValueKey('bill-summary-items'),
                             style: TextStyle(
                               fontSize: 12.5,
                               fontWeight: FontWeight.w600,
@@ -1021,7 +1004,8 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
                             ),
                           ),
                           Text(
-                            '$_totalQuantityFormatted Quantity',
+                            '$_totalQuantityFormatted Qty',
+                            key: const ValueKey('bill-summary-qty'),
                             style: TextStyle(
                               fontSize: 12.5,
                               fontWeight: FontWeight.w600,
@@ -1071,7 +1055,7 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
               icon: Icon(
                 _listeningSpeech ? Icons.mic : Icons.mic_none,
                 color: _listeningSpeech ? Colors.redAccent : null,
-                size: 21,
+                size: 20,
               ),
             ),
             IconButton(
@@ -1079,7 +1063,7 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
               tooltip: 'Scan barcode / QR',
               visualDensity: VisualDensity.compact,
               onPressed: _busy ? null : () => _scanBarcode(),
-              icon: const Icon(Icons.qr_code_scanner, size: 21),
+              icon: const Icon(Icons.qr_code_scanner, size: 20),
             ),
             if (widget.onToggleFullscreen != null)
               IconButton(
@@ -1093,16 +1077,44 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
                   widget.isFullscreen
                       ? Icons.fullscreen_exit
                       : Icons.fullscreen,
-                  size: 22,
+                  size: 21,
                 ),
               ),
+            const SizedBox(width: 4),
+            Container(
+              padding: const EdgeInsets.symmetric(
+                horizontal: 10,
+                vertical: 5,
+              ),
+              decoration: BoxDecoration(
+                color: totalBg,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(
+                  color: totalColor.withValues(alpha: 0.35),
+                ),
+              ),
+              child: Text(
+                _totalFormatted,
+                key: const ValueKey('bill-summary-total'),
+                style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w800,
+                  color: totalColor,
+                  height: 1.1,
+                ),
+              ),
+            ),
           ],
         ),
       ),
     );
   }
 
-  Widget _buildBillPane(BuildContext context, bool editable) {
+  Widget _buildBillPane(
+    BuildContext context,
+    bool editable, {
+    required bool wide,
+  }) {
     final baseTheme = Theme.of(context);
     return Theme(
       data: baseTheme.copyWith(
@@ -1126,6 +1138,11 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
           color: Colors.white,
           child: Column(
             children: [
+              // Keep the top summary strip in the outer app theme right above the bill table.
+              Theme(
+                data: baseTheme,
+                child: Builder(builder: _buildTopWorkspaceStrip),
+              ),
               if (_error != null)
                 _BillNoticeBanner(
                   message: _error!,
@@ -1146,35 +1163,39 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
                 ),
               ),
               _BillActionsBar(
-                children: [
-                  _BillCustomerDropdown(
-                    customers: _customers,
-                    value: _customerId,
-                    selectedLabel: _customerName,
-                    enabled: editable,
-                    onSelect: (id) => setState(() {
-                      _customerId = id;
-                      _customerName = _customers[id];
-                    }),
-                    onClear: () => setState(() {
-                      _customerId = null;
-                      _customerName = null;
-                    }),
-                    onBrowse: _browseCustomers,
-                    onNew: _createNewCustomer,
-                  ),
-                  TextButton(
+                wide: wide,
+                customerControl: _BillCustomerDropdown(
+                  customers: _customers,
+                  value: _customerId,
+                  selectedLabel: _customerName,
+                  enabled: editable,
+                  expandedWidth: wide,
+                  onSelect: (id) => setState(() {
+                    _customerId = id;
+                    _customerName = _customers[id];
+                  }),
+                  onClear: () => setState(() {
+                    _customerId = null;
+                    _customerName = null;
+                  }),
+                  onBrowse: _browseCustomers,
+                  onNew: _createNewCustomer,
+                ),
+                actionButtons: [
+                  OutlinedButton(
                     key: const ValueKey('bill-hold'),
-                    onPressed: editable ? () => _submitCheckout('HOLD') : null,
-                    child: Text(
-                      'Hold',
-                      style: TextStyle(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: editable
+                          ? const Color(0xFF1A56DB)
+                          : const Color(0xFF9E9E9E),
+                      side: BorderSide(
                         color: editable
-                            ? const Color(0xFF1A56DB)
-                            : const Color(0xFF9E9E9E),
-                        fontWeight: FontWeight.w600,
+                            ? const Color(0xFF1A56DB).withValues(alpha: 0.45)
+                            : const Color(0xFFD0D0D0),
                       ),
                     ),
+                    onPressed: editable ? () => _submitCheckout('HOLD') : null,
+                    child: const Text('Hold'),
                   ),
                   FilledButton(
                     key: const ValueKey('bill-cash'),
@@ -2751,69 +2772,132 @@ class _BillQtyCellInput extends StatelessWidget {
 // =============================================================================
 
 class _BillActionsBar extends StatelessWidget {
-  const _BillActionsBar({required this.children});
-  final List<Widget> children;
+  const _BillActionsBar({
+    required this.customerControl,
+    required this.actionButtons,
+    required this.wide,
+  });
+
+  final Widget customerControl;
+  final List<Widget> actionButtons;
+  final bool wide;
 
   @override
-  Widget build(BuildContext context) => Material(
-    color: Colors.white,
-    child: Theme(
-      data: Theme.of(context).copyWith(
-        filledButtonTheme: FilledButtonThemeData(
-          style: FilledButton.styleFrom(
-            minimumSize: const Size(52, 36),
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(6),
-            ),
-            textStyle: const TextStyle(
-              fontSize: 14,
-              height: 1.2,
-              fontWeight: FontWeight.w600,
-            ),
+  Widget build(BuildContext context) {
+    final buttonHeight = wide ? 44.0 : 36.0;
+    final barTheme = Theme.of(context).copyWith(
+      filledButtonTheme: FilledButtonThemeData(
+        style: FilledButton.styleFrom(
+          minimumSize: Size(52, buttonHeight),
+          padding: EdgeInsets.symmetric(
+            horizontal: wide ? 14 : 12,
+            vertical: wide ? 8 : 4,
           ),
-        ),
-        textButtonTheme: TextButtonThemeData(
-          style: TextButton.styleFrom(
-            minimumSize: const Size(48, 36),
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(6),
-            ),
-            textStyle: const TextStyle(
-              fontSize: 14,
-              height: 1.2,
-              fontWeight: FontWeight.w600,
-            ),
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(8),
+          ),
+          textStyle: TextStyle(
+            fontSize: wide ? 14.5 : 14,
+            height: 1.2,
+            fontWeight: FontWeight.w600,
           ),
         ),
       ),
-      child: SingleChildScrollView(
-        key: const ValueKey('bill-action-scroll'),
-        scrollDirection: Axis.horizontal,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 40),
-            child: Row(
-              children: [
-                for (final child in children)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 2.5),
-                    child: child,
+      outlinedButtonTheme: OutlinedButtonThemeData(
+        style: OutlinedButton.styleFrom(
+          minimumSize: Size(52, buttonHeight),
+          padding: EdgeInsets.symmetric(
+            horizontal: wide ? 14 : 10,
+            vertical: wide ? 8 : 4,
+          ),
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(8),
+          ),
+          textStyle: TextStyle(
+            fontSize: wide ? 14.5 : 14,
+            height: 1.2,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      ),
+    );
+
+    return Material(
+      color: Colors.white,
+      child: DecoratedBox(
+        decoration: const BoxDecoration(
+          border: Border(top: BorderSide(color: Color(0xFFE5E7EB), width: 1)),
+        ),
+        child: Theme(
+          data: barTheme,
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              // On Windows/wide screens, justify-expand buttons up to 680px,
+              // then cap width and center neatly when the bill pane gets wider.
+              if (wide && constraints.maxWidth >= 360) {
+                return Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 8,
                   ),
-              ],
-            ),
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 680),
+                      child: SizedBox(
+                        height: buttonHeight,
+                        child: Row(
+                          children: [
+                            Expanded(flex: 3, child: customerControl),
+                            for (final btn in actionButtons) ...[
+                              const SizedBox(width: 8),
+                              Expanded(flex: 2, child: btn),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              }
+              return SingleChildScrollView(
+                key: const ValueKey('bill-action-scroll'),
+                scrollDirection: Axis.horizontal,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 6,
+                    vertical: 4,
+                  ),
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(minHeight: buttonHeight + 4),
+                    child: Row(
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 2.5),
+                          child: customerControl,
+                        ),
+                        for (final child in actionButtons)
+                          Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 2.5,
+                            ),
+                            child: child,
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+              );
+            },
           ),
         ),
       ),
-    ),
-  );
+    );
+  }
 }
 
-class _BillCustomerDropdown extends StatelessWidget {
+class _BillCustomerDropdown extends StatefulWidget {
   const _BillCustomerDropdown({
     required this.customers,
     required this.value,
@@ -2823,83 +2907,171 @@ class _BillCustomerDropdown extends StatelessWidget {
     required this.onClear,
     required this.onBrowse,
     required this.onNew,
+    this.expandedWidth = false,
   });
 
   final Map<int, String> customers;
   final int? value;
   final String? selectedLabel;
   final bool enabled;
+  final bool expandedWidth;
   final ValueChanged<int> onSelect;
   final VoidCallback onClear;
   final VoidCallback onBrowse;
   final VoidCallback onNew;
 
   @override
+  State<_BillCustomerDropdown> createState() => _BillCustomerDropdownState();
+}
+
+class _BillCustomerDropdownState extends State<_BillCustomerDropdown> {
+  final GlobalKey _anchorKey = GlobalKey();
+
+  Future<void> _openMenu(Map<int, String> options) async {
+    if (!widget.enabled) return;
+    final box = _anchorKey.currentContext?.findRenderObject() as RenderBox?;
+    final overlay =
+        Overlay.of(context).context.findRenderObject() as RenderBox?;
+    if (box == null || overlay == null) return;
+
+    final topLeft = box.localToGlobal(Offset.zero, ancestor: overlay);
+    final bottomRight = box.localToGlobal(
+      box.size.bottomRight(Offset.zero),
+      ancestor: overlay,
+    );
+    final rect = Rect.fromPoints(topLeft, bottomRight);
+    final menuHeight = (options.length * 44.0).clamp(120.0, 320.0);
+    final openAbove = topLeft.dy > menuHeight + 12;
+    final anchorRect = openAbove
+        ? Rect.fromLTWH(rect.left, rect.top - menuHeight, rect.width, rect.height)
+        : rect;
+
+    final chosen = await showMenu<int>(
+      context: context,
+      color: Colors.white,
+      constraints: BoxConstraints(
+        minWidth: rect.width.clamp(190.0, 320.0),
+        maxWidth: 320.0,
+        maxHeight: 340.0,
+      ),
+      position: RelativeRect.fromRect(anchorRect, Offset.zero & overlay.size),
+      items: [
+        for (final entry in options.entries)
+          PopupMenuItem<int>(
+            value: entry.key,
+            height: 40,
+            child: Row(
+              children: [
+                Icon(
+                  entry.key == -1
+                      ? Icons.person_add_alt_1_outlined
+                      : entry.key == -2
+                      ? Icons.search
+                      : Icons.person_outline,
+                  size: 16,
+                  color: const Color(0xFF454545),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    entry.value,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: (widget.value ?? -3) == entry.key
+                          ? FontWeight.w700
+                          : FontWeight.w500,
+                      color: const Color(0xFF202124),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+      ],
+    );
+
+    if (chosen == null) return;
+    if (chosen == -1) {
+      widget.onNew();
+    } else if (chosen == -2) {
+      widget.onBrowse();
+    } else if (chosen == -3) {
+      widget.onClear();
+    } else if (chosen > 0) {
+      widget.onSelect(chosen);
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
     final previewRows = <int, String>{};
-    for (final entry in customers.entries.take(25)) {
+    for (final entry in widget.customers.entries.take(25)) {
       previewRows[entry.key] = entry.value;
     }
     final options = <int, String>{
       -1: 'New customer...',
       -3: 'Walk in Customer',
       ...previewRows,
-      if (value != null && !previewRows.containsKey(value))
-        value!: selectedLabel ?? 'Customer #$value',
+      if (widget.value != null && !previewRows.containsKey(widget.value))
+        widget.value!: widget.selectedLabel ?? 'Customer #${widget.value}',
       -2: 'Search customer...',
     };
+    final currentLabel =
+        options[widget.value ?? -3] ??
+        widget.selectedLabel ??
+        'Walk in Customer';
 
+    final button = InkWell(
+      key: _anchorKey,
+      borderRadius: BorderRadius.circular(8),
+      onTap: widget.enabled ? () => _openMenu(options) : null,
+      child: Container(
+        key: const ValueKey('bill-customer'),
+        height: widget.expandedWidth ? 44 : 36,
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        decoration: BoxDecoration(
+          color: const Color(0xFFF8F9FA),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: const Color(0xFFD0D5DD)),
+        ),
+        child: Row(
+          children: [
+            const Icon(
+              Icons.person_outline,
+              size: 16,
+              color: Color(0xFF475467),
+            ),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(
+                currentLabel,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w600,
+                  color: Color(0xFF202124),
+                ),
+              ),
+            ),
+            const Icon(
+              Icons.arrow_drop_down,
+              size: 20,
+              color: Color(0xFF475467),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    if (widget.expandedWidth) {
+      return button;
+    }
     return SizedBox(
       width: MediaQuery.textScalerOf(context).scale(152),
-      child: DropdownButton<int>(
-        key: const ValueKey('bill-customer'),
-        value: value ?? -3,
-        isDense: true,
-        isExpanded: true,
-        underline: const SizedBox.shrink(),
-        dropdownColor: Colors.white,
-        style: const TextStyle(
-          fontSize: 14,
-          height: 1.2,
-          color: Color(0xFF202124),
-        ),
-        selectedItemBuilder: (_) => [
-          for (final entry in options.entries)
-            Align(
-              alignment: Alignment.centerLeft,
-              child: Text(
-                entry.value,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(color: Color(0xFF202124)),
-              ),
-            ),
-        ],
-        items: [
-          for (final entry in options.entries)
-            DropdownMenuItem<int>(
-              value: entry.key,
-              child: Text(
-                entry.value,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ),
-        ],
-        onChanged: !enabled
-            ? null
-            : (chosen) {
-                if (chosen == -1) {
-                  onNew();
-                } else if (chosen == -2) {
-                  onBrowse();
-                } else if (chosen == -3) {
-                  onClear();
-                } else if (chosen != null && chosen > 0) {
-                  onSelect(chosen);
-                }
-              },
-      ),
+      child: button,
     );
   }
 }
