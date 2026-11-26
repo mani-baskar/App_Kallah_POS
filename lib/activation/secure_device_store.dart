@@ -152,7 +152,10 @@ class ActivationSession {
 
 class SecureDeviceStore {
   SecureDeviceStore({FlutterSecureStorage? storage})
-      : _storage = storage ?? const FlutterSecureStorage();
+      : _storage = storage ??
+            const FlutterSecureStorage(
+              wOptions: WindowsOptions(),
+            );
 
   static const String _activationRecordKey = 'kallah.activation.record.v1';
   static const String _installationInstanceKey =

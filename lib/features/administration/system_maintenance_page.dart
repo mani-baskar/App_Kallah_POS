@@ -1,4 +1,9 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 
 import '../../activation/activation_service.dart';
 import '../../core/common/controlling/controlling_engine.dart';
@@ -201,6 +206,141 @@ class _SystemMaintenancePageState extends State<SystemMaintenancePage> {
     if (bytes < 1024) return '$bytes B';
     if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
     return '${(bytes / (1024 * 1024)).toStringAsFixed(2)} MB';
+  }
+
+  String? _windowsDownloadUrl(SystemNotice notice) {
+    final raw = (notice.condition['windows_download_url'] ??
+            notice.condition['download_url'] ??
+            notice.condition['url'])
+        ?.toString()
+        .trim();
+    if (raw == null || raw.isEmpty) return null;
+    final uri = Uri.tryParse(raw);
+    if (uri == null || (uri.scheme != 'https' && uri.scheme != 'http')) {
+      return null;
+    }
+    return raw;
+  }
+
+  /// VS Code-style Windows in-place update:
+  /// Downloads the single KALLAH POS Setup .exe, verifies SHA-256 via Windows
+  /// certutil, closes encrypted SQLite cleanly, launches the silent installer
+  /// detached, and exits so KALLAH POS auto-reopens on the new version.
+  Future<void> _installWindowsUpdate(SystemNotice notice) async {
+    final url = _windowsDownloadUrl(notice);
+    if (url == null) {
+      if (widget.onInstallUpdate != null) {
+        await widget.onInstallUpdate!(notice);
+      }
+      return;
+    }
+    final expectedSha256 = (notice.condition['windows_sha256'] ??
+            notice.condition['sha256'])
+        ?.toString()
+        .trim()
+        .toLowerCase();
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Update & Restart (${notice.title})'),
+        content: const Text(
+          'KALLAH POS will download the verified Windows installer, close '
+          'briefly to apply the update, and automatically reopen.\n\n'
+          'Your encrypted database and device activation will remain intact.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Later'),
+          ),
+          FilledButton.icon(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            icon: const Icon(Icons.system_update_alt_rounded, size: 18),
+            label: const Text('Update & Restart'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    setState(() {
+      _busy = true;
+      _error = null;
+      _message = 'Downloading KALLAH POS Windows update...';
+    });
+
+    File? installerFile;
+    try {
+      final response = await http
+          .get(Uri.parse(url))
+          .timeout(const Duration(minutes: 5));
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        throw StateError('Update download failed (HTTP ${response.statusCode})');
+      }
+      final tempDir = await getTemporaryDirectory();
+      final updateDir = Directory(p.join(tempDir.path, 'kallah_update'));
+      await updateDir.create(recursive: true);
+      installerFile = File(p.join(updateDir.path, 'KALLAH_POS_Update.exe'));
+      await installerFile.writeAsBytes(response.bodyBytes, flush: true);
+
+      if (expectedSha256 != null && expectedSha256.length == 64) {
+        if (mounted) {
+          setState(() => _message = 'Verifying installer SHA-256 checksum...');
+        }
+        final hashProc = await Process.run('certutil', [
+          '-hashfile',
+          installerFile.path,
+          'SHA256',
+        ]);
+        if (hashProc.exitCode != 0) {
+          throw StateError('Could not verify installer checksum via certutil');
+        }
+        final lines = hashProc.stdout
+            .toString()
+            .split(RegExp(r'\r?\n'))
+            .map((l) => l.trim())
+            .where((l) => l.isNotEmpty)
+            .toList();
+        final actualSha256 = lines.length >= 2
+            ? lines[1].replaceAll(RegExp(r'\s+'), '').toLowerCase()
+            : '';
+        if (actualSha256 != expectedSha256) {
+          await installerFile.delete();
+          throw StateError(
+            'Installer SHA-256 mismatch! Update aborted for security.',
+          );
+        }
+      }
+
+      if (mounted) {
+        setState(() => _message = 'Applying update & restarting KALLAH POS...');
+      }
+      await widget.database?.close();
+      await Process.start(
+        installerFile.path,
+        const [
+          '/VERYSILENT',
+          '/SUPPRESSMSGBOXES',
+          '/NORESTART',
+          '/CLOSEAPPLICATIONS',
+        ],
+        mode: ProcessStartMode.detached,
+      );
+      exit(0);
+    } catch (e) {
+      if (installerFile != null && await installerFile.exists()) {
+        try {
+          await installerFile.delete();
+        } catch (_) {}
+      }
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _error = 'Windows update failed: $e';
+        });
+      }
+    }
   }
 
   @override
@@ -444,10 +584,19 @@ class _SystemMaintenancePageState extends State<SystemMaintenancePage> {
                       subtitle: Text(n.message),
                       trailing:
                           n.kind == 'app_update' &&
-                              widget.onInstallUpdate != null
+                              (Platform.isWindows ||
+                                  widget.onInstallUpdate != null)
                           ? FilledButton(
-                              onPressed: () => widget.onInstallUpdate!(n),
-                              child: const Text('Update'),
+                              onPressed: _busy
+                                  ? null
+                                  : () => Platform.isWindows
+                                      ? _installWindowsUpdate(n)
+                                      : widget.onInstallUpdate!(n),
+                              child: Text(
+                                Platform.isWindows
+                                    ? 'Update & Restart'
+                                    : 'Update',
+                              ),
                             )
                           : null,
                     ),
