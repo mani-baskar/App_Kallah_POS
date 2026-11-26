@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -9,9 +10,182 @@ import 'package:printing/printing.dart';
 
 typedef OutputAuthorization = Future<void> Function();
 
+/// Supported paper presets covering POS thermal rolls and standard color sheets.
+enum PrintPaperPreset {
+  thermal58,
+  thermal80,
+  a4Color,
+  a5Color;
+
+  String get title => switch (this) {
+    PrintPaperPreset.thermal58 => 'Thermal 58mm',
+    PrintPaperPreset.thermal80 => 'Thermal 80mm',
+    PrintPaperPreset.a4Color => 'A4 Color',
+    PrintPaperPreset.a5Color => 'A5 Color',
+  };
+
+  String get subtitle => switch (this) {
+    PrintPaperPreset.thermal58 => '2-inch POS receipt roll',
+    PrintPaperPreset.thermal80 => '3-inch POS receipt roll',
+    PrintPaperPreset.a4Color => 'Canon / Inkjet / Laser full page',
+    PrintPaperPreset.a5Color => 'Half-page color invoice',
+  };
+
+  bool get isThermal =>
+      this == PrintPaperPreset.thermal58 || this == PrintPaperPreset.thermal80;
+
+  PdfPageFormat get pageFormat => switch (this) {
+    PrintPaperPreset.thermal58 => const PdfPageFormat(
+      58 * PdfPageFormat.mm,
+      double.infinity,
+      marginAll: 3 * PdfPageFormat.mm,
+    ),
+    PrintPaperPreset.thermal80 => const PdfPageFormat(
+      80 * PdfPageFormat.mm,
+      double.infinity,
+      marginAll: 4 * PdfPageFormat.mm,
+    ),
+    PrintPaperPreset.a4Color => PdfPageFormat.a4,
+    PrintPaperPreset.a5Color => PdfPageFormat.a5,
+  };
+}
+
+enum PrinterCategory {
+  thermal,
+  colorOrStandard,
+  virtualPdf;
+
+  String get badgeLabel => switch (this) {
+    PrinterCategory.thermal => 'Thermal',
+    PrinterCategory.colorOrStandard => 'Color / Standard',
+    PrinterCategory.virtualPdf => 'Virtual PDF',
+  };
+}
+
+class DiscoveredPrinter {
+  const DiscoveredPrinter({
+    required this.printer,
+    required this.category,
+  });
+
+  final Printer printer;
+  final PrinterCategory category;
+
+  String get name => printer.name;
+  String get url => printer.url;
+  bool get isDefault => printer.isDefault;
+  bool get isAvailable => printer.isAvailable;
+  String? get model => printer.model;
+  String? get location => printer.location;
+
+  PrintPaperPreset get suggestedPreset => switch (category) {
+    PrinterCategory.thermal => PrintPaperPreset.thermal80,
+    PrinterCategory.colorOrStandard => PrintPaperPreset.a4Color,
+    PrinterCategory.virtualPdf => PrintPaperPreset.a4Color,
+  };
+}
+
+class ReceiptLineItem {
+  const ReceiptLineItem({
+    required this.name,
+    required this.qty,
+    required this.rate,
+    required this.amount,
+  });
+
+  final String name;
+  final String qty;
+  final String rate;
+  final String amount;
+}
+
 /// Rendering and OS output share a permission callback owned by the module.
 /// This engine never posts a transaction or marks a document delivered.
 abstract final class PrintEngine {
+  static final RegExp _thermalHint = RegExp(
+    r'thermal|receipt|pos[\s_-]?\d*|58\s?mm|80\s?mm|xprinter|epson\s*tm|'
+    r'star\s*tsp|bixolon|rugtek|tvs[\s_-]?rp|rongta|gprinter|hoin|sewoo|'
+    r'zywell|citizen\s*ct|sunmi|munbyn|everycom|shreyans|bluprints',
+    caseSensitive: false,
+  );
+
+  static final RegExp _virtualHint = RegExp(
+    r'microsoft\s+print\s+to\s+pdf|save\s+as\s+pdf|pdf\s*printer|'
+    r'xps\s+document|onenote|fax|foxit\s+pdf|adobe\s+pdf|cutepdf|pdf24',
+    caseSensitive: false,
+  );
+
+  static PrinterCategory classifyPrinter(Printer printer) {
+    final haystack =
+        '${printer.name} ${printer.model ?? ''} ${printer.comment ?? ''}';
+    if (_virtualHint.hasMatch(haystack)) {
+      return PrinterCategory.virtualPdf;
+    }
+    if (_thermalHint.hasMatch(haystack)) {
+      return PrinterCategory.thermal;
+    }
+    return PrinterCategory.colorOrStandard;
+  }
+
+  static Future<PrintingInfo> capabilities({
+    Duration timeout = const Duration(seconds: 4),
+  }) async {
+    try {
+      return await Printing.info().timeout(
+        timeout,
+        onTimeout: () => PrintingInfo.unavailable,
+      );
+    } catch (_) {
+      return PrintingInfo.unavailable;
+    }
+  }
+
+  /// Lists OS-installed printers when supported (Windows/macOS/Linux).
+  /// On Android/iOS, returns an empty list because the native print sheet
+  /// handles Wi-Fi / Canon / Thermal print service discovery.
+  static Future<List<DiscoveredPrinter>> listPrinters({
+    Duration timeout = const Duration(seconds: 6),
+  }) async {
+    final info = await capabilities(timeout: timeout);
+    if (!info.canListPrinters) {
+      return const [];
+    }
+    final raw = await Printing.listPrinters().timeout(
+      timeout,
+      onTimeout: () => const [],
+    );
+    final discovered = raw
+        .map(
+          (printer) => DiscoveredPrinter(
+            printer: printer,
+            category: classifyPrinter(printer),
+          ),
+        )
+        .toList();
+    discovered.sort((a, b) {
+      if (a.isDefault != b.isDefault) return a.isDefault ? -1 : 1;
+      final aVirtual = a.category == PrinterCategory.virtualPdf;
+      final bVirtual = b.category == PrinterCategory.virtualPdf;
+      if (aVirtual != bVirtual) return aVirtual ? 1 : -1;
+      if (a.isAvailable != b.isAvailable) return a.isAvailable ? -1 : 1;
+      return a.name.toLowerCase().compareTo(b.name.toLowerCase());
+    });
+    return discovered;
+  }
+
+  static PdfPageFormat _finiteMultiPageFormat(PdfPageFormat format) {
+    if (format.height.isFinite) return format;
+    // MultiPage requires a finite page height; fall back to a tall thermal slice.
+    return PdfPageFormat(
+      format.width,
+      297 * PdfPageFormat.mm,
+      marginLeft: format.marginLeft,
+      marginRight: format.marginRight,
+      marginTop: format.marginTop,
+      marginBottom: format.marginBottom,
+    );
+  }
+
   static Future<Uint8List> tablePdf({
     required String title,
     required List<String> headers,
@@ -27,23 +201,27 @@ abstract final class PrintEngine {
         rows.any((row) => row.length != headers.length)) {
       throw ArgumentError('Invalid or oversized document table');
     }
-    final width = format.availableWidth;
-    final heading = await localText(title, size: 16, maxWidth: width);
+    final safeFormat = _finiteMultiPageFormat(format);
+    final width = math.max(60.0, safeFormat.availableWidth);
+    final cellMaxWidth = math.max(24.0, width / headers.length - 8);
+    final heading = await localText(title, size: 16, maxWidth: width, bold: true);
     final description = [
       for (final line in details) await localText(line, maxWidth: width),
     ];
     final table = <pw.TableRow>[];
     for (final row in [headers, ...rows]) {
+      final isHeader = table.isEmpty;
       table.add(
         pw.TableRow(
-          repeat: table.isEmpty,
+          repeat: isHeader,
           children: [
             for (final cell in row)
               pw.Padding(
                 padding: const pw.EdgeInsets.all(4),
                 child: await localText(
                   cell,
-                  maxWidth: width / headers.length - 8,
+                  maxWidth: cellMaxWidth,
+                  bold: isHeader,
                 ),
               ),
           ],
@@ -53,7 +231,7 @@ abstract final class PrintEngine {
     final document = pw.Document(title: title, author: 'KALLAH POS');
     document.addPage(
       pw.MultiPage(
-        pageFormat: format,
+        pageFormat: safeFormat,
         maxPages: 200,
         header: (_) => heading,
         footer: (context) => pw.Text(
@@ -74,29 +252,660 @@ abstract final class PrintEngine {
     return document.save();
   }
 
+  /// Generates a monochrome continuous-roll thermal receipt (58mm or 80mm).
+  static Future<Uint8List> receiptPdf({
+    required String shopName,
+    String? subtitle,
+    required String invoiceNo,
+    required String dateTimeText,
+    required String paymentMode,
+    required List<ReceiptLineItem> items,
+    required String subtotalText,
+    required String taxText,
+    required String grandTotalText,
+    String? footerNote,
+    PrintPaperPreset preset = PrintPaperPreset.thermal80,
+  }) async {
+    final format = preset.isThermal
+        ? preset.pageFormat
+        : PrintPaperPreset.thermal80.pageFormat;
+    final width = math.max(100.0, format.availableWidth);
+    final isNarrow = preset == PrintPaperPreset.thermal58;
+    final titleSize = isNarrow ? 11.0 : 13.0;
+    final bodySize = isNarrow ? 7.5 : 8.5;
+    final totalSize = isNarrow ? 10.0 : 11.5;
+
+    final shopWidget = await localText(
+      shopName,
+      size: titleSize,
+      maxWidth: width,
+      bold: true,
+      textAlign: TextAlign.center,
+    );
+    final subtitleWidget = subtitle != null && subtitle.trim().isNotEmpty
+        ? await localText(
+            subtitle,
+            size: bodySize,
+            maxWidth: width,
+            textAlign: TextAlign.center,
+          )
+        : null;
+    final metaInvoice = await localText(
+      'Bill: $invoiceNo',
+      size: bodySize,
+      maxWidth: width,
+    );
+    final metaDate = await localText(
+      'Date: $dateTimeText',
+      size: bodySize,
+      maxWidth: width,
+    );
+    final metaMode = await localText(
+      'Mode: $paymentMode',
+      size: bodySize,
+      maxWidth: width,
+    );
+
+    final itemWidgets = <pw.Widget>[];
+    final nameColWidth = width * 0.56;
+    final amountColWidth = width * 0.40;
+    for (final item in items) {
+      final nameWidget = await localText(
+        item.name,
+        size: bodySize,
+        maxWidth: nameColWidth,
+        bold: true,
+      );
+      final qtyRateWidget = await localText(
+        '${item.qty} x ${item.rate}',
+        size: bodySize - 0.5,
+        maxWidth: nameColWidth,
+      );
+      final amtWidget = await localText(
+        item.amount,
+        size: bodySize,
+        maxWidth: amountColWidth,
+        bold: true,
+        textAlign: TextAlign.right,
+      );
+      itemWidgets.add(
+        pw.Padding(
+          padding: const pw.EdgeInsets.symmetric(vertical: 2),
+          child: pw.Row(
+            crossAxisAlignment: pw.CrossAxisAlignment.start,
+            children: [
+              pw.Expanded(
+                child: pw.Column(
+                  crossAxisAlignment: pw.CrossAxisAlignment.start,
+                  children: [nameWidget, qtyRateWidget],
+                ),
+              ),
+              pw.SizedBox(width: 4),
+              pw.Align(alignment: pw.Alignment.topRight, child: amtWidget),
+            ],
+          ),
+        ),
+      );
+    }
+
+    final subLabel = await localText('Subtotal', size: bodySize, maxWidth: width * 0.5);
+    final subVal = await localText(subtotalText, size: bodySize, maxWidth: width * 0.45);
+    final taxLabel = await localText('GST / Tax', size: bodySize, maxWidth: width * 0.5);
+    final taxVal = await localText(taxText, size: bodySize, maxWidth: width * 0.45);
+    final grandLabel = await localText(
+      'TOTAL',
+      size: totalSize,
+      maxWidth: width * 0.45,
+      bold: true,
+    );
+    final grandVal = await localText(
+      grandTotalText,
+      size: totalSize,
+      maxWidth: width * 0.5,
+      bold: true,
+    );
+    final footerWidget = footerNote != null && footerNote.trim().isNotEmpty
+        ? await localText(
+            footerNote,
+            size: bodySize,
+            maxWidth: width,
+            textAlign: TextAlign.center,
+          )
+        : null;
+
+    pw.Widget dashedDivider() => pw.Padding(
+      padding: const pw.EdgeInsets.symmetric(vertical: 4),
+      child: pw.Divider(
+        height: 1,
+        thickness: 0.7,
+        borderStyle: pw.BorderStyle.dashed,
+        color: PdfColors.black,
+      ),
+    );
+
+    final document = pw.Document(title: invoiceNo, author: 'KALLAH POS');
+    document.addPage(
+      pw.Page(
+        pageFormat: format,
+        build: (_) => pw.Column(
+          crossAxisAlignment: pw.CrossAxisAlignment.stretch,
+          mainAxisSize: pw.MainAxisSize.min,
+          children: [
+            pw.Center(child: shopWidget),
+            if (subtitleWidget != null) ...[
+              pw.SizedBox(height: 2),
+              pw.Center(child: subtitleWidget),
+            ],
+            dashedDivider(),
+            metaInvoice,
+            metaDate,
+            metaMode,
+            dashedDivider(),
+            pw.Row(
+              mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+              children: [
+                pw.Text(
+                  'ITEM',
+                  style: pw.TextStyle(
+                    fontSize: bodySize,
+                    fontWeight: pw.FontWeight.bold,
+                  ),
+                ),
+                pw.Text(
+                  'AMOUNT',
+                  style: pw.TextStyle(
+                    fontSize: bodySize,
+                    fontWeight: pw.FontWeight.bold,
+                  ),
+                ),
+              ],
+            ),
+            dashedDivider(),
+            ...itemWidgets,
+            dashedDivider(),
+            pw.Row(
+              mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+              children: [subLabel, subVal],
+            ),
+            pw.SizedBox(height: 2),
+            pw.Row(
+              mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+              children: [taxLabel, taxVal],
+            ),
+            dashedDivider(),
+            pw.Row(
+              mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+              children: [grandLabel, grandVal],
+            ),
+            dashedDivider(),
+            if (footerWidget != null) ...[
+              pw.SizedBox(height: 2),
+              pw.Center(child: footerWidget),
+            ],
+            pw.SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+    return document.save();
+  }
+
+  /// Generates a full-color A4 or A5 invoice ideal for Canon / Inkjet / Laser printers.
+  static Future<Uint8List> colorInvoicePdf({
+    required String shopName,
+    String? subtitle,
+    required String invoiceNo,
+    required String dateTimeText,
+    required String customerName,
+    required String paymentMode,
+    required List<ReceiptLineItem> items,
+    required String subtotalText,
+    required String taxText,
+    required String grandTotalText,
+    String? footerNote,
+    bool includeColorCalibrationBar = true,
+    PrintPaperPreset preset = PrintPaperPreset.a4Color,
+  }) async {
+    final format = preset == PrintPaperPreset.a5Color
+        ? PdfPageFormat.a5
+        : PdfPageFormat.a4;
+    final width = format.availableWidth;
+    final isCompact = preset == PrintPaperPreset.a5Color;
+    final bodySize = isCompact ? 8.5 : 10.0;
+    final brandPrimary = PdfColor.fromInt(0xFF0F766E);
+    final brandAccent = PdfColor.fromInt(0xFFD83731);
+    final softBg = PdfColor.fromInt(0xFFF0FDFA);
+    final borderCol = PdfColor.fromInt(0xFFCBD5E1);
+
+    final shopHeader = await localText(
+      shopName,
+      size: isCompact ? 15 : 18,
+      maxWidth: width * 0.62,
+      bold: true,
+      color: PdfColors.white,
+    );
+    final subtitleHeader = subtitle != null && subtitle.trim().isNotEmpty
+        ? await localText(
+            subtitle,
+            size: isCompact ? 8.5 : 9.5,
+            maxWidth: width * 0.62,
+            color: PdfColors.white,
+          )
+        : null;
+    final badgeTitle = await localText(
+      'TAX INVOICE · TEST',
+      size: isCompact ? 9 : 11,
+      maxWidth: width * 0.32,
+      bold: true,
+      color: PdfColors.white,
+      textAlign: TextAlign.right,
+    );
+    final customerWidget = await localText(
+      'Customer: $customerName',
+      size: bodySize,
+      maxWidth: width * 0.5,
+      bold: true,
+    );
+    final billMeta = await localText(
+      'Bill No: $invoiceNo  |  Date: $dateTimeText  |  Mode: $paymentMode',
+      size: bodySize - 0.5,
+      maxWidth: width,
+    );
+
+    final tableRows = <pw.TableRow>[
+      pw.TableRow(
+        decoration: pw.BoxDecoration(color: brandPrimary),
+        repeat: true,
+        children: [
+          for (final h in ['Item Description', 'Qty', 'Rate', 'Amount'])
+            pw.Padding(
+              padding: const pw.EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+              child: pw.Text(
+                h,
+                style: pw.TextStyle(
+                  color: PdfColors.white,
+                  fontSize: bodySize,
+                  fontWeight: pw.FontWeight.bold,
+                ),
+              ),
+            ),
+        ],
+      ),
+    ];
+
+    for (var i = 0; i < items.length; i++) {
+      final item = items[i];
+      tableRows.add(
+        pw.TableRow(
+          decoration: pw.BoxDecoration(
+            color: i.isOdd ? softBg : PdfColors.white,
+          ),
+          children: [
+            pw.Padding(
+              padding: const pw.EdgeInsets.all(6),
+              child: await localText(
+                item.name,
+                size: bodySize,
+                maxWidth: width * 0.44,
+              ),
+            ),
+            pw.Padding(
+              padding: const pw.EdgeInsets.all(6),
+              child: await localText(
+                item.qty,
+                size: bodySize,
+                maxWidth: width * 0.14,
+              ),
+            ),
+            pw.Padding(
+              padding: const pw.EdgeInsets.all(6),
+              child: await localText(
+                item.rate,
+                size: bodySize,
+                maxWidth: width * 0.18,
+              ),
+            ),
+            pw.Padding(
+              padding: const pw.EdgeInsets.all(6),
+              child: await localText(
+                item.amount,
+                size: bodySize,
+                maxWidth: width * 0.20,
+                bold: true,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    final subtotalVal = await localText(subtotalText, size: bodySize, maxWidth: 110);
+    final taxVal = await localText(taxText, size: bodySize, maxWidth: 110);
+    final grandVal = await localText(
+      grandTotalText,
+      size: bodySize + 2,
+      maxWidth: 120,
+      bold: true,
+      color: PdfColors.white,
+    );
+    final footerWidget = footerNote != null && footerNote.trim().isNotEmpty
+        ? await localText(footerNote, size: bodySize - 0.5, maxWidth: width)
+        : null;
+
+    final document = pw.Document(title: invoiceNo, author: 'KALLAH POS');
+    document.addPage(
+      pw.MultiPage(
+        pageFormat: format,
+        maxPages: 50,
+        build: (_) => [
+          pw.Container(
+            padding: const pw.EdgeInsets.all(14),
+            decoration: pw.BoxDecoration(
+              color: brandPrimary,
+              borderRadius: const pw.BorderRadius.all(pw.Radius.circular(8)),
+            ),
+            child: pw.Row(
+              mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+              crossAxisAlignment: pw.CrossAxisAlignment.start,
+              children: [
+                pw.Expanded(
+                  child: pw.Column(
+                    crossAxisAlignment: pw.CrossAxisAlignment.start,
+                    children: [
+                      shopHeader,
+                      if (subtitleHeader != null) ...[
+                        pw.SizedBox(height: 3),
+                        subtitleHeader,
+                      ],
+                    ],
+                  ),
+                ),
+                pw.Container(
+                  padding: const pw.EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 5,
+                  ),
+                  decoration: pw.BoxDecoration(
+                    color: brandAccent,
+                    borderRadius: const pw.BorderRadius.all(
+                      pw.Radius.circular(6),
+                    ),
+                  ),
+                  child: badgeTitle,
+                ),
+              ],
+            ),
+          ),
+          pw.SizedBox(height: 12),
+          pw.Container(
+            padding: const pw.EdgeInsets.all(10),
+            decoration: pw.BoxDecoration(
+              color: softBg,
+              border: pw.Border.all(color: borderCol),
+              borderRadius: const pw.BorderRadius.all(pw.Radius.circular(6)),
+            ),
+            child: pw.Column(
+              crossAxisAlignment: pw.CrossAxisAlignment.start,
+              children: [
+                customerWidget,
+                pw.SizedBox(height: 4),
+                billMeta,
+              ],
+            ),
+          ),
+          pw.SizedBox(height: 12),
+          pw.Table(
+            border: pw.TableBorder.all(color: borderCol, width: 0.6),
+            columnWidths: const {
+              0: pw.FlexColumnWidth(4),
+              1: pw.FlexColumnWidth(1.3),
+              2: pw.FlexColumnWidth(1.8),
+              3: pw.FlexColumnWidth(2),
+            },
+            children: tableRows,
+          ),
+          pw.SizedBox(height: 12),
+          pw.Align(
+            alignment: pw.Alignment.centerRight,
+            child: pw.Container(
+              width: isCompact ? 190 : 230,
+              decoration: pw.BoxDecoration(
+                border: pw.Border.all(color: borderCol),
+                borderRadius: const pw.BorderRadius.all(pw.Radius.circular(6)),
+              ),
+              child: pw.Column(
+                children: [
+                  pw.Padding(
+                    padding: const pw.EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 5,
+                    ),
+                    child: pw.Row(
+                      mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+                      children: [
+                        pw.Text('Subtotal', style: pw.TextStyle(fontSize: bodySize)),
+                        subtotalVal,
+                      ],
+                    ),
+                  ),
+                  pw.Padding(
+                    padding: const pw.EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 5,
+                    ),
+                    child: pw.Row(
+                      mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+                      children: [
+                        pw.Text('GST (5%)', style: pw.TextStyle(fontSize: bodySize)),
+                        taxVal,
+                      ],
+                    ),
+                  ),
+                  pw.Container(
+                    padding: const pw.EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 7,
+                    ),
+                    decoration: pw.BoxDecoration(
+                      color: brandPrimary,
+                      borderRadius: const pw.BorderRadius.vertical(
+                        bottom: pw.Radius.circular(5),
+                      ),
+                    ),
+                    child: pw.Row(
+                      mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+                      children: [
+                        pw.Text(
+                          'GRAND TOTAL',
+                          style: pw.TextStyle(
+                            color: PdfColors.white,
+                            fontSize: bodySize + 1,
+                            fontWeight: pw.FontWeight.bold,
+                          ),
+                        ),
+                        grandVal,
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          if (includeColorCalibrationBar) ...[
+            pw.SizedBox(height: 16),
+            pw.Text(
+              'Color Printer Calibration Strip (CMYK + Brand)',
+              style: pw.TextStyle(
+                fontSize: 8,
+                color: PdfColors.grey700,
+                fontWeight: pw.FontWeight.bold,
+              ),
+            ),
+            pw.SizedBox(height: 4),
+            pw.Row(
+              children: [
+                for (final swatch in [
+                  ('Cyan', PdfColor.fromInt(0xFF00BCD4)),
+                  ('Magenta', PdfColor.fromInt(0xFFE91E63)),
+                  ('Yellow', PdfColor.fromInt(0xFFFFC107)),
+                  ('Black', PdfColors.black),
+                  ('Teal', brandPrimary),
+                  ('Coral', brandAccent),
+                ])
+                  pw.Expanded(
+                    child: pw.Container(
+                      height: 18,
+                      alignment: pw.Alignment.center,
+                      color: swatch.$2,
+                      child: pw.Text(
+                        swatch.$1,
+                        style: pw.TextStyle(
+                          fontSize: 7,
+                          color: swatch.$1 == 'Yellow'
+                              ? PdfColors.black
+                              : PdfColors.white,
+                          fontWeight: pw.FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ],
+          if (footerWidget != null) ...[
+            pw.SizedBox(height: 14),
+            pw.Divider(color: borderCol),
+            footerWidget,
+          ],
+        ],
+      ),
+    );
+    return document.save();
+  }
+
+  /// Builds a ready-to-print sample document for testing Thermal or Color printers.
+  static Future<Uint8List> buildTestDocument({
+    required PrintPaperPreset preset,
+    bool includeTamil = true,
+    bool includeColorStrip = true,
+    String? targetPrinterName,
+  }) {
+    final now = DateTime.now();
+    String pad2(int v) => v.toString().padLeft(2, '0');
+    final stamp =
+        '${pad2(now.day)}-${pad2(now.month)}-${now.year} ${pad2(now.hour)}:${pad2(now.minute)}';
+    final currency = includeTamil ? '₹' : 'Rs.';
+    final shopName = includeTamil ? 'KALLAH POS · கல்லா' : 'KALLAH POS';
+    final subtitle = targetPrinterName != null && targetPrinterName.isNotEmpty
+        ? 'Print Test · $targetPrinterName'
+        : 'Print Engine Diagnostic · ${preset.title}';
+    final items = [
+      ReceiptLineItem(
+        name: includeTamil ? 'Filter Coffee · பில்டர் காபி' : 'Filter Coffee',
+        qty: '2',
+        rate: '${currency}25.00',
+        amount: '${currency}50.00',
+      ),
+      ReceiptLineItem(
+        name: includeTamil ? 'Masala Dosa · மசாலா தோசை' : 'Masala Dosa',
+        qty: '1',
+        rate: '${currency}80.00',
+        amount: '${currency}80.00',
+      ),
+      ReceiptLineItem(
+        name: includeTamil ? 'Tea · தேநீர்' : 'Tea',
+        qty: '3',
+        rate: '${currency}15.00',
+        amount: '${currency}45.00',
+      ),
+    ];
+    final footer = includeTamil
+        ? 'நன்றி! மீண்டும் வருக · Thank you for choosing KALLAH POS'
+        : 'Thank you for choosing KALLAH POS';
+
+    if (preset.isThermal) {
+      return receiptPdf(
+        shopName: shopName,
+        subtitle: subtitle,
+        invoiceNo: 'TEST-THM-001',
+        dateTimeText: stamp,
+        paymentMode: 'CASH / UPI TEST',
+        items: items,
+        subtotalText: '${currency}175.00',
+        taxText: '${currency}8.75',
+        grandTotalText: '${currency}183.75',
+        footerNote: footer,
+        preset: preset,
+      );
+    }
+
+    return colorInvoicePdf(
+      shopName: shopName,
+      subtitle: subtitle,
+      invoiceNo: 'TEST-CLR-001',
+      dateTimeText: stamp,
+      customerName: includeTamil ? 'Walk-in Customer · வாடிக்கையாளர்' : 'Walk-in Customer',
+      paymentMode: 'UPI · PAID',
+      items: items,
+      subtotalText: '${currency}175.00',
+      taxText: '${currency}8.75',
+      grandTotalText: '${currency}183.75',
+      footerNote: footer,
+      includeColorCalibrationBar: includeColorStrip,
+      preset: preset,
+    );
+  }
+
   /// Native Flutter shaping supplies local Tamil and other script glyphs.
-  /// Complex text is embedded as a bounded image, so offline output does not
-  /// depend on fetching fonts while the user prints an invoice.
+  /// Complex text is embedded as a transparent bounded image, so offline output
+  /// works cleanly on both white thermal paper and colored invoice headers.
   static Future<pw.Widget> localText(
     String value, {
     double size = 10,
     double maxWidth = 140,
+    PdfColor color = PdfColors.black,
+    bool bold = false,
+    TextAlign textAlign = TextAlign.left,
   }) async {
+    if (value.isEmpty) {
+      return pw.SizedBox.shrink();
+    }
     if (value.length > 2000 || !maxWidth.isFinite || maxWidth < 10) {
       throw ArgumentError('Text exceeds print limits');
     }
-    if (value.runes.every((r) => r >= 32 && r <= 126)) {
-      return pw.Text(value, style: pw.TextStyle(fontSize: size));
+    if (value.runes.every((r) => (r >= 32 && r <= 126) || r == 10)) {
+      final pwAlign = switch (textAlign) {
+        TextAlign.center => pw.TextAlign.center,
+        TextAlign.right || TextAlign.end => pw.TextAlign.right,
+        _ => pw.TextAlign.left,
+      };
+      return pw.Text(
+        value,
+        textAlign: pwAlign,
+        style: pw.TextStyle(
+          fontSize: size,
+          color: color,
+          fontWeight: bold ? pw.FontWeight.bold : pw.FontWeight.normal,
+        ),
+      );
     }
     const scale = 3.0;
+    final uiColor = Color.fromARGB(
+      (color.alpha * 255).round().clamp(0, 255),
+      (color.red * 255).round().clamp(0, 255),
+      (color.green * 255).round().clamp(0, 255),
+      (color.blue * 255).round().clamp(0, 255),
+    );
     final painter = TextPainter(
       text: TextSpan(
         text: value,
         style: TextStyle(
-          color: const Color(0xff000000),
+          color: uiColor,
           fontSize: size * scale,
+          fontWeight: bold ? FontWeight.w700 : FontWeight.w400,
         ),
       ),
+      textAlign: textAlign,
       textDirection: TextDirection.ltr,
     )..layout(maxWidth: maxWidth * scale);
     if (painter.height > 6000) {
@@ -105,7 +914,6 @@ abstract final class PrintEngine {
     }
     final recorder = ui.PictureRecorder();
     final canvas = Canvas(recorder);
-    canvas.drawColor(const Color(0xffffffff), BlendMode.src);
     painter.paint(canvas, Offset.zero);
     final picture = recorder.endRecording();
     ui.Image? image;
@@ -142,22 +950,58 @@ abstract final class PrintEngine {
     return '${bounded.isEmpty ? 'KALLAH' : bounded}.$extension';
   }
 
+  /// Prints to a specific discovered [printer] using direct printing when
+  /// supported (Windows/Desktop), or falls back to the OS Print Dialog
+  /// (Android/iOS or when [forceSystemDialog] is true).
+  static Future<bool> printToPrinter({
+    required Uint8List bytes,
+    required String name,
+    required OutputAuthorization authorize,
+    Printer? printer,
+    PdfPageFormat format = PdfPageFormat.a4,
+    bool usePrinterSettings = false,
+    bool forceSystemDialog = false,
+  }) async {
+    validatePdf(bytes);
+    await authorize();
+    final info = await capabilities();
+    if (!forceSystemDialog && printer != null && info.directPrint) {
+      return Printing.directPrintPdf(
+        printer: printer,
+        name: filename(name, 'pdf'),
+        format: format,
+        dynamicLayout: false,
+        usePrinterSettings: usePrinterSettings,
+        onLayout: (_) async {
+          await authorize();
+          return bytes;
+        },
+      );
+    }
+    return Printing.layoutPdf(
+      name: filename(name, 'pdf'),
+      format: format,
+      dynamicLayout: false,
+      usePrinterSettings: usePrinterSettings,
+      onLayout: (_) async {
+        await authorize();
+        return bytes;
+      },
+    );
+  }
+
   static Future<bool> printPdf({
     required Uint8List bytes,
     required String name,
     required OutputAuthorization authorize,
     PdfPageFormat format = PdfPageFormat.a4,
   }) async {
-    validatePdf(bytes);
-    await authorize();
-    return Printing.layoutPdf(
-      name: filename(name, 'pdf'),
+    return printToPrinter(
+      bytes: bytes,
+      name: name,
+      authorize: authorize,
       format: format,
-      dynamicLayout: false,
-      onLayout: (_) async {
-        await authorize();
-        return bytes;
-      },
+      forceSystemDialog: true,
     );
   }
 
@@ -182,6 +1026,7 @@ abstract final class PrintEngine {
     required String name,
     required OutputAuthorization authorize,
     PdfPageFormat format = PdfPageFormat.a4,
+    Printer? targetPrinter,
   }) async {
     validatePdf(bytes);
     await authorize();
@@ -191,7 +1036,7 @@ abstract final class PrintEngine {
         builder: (_) => Scaffold(
           appBar: AppBar(title: Text(name)),
           body: PdfPreview(
-            initialPageFormat: format,
+            initialPageFormat: _finiteMultiPageFormat(format),
             canChangePageFormat: false,
             canChangeOrientation: false,
             allowSharing: false,
@@ -221,14 +1066,17 @@ abstract final class PrintEngine {
                 },
               ),
               IconButton(
-                tooltip: 'Print',
+                tooltip: targetPrinter != null
+                    ? 'Print to ${targetPrinter.name}'
+                    : 'Print',
                 icon: const Icon(Icons.print_outlined),
                 onPressed: () async {
                   try {
-                    await printPdf(
+                    await printToPrinter(
                       bytes: bytes,
                       name: name,
                       authorize: authorize,
+                      printer: targetPrinter,
                       format: format,
                     );
                   } catch (error) {

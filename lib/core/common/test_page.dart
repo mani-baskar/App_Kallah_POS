@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'horizontal_scroll_template_view.dart';
+import 'print/print_test_view.dart';
 import 'vertical_scroll_template_view.dart';
 import 'sub_module_template_view.dart';
 
@@ -26,17 +27,17 @@ class _TestPageState extends State<TestPage> {
     required IconData icon,
   }) {
     final selected = _selected == index;
-    final action = () => setState(() => _selected = index);
+    void action() => setState(() => _selected = index);
     if (selected) {
       return FilledButton.icon(
-        key: ValueKey('test-template-button-' + index.toString()),
+        key: ValueKey('test-template-button-$index'),
         onPressed: action,
         icon: Icon(icon, size: 18),
         label: Text(title),
       );
     }
     return OutlinedButton.icon(
-      key: ValueKey('test-template-button-' + index.toString()),
+      key: ValueKey('test-template-button-$index'),
       onPressed: action,
       icon: Icon(icon, size: 18),
       label: Text(title),
@@ -85,6 +86,12 @@ class _TestPageState extends State<TestPage> {
                         icon: Icons.share_outlined,
                       ),
                     ],
+                    const SizedBox(width: 8),
+                    _button(
+                      index: 4,
+                      title: 'Print Test',
+                      icon: Icons.print_outlined,
+                    ),
                   ],
                 ),
               ),
@@ -95,6 +102,7 @@ class _TestPageState extends State<TestPage> {
               0 => const HorizontalScrollTemplateView(),
               1 => const VerticalScrollTemplateView(),
               2 => const SubModuleTemplateView(),
+              4 => const PrintTestView(),
               _ => widget.shareTestBuilder?.call(context) ??
                   const Center(child: Text('Share test unavailable')),
             },

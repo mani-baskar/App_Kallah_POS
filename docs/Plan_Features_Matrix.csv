@@ -1,0 +1,581 @@
+﻿Module / Submodule / Function,Mini,Silver,Gold,Diamond,Purpose & Business Benefit (Tanglish)
+admin,0,1,1,1,"Shop settings, user permissions, device license, cloud backup/sync & bulk Excel data management-ah ore idathula control panna."
+admin.overview,0,1,1,1,"Admin home screen — system health, sync status, license alerts & quick shortcuts paaka."
+admin.overview.open,0,1,1,1,Admin dashboard open panni shop system health-ah quick-ah check panna.
+admin.overview.system_status_summary,0,1,1,1,"App, database & local POS status ellam normal-ah irukka nu ore paarvai-la paaka."
+admin.overview.sync_attention,0,1,1,1,Cloud sync pending/failed items iruntha alert paathu data loss thaduka.
+admin.overview.license_attention,0,1,1,1,Plan expiry date & device limit near-ah iruntha munnadiye warning paaka.
+admin.overview.permission_filtered_shortcuts,0,1,1,1,User role-ku allow aana admin shortcuts mattum clean-ah kaata.
+admin.data_management,0,0,1,1,"Excel/CSV template download panni bulk data import, duplicate check & full data export panna."
+admin.data_management.open,0,0,1,1,Bulk Excel/CSV import-export & data management screen open panna.
+admin.data_management.download_excel_template,0,0,1,1,Products/customers bulk upload panna ready-made Excel template download panna.
+admin.data_management.validate_import,0,0,1,1,Excel upload panrathuku munnadi error/format check panni thappu data ulla pogama thaduka.
+admin.data_management.confirm_local_import,0,0,1,1,Validated Excel data-va local POS database-la safe-ah bulk import panna.
+admin.data_management.verify_import_access,0,0,1,1,Authorized owner/manager mattum bulk import panna access verify panna.
+admin.data_management.duplicate_record_check,0,0,1,1,Same product/customer rendu thadava import aagama duplicate check panna.
+admin.data_management.export_business_data,0,0,1,1,"Shop data (products, bills, customers) Excel/CSV-ah export panni backup/CA-ku anupa."
+admin.data_management.data_quality_review,0,0,1,1,"Missing price, GST, phone mathiri incomplete records-ah kandupudichu sari panna."
+admin.data_management.v2_onboarding_mapping,0,0,1,1,Pazhaya billing software data-va KALLAH POS format-ku easy-ah map panni migrate panna.
+admin.access_security,0,0,1,1,"Staff role permissions, security timeout, audit logs & critical change approval control panna."
+admin.access_security.open,0,0,1,1,Role permissions & security controls screen open panna.
+admin.access_security.role_permission_matrix,0,0,1,1,"Owner, Manager, Cashier roles-ku ethu allow/block nu table-la set panna."
+admin.access_security.function_permission_policy,0,0,1,1,Ovvoru specific button/feature-kum fine-grained permission policy set panna.
+admin.access_security.access_denied_feedback,0,0,1,1,Permission illatha staff click panna clear message kaati misuse thaduka.
+admin.access_security.session_timeout_policy,0,0,1,1,POS idle-ah iruntha auto-lock aagura time set panni counter security kaapatha.
+admin.access_security.audit_log_view,0,0,0,1,Yaar eppo bill delete/edit/discount pannanga nu complete security audit log paaka.
+admin.access_security.critical_change_approval,0,0,0,1,"Price change, bill void mathiri critical actions-ku owner approval mandatory aaka."
+admin.license_devices,0,1,1,1,"Subscription plan details, connected devices list, user mapping & device quota manage panna."
+admin.license_devices.open,0,1,1,1,Subscription plan & connected devices management screen open panna.
+admin.license_devices.plan_summary,0,1,1,1,"Current plan (Mini/Silver/Gold/Diamond), validity & active benefits paaka."
+admin.license_devices.device_quota,0,1,1,1,"Plan-la ethana device allow, ethana ippo use-la iruku nu count paaka."
+admin.license_devices.device_list,0,1,1,1,Shop-la connected aana ella Android & Windows POS devices list paaka.
+admin.license_devices.device_user_mapping,0,0,1,1,Entha billing device-la entha staff login panna mudiyum nu map panna.
+admin.license_devices.activation_health,0,1,1,1,Device license & activation status healthy-ah irukka nu verify panna.
+admin.license_devices.device_reassignment_request,0,0,0,1,Pazhaya phone/PC maathum pothu license-ah puthu device-ku safe-ah shift panna.
+admin.business_settings,0,1,1,1,"GST tax defaults, invoice number format, thermal/A4 receipt template & printer/barcode setup panna."
+admin.business_settings.open,0,1,1,1,"Shop billing, tax & printer settings screen open panna."
+admin.business_settings.tax_defaults,0,1,1,1,Default GST % & tax-inclusive/exclusive billing rules set panna.
+admin.business_settings.financial_period,0,1,1,1,Shop financial year (Apr–Mar) set panni accounting & bill series correct-ah vaika.
+admin.business_settings.invoice_numbering,0,1,1,1,Custom bill prefix & starting number (e.g. INV-2026-001) set panna.
+admin.business_settings.receipt_template,0,1,1,1,"Shop name, logo, GSTIN, footer thank-you note-oda receipt design set panna."
+admin.business_settings.printer_setup,0,1,1,1,Bluetooth/USB thermal (58mm/80mm) & A4 printer connect panni test print eduka.
+admin.business_settings.barcode_printer_setup,0,1,1,1,Product sticker print panna barcode label printer & label size configure panna.
+admin.business_settings.settings_validation,0,1,1,1,Settings save panrathuku munnadi missing/wrong values check panni error thaduka.
+admin.backup_sync,0,1,1,1,"Encrypted local backup, cloud sync queue retry, restore preview & sync conflict resolve panna."
+admin.backup_sync.open,0,1,1,1,Encrypted backup & cloud sync status screen open panna.
+admin.backup_sync.create_encrypted_backup,0,1,1,1,Shop database-ah password-encrypted backup file-ah instant-ah save panna.
+admin.backup_sync.restore_preview,0,0,0,1,Backup restore panrathuku munnadi athula ulla data preview paathu confirm panna.
+admin.backup_sync.business_sync_queue,0,1,1,1,Offline-la potta bills/entries cloud-ku sync aaga wait panra queue paaka.
+admin.backup_sync.retry_business_sync,0,1,1,1,Network problem-ala fail aana sync items-ah 1-click-la retry panni upload panna.
+admin.backup_sync.system_sync_status,0,1,1,1,Last sync time & server connection health live-ah check panna.
+admin.backup_sync.sync_conflict_review,0,0,1,1,Rendu device-la ore item edit aana sync conflict-ah paathu correct version choose panna.
+admin.system_maintenance,0,1,1,1,"Module/feature status check, safe cache cleanup, app updates & health diagnostics paaka."
+admin.system_maintenance.open,0,1,1,1,App health & system maintenance screen open panna.
+admin.system_maintenance.module_catalog_status,0,1,1,1,Plan-la entha modules active/locked nu status check panna.
+admin.system_maintenance.feature_catalog_status,0,1,1,1,Individual features enable/disable status verify panna.
+admin.system_maintenance.safe_cache_cleanup,0,1,1,1,Unwanted temp cache clean panni POS app-ah fast-ah run panna (business data safe).
+admin.system_maintenance.update_availability,0,1,1,1,Puthiya KALLAH POS app update vanthurukka nu check panna.
+admin.system_maintenance.app_health,0,1,1,1,"Local SQLite DB size, storage & performance health diagnostics paaka."
+assets,0,0,0,1,"Shop-la irukura AC, fridge, billing PC, machine mathiri assets-ah register panni maintenance, warranty & AMC track panna."
+assets.overview,0,0,0,1,"Branch assets total count, health status, upcoming maintenance & warranty expiry summary paaka."
+assets.overview.open,0,0,0,1,Assets & equipment overview screen open panna.
+assets.overview.branch_asset_health,0,0,0,1,Shop machines working vs under-repair health status paaka.
+assets.overview.asset_count,0,0,0,1,"Total registered shop assets (AC, fridge, PC, printer) count paaka."
+assets.overview.maintenance_due_summary,0,0,0,1,Upcoming scheduled servicing due alerts paathu breakdown thaduka.
+assets.overview.coverage_due_summary,0,0,0,1,Warranty/AMC expire aaga pora machines alert munnadiye paaka.
+assets.asset_register,0,0,0,1,"Puthiya machine/equipment register panni purchase bill, supplier link & QR label generate panna."
+assets.asset_register.list_assets,0,0,0,1,Shop-la ulla ella machines/equipment list search & filter panna.
+assets.asset_register.register_asset,0,0,0,1,"Puthiya equipment model, serial no, purchase date & value register panna."
+assets.asset_register.purchase_reference,0,0,0,1,Asset vaanguna purchase invoice-ah direct-ah link panni proof vaika.
+assets.asset_register.supplier_reference,0,0,0,1,Asset vendor/dealer contact details link panni service call easy aaka.
+assets.asset_register.qr_label,0,0,0,1,Asset-ku QR sticker print panni scan panna udane full repair/warranty history paaka.
+assets.maintenance,0,0,0,1,"Equipment fault report, work order, technician assign, preventive plan & repair cost track panna."
+assets.maintenance.open,0,0,0,1,Asset repair & maintenance screen open panna.
+assets.maintenance.report_fault,0,0,0,1,Machine problem vandhathum staff fault report log panna.
+assets.maintenance.create_work_order,0,0,0,1,Repair panrathuku official service work order create panna.
+assets.maintenance.assign_technician,0,0,0,1,Internal/external technician assign panni repair progress track panna.
+assets.maintenance.preventive_plan,0,0,0,1,"AC service, printer clean mathiri periodic maintenance schedule set panna."
+assets.maintenance.parts_inventory_handoff,0,0,0,1,Repair-ku use aana spare parts-ah inventory-la link panna.
+assets.maintenance.maintenance_charge_source,0,0,0,1,Repair labour & spare cost record panni machine selavu track panna.
+assets.maintenance.expense_source_handoff,0,0,0,1,Maintenance bill-ah automatic-ah shop expenses-la post panna.
+assets.maintenance.downtime_tracking,0,0,0,1,Machine evlo hours/days repair-la irunthuchu nu downtime track panna.
+assets.asset_assignment,0,0,0,1,Asset-ah entha staff use panranga nu assign/return panni offboarding clearance check panna.
+assets.asset_assignment.open,0,0,0,1,Asset staff assignment screen open panna.
+assets.asset_assignment.assign_custodian,0,0,0,1,"Laptop, tab, delivery bike entha staff responsibility-la iruku nu assign panna."
+assets.asset_assignment.return_asset,0,0,0,1,Staff asset thiruppi koduthatha condition notes-oda record panna.
+assets.asset_assignment.offboarding_asset_clearance,0,0,0,1,Staff velai vidum pothu avanga kaiyila ulla shop assets return aacha nu check panna.
+assets.asset_assignment.inter_branch_transfer_request,0,0,0,1,Oru branch-la irunthu inoru branch-ku machine/equipment shift panna track panna.
+assets.warranty_amc,0,0,0,1,"Warranty claim eligibility check, AMC contract tracking & renewal decision eduka."
+assets.warranty_amc.open,0,0,0,1,Warranty & AMC contracts screen open panna.
+assets.warranty_amc.coverage_eligibility,0,0,0,1,Machine fault aana free warranty/AMC cover aaguma nu instant-ah check panna.
+assets.warranty_amc.create_warranty_claim,0,0,0,1,Warranty claim raise panni free repair/replacement miss pannama eduka.
+assets.warranty_amc.amc_contract,0,0,0,1,"Annual Maintenance Contract (AMC) terms, vendor & validity store panna."
+assets.warranty_amc.amc_renewal_decision,0,0,0,1,AMC renew panlama illa vendor maathalama nu cost paathu decide panna.
+assets.asset_lifecycle,0,0,0,1,"Asset total cost (TCO), depreciation value, replacement & old asset retirement/sale manage panna."
+assets.asset_lifecycle.open,0,0,0,1,Asset lifecycle & depreciation screen open panna.
+assets.asset_lifecycle.total_ownership_cost,0,0,0,1,Purchase + repair + AMC serthu oru machine total cost (TCO) paaka.
+assets.asset_lifecycle.replacement_request,0,0,0,1,Athigam repair aagura pazhaya machine maatha replacement request poda.
+assets.asset_lifecycle.depreciation_policy,0,0,0,1,Yearly asset depreciation calculate panni CA/balance sheet ready vaika.
+assets.asset_lifecycle.retirement_request,0,0,0,1,Use panna mudiyatha old asset-ah officially retire/scrap panna.
+assets.asset_lifecycle.asset_sale_handoff,0,0,0,1,Old equipment second-hand-la vitha sale value accounts-la record panna.
+assets.reports_alerts,0,0,0,1,"Out-of-service equipment alerts, notifications & asset reports navigation."
+assets.reports_alerts.open,0,0,0,1,Asset alerts & reports screen open panna.
+assets.reports_alerts.out_of_service_alert,0,0,0,1,Critical machine (e.g. billing PC/freezer) down aana urgent alert kaata.
+assets.reports_alerts.local_notification_handoff,0,0,0,1,Warranty/service reminders local notification-ah push panna.
+assets.reports_alerts.acknowledge_alert,0,0,0,1,Alert paathu action eduthatha acknowledge panni track panna.
+assets.reports_alerts.reports_navigation,0,0,0,1,Detailed asset register & maintenance cost reports-ku navigate panna.
+branches,0,0,1,1,"Multi-branch business setup, branch config, staff allocation & branch-to-branch stock transfer manage panna."
+branches.overview,0,0,1,1,Current branch identity & contact details quick-ah paaka.
+branches.overview.current_branch_identity,0,0,1,1,"Ippo login aayirukura branch name, code & status quick-ah paaka."
+branches.overview.contact_summary,0,0,1,1,"Branch address, phone & manager contact details paaka."
+branches.branch_management,0,0,1,1,Branch profile details & unique branch code view panna.
+branches.branch_management.profile_view,0,0,1,1,Branch complete profile & GST/business registration info view panna.
+branches.branch_management.branch_code_readonly,0,0,1,1,Unique branch code lock panni accidental edit thaduka.
+branches.staff_allocation,0,0,0,1,Branch-la work panra staff roster & temporary branch transfer request handle panna.
+branches.staff_allocation.current_roster,0,0,0,1,Entha branch-la entha staff ippo work panranga nu roster paaka.
+branches.staff_allocation.temporary_transfer_request,0,0,0,1,Leave/festival time-la oru staff-ah temporary-ah vera branch-ku shift panna.
+branches.branch_configuration,0,0,1,1,"Branch timings, receipt branding, invoice prefix, printer binding & payment modes set panna."
+branches.branch_configuration.opening_hours,0,0,1,1,Branch opening & closing timings configure panna.
+branches.branch_configuration.receipt_branding,0,0,1,1,"Ovvoru branch-kum own receipt header, address & logo set panna."
+branches.branch_configuration.invoice_prefix,0,0,1,1,"Branch-wise unique bill prefix (e.g. BR1-, BR2-) set panni confusion thaduka."
+branches.branch_configuration.printer_binding,0,0,1,1,Branch billing counters-ku thermal/A4 printers bind panna.
+branches.branch_configuration.allowed_payment_methods,0,0,1,1,Intha branch-la Cash/UPI/Credit ethu ethu allow nu control panna.
+branches.branch_configuration.service_mode,0,0,1,1,Branch Retail/Supermarket/Restaurant/Wholesale mode configure panna.
+branches.stock_transfer,0,0,0,1,"Oru branch-la irunthu inoru branch-ku stock dispatch, receive & discrepancy track panna."
+branches.stock_transfer.status_timeline,0,0,0,1,Branch-to-branch stock transfer live status (Dispatched -> In-Transit -> Received) paaka.
+branches.stock_transfer.inbound_inbox,0,0,0,1,Vera branch-la irunthu namaku vara stock transfers inbox-la paaka.
+branches.stock_transfer.receipt_discrepancy,0,0,0,1,Anupuna qty vs vandha qty difference iruntha shortage/damage flag panna.
+branches.stock_transfer.confirm_dispatch,0,0,0,1,Source branch-la irunthu stock anupum pothu dispatch confirm panna.
+branches.stock_transfer.confirm_receipt,0,0,0,1,Target branch-la sarakku vandhathum verify panni stock add panna.
+branches.branch_performance,0,0,0,1,Branch operational readiness & performance status review panna.
+branches.branch_performance.operational_readiness,0,0,0,1,"Branch billing, stock & staff readiness score compare panni expand panna."
+cash,0,1,1,1,"Daily cash drawer open/close, cash-in/out, shift handover, blind cash closing & bank deposit verify panna."
+cash.overview,0,1,1,1,"Today cash-in, expected drawer balance, shortage/excess variance & shift status live-ah paaka."
+cash.overview.open,0,1,1,1,Cash management dashboard open panni live drawer position paaka.
+cash.overview.cash_in_summary,0,1,1,1,Innaiku motham evlo cash ulla vanthuruku nu live summary paaka.
+cash.overview.expected_balance,0,1,1,1,Opening cash + cash sales - payouts = box-la evlo cash irukanum nu exact figure paaka.
+cash.overview.variance_summary,0,0,1,1,Actual counted cash vs system cash difference (shortage/excess) instant-ah paaka.
+cash.overview.current_shift_status,0,1,1,1,"Ippo cash counter open-ah closed-ah, yaar shift-la irukanga nu paaka."
+cash.overview.pending_approvals,0,0,0,1,Approval-kaga wait panra cash transfers & variance alerts paaka.
+cash.overview.cash_limit_alert,0,0,1,1,Cash box-la limit-ku mela panam serndha bank/locker-ku maatha alert kaata.
+cash.register,0,1,1,1,"Daily cash counter open/close, cashier assign & multi-drawer cash box manage panna."
+cash.register.open,0,1,1,1,Cash register setup & shift screen open panna.
+cash.register.assign_cashier,0,0,1,1,Specific cash drawer-ku responsible cashier-ah assign panni accountability vaika.
+cash.register.open_register,0,1,1,1,Morning opening float cash enter panni daily cash counter start panna.
+cash.register.close_register,0,1,1,1,Night closing cash count enter panni daily counter close panna.
+cash.register.multiple_drawers,0,0,1,1,2+ billing counters irukura shops-la ovvoru counter-kum separate cash box track panna.
+cash.payments,0,1,1,1,"Manual cash-in, petty cash, sale collection, supplier/expense/salary/refund cash entries poda."
+cash.payments.open,0,1,1,1,Cash in/out transactions entry screen open panna.
+cash.payments.manual_cash_in,0,1,1,1,Owner extra cash/change box-la potta manual cash-in entry poda.
+cash.payments.petty_cash_payout,0,1,1,1,"Tea, cleaning, auto charge mathiri chinna petty cash selava note panna."
+cash.payments.record_sale_collection,0,1,1,1,Cash sales & credit cash collections automatic-ah cash box-la add aaga.
+cash.payments.make_supplier_payment,0,0,1,1,Cash box-la irunthu supplier-ku direct cash payment koduthatha record panna.
+cash.payments.record_expense_cash_payment,0,1,1,1,Shop daily expense cash-la pay pannatha cash drawer-la minus panna.
+cash.payments.record_salary_cash_payment,0,0,0,1,Staff salary/advance cash-la koduthatha cash box & payroll-la sync panna.
+cash.payments.record_refund_cash_payout,0,1,1,1,Sales return cash refund koduthatha cash box-la accurate-ah minus panna.
+cash.payments.record_customer_advance,0,1,1,1,Customer cash-la kodutha advance panatha drawer-la record panna.
+cash.shifts,0,0,1,1,"Shift maarum pothu cash handover accept panna, history paaka & emergency cashier reassign panna."
+cash.shifts.open,0,0,1,1,Cashier shift handover screen open panna.
+cash.shifts.handover_receiver_acceptance,0,0,1,1,Next shift cashier cash count check panni accept panna handover confirm aaga.
+cash.shifts.shift_handover_history,0,0,1,1,Past shift handovers & cash counts history audit panna.
+cash.shifts.emergency_reassignment,0,0,0,1,Cashier sudden leave/emergency-la manager cash counter-ah safe-ah takeover panna.
+cash.reconciliation,0,0,1,1,"Blind cash closing (staff count vs system), variance approval & end-of-day cash close panna."
+cash.reconciliation.open,0,0,1,1,Cash reconciliation & EOD closing screen open panna.
+cash.reconciliation.blind_cash_closing,0,0,1,1,System amount kaatama cashier actual cash count poda vechu 100% honest closing eduka.
+cash.reconciliation.variance_approval,0,0,0,1,Cash shortage/excess iruntha owner reason verify panni approve/flag panna.
+cash.reconciliation.end_of_day_cash_close,0,0,1,1,Full day cash summary lock panni next day opening balance carry-forward panna.
+cash.transfers,0,0,1,1,Drawer-la irunthu manager/bank-ku cash transfer & inter-branch cash handoff track panna.
+cash.transfers.drawer_to_manager,0,0,1,1,Billing counter-la irunthu safe/manager kaiyila cash transfer record panna.
+cash.transfers.transfer_approval,0,0,0,1,Cash transfer-ah receiver/owner approve panni missing cash thaduka.
+cash.transfers.bank_deposit_request,0,0,1,1,Shop cash-ah bank-la deposit panna anupura request & slip track panna.
+cash.transfers.bank_settlement_verification,0,0,1,1,Bank deposit & UPI/card settlement bank account-la credit aacha nu verify panna.
+cash.transfers.interbranch_cash_handoff,0,0,0,1,Oru branch-la irunthu inoru branch-ku anupura cash transfer track panna.
+cash.audit,0,1,1,1,"Daily cash book, cashier-wise statement & source bill link check panni theft/mismatch thaduka."
+cash.audit.daily_cash_book,0,1,1,1,Complete daily cash book (all in/out entries) date-wise paaka.
+cash.audit.cashier_statement,0,0,1,1,Ovvoru cashier shift-wise evlo cash handle pannanga nu statement paaka.
+cash.audit.source_link_navigation,0,0,1,1,Cash entry click panna original bill/expense/refund document open panna.
+cash.audit.report_handoff,0,0,1,1,Cash audit screen-la irunthe financial cash-flow reports-ku jump panna.
+credit,0,1,1,1,"Customer udhaar (receivables) & supplier paaki (payables) rendu side credit-ayum tracking, collection & reminder panna."
+credit.overview,0,1,1,1,"Total customer varavendiya panam, supplier koduka vendiya panam, overdue & today due paaka."
+credit.overview.open,0,1,1,1,Credit & Dues dashboard open panni full udhaar status paaka.
+credit.overview.total_receivables,0,1,1,1,Customers-kitta irunthu motham evlo panam varavendi iruku nu live total paaka.
+credit.overview.total_payables,0,0,1,1,Suppliers-ku motham evlo panam koduka vendi iruku nu live total paaka.
+credit.overview.overdue_summary,0,1,1,1,Due date thaandi pending-la irukura risky overdue amount instant-ah paaka.
+credit.overview.due_today,0,1,1,1,Innaiku collect/pay panna vendiya dues list paathu cash flow plan panna.
+credit.overview.pending_acknowledgements,0,0,1,1,Supplier/customer confirm panna vendiya payment claims paaka.
+credit.accounts,0,1,1,1,"Customer-wise udhaar balance, credit limit, ageing & full statement paaka."
+credit.accounts.open,0,1,1,1,Customer credit accounts list screen open panna.
+credit.accounts.customer_outstanding,0,1,1,1,Ovvoru customer-oda exact pending udhaar balance paaka.
+credit.accounts.customer_credit_limit,0,1,1,1,Customer-ku maximum udhaar limit set panni bad debt risk control panna.
+credit.accounts.customer_credit_status,0,1,1,1,"Customer good payer-ah, overdue-ah, blocked-ah nu status badge paaka."
+credit.accounts.customer_due_ageing,0,0,1,1,"Customer paaki evlo naala (0-30, 31-60, 90+ days) pending iruku nu paaka."
+credit.accounts.customer_statement,0,1,1,1,Customer-oda full bill + payment ledger statement PDF/WhatsApp share panna.
+credit.accounts.credit_limit_change_request,0,0,0,1,Customer credit limit increase panna owner approval request anupa.
+credit.supplier_dues,0,0,1,1,"Supplier-wise paaki balance, ageing, statement & credit limit track panna."
+credit.supplier_dues.open,0,0,1,1,Supplier payables (koduka vendiya panam) list screen open panna.
+credit.supplier_dues.supplier_outstanding,0,0,1,1,Ovvoru supplier-kum evlo paaki kodukanum nu exact balance paaka.
+credit.supplier_dues.supplier_due_ageing,0,0,1,1,Supplier bills due date ageing paathu late penalty avoid panna.
+credit.supplier_dues.supplier_statement,0,0,1,1,Supplier-oda full purchase + payment ledger statement reconcile panna.
+credit.supplier_dues.supplier_credit_limit,0,0,1,1,Supplier namaku kodutha credit limit evlo use aayiruku nu track panna.
+credit.supplier_dues.payment_claim_status,0,0,1,1,Supplier-ku anupuna payment avanga confirm pannangala nu status paaka.
+credit.collections,0,1,1,1,"Customer credit collection, advance adjustment & due settlement entry poda."
+credit.collections.open,0,1,1,1,Customer credit collection screen open panna.
+credit.collections.record_customer_collection,0,1,1,1,Customer kodutha partial/full udhaar panatha Cash/UPI-la record panna.
+credit.collections.allocate_customer_payment,0,1,1,1,Vandha panatha specific old credit bills-ku allocate panni bill-wise clear panna.
+credit.collections.allocate_customer_advance,0,1,1,1,Customer munnadiye kodutha advance panatha puthu bill-la adjust panna.
+credit.collections.settle_customer_due,0,1,1,1,Customer full due clear aana udane account settled nu mark panna.
+credit.settlements,0,1,1,1,"Supplier payment allocate panna, return credit adjust panna & bad-debt write-off approve panna."
+credit.settlements.allocate_supplier_payment,0,0,1,1,Supplier-ku kodutha panatha specific purchase invoices-ku allocate panna.
+credit.settlements.open,0,1,1,1,Supplier payment settlement & adjustment screen open panna.
+credit.settlements.supplier_owner_payment_acceptance,0,0,1,1,Supplier payment settlement-ah owner verify/accept panni record lock panna.
+credit.settlements.approve_write_off,0,0,0,1,Vasool aagatha bad-debt amount-ah owner approval-oda clean-ah write-off panna.
+credit.settlements.customer_return_credit_adjustment,0,1,1,1,Sales return amount-ah customer credit balance-la auto-adjust panna.
+credit.due_management,0,0,1,1,"Ageing buckets (30/60/90 days), overdue list & due date extension manage panna."
+credit.due_management.aging_buckets,0,0,1,1,30/60/90+ days ageing buckets paathu old dues priority-ah collect panna.
+credit.due_management.overdue_queue,0,0,1,1,Due date thaandina customers/suppliers queue-ah daily follow-up panna.
+credit.due_management.due_date_extension_request,0,0,0,1,Genuine customer ketta due date extend panna approval-oda track panna.
+credit.follow_up,0,0,1,1,"Customer/supplier due reminders, payment promise date note & auto-reminder schedule panna."
+credit.follow_up.customer_due_reminder,0,0,1,1,Customer-ku polite WhatsApp/SMS payment reminder 1-tap-la anupa.
+credit.follow_up.supplier_due_reminder,0,0,1,1,Supplier payment due date marakama iruka internal reminder set panna.
+credit.follow_up.record_payment_promise,0,0,1,1,Customer 'next Tuesday tharen' nu sonna promise date note panni track panna.
+credit.follow_up.dispute_customer_due,0,0,0,1,Bill amount dispute irukura due-va hold-la vechu resolve panna.
+credit.follow_up.automatic_reminders,0,0,0,1,Due date munbu/pinbu automatic-ah payment reminders schedule panni collection speed up panna.
+customers,0,1,1,1,"Customer database, VIP/wholesale groups, loyalty reward points, WhatsApp greetings & feedback maintain panna."
+customers.overview,0,1,1,1,"Total customers, new customers & repeat customer rate summary paaka."
+customers.overview.overview_landing,0,1,1,1,Customers dashboard open panni customer base growth paaka.
+customers.overview.customer_count,0,1,1,1,Shop-la register aana total customers count paaka.
+customers.overview.new_customer_count,0,1,1,1,Intha week/month puthusa vandha customers count track panna.
+customers.overview.repeat_customer_rate,0,0,1,1,Ethana % customers thirumba thirumba varanga nu loyalty health paaka.
+customers.customer_directory,0,1,1,1,"Customer profile add/search, phone/address, GSTIN & duplicate profile merge panna."
+customers.customer_directory.customer_profile_view,0,1,1,1,"Customer contact, total spend, credit & history ellam ore profile-la paaka."
+customers.customer_directory.name_and_phone_search,0,1,1,1,Phone number or name type panna 1 second-la customer profile eduka.
+customers.customer_directory.add_customer,0,1,1,1,"Puthiya customer details (name, phone, address) quick-ah save panna."
+customers.customer_directory.customer_preferences,0,0,1,1,"Customer preferred items, payment style & special notes save panni personal service thara."
+customers.customer_directory.addresses_and_preferred_address,0,1,1,1,Delivery customers-ku multiple addresses & default address save panna.
+customers.customer_directory.tax_identity,0,1,1,1,B2B customer GSTIN save panni GST tax invoice correct-ah print panna.
+customers.customer_directory.reviewed_profile_merge,0,0,1,1,Same customer rendu phone/entry-la iruntha data lose aagama merge panna.
+customers.customer_groups,0,0,1,1,"Customers-ah Retail, Wholesale, VIP nu group panni special pricing/offers thara."
+customers.customer_groups.create_group,0,0,1,1,"Retail, Wholesale, VIP, Staff mathiri customer groups create panna."
+customers.customer_groups.assign_group,0,0,1,1,Customers-ah group-la tag panni targeted offers & rate tiers koduka.
+customers.customer_groups.retail_and_wholesale_classification,0,0,1,1,Retail vs Wholesale customer pirichu rate & report separate-ah paaka.
+customers.loyalty_rewards,0,0,1,1,Points earn/redeem rules set panni repeat customers-ah retain panna.
+customers.loyalty_rewards.loyalty_program_rules,0,0,1,1,Evlo ₹ vaanguna ethana points kidaikum nu shop loyalty rules set panna.
+customers.loyalty_rewards.earn_points_on_eligible_sale,0,0,1,1,Customer bill potta udane reward points auto-credit panni repeat visits athigam aaka.
+customers.loyalty_rewards.reverse_points_for_return_or_void,0,0,1,1,Bill return/cancel aana antha points auto-reverse panni misuse thaduka.
+customers.loyalty_rewards.redeem_points,0,0,1,1,Next bill-la customer points-ah discount-ah redeem panna allow panna.
+customers.loyalty_rewards.customer_specific_offer_eligibility,0,0,1,1,VIP/regular customers-ku special discount/offer eligible-ah nu auto-check panna.
+customers.credit_dues,0,1,1,1,Customer profile-kullaye avanga udhaar/credit details direct-ah paaka.
+customers.credit_dues.credit_linked_tab,0,1,1,1,Customer profile-kullaye avanga pending udhaar & collection button direct-ah paaka.
+customers.communication_engagement,0,0,1,1,"Customer consent, festival greeting templates & manual WhatsApp message/offer share panna."
+customers.communication_engagement.record_communication_consent,0,0,1,1,Customer WhatsApp/SMS offer receive panna consent irukka nu record panna.
+customers.communication_engagement.greeting_template_management,0,0,1,1,"Diwali, Pongal, Birthday & offer greeting message templates ready-ah vaika."
+customers.communication_engagement.manual_whatsapp_sharing,0,0,1,1,"1-tap-la customer WhatsApp-ku offers, greetings & Instagram promo share panna."
+customers.feedback_insights,0,0,1,1,"Customer feedback, complaints, visit frequency & retention insights track panna."
+customers.feedback_insights.record_customer_feedback,0,0,1,1,Customer rating & feedback save panni shop service improve panna.
+customers.feedback_insights.create_complaint,0,0,1,1,Customer complaint log panni resolve aagura varaikum follow-up panna.
+customers.feedback_insights.customer_visit_frequency,0,0,1,1,Regular vs inactive customers yaaru nu kandupudichu win-back offer anupa.
+customers.feedback_insights.customer_retention_summary,0,0,1,1,Customer repeat business trend summary paathu marketing plan panna.
+dashboard,1,1,1,1,"Shop-oda daily sales, profit, payment split & alerts ellam ore screen-la instant-ah paathu decision eduka."
+dashboard.overview,1,1,1,1,"Owner main dashboard — period filter, sales KPI, payment pie, profit preview & action alerts paaka."
+dashboard.overview.open,1,1,1,1,Main owner dashboard open panni today business performance paaka.
+dashboard.overview.select_period,1,1,1,1,"Today, This Week, This Month, Custom Date nu period maathi sales compare panna."
+dashboard.overview.financial_privacy_guard,0,0,1,1,Customer/staff pakkathula irukum pothu total sales & profit numbers-ah 1-tap-la hide panna.
+dashboard.overview.branch_sales_kpi,1,1,1,1,"Total sales, bill count & average bill value KPI cards live-ah paaka."
+dashboard.overview.apply_feature_visibility,1,1,1,1,Plan & staff role-ku etha dashboard cards mattum clean-ah kaata.
+dashboard.overview.kpi_drilldown,0,1,1,1,KPI card-ah click panna direct-ah detailed sales/credit/stock screen-ku poga.
+dashboard.overview.render_payment_pie,1,1,1,1,Cash vs UPI vs Credit evlo percentage vanthuruku nu visual pie chart-la paaka.
+dashboard.overview.present_profit_preview,0,0,1,1,Today/month estimated gross & net profit margin instant-ah therinjuka.
+dashboard.overview.present_attention_strip,0,1,1,1,"Low stock, overdue credit, pending sync mathiri urgent alerts mela strip-la paaka."
+employees,0,0,0,1,"Staff attendance, shift, leave, salary advance, monthly payroll & sales incentive complete-ah manage panna."
+employees.overview,0,0,0,1,"Staff count, today present/absent, on-duty, pending leave & payroll readiness overview paaka."
+employees.overview.branch_staff_count,0,0,0,1,Branch-la total ethana staff work panranga nu count paaka.
+employees.overview.staffing_availability,0,0,0,1,Shift-ku thevaiyana staff available-ah irukangala nu check panna.
+employees.overview.present_absent_today,0,0,0,1,"Innaiku ethana staff present, ethana absent nu instant-ah paaka."
+employees.overview.on_duty_now,0,0,0,1,Ippo shop-la live on-duty irukura staff list paaka.
+employees.overview.attendance_attention,0,0,0,1,Late coming / missing punch alerts instant-ah paaka.
+employees.overview.pending_leave_requests,0,0,0,1,Approval-kaga wait panra staff leave requests count paaka.
+employees.overview.payroll_readiness,0,0,0,1,Month-end salary run panna attendance & advance ready-ah nu status paaka.
+employees.overview.incentive_snapshot,0,0,0,1,Staff earned sales incentives & bonus summary paaka.
+employees.staff_directory,0,0,0,1,Staff profile create/view/deactivate & role badge assign panna.
+employees.staff_directory.employee_profile_view,0,0,0,1,"Staff personal, role, salary & contact details full profile paaka."
+employees.staff_directory.employee_profile_create,0,0,0,1,Puthiya staff join aana udane profile create panni onboard panna.
+employees.staff_directory.employee_profile_deactivate,0,0,0,1,Velai vittu pona staff login & profile-ah safe-ah deactivate panna.
+employees.staff_directory.assignment_role_badge,0,0,0,1,"Cashier, Salesman, Manager, Helper nu clear role badge assign panna."
+employees.attendance_shifts,0,0,0,1,"Daily attendance board, clock-in, QR/PIN punch & period attendance summary paaka."
+employees.attendance_shifts.today_attendance_board,0,0,0,1,Innaiku ella staff punch-in/out status ore board-la paaka.
+employees.attendance_shifts.clock_in,0,0,0,1,Staff morning shift start/end time 1-tap-la punch panna.
+employees.attendance_shifts.qr_pin_attendance,0,0,0,1,Proxy attendance thaduka QR code or personal PIN vechu attendance podavaika.
+employees.attendance_shifts.attendance_period_summary,0,0,0,1,"Month-end total present, half-day, overtime & absent count auto-calculate panna."
+employees.leave_management,0,0,0,1,"Staff leave balance, leave request approval & monthly leave accrual track panna."
+employees.leave_management.leave_balance,0,0,0,1,Staff-ku remaining paid/casual leave balance track panna.
+employees.leave_management.leave_approval,0,0,0,1,Staff leave requests-ah owner/manager 1-tap-la approve/reject panna.
+employees.leave_management.leave_accrual,0,0,0,1,Monthly leave policy-ku etha mari leave balance auto-add aaga.
+employees.salary_payroll,0,0,0,1,"Salary structure, staff advance, payroll preview, lock & salary payment status manage panna."
+employees.salary_payroll.salary_structure_edit,0,0,0,1,"Staff basic salary, allowance, overtime rate & deduction structure set panna."
+employees.salary_payroll.payroll_draft_preview,0,0,0,1,Attendance + advance kazhichu final hand-in-hand salary preview check panna.
+employees.salary_payroll.salary_advance_request,0,0,0,1,Staff middle-of-month vaangura advance panatha track panni salary-la auto-deduct panna.
+employees.salary_payroll.payroll_finalize_lock,0,0,0,1,Salary verify pannathum month payroll lock panni accidental edit thaduka.
+employees.salary_payroll.payroll_payment_status,0,0,0,1,Entha staff-ku salary paid/pending nu status track panna.
+employees.incentives_performance,0,0,0,1,"Staff sales commission, target achievement, bonus approval & return commission adjust panna."
+employees.incentives_performance.commission_calculation,0,0,0,1,Staff panna sales-ku % commission automatic-ah calculate panna.
+employees.incentives_performance.sales_attribution_review,0,0,0,1,Entha bill entha salesman pannanga nu verify panni fair credit thara.
+employees.incentives_performance.target_achievement,0,0,0,1,Monthly sales target vs actual achievement % track panni staff-ah motivate panna.
+employees.incentives_performance.bonus_approval,0,0,0,1,Festival/performance bonus-ah owner approve panni payroll-la add panna.
+employees.incentives_performance.return_commission_adjustment,0,0,0,1,Customer bill return pannuna antha staff commission auto-adjust panna.
+employees.documents_history,0,0,0,1,"Staff ID/documents index, job timeline, exit checklist & full-and-final settlement panna."
+employees.documents_history.document_index,0,0,0,1,"Staff Aadhaar, ID proof & joining papers digital-ah store panni eppo venalum paaka."
+employees.documents_history.employment_timeline,0,0,0,1,"Joining date, role change, increment & transfer history paaka."
+employees.documents_history.offboarding_checklist,0,0,0,1,"Staff resign panna keys, uniform, POS access return pannangala nu checklist verify panna."
+employees.documents_history.exit_clearance_status,0,0,0,1,Assets & advance ellam clear aacha nu exit clearance track panna.
+employees.documents_history.full_final_settlement,0,0,0,1,Pending salary + bonus - advance calculate panni clean Full & Final settlement poda.
+expenses,0,1,1,1,"Shop daily expenses, recurring bills (rent/EB), staff claims & category budget track panni selava control panna."
+expenses.overview,0,1,1,1,"Daily/monthly total expenses, category breakdown & pending expense approvals paaka."
+expenses.overview.open,0,1,1,1,Expenses dashboard open panni shop selavu summary paaka.
+expenses.overview.branch_expense_summary,0,1,1,1,Branch total expenses & major spending areas ore screen-la paaka.
+expenses.overview.daily_monthly_totals,0,1,1,1,Today & this month total shop expenses compare panni overspending thaduka.
+expenses.overview.pending_approvals,0,0,0,1,Owner approval-kaga wait panra staff expenses list paaka.
+expenses.overview.category_preview,0,1,1,1,"Rent, EB, Salary, Tea, Transport nu category-wise selavu preview paaka."
+expenses.expense_entry,0,1,1,1,"Shop expense entry, bill photo attach, cost link & bulk expense import panna."
+expenses.expense_entry.create_expense,0,1,1,1,"Shop daily expense category, amount & payment mode-oda quick-ah enter panna."
+expenses.expense_entry.ownership_classification,0,0,1,1,Business expense vs owner personal withdrawal pirichu exact profit paaka.
+expenses.expense_entry.attach_receipt,0,1,1,1,Expense bill/receipt photo eduthu attach panni proof safe-ah vaika.
+expenses.expense_entry.recognize_cost,0,1,1,1,Expense-ah P&L profit calculation-la accurate-ah include panna.
+expenses.expense_entry.source_cost_link,0,0,1,1,Purchase transport/asset repair cost-ah source document-oda link panna.
+expenses.expense_entry.bulk_import_expenses,0,0,1,1,Excel/CSV-la ulla old/bulk expenses-ah ore shot-la import panna.
+expenses.recurring_expenses,0,0,1,1,"Rent, EB, internet mathiri monthly fixed expenses-ku auto schedule & due calendar set panna."
+expenses.recurring_expenses.create_schedule,0,0,1,1,"Rent, EB, WiFi, EMI mathiri monthly fixed expenses-ku recurring schedule set panna."
+expenses.recurring_expenses.generate_cycle_draft,0,0,1,1,Month start aana udane recurring expense drafts auto-create aaga.
+expenses.recurring_expenses.due_calendar,0,0,1,1,Upcoming fixed bill due dates calendar-la paathu late fee avoid panna.
+expenses.bills_due_tracking,0,0,1,1,Unpaid utility/vendor bills register panni outstanding status & payment request track panna.
+expenses.bills_due_tracking.register_bill,0,0,1,1,Credit-la vandha utility/service bills register panni track panna.
+expenses.bills_due_tracking.outstanding_status,0,0,1,1,Unpaid expense bills total evlo pending iruku nu live-ah paaka.
+expenses.bills_due_tracking.payment_request,0,0,1,1,Due aana expense bill pay panna payment request raise panna.
+expenses.staff_reimbursements,0,0,0,1,Staff shop-kaga selavu panna panathuku reimbursement claim submit & settle panna.
+expenses.staff_reimbursements.submit_claim,0,0,0,1,Staff shop-kaga kaiyila irunthu selavu panna panathuku receipt-oda claim poda.
+expenses.staff_reimbursements.recognize_claim_cost,0,0,0,1,Approved staff claim-ah shop expense-ah book panni settle panna.
+expenses.approvals_controls,0,0,0,1,High-value expense approval & full expense audit trail maintain panna.
+expenses.approvals_controls.approve_expense,0,0,0,1,Limit-ku mela ulla expenses-ah owner/manager approve or reject panna.
+expenses.approvals_controls.audit_history,0,0,0,1,Expense edit/approve/delete panna complete audit history paaka.
+expenses.budget_reports,0,0,1,1,Category-wise monthly budget set panni actual vs budget variance compare panna.
+expenses.budget_reports.create_category_budget,0,0,1,1,Ovvoru expense category-kum monthly budget limit set panna.
+expenses.budget_reports.actual_vs_budget,0,0,1,1,Budget-ah vida evlo athigam/kammi selavu aachu nu compare panna.
+expenses.budget_reports.reports_handoff,0,0,1,1,Expense screen-la irunthe detailed P&L & expense reports open panna.
+expenses.budget_reports.operating_scope,0,0,1,1,Operating vs non-operating expenses pirichu clear business margin paaka.
+inventory,1,1,1,1,"Products, categories, live stock count, stock adjustment, stock ledger & low-stock reorder alerts manage panna."
+inventory.overview,1,1,1,1,"Total products, stock value, low/out-of-stock count & recent stock activity paaka."
+inventory.overview.open,1,1,1,1,Inventory dashboard open panni stock health overview paaka.
+inventory.overview.product_count,1,1,1,1,Shop-la total ethana products register aayiruku nu count paaka.
+inventory.overview.stock_valuation,0,0,1,1,Ippo shop-la irukura total stock-oda purchase/selling worth evlo nu therinjuka.
+inventory.overview.low_stock_count,0,1,1,1,Minimum level-ku kila pona low-stock items count paathu munnadiye order poda.
+inventory.overview.out_of_stock_count,0,1,1,1,Zero stock aana items-ah udane kandupudichu sales loss thaduka.
+inventory.overview.recent_activity,0,1,1,1,Recent stock in/out movements timeline live-ah paaka.
+inventory.overview.permission_filtered_cards,1,1,1,1,Staff role-ku allow aana inventory cards mattum (cost hide panni) kaata.
+inventory.products,1,1,1,1,"Product add/search/list, selling price, cost price & active/inactive lifecycle manage panna."
+inventory.products.list_products,1,1,1,1,Shop-la ulla ella products-ayum category/search filter-oda list-la paaka.
+inventory.products.product_lookup,1,1,1,1,"Barcode, SKU or name vechu 1 second-la product price & detail theda."
+inventory.products.create_product,1,1,1,1,"Puthiya product name, photo, unit, barcode & category-oda easy-ah add panna."
+inventory.products.selling_price,1,1,1,1,Product MRP & selling price set/update panni POS billing-la instant-ah use panna.
+inventory.products.cost_price,0,0,1,1,Product purchase/cost price save panni exact profit margin calculate panna.
+inventory.products.product_lifecycle,0,1,1,1,Discontinued items-ah delete pannama inactive aaki old bill history safe-ah vaika.
+inventory.categories_units,1,1,1,1,"Product categories, units (kg/pcs/box) & unit conversion (1 box = 12 pcs) setup panna."
+inventory.categories_units.list_categories,1,1,1,1,"Product categories (Snacks, Grocery, Beverages) organize panni billing fast aaka."
+inventory.categories_units.list_units,1,1,1,1,"Units (Pcs, Kg, Litre, Box) manage panni accurate-ah measure panna."
+inventory.categories_units.master_lookup,1,1,1,1,Category & unit master list-ah billing & product creation-la quick-ah pick panna.
+inventory.categories_units.unit_conversion,0,0,1,1,Bulk-ah Box/Kg-la vaangi Piece/Gram-la sell panna auto unit conversion use panna.
+inventory.stock_balance,0,1,1,1,"Live on-hand stock, billing availability check, negative stock alert & reserved stock paaka."
+inventory.stock_balance.open,0,1,1,1,Live stock balance screen open panni item-wise quantity check panna.
+inventory.stock_balance.on_hand_quantity,0,1,1,1,Ovvoru product-kum ippo kaiyila evlo exact stock iruku nu live-ah paaka.
+inventory.stock_balance.sale_availability_check,0,1,1,1,Billing panum pothu stock irukka illaya nu auto-check panni overselling thaduka.
+inventory.stock_balance.negative_balance_attention,0,1,1,1,Negative stock pona items-ah highlight panni stock entry mismatch sari panna.
+inventory.stock_balance.available_to_transfer,0,0,0,1,Inoru branch-ku anupa evlo free stock iruku nu accurate-ah check panna.
+inventory.stock_balance.reserved_available_quantity,0,0,1,1,Open orders/hold bills-kaga reserve aana stock kazhichu free stock paaka.
+inventory.count_adjust,0,1,1,1,Physical stock count mismatch sari panna manual stock adjustment post panna.
+inventory.count_adjust.post_adjustment,0,1,1,1,Opening stock load panna & physical stock-take mismatch sari panna manual adjustment poda.
+inventory.count_adjust.concurrency_and_permission_review,0,0,0,1,Multiple staff ore time-la stock adjust panna conflict & manager permission check panna.
+inventory.stock_ledger,0,1,1,1,"Ovvoru sale, purchase, return & transfer-ala stock eppadi maariyathu nu complete ledger paaka."
+inventory.stock_ledger.recent_movements,0,1,1,1,Item-wise stock in/out complete history date-wise paaka.
+inventory.stock_ledger.record_sale_post,0,1,1,1,Bill potta udane stock automatically minus aagura real-time tracking.
+inventory.stock_ledger.record_purchase_receipt,0,0,1,1,Purchase GRN vandhathum stock automatically plus aagura tracking.
+inventory.stock_ledger.record_sale_return,0,1,1,1,Customer item return pannathum stock automatically thirumba add aagura tracking.
+inventory.stock_ledger.record_purchase_return,0,0,1,1,Supplier-ku damaged sarakku thiruppi anupuna stock minus aagura tracking.
+inventory.stock_ledger.record_transfer_out,0,0,0,1,Inoru branch-ku stock anupum pothu source branch stock minus aagura entry.
+inventory.stock_ledger.record_transfer_in,0,0,0,1,Inoru branch-la irunthu stock vandhathum target branch stock plus aagura entry.
+inventory.stock_ledger.open_source_document,0,1,1,1,Stock ledger entry-ah click panna athuku kaaranamana exact bill/PO open panna.
+inventory.stock_ledger.idempotent_posting,0,1,1,1,Network retry-la ore stock movement rendu thadava post aagama 100% accuracy kaapatha.
+inventory.reorder_alerts,0,1,1,1,Low-stock alert list paathu threshold edit panna & direct purchase order poda.
+inventory.reorder_alerts.low_stock_summary,0,1,1,1,Reorder level-ku kila ulla items list-ah daily paathu stock-out thaduka.
+inventory.reorder_alerts.edit_threshold_handoff,0,1,1,1,Ovvoru item-kum minimum stock alert limit easy-ah adjust panna.
+inventory.reorder_alerts.purchase_replenishment_handoff,0,0,1,1,Low-stock alert-la irunthe 1-click-la supplier-ku purchase order create panna.
+orders,0,0,1,1,"Dine-in, takeaway, delivery orders, table floor plan & Kitchen Order Ticket (KOT) live-ah handle panna."
+orders.overview,0,0,1,1,"Active orders, occupied tables, pending order breakdown & delayed order alerts paaka."
+orders.overview.active_orders_count,0,0,1,1,Ippo running-la irukura dine-in/takeaway/delivery orders count live-ah paaka.
+orders.overview.occupied_tables_count,0,0,1,1,"Ethana tables-la customers irukanga, ethana free-ah iruku nu paaka."
+orders.overview.pending_order_breakdown,0,0,1,1,"Kitchen pending, ready & billing pending orders count pirichu paaka."
+orders.overview.delayed_order_alert,0,0,1,1,Romba neram wait panra delayed orders-ku alert kaati customer dissatisfaction thaduka.
+orders.new_order,0,0,1,1,"Table select panni items, cooking notes & delivery details-oda puthu order edukka."
+orders.new_order.select_table,0,0,1,1,Dine-in order-ku exact table select panni order start panna.
+orders.new_order.select_product,0,0,1,1,Menu/product items quick-ah tap panni order-la add panna.
+orders.new_order.save_open_order,0,0,1,1,Running order-ah save panni customer extra items ketta add pannite iruka.
+orders.new_order.item_instructions,0,0,1,1,"'Less spicy', 'No onion', 'Parcel' mathiri cooking notes KOT-la print panna."
+orders.new_order.delivery_fulfillment,0,0,1,1,"Home delivery address, phone & delivery status track panna."
+orders.live_orders,0,0,1,1,Running orders list search/filter panni ready aanathum direct billing-ku anupa.
+orders.live_orders.running_order_list,0,0,1,1,Ella active running orders-ayum live board-la monitor panna.
+orders.live_orders.send_to_billing,0,0,1,1,Order mudinjathum 1-click-la POS billing screen-ku anupi bill poda.
+orders.live_orders.search_and_filter,0,0,1,1,"Table no, order type or status vechu live orders quick-ah filter panna."
+orders.tables,0,0,1,1,"Table list, floor plan layout & table reservation manage panna."
+orders.tables.table_directory,0,0,1,1,Shop/hotel-la ulla ella tables & seating capacity list manage panna.
+orders.tables.create_table,0,0,1,1,"Puthiya table/section (AC Hall, Garden, Floor 1) create panna."
+orders.tables.floor_plan,0,0,1,1,Visual table layout paathu free/occupied/billing tables 1 second-la identify panna.
+orders.tables.table_reservations,0,0,1,1,Advance table booking record panni peak hours-la smooth-ah manage panna.
+orders.kitchen,0,0,1,1,Kitchen Order Ticket (KOT) generate panni kitchen queue & cooking status live-ah track panna.
+orders.kitchen.ticket_queue_preview,0,0,1,1,Kitchen-la pending irukura order tickets queue-ah live-ah paaka.
+orders.kitchen.preparation_status,0,0,1,1,Pending -> Cooking -> Ready nu kitchen status update panna.
+orders.kitchen.generate_kot,0,0,1,1,1-tap Kitchen Order Ticket (KOT) print/display panni waiter-kitchen errors eliminate panna.
+orders.management,0,0,1,1,"Table shift, order merge, order cancel & waiter assignment handle panna."
+orders.management.table_transfer,0,0,1,1,Customer vera table-ku maarina running order-ah easy-ah shift panna.
+orders.management.merge_orders,0,0,1,1,Rendu tables sernthu bill ketta orders-ah single bill-ah merge panna.
+orders.management.cancel_open_order,0,0,1,1,Customer order cancel panna reason-oda record panni misuse thaduka.
+orders.management.waiter_assignment,0,0,1,1,Ovvoru table/order-kum waiter assign panni service accountability vaika.
+orders.history,0,0,1,1,"Past orders list, lifecycle timeline, customer order history & returns/reports link paaka."
+orders.history.order_list,0,0,1,1,Completed & cancelled orders complete history paaka.
+orders.history.lifecycle_timeline,0,0,1,1,Order time -> KOT -> Ready -> Billed timeline check panni speed improve panna.
+orders.history.customer_order_history,0,0,1,1,Customer munnadi enna order pannanga nu paathu repeat order fast aaka.
+orders.history.returns_handoff,0,0,1,1,Order history-la irunthe wrong item return/refund process panna.
+orders.history.reports_handoff,0,0,1,1,Order history-la irunthe peak-hour & fulfillment reports open panna.
+purchase,0,0,1,1,"Purchase request, PO, goods receipt (GRN) & supplier purchase invoice enter panni stock & cost correct-ah vaika."
+purchase.overview,0,0,1,1,"Branch purchase status, open PO count, expected stock arrival & invoice exceptions paaka."
+purchase.overview.open,0,0,1,1,Purchase dashboard open panni sarakku kolmudhal status paaka.
+purchase.overview.branch_purchase_status,0,0,1,1,Month total purchase value & pending deliveries summary paaka.
+purchase.overview.open_order_count,0,0,1,1,Supplier-ku anupuna open Purchase Orders count paaka.
+purchase.overview.expected_receipts,0,0,1,1,Innaiku/intha week vara vendiya supplier shipments list paaka.
+purchase.overview.invoice_exception_count,0,0,1,1,Rate/qty mismatch irukura purchase bills alert paathu overbilling thaduka.
+purchase.planning,0,0,1,1,Stock thevaiku purchase request create panni manager approval eduka.
+purchase.planning.create_purchase_request,0,0,1,1,Low stock items-ku staff purchase indent/request create panna.
+purchase.planning.approve_or_reject_request,0,0,1,1,Owner purchase request verify panni approve/reject panna.
+purchase.orders,0,0,1,1,"Supplier-ku Purchase Order (PO) create, edit, cancel & pending POs track panna."
+purchase.orders.create_purchase_order,0,0,1,1,Supplier-ku official Purchase Order (PO) create panni WhatsApp/PDF anupa.
+purchase.orders.purchase_order_detail,0,0,1,1,"PO items, agreed rate & delivery terms full detail paaka."
+purchase.orders.amend_or_cancel_order,0,0,1,1,Supplier stock illa/rate maarina PO-va edit or cancel panna.
+purchase.orders.pending_supplier_orders,0,0,1,1,Innum delivery aagatha pending POs list paathu follow-up panna.
+purchase.receipts,0,0,1,1,Supplier anupuna sarakku vandhathum Goods Receipt (GRN) & partial delivery verify panna.
+purchase.receipts.create_goods_receipt,0,0,1,1,Sarakku shop-ku vandhathum actual received qty enter panni GRN poda (stock auto-add).
+purchase.receipts.partial_receipt_status,0,0,1,1,Supplier paathi sarakku anupuna balance pending qty auto-track panna.
+purchase.receipts.approve_or_reject_receipt,0,0,1,1,Quality/qty check panni goods receipt approve or damaged items reject panna.
+purchase.invoices,0,0,1,1,"Supplier purchase bill, transport/extra charges enter panni stock & payable update panna."
+purchase.invoices.capture_supplier_invoice,0,0,1,1,Supplier GST purchase bill enter panni cost price & supplier payable update panna.
+purchase.invoices.supplier_invoice_history,0,0,1,1,Past supplier bills & rates eppo venalum verify panna.
+purchase.invoices.capture_additional_charges,0,0,1,1,"Lorry freight, coolie, packing charges bill-la add panni true landed cost calculate panna."
+purchase.invoices.approve_and_post_invoice,0,0,1,1,Purchase bill verify panni accounts & ITC GST ledger-la final post panna.
+purchase.history,0,0,1,1,Purchase history & approval audit trail paaka.
+purchase.history.open,0,0,1,1,Purchase history & past orders archive screen open panna.
+purchase.history.approval_history,0,0,1,1,"Purchase requests, POs & invoices approval audit trail paaka."
+reports,0,0,1,1,"Sales profit, GST tax, stock ageing, P&L & custom PDF/pivot reports eduthu business growth analyze panna."
+reports.overview,0,0,1,1,All business reports hub & branch report navigation screen.
+reports.overview.open,0,0,1,1,Business analytics & reports hub screen open panna.
+reports.overview.branch_reports_navigation,0,0,1,1,"Sales, stock, tax, customer reports-ku easy-ah navigate panna."
+reports.overview.source_coverage_notice,0,0,1,1,Report data last sync/coverage status paathu 100% accurate-ah irukka nu confirm panna.
+reports.sales_profit,0,0,1,1,"Bill-wise profit margin, return-adjusted net sales & period growth comparison reports."
+reports.sales_profit.invoice_profit_detail,0,0,1,1,Ovvoru bill & item-la evlo exact profit/margin kidaichuthu nu paaka.
+reports.sales_profit.return_adjusted_revenue,0,0,1,1,Sales returns kazhichu true net sales revenue calculate panna.
+reports.sales_profit.period_sales_variance,0,0,1,1,Intha month vs pona month sales growth % compare panna.
+reports.inventory_purchase,0,0,1,1,"Slow-moving stock ageing, stock value report, purchase rate variance & supplier performance."
+reports.inventory_purchase.stock_ageing,0,0,1,1,Romba naala vikama kedakura dead/slow-moving stock kandupudichu clearance offer poda.
+reports.inventory_purchase.stock_valuation_bridge,0,0,1,1,Opening stock + purchase - sales = closing stock value bridge verify panna.
+reports.inventory_purchase.purchase_price_variance,0,0,1,1,Supplier rate eppo evlo yeruchu/iranguchu nu price variance track panna.
+reports.inventory_purchase.supplier_performance_report,0,0,1,1,"Supplier delivery speed, rate & return rate report paaka."
+reports.financial_tax,0,0,1,1,"Branch Profit & Loss (P&L), cash flow vs income bridge & GST tax summary reports."
+reports.financial_tax.branch_profit_loss,0,0,1,1,Sales - Cost - Expenses = Shop-oda exact Net Profit & Loss (P&L) statement paaka.
+reports.financial_tax.cash_movement_income_bridge,0,0,1,1,Paper profit vs kaiyila irukura cash difference clear-ah purinjuka.
+reports.financial_tax.tax_summary,0,0,1,1,GST output/input tax summary ready panni CA/GST filing 10x easy aaka.
+reports.customers,0,0,1,1,"Customer retention analysis, staff sales productivity & supplier on-time delivery reports."
+reports.customers.customer_retention_analysis,0,0,1,1,Top VIP customers & drop-off customers analytics paaka.
+reports.customers.employee_sales_productivity,0,0,0,1,Entha staff evlo bills & sales panranga nu staff productivity compare panna.
+reports.customers.supplier_delivery_reliability,0,0,1,1,Suppliers sonna date-ku sarakku anupurangala nu reliability report paaka.
+reports.orders,0,0,1,1,"Order fulfillment speed, peak business hours analysis & sales forecast reports."
+reports.orders.fulfillment_analysis,0,0,1,1,Average order preparation & delivery time analyze panni speed improve panna.
+reports.orders.peak_hour_analysis,0,0,1,1,Shop-la entha time-la athigam kootam varuthu nu paathu staff shift plan panna.
+reports.orders.sales_forecast,0,0,1,1,Past sales trend vechu next week/month demand forecast panni stock plan panna.
+reports.report_studio,0,0,1,1,"Custom pivot table, automated scheduled reports & 1-click PDF report export."
+reports.report_studio.open,0,0,1,1,Custom report builder & export studio screen open panna.
+reports.report_studio.pivot_table,0,0,0,1,Own rows/columns drag panni custom multi-dimensional pivot report create panna.
+reports.report_studio.scheduled_reports,0,0,0,1,Daily/weekly owner report automatic-ah generate aaga schedule set panna.
+reports.report_studio.export_pdf,0,0,1,1,Any business report-ah clean formatted PDF-ah export panni WhatsApp/email share panna.
+returns,0,1,1,1,"Customer sales return, cash/credit refund, exchange & damaged stock replacement clean-ah handle panna."
+returns.overview,0,1,1,1,"Today return count, approved return value & pending customer refund summary paaka."
+returns.overview.open,0,1,1,1,Returns overview screen open panni return summary paaka.
+returns.overview.today_return_count,0,1,1,1,Innaiku ethana sales returns vanthuruku nu count paaka.
+returns.overview.approved_return_value,0,1,1,1,Approve aana total return amount evlo nu track panna.
+returns.overview.pending_refund_summary,0,1,1,1,Customer-ku innum thiruppi koduka vendiya refund balance paaka.
+returns.sales_returns,0,1,1,1,Original bill thedi return amount calculate panni sales return post panna (stock auto-update).
+returns.sales_returns.lookup_original_invoice,0,1,1,1,Original bill number/phone vechu exact bill & sold rate verify panna.
+returns.sales_returns.calculate_return_value,0,1,1,1,Discount & GST adjust panni exact return refund amount auto-calculate panna.
+returns.sales_returns.submit_return_request,0,1,1,1,Staff return request create panni verification-ku submit panna.
+returns.sales_returns.post_sale_return,0,1,1,1,Sales return confirm panni stock & accounts auto-update panna.
+returns.refunds,0,1,1,1,Refund balance calculate panni cash/credit/store-credit refund process panna.
+returns.refunds.calculate_refundable_balance,0,1,1,1,Already paid vs credit adjust panni exact cash refund amount calculate panna.
+returns.refunds.process_refund,0,1,1,1,Customer-ku cash/UPI refund koduthatha record panni cash drawer update panna.
+returns.refunds.credit_balance_adjustment_handoff,0,1,1,1,Credit bill return aana customer udhaar balance-la auto-minus panna.
+returns.refunds.store_credit_handoff,0,0,1,1,Cash thiruppi kodukama next purchase-ku use panna Store Credit voucher thara.
+returns.exchanges,0,0,1,1,Item exchange price difference calculate panni replacement bill post panna.
+returns.exchanges.calculate_exchange_difference,0,0,1,1,Old item return + new item price difference (+ or -) auto-calculate panna.
+returns.exchanges.post_replacement,0,0,1,1,Item exchange/replacement bill single flow-la cleanly post panna.
+returns.damaged_items,0,0,1,1,Return aana item sellable-ah illa damaged-ah nu pirichu supplier-ku return/credit adjust panna.
+returns.damaged_items.approve_sellable_restock,0,0,1,1,Good condition return items-ah mattum thirumba sellable stock-la add panna.
+returns.damaged_items.quarantine_return,0,0,1,1,Damaged/expired return items-ah good stock-oda kalakama separate quarantine-la vaika.
+returns.damaged_items.supplier_return_handoff,0,0,1,1,Damaged stock-ah supplier-ku thiruppi anupa supplier return create panna.
+returns.damaged_items.supplier_dispatch_stock_handoff,0,0,1,1,Supplier-ku damaged item dispatch pannatha stock-la track panna.
+returns.damaged_items.supplier_credit_adjustment,0,0,1,1,Supplier return-ku kidaikura debit/credit note-ah supplier paaki-la minus panna.
+returns.approvals_disputes,0,0,0,1,Return approval authority check & dispute decision audit trail maintain panna.
+returns.approvals_disputes.evaluate_approval_authority,0,0,0,1,High-value return-ku manager/owner approval venuma nu auto-check panna.
+returns.approvals_disputes.decision_audit_trail,0,0,0,1,Return approve/reject panna reason & staff details audit trail-la save panna.
+returns.history,0,1,1,1,Customer return history paathu return analytics-ku navigate panna.
+returns.history.customer_return_history,0,1,1,1,Oru customer ethana thadava return pannanga nu history check panna.
+returns.history.analytics_handoff,0,0,1,1,Entha product athigama return aaguthu nu return analytics report open panna.
+sales,1,1,1,1,"Fast POS billing (Cash/UPI/Credit/Hold), quotation, recurring bill, bill history & WhatsApp invoice share panna."
+sales.overview,1,1,1,1,"Today sales total, bill count, unpaid credit amount & payment method split paaka."
+sales.overview.open,1,1,1,1,Sales overview screen open panni billing summary paaka.
+sales.overview.today_posted_sales,1,1,1,1,Innaiku motham evlo amount-ku bills post aachu nu live total paaka.
+sales.overview.today_posted_bill_count,1,1,1,1,Innaiku ethana customers-ku bill pottom nu count paaka.
+sales.overview.recent_unpaid_amount,0,1,1,1,Recent-ah potta credit bills-la innum varavendiya balance paaka.
+sales.overview.accurate_period_totals,1,1,1,1,Selected date range-oda exact net sales total verify panna.
+sales.overview.payment_method_summary_link,1,1,1,1,"Cash, UPI, Credit split summary-ah click panni payment breakdown paaka."
+sales.billing,1,1,1,1,"Fast POS billing counter — cart, customer, discount, Cash/Credit checkout & bill posting."
+sales.billing.open,1,1,1,1,Fast touch-friendly New Bill POS counter open panna.
+sales.billing.add_cart_item,1,1,1,1,Product tap/barcode scan/voice search panni bill cart-la vegama add panna.
+sales.billing.select_existing_customer,0,1,1,1,Bill-la existing customer-ah tag panni purchase history & credit link panna.
+sales.billing.apply_bill_discount,0,1,1,1,Item-level allathu full bill-ku % or ₹ discount koduthu customer-ah impress panna.
+sales.billing.checkout_cash,1,1,1,1,1-tap Cash checkout panni instant receipt print/save & cash drawer update panna.
+sales.billing.create_credit_bill,0,1,1,1,Udhaar/Credit bill post panni customer credit ledger-la auto-add panna.
+sales.billing.post_bill,1,1,1,1,Bill finalize panni invoice number generate & encrypted local DB-la save panna.
+sales.quotation,0,1,1,1,Customer-ku estimate/quotation create panni 1-click-la invoice-ah convert panna.
+sales.quotation.create_quotation,0,1,1,1,Customer ketta rate-ku professional Estimate / Quotation create panni share panna.
+sales.quotation.convert_proforma_to_invoice,0,1,1,1,Customer confirm pannathum 1-click-la quotation-ah final sales bill-ah maatha.
+sales.hold,1,1,1,1,Wait panra customer bill-ah hold panni resume panna & recurring bill schedule set panna.
+sales.hold.resume_held_bill,1,1,1,1,Queue-la wait panra customer bill-ah hold panni later resume panni billing speed up panna.
+sales.hold.create_recurring_schedule,0,1,1,1,Monthly subscription/regular delivery customers-ku auto recurring bill schedule set panna.
+sales.history,1,1,1,1,"Saved bill snapshots, WhatsApp PDF/text share, customer bill history & return shortcut."
+sales.history.preserve_invoice_snapshot,1,1,1,1,Past bills ellam exact rate & tax-oda tamper-proof snapshot-ah store panni eppo venalum paaka.
+sales.history.share_whatsapp_pdf,0,0,1,1,1-tap-la branded PDF bill-ah customer WhatsApp-ku direct-ah anupi thermal paper selava kuraika.
+sales.history.customer_purchase_history,0,1,1,1,Oru customer munnadi enna enna vaangunanga nu full history instant-ah paaka.
+sales.history.share_text_invoice,1,1,1,1,Simple text/SMS bill summary copy or share panni quick receipt koduka.
+sales.history.open_returns_for_invoice,0,1,1,1,Bill history-la irunthe direct-ah antha bill-ku sales return start panna.
+sales.payments,1,1,1,1,"Cash collection, pending UPI/card entry & external payment confirmation verify panna."
+sales.payments.record_cash_collection,1,1,1,1,Bill-ku cash payment receive pannatha accurate-ah record panna.
+sales.payments.record_pending_non_cash,1,1,1,1,UPI/Card/Bank payment pending status-la note panni verification-ku queue panna.
+sales.payments.verify_external_payment,0,0,1,1,UPI/Bank app-la panam vandhucha nu confirm/cancel panni fake screenshot fraud thaduka.
+sales.import,0,0,1,1,Old billing data-va local history-ah import panni payments reconcile panna.
+sales.import.confirm_local_history_import,0,0,1,1,Pazhaya software sales history-ah KALLAH POS-la import panni continuity maintain panna.
+sales.import.reconcile_imported_payments,0,0,1,1,Imported old bills-oda paid/unpaid status-ah reconcile panni balance sari panna.
+suppliers,0,0,1,1,"Supplier directory, product rate catalog, quotation comparison & supplier credit ledger maintain panna."
+suppliers.overview,0,0,1,1,"Total suppliers, active status, delivery alerts & supplier performance summary paaka."
+suppliers.overview.open,0,0,1,1,Suppliers dashboard open panni vendor overview paaka.
+suppliers.overview.supplier_count,0,0,1,1,Total active suppliers count paaka.
+suppliers.overview.supplier_status_summary,0,0,1,1,"Active, preferred & on-hold suppliers status summary paaka."
+suppliers.overview.delivery_attention,0,0,1,1,Late delivery panra suppliers alert paathu alternative plan panna.
+suppliers.overview.performance_snapshot,0,0,1,1,Best rate & on-time delivery thara top suppliers performance paaka.
+suppliers.supplier_directory,0,0,1,1,"Supplier search, new supplier add, credit terms & branch eligibility manage panna."
+suppliers.supplier_directory.search_supplier,0,0,1,1,"Name, phone or GSTIN vechu supplier profile 1 second-la theda."
+suppliers.supplier_directory.create_supplier,0,0,1,1,"Puthiya supplier contact, bank, GSTIN & address save panna."
+suppliers.supplier_directory.relationship_terms,0,0,1,1,Supplier credit days (15/30 days) & payment terms save panna.
+suppliers.supplier_directory.branch_eligibility,0,0,1,1,Entha branch entha supplier-kitta order podalam nu configure panna.
+suppliers.supplier_catalog,0,0,1,1,"Supplier-oda product link, MOQ, rate card & inbound catalog review panna."
+suppliers.supplier_catalog.link_product,0,0,1,1,Oru product-ah ethana suppliers tharanga nu link panni vaika.
+suppliers.supplier_catalog.minimum_order_quantity,0,0,1,1,Supplier minimum order qty (MOQ) save panni correct-ah PO poda.
+suppliers.supplier_catalog.supplier_price,0,0,1,1,Supplier-wise agreed purchase rate maintain panni rate hike udane kandupudika.
+suppliers.supplier_catalog.inbound_catalog_review,0,0,1,1,Supplier anupuna new rate list review panni approve panna.
+suppliers.quotations_comparison,0,0,1,1,Multiple suppliers-kitta RFQ anupi rate & landed cost compare panni best offer select panna.
+suppliers.quotations_comparison.prepare_rfq,0,0,1,1,Multiple suppliers-kitta rate keka Request for Quotation (RFQ) ready panna.
+suppliers.quotations_comparison.price_comparison,0,0,1,1,2-3 suppliers kodutha rates-ah side-by-side compare panni kammi rate choose panna.
+suppliers.quotations_comparison.estimated_landed_cost,0,0,1,1,GST + transport serthu final landed cost compare panna.
+suppliers.quotations_comparison.select_offer,0,0,1,1,Best supplier quotation select panni 1-click-la PO convert panna.
+suppliers.purchase_coordination,0,0,1,1,"Order confirmation, acknowledgement, delivery date & dispatch tracking manage panna."
+suppliers.purchase_coordination.request_confirmation,0,0,1,1,PO anupuna piragu supplier confirmation request panna.
+suppliers.purchase_coordination.record_acknowledgement,0,0,1,1,Supplier order accept pannatha record panna.
+suppliers.purchase_coordination.delivery_commitment,0,0,1,1,Supplier sonna expected delivery date track panna.
+suppliers.purchase_coordination.dispatch_reference,0,0,1,1,"LR number, vehicle no & courier tracking details save panna."
+suppliers.supplier_credit_ledger,0,0,1,1,Supplier-wise full kodukal-vangal credit ledger direct-ah paaka.
+suppliers.supplier_credit_ledger.open,0,0,1,1,Supplier-wise full kodukal-vangal credit ledger open panni balance verify panna.
+suppliers.supplier_connect_performance,0,0,1,1,"Supplier quality score, B2B connection request & shipment proposal handle panna."
+suppliers.supplier_connect_performance.quality_score,0,0,1,1,"Quality, rate & delivery timing vechu supplier rating track panna."
+suppliers.supplier_connect_performance.connection_request,0,0,1,1,KALLAH B2B network-la supplier-oda digital connection request anupa.
+suppliers.supplier_connect_performance.shipment_proposal,0,0,1,1,Supplier anupura digital shipment proposal review panni receive panna.
