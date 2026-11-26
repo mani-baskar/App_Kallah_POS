@@ -1,9 +1,14 @@
-# KALLAH POS Windows desktop release package for manual Cloudflare R2 upload.
-# Run from the APP repository root:
-# powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".ai\Scripts\Build_Windows_R2.ps1"
+# KALLAH POS Windows single-installer + Cloudflare R2 release builder.
+# Run from the APP repository root on branch v1.0.1:
+#   powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".ai\Scripts\Build_Windows_R2.ps1"
+# Optional:
+#   powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".ai\Scripts\Build_Windows_R2.ps1" -SkipFlutterBuild
 
 [CmdletBinding()]
-param()
+param(
+    [switch]$SkipFlutterBuild,
+    [string]$LeasePublicKeyHex = $env:KALLAH_LEASE_PUBLIC_KEY_HEX
+)
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -13,7 +18,7 @@ $previousLocation = (Get-Location).Path
 
 try {
     if ($env:OS -ne 'Windows_NT') {
-        throw 'Windows desktop release must be built on Windows with Visual Studio C++ tools.'
+        throw 'Windows desktop installer must be built on Windows with Visual Studio C++ tools and Inno Setup 6.'
     }
     Set-Location -LiteralPath $repoRoot
 
@@ -42,17 +47,36 @@ try {
         '(?m)^\s*version:\s*(\d+\.\d+\.\d+)\+([1-9]\d*)\s*$'
     )
     if (-not $match.Success) {
-        throw 'Expected pubspec.yaml version format such as 1.0.0+2.'
+        throw 'Expected pubspec.yaml version format such as 1.0.0+3.'
     }
-    $version = $match.Groups[1].Value
-    $build = [int]$match.Groups[2].Value
-    $displayVersion = $version -replace '\.0$', ''
+    $versionName = $match.Groups[1].Value
+    $buildNumber = [int]$match.Groups[2].Value
+    $displayVersion = $versionName -replace '\.0$', ''
 
-    # Do not rename the existing Windows executable or change the Windows CMake project.
+    # Verify branded Windows executable name (KALLAH_POS.exe) and preserved AppData identity.
     $cmake = Get-Content -LiteralPath (Join-Path $repoRoot 'windows\CMakeLists.txt') -Raw
-    if ($cmake -notmatch 'set\(BINARY_NAME\s+"app_kallah_pos"\)') {
-        throw 'Windows executable name has changed. Verify packaging before proceeding.'
+    if ($cmake -notmatch 'set\(BINARY_NAME\s+"KALLAH_POS"\)') {
+        throw 'Expected BINARY_NAME "KALLAH_POS" in windows\CMakeLists.txt.'
     }
+
+    $issPath = Join-Path $repoRoot 'windows\installer\kallah_pos_setup.iss'
+    if (-not (Test-Path -LiteralPath $issPath -PathType Leaf)) {
+        throw "Inno Setup script missing: $issPath"
+    }
+
+    # Locate Inno Setup 6 compiler (ISCC.exe) upfront before running long C++ builds.
+    $isccCandidates = @(
+        @(
+            (Get-Command iscc -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -ErrorAction SilentlyContinue),
+            "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+            "$env:ProgramFiles\Inno Setup 6\ISCC.exe",
+            "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe"
+        ) | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) }
+    )
+    if ($isccCandidates.Count -eq 0) {
+        throw 'Inno Setup 6 (ISCC.exe) not found. Install once via: winget install JRSoftware.InnoSetup'
+    }
+    $isccExe = $isccCandidates[0]
 
     $flutterCmd = Get-Command flutter -ErrorAction SilentlyContinue
     $flutterExe = $null
@@ -79,118 +103,138 @@ try {
         throw 'Flutter not found. Add Flutter SDK bin to PATH; run flutter doctor -v.'
     }
 
-    Write-Host "KALLAH POS Windows v$displayVersion (Flutter $version, build $build)" -ForegroundColor Cyan
-    Write-Host 'Requires Visual Studio Desktop development with C++ and Windows SDK.' -ForegroundColor Yellow
-    Write-Host 'NOTE: SQLCipher Windows build may also require Visual Studio ATL headers (atlstr.h).' -ForegroundColor Yellow
-
-    $pubTimer = [System.Diagnostics.Stopwatch]::StartNew()
-    & $flutterExe pub get
-    $pubTimer.Stop()
-    Write-Host "Dependency resolution duration: $($pubTimer.Elapsed)" -ForegroundColor Cyan
-    if ($LASTEXITCODE -ne 0) { throw "flutter pub get failed ($LASTEXITCODE)." }
-
-    $buildTimer = [System.Diagnostics.Stopwatch]::StartNew()
-    & $flutterExe build windows --release --no-pub
-    $buildTimer.Stop()
-    Write-Host "Windows release compilation duration: $($buildTimer.Elapsed)" -ForegroundColor Cyan
-    if ($LASTEXITCODE -ne 0) {
-        throw "Windows build failed ($LASTEXITCODE). Check flutter doctor -v, Visual Studio C++/SDK and SQLCipher ATL dependencies."
+    if (-not [string]::IsNullOrWhiteSpace($LeasePublicKeyHex)) {
+        $LeasePublicKeyHex = $LeasePublicKeyHex.Trim()
+        if ($LeasePublicKeyHex -notmatch '^[0-9a-fA-F]{64}$') {
+            throw 'KALLAH_LEASE_PUBLIC_KEY_HEX must contain exactly 64 hexadecimal characters.'
+        }
     }
 
-    # Flutter changed the standard Windows output location in recent versions.
+    Write-Host "=== KALLAH POS Windows R2 Installer Builder v$displayVersion (Flutter $versionName, build $buildNumber) ===" -ForegroundColor Cyan
+
+    if (-not $SkipFlutterBuild) {
+        # Clear stale CMake cache automatically if an older target name (app_kallah_pos) was cached.
+        $cmakeRulesDir = Join-Path $repoRoot 'build\windows\x64\flutter'
+        if (Test-Path -LiteralPath $cmakeRulesDir) {
+            $vcxprojPath = Join-Path $cmakeRulesDir 'flutter_assemble.vcxproj'
+            if ((Test-Path -LiteralPath $vcxprojPath) -and ((Get-Content -LiteralPath $vcxprojPath -Raw) -match 'TARGET_FILE_DIR:app_kallah_pos')) {
+                Write-Host 'Cleaning legacy CMake target cache in build\windows ...' -ForegroundColor Yellow
+                Remove-Item -LiteralPath (Join-Path $repoRoot 'build\windows') -Recurse -Force
+            }
+        }
+
+        $pubTimer = [System.Diagnostics.Stopwatch]::StartNew()
+        & $flutterExe pub get
+        $pubTimer.Stop()
+        Write-Host "Dependency resolution duration: $($pubTimer.Elapsed)" -ForegroundColor Cyan
+        if ($LASTEXITCODE -ne 0) { throw "flutter pub get failed ($LASTEXITCODE)." }
+
+        $flutterBuildArgs = @('build', 'windows', '--release', '--no-pub')
+        if (-not [string]::IsNullOrWhiteSpace($LeasePublicKeyHex)) {
+            $flutterBuildArgs += "--dart-define=KALLAH_LEASE_PUBLIC_KEY_HEX=$LeasePublicKeyHex"
+        }
+
+        $buildTimer = [System.Diagnostics.Stopwatch]::StartNew()
+        & $flutterExe @flutterBuildArgs
+        $buildTimer.Stop()
+        Write-Host "Windows release compilation duration: $($buildTimer.Elapsed)" -ForegroundColor Cyan
+        if ($LASTEXITCODE -ne 0) {
+            throw "Windows build failed ($LASTEXITCODE). Check flutter doctor -v and Visual Studio C++/SDK tools."
+        }
+    }
+
     $releaseLocations = @(
         (Join-Path $repoRoot 'build\windows\x64\runner\Release'),
         (Join-Path $repoRoot 'build\windows\runner\Release')
     )
     $releaseDir = $null
     foreach ($candidate in $releaseLocations) {
-        if (Test-Path -LiteralPath (Join-Path $candidate 'app_kallah_pos.exe') -PathType Leaf) {
+        if (Test-Path -LiteralPath (Join-Path $candidate 'KALLAH_POS.exe') -PathType Leaf) {
             $releaseDir = $candidate
             break
         }
     }
     if (-not $releaseDir) {
-        throw 'Built Windows runner not found. Expected build\windows\x64\runner\Release\app_kallah_pos.exe.'
+        throw 'Built Windows runner not found. Expected build\windows\x64\runner\Release\KALLAH_POS.exe.'
     }
 
-    foreach ($required in @('app_kallah_pos.exe', 'flutter_windows.dll')) {
+    foreach ($required in @('KALLAH_POS.exe', 'flutter_windows.dll')) {
         if (-not (Test-Path -LiteralPath (Join-Path $releaseDir $required) -PathType Leaf)) {
             throw "Required Windows runtime file is missing: $required"
         }
     }
     if (-not (Test-Path -LiteralPath (Join-Path $releaseDir 'data') -PathType Container)) {
-        throw 'Windows Release data directory missing; EXE alone cannot run.'
+        throw 'Windows Release data directory missing; installer cannot be packaged.'
     }
 
-    # Bundle the WHOLE Release directory, including DLLs and data.
-    $r2Dir = Join-Path $repoRoot 'build\R2_Upload\app-updates\kallah-pos\windows'
-    $r2ReleaseDir = Join-Path $r2Dir 'releases'
-    New-Item -ItemType Directory -Path $r2ReleaseDir -Force | Out-Null
-    $zipName = "kallah-pos-windows-v$version-b$build.zip"
-    $zipPath = Join-Path $r2ReleaseDir $zipName
+    # Prepare R2 folder layout matching Android:
+    #   build\R2_Upload\app-updates\kallah-pos\windows\releases\kallah-pos-setup-v<ver>-b<build>.exe
+    #   build\R2_Upload\app-updates\kallah-pos\windows\latest.json
+    $outputRoot = Join-Path $repoRoot 'build\R2_Upload\app-updates\kallah-pos\windows'
+    $outputDir = Join-Path $outputRoot 'releases'
+    New-Item -ItemType Directory -Path $outputDir -Force | Out-Null
+
+    $legacyInfo = Join-Path $outputRoot 'release-info.json'
+    if (Test-Path -LiteralPath $legacyInfo -PathType Leaf) {
+        Remove-Item -LiteralPath $legacyInfo -Force
+    }
+
+    $installerBaseName = "kallah-pos-setup-v$versionName-b$buildNumber"
+    $fileName = "$installerBaseName.exe"
+    $readyArtifact = Join-Path $outputDir $fileName
+    if (Test-Path -LiteralPath $readyArtifact -PathType Leaf) {
+        Remove-Item -LiteralPath $readyArtifact -Force
+    }
+
+    Write-Host "Compiling single Windows installer with Inno Setup ($isccExe) ..." -ForegroundColor Yellow
     $packageTimer = [System.Diagnostics.Stopwatch]::StartNew()
-    Compress-Archive -Path (Join-Path $releaseDir '*') -DestinationPath $zipPath -CompressionLevel Optimal -Force
+    & $isccExe "/DMyAppVersion=$versionName" "/O$outputDir" "/F$installerBaseName" $issPath
     $packageTimer.Stop()
-    Write-Host "ZIP packaging duration: $($packageTimer.Elapsed)" -ForegroundColor Cyan
-
-    if (-not (Test-Path -LiteralPath $zipPath -PathType Leaf)) {
-        throw 'Windows release ZIP not found after packaging.'
-    }
-    if ((Get-Item -LiteralPath $zipPath).Length -le 0) {
-        throw 'Windows release ZIP is empty.'
+    Write-Host "Inno Setup packaging duration: $($packageTimer.Elapsed)" -ForegroundColor Cyan
+    if ($LASTEXITCODE -ne 0) {
+        throw "Inno Setup compilation failed ($LASTEXITCODE)."
     }
 
-    # Inspect the archive without unzipping; avoid incomplete distributions.
-    Add-Type -AssemblyName System.IO.Compression.FileSystem
-    $archive = [System.IO.Compression.ZipFile]::OpenRead($zipPath)
-    try {
-        $entryNames = @($archive.Entries | ForEach-Object { $_.FullName })
-        foreach ($required in @('app_kallah_pos.exe', 'flutter_windows.dll')) {
-            if ($entryNames -notcontains $required) {
-                throw "Windows ZIP is missing: $required"
-            }
-        }
-        if (@($entryNames | Where-Object { $_ -like 'data/*' }).Count -eq 0) {
-            throw 'Windows ZIP is missing Flutter data files.'
-        }
-    } finally {
-        $archive.Dispose()
+    if (-not (Test-Path -LiteralPath $readyArtifact -PathType Leaf)) {
+        throw "Compiled Windows installer not found: $readyArtifact"
+    }
+    $fileBytes = (Get-Item -LiteralPath $readyArtifact).Length
+    if ($fileBytes -le 0) {
+        throw 'Compiled Windows installer is empty.'
     }
 
-    $sha256 = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
-    $r2Key = "app-updates/kallah-pos/windows/releases/$zipName"
+    $readyHash = (Get-FileHash -LiteralPath $readyArtifact -Algorithm SHA256).Hash.ToLowerInvariant()
+    $sizeMb = [Math]::Round($fileBytes / 1MB, 2)
+    $r2ObjectKey = "app-updates/kallah-pos/windows/releases/$fileName"
 
-    # Informational metadata ONLY; no Windows updater or installer exists.
-    $releaseInfo = [ordered]@{
-        product       = 'KALLAH POS'
-        developer     = 'dnatechy'
-        platform      = 'windows'
+    # Exact Cloudflare R2 app-update API manifest contract (app/modules/app_updates/service.py).
+    $manifest = [ordered]@{
         version       = $displayVersion
-        build_number  = $build
-        archive_key   = $r2Key
-        archive_sha256 = $sha256
-        package_type  = 'portable-zip'
+        version_code  = $buildNumber
+        installer_key = $r2ObjectKey
+        sha256        = $readyHash
+        force_update  = $false
+        release_notes = "KALLAH POS $displayVersion (build $buildNumber)"
     }
-    $infoFile = Join-Path $r2Dir 'release-info.json'
+    $manifestPath = Join-Path $outputRoot 'latest.json'
+    $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
     [System.IO.File]::WriteAllText(
-        $infoFile,
-        ($releaseInfo | ConvertTo-Json -Depth 3),
-        [System.Text.UTF8Encoding]::new($false)
+        $manifestPath,
+        ($manifest | ConvertTo-Json -Depth 3),
+        $utf8NoBom
     )
 
     Write-Host ''
-    Write-Host 'WINDOWS BUILD & ZIP PACKAGE COMPLETE' -ForegroundColor Green
-    Write-Host "App executable: $(Join-Path $releaseDir 'app_kallah_pos.exe')"
-    Write-Host "R2 bucket:     kallah"
-    Write-Host "ZIP file:      $zipPath"
-    Write-Host "R2 object key: $r2Key"
-    Write-Host "Release info:  $infoFile"
-    Write-Host "Version:       $displayVersion (build $build)"
-    Write-Host "SHA-256:       $sha256"
-    Write-Warning 'Windows EXE is NOT code-signed and the ZIP is NOT an installer or auto-updater.'
-    Write-Host 'To test: open the complete Release folder and run app_kallah_pos.exe.' -ForegroundColor Yellow
-    Write-Host 'To distribute: upload the ZIP to R2, then download and extract it on Windows.' -ForegroundColor Yellow
-    Write-Host 'Future releases: increase the +build number in pubspec.yaml before building.' -ForegroundColor Yellow
+    Write-Host 'BUILD COMPLETE - MANUAL R2 UPLOAD FILES (WINDOWS)' -ForegroundColor Green
+    Write-Host 'Bucket:          kallah'
+    Write-Host "Installer local: $readyArtifact ($sizeMb MB)"
+    Write-Host "Installer R2:    $r2ObjectKey"
+    Write-Host "Manifest local:  $manifestPath"
+    Write-Host 'Manifest R2:     app-updates/kallah-pos/windows/latest.json'
+    Write-Host "Version:         $displayVersion  |  build: $buildNumber"
+    Write-Host "SHA-256:         $readyHash"
+    Write-Host 'Upload the versioned .exe into windows/releases/ FIRST, then upload windows/latest.json to R2.' -ForegroundColor Yellow
+    Write-Host 'Increase the +build number in pubspec.yaml before creating a future update.' -ForegroundColor Yellow
 } finally {
     Set-Location -LiteralPath $previousLocation
 }

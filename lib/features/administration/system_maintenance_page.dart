@@ -589,9 +589,12 @@ class _SystemMaintenancePageState extends State<SystemMaintenancePage> {
                           ? FilledButton(
                               onPressed: _busy
                                   ? null
-                                  : () => Platform.isWindows
-                                      ? _installWindowsUpdate(n)
-                                      : widget.onInstallUpdate!(n),
+                                  : () => (n.isR2Update &&
+                                            widget.onInstallUpdate != null)
+                                        ? widget.onInstallUpdate!(n)
+                                        : (Platform.isWindows
+                                              ? _installWindowsUpdate(n)
+                                              : widget.onInstallUpdate!(n)),
                               child: Text(
                                 Platform.isWindows
                                     ? 'Update & Restart'

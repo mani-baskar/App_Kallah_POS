@@ -14,6 +14,7 @@ import 'package:app_kallah_pos/features/administration/data_import_service.dart'
 import 'package:app_kallah_pos/features/administration/data_management_page.dart';
 import 'package:app_kallah_pos/features/administration/license_devices_page.dart';
 import 'package:app_kallah_pos/ui_kit/ui_kit.dart';
+import 'package:cryptography/cryptography.dart' show Sha256;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -860,6 +861,147 @@ void main() {
 
       await worker.dismissAll();
       expect(currentNotices, isEmpty);
+    } finally {
+      worker.dispose();
+      await db.close();
+      await folder.delete(recursive: true);
+    }
+  });
+
+  test(
+      'Windows R2 app update checks platform=windows, verifies SHA-256 and invokes Windows installer',
+      () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    SharedPreferencesAsyncPlatform.instance =
+        InMemorySharedPreferencesAsync.empty();
+    final folder =
+        await Directory.systemTemp.createTemp('kallah_r2_win_update_');
+    final db = await _createDatabase(folder);
+    const fakeExeBytes = <int>[0x4D, 0x5A, 0x90, 0x00, 0x11, 0x22, 0x33, 0x44];
+    final digest = await Sha256().hash(fakeExeBytes);
+    final validSha256 = digest.bytes
+        .map((b) => b.toRadixString(16).padLeft(2, '0'))
+        .join()
+        .toLowerCase();
+    var reportedSha256 = validSha256;
+    String? installedExePath;
+    String? installedSha256;
+    final requestedPlatforms = <String>[];
+
+    final mockClient = MockClient((request) async {
+      if (request.url.path == '/api/v1/app-updates/latest') {
+        requestedPlatforms.add(request.url.queryParameters['platform'] ?? '');
+        return http.Response(
+          jsonEncode({
+            'success': true,
+            'data': {
+              'app': 'kallah-pos',
+              'platform': 'windows',
+              'release_available': true,
+              'version': '1.0',
+              'version_code': 4,
+              'force_update': false,
+              'release_notes': 'KALLAH POS 1.0 (build 4) Windows installer',
+              'sha256': reportedSha256,
+              'file_size_bytes': fakeExeBytes.length,
+              'download_url':
+                  'https://r2.example.invalid/kallah-pos-setup-v1.0.0-b4.exe',
+              'url_expires_in_seconds': 600,
+            },
+          }),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      if (request.url.host == 'r2.example.invalid') {
+        return http.Response.bytes(
+          fakeExeBytes,
+          200,
+          headers: {'content-length': '${fakeExeBytes.length}'},
+        );
+      }
+      return http.Response(
+        jsonEncode({
+          'success': true,
+          'data': {
+            'contract': 1,
+            'activated': true,
+            'tenant_id': 'test-tenant',
+            'branch_id': 'test-branch',
+            'device_id': '43',
+            'current_user': {'user_id': 42, 'role_code': 'owner'},
+            'license_expires_at': '2027-11-20T00:00:00Z',
+            'catalog_revision': 'c' * 64,
+            'catalog_changed': false,
+            'notices_revision': 'n' * 64,
+            'notices_changed': false,
+          },
+        }),
+        200,
+        headers: {'content-type': 'application/json'},
+      );
+    });
+
+    final session = ActivationSession(
+      username: 'owner',
+      licenseKey: 'LIC-TEST',
+      deviceKey: 'DEV-TEST',
+      databaseKey: base64UrlEncode(List<int>.generate(32, (i) => i + 1)),
+      expiresAt: DateTime.utc(2027, 11, 20),
+      tenantUid: 'test-tenant',
+      branchUid: 'test-branch',
+      deviceUid: '43',
+      userId: 42,
+      roleCode: 'owner',
+      accessToken: 'test-token',
+    );
+    List<SystemNotice> currentNotices = const [];
+    final worker = SystemSyncEngine(
+      database: db,
+      initialSession: session,
+      sessionProvider: () async => session,
+      provider: AppDataProvider()..bindDatabase(db),
+      onState: (_, notices) => currentNotices = notices,
+      onCatalogChanged: () async {},
+      onSessionRejected: () {},
+      client: mockClient,
+      tempDirectoryProvider: () async => folder,
+      installedVersionOverride: '1.0.0',
+      installedBuildNumberOverride: 3,
+      platformOverride: TargetPlatform.windows,
+      windowsInstaller: (exePath, expectedSha256) async {
+        installedExePath = exePath;
+        installedSha256 = expectedSha256;
+      },
+    );
+
+    try {
+      worker.activate();
+      await worker.syncNow();
+      for (var i = 0; i < 100 && currentNotices.isEmpty; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      expect(requestedPlatforms, contains('windows'));
+      expect(currentNotices, hasLength(1));
+      final notice = currentNotices.single;
+      expect(notice.isR2Update, isTrue);
+      expect(notice.id, 'r2-app-update:1.0:4');
+
+      // 1. Tampered SHA-256 must abort before invoking installer.
+      reportedSha256 = 'f' * 64;
+      final badAttempt = await worker.installUpdate(notice);
+      expect(badAttempt, isFalse);
+      expect(worker.updateError, contains('checksum mismatch'));
+      expect(installedExePath, isNull);
+
+      // 2. Valid SHA-256 downloads .exe and hands off to Windows installer.
+      reportedSha256 = validSha256;
+      final ok = await worker.installUpdate(notice);
+      expect(ok, isTrue);
+      expect(installedSha256, validSha256);
+      expect(installedExePath, isNotNull);
+      expect(installedExePath!, endsWith('kallah-pos-setup-b4.exe'));
+      expect(File(installedExePath!).readAsBytesSync(), fakeExeBytes);
     } finally {
       worker.dispose();
       await db.close();

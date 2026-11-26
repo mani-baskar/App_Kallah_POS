@@ -3,11 +3,13 @@ import 'dart:convert';
 import 'dart:developer' as developer;
 import 'dart:io';
 
+import 'package:cryptography/cryptography.dart' show Sha256;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:package_info_plus/package_info_plus.dart';
+import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -70,6 +72,7 @@ class SystemSyncEngine {
     SharedPreferencesAsync? preferences,
     Future<Directory> Function()? tempDirectoryProvider,
     Future<void> Function(String apkPath, String expectedSha256)? apkInstaller,
+    this.windowsInstaller,
     this.installedVersionOverride,
     this.installedBuildNumberOverride,
     this.platformOverride,
@@ -102,6 +105,8 @@ class SystemSyncEngine {
   final Future<Directory> Function() _tempDirProvider;
   final Future<void> Function(String apkPath, String expectedSha256)
       _apkInstaller;
+  final Future<void> Function(String exePath, String expectedSha256)?
+      windowsInstaller;
   final String? installedVersionOverride;
   final int? installedBuildNumberOverride;
   final TargetPlatform? platformOverride;
@@ -276,13 +281,37 @@ class SystemSyncEngine {
         .replace(queryParameters: queryParameters);
   }
 
-  Future<void> _syncR2AppUpdate() async {
+  String? _r2PlatformName() {
     final targetPlatform = platformOverride ?? defaultTargetPlatform;
-    if (targetPlatform != TargetPlatform.android) return;
+    return switch (targetPlatform) {
+      TargetPlatform.android => 'android',
+      TargetPlatform.windows => 'windows',
+      _ => null,
+    };
+  }
+
+  Future<void> _defaultInstallWindowsExe(String exePath) async {
+    await database.close();
+    await Process.start(
+      exePath,
+      const [
+        '/VERYSILENT',
+        '/SUPPRESSMSGBOXES',
+        '/NORESTART',
+        '/CLOSEAPPLICATIONS',
+      ],
+      mode: ProcessStartMode.detached,
+    );
+    exit(0);
+  }
+
+  Future<void> _syncR2AppUpdate() async {
+    final platformName = _r2PlatformName();
+    if (platformName == null) return;
     try {
-      final endpoint = _apiUri(_updatePath, const {
+      final endpoint = _apiUri(_updatePath, {
         'app': 'kallah-pos',
-        'platform': 'android',
+        'platform': platformName,
       });
       final reply = await _client.get(endpoint, headers: {
         'Accept': 'application/json',
@@ -341,19 +370,23 @@ class SystemSyncEngine {
   }
 
   Future<bool> installUpdate(SystemNotice notice) async {
-    if (_updating || _disposed || !notice.isR2Update) return false;
+    final platformName = _r2PlatformName();
+    if (_updating || _disposed || !notice.isR2Update || platformName == null) {
+      return false;
+    }
     _updating = true;
     _updateError = null;
     _updateProgress = null;
     _updateStatus = 'Checking release...';
     _emit(_inFlight);
     try {
-      final endpoint = _apiUri(_updatePath, const {
+      final endpoint = _apiUri(_updatePath, {
         'app': 'kallah-pos',
-        'platform': 'android',
+        'platform': platformName,
       });
-      final metaReply = await _client.get(endpoint, headers: const {
+      final metaReply = await _client.get(endpoint, headers: {
         'Accept': 'application/json',
+        ...AppEnvironment.envHeader,
       }).timeout(_timeout);
       if (metaReply.statusCode < 200 || metaReply.statusCode >= 300) {
         throw StateError('Update metadata HTTP ${metaReply.statusCode}');
@@ -382,31 +415,42 @@ class SystemSyncEngine {
       _emit(_inFlight);
 
       final tempRoot = await _tempDirProvider();
-      final shareDir = Directory('${tempRoot.path}/share_plus');
-      if (!await shareDir.exists()) {
-        await shareDir.create(recursive: true);
+      final isWindows = platformName == 'windows';
+      final stageDir = Directory(
+        p.join(tempRoot.path, isWindows ? 'kallah_update' : 'share_plus'),
+      );
+      if (!await stageDir.exists()) {
+        await stageDir.create(recursive: true);
       }
-      final apkFile =
-          File('${shareDir.path}/kallah-pos-update-b$versionCode.apk');
-      if (await apkFile.exists()) {
-        await apkFile.delete();
+      final installerFile = File(
+        p.join(
+          stageDir.path,
+          isWindows
+              ? 'kallah-pos-setup-b$versionCode.exe'
+              : 'kallah-pos-update-b$versionCode.apk',
+        ),
+      );
+      if (await installerFile.exists()) {
+        await installerFile.delete();
       }
 
       final request = http.Request('GET', Uri.parse(downloadUrl));
       final streamed =
           await _client.send(request).timeout(_downloadTimeout);
       if (streamed.statusCode < 200 || streamed.statusCode >= 300) {
-        throw StateError('APK download HTTP ${streamed.statusCode}');
+        throw StateError('Installer download HTTP ${streamed.statusCode}');
       }
       final totalBytes = (expectedSize is int && expectedSize > 0)
           ? expectedSize
           : (streamed.contentLength ?? 0);
       var receivedBytes = 0;
       var lastPercent = -1;
-      final sink = apkFile.openWrite();
+      final hashSink = Sha256().newHashSink();
+      final sink = installerFile.openWrite();
       try {
         await for (final chunk in streamed.stream.timeout(_downloadTimeout)) {
           sink.add(chunk);
+          hashSink.add(chunk);
           receivedBytes += chunk.length;
           if (totalBytes > 0) {
             final ratio = (receivedBytes / totalBytes).clamp(0.0, 1.0);
@@ -421,6 +465,7 @@ class SystemSyncEngine {
         }
         await sink.flush();
       } finally {
+        hashSink.close();
         await sink.close();
       }
 
@@ -428,21 +473,46 @@ class SystemSyncEngine {
           (expectedSize is int &&
               expectedSize > 0 &&
               receivedBytes != expectedSize)) {
-        if (await apkFile.exists()) await apkFile.delete();
-        throw const FormatException('Incomplete APK download');
+        if (await installerFile.exists()) await installerFile.delete();
+        throw const FormatException('Incomplete installer download');
+      }
+
+      if (isWindows) {
+        final digest = await hashSink.hash();
+        final actualSha256 = digest.bytes
+            .map((b) => b.toRadixString(16).padLeft(2, '0'))
+            .join()
+            .toLowerCase();
+        if (actualSha256 != sha256) {
+          if (await installerFile.exists()) await installerFile.delete();
+          throw const FormatException('Installer SHA-256 mismatch');
+        }
       }
 
       _updateProgress = 1.0;
-      _updateStatus = 'Verifying & opening installer...';
+      _updateStatus = isWindows
+          ? 'Applying update & restarting...'
+          : 'Verifying & opening installer...';
       _emit(_inFlight);
 
-      await _apkInstaller(apkFile.path, sha256);
+      if (isWindows) {
+        final winInstaller = windowsInstaller;
+        if (winInstaller != null) {
+          await winInstaller(installerFile.path, sha256);
+        } else {
+          await _defaultInstallWindowsExe(installerFile.path);
+        }
+      } else {
+        await _apkInstaller(installerFile.path, sha256);
+      }
       return true;
     } catch (error) {
       developer.log('App update failed: $error', name: 'Kallah.SystemSyncEngine');
       _updateError = error is PlatformException
           ? (error.message ?? 'Could not open Android package installer')
-          : 'Update download failed. Please check internet and try again.';
+          : (error is FormatException && error.message.contains('SHA-256'))
+              ? 'Installer checksum mismatch. Update aborted for security.'
+              : 'Update download failed. Please check internet and try again.';
       return false;
     } finally {
       _updating = false;
@@ -934,9 +1004,13 @@ class SystemNoticeBar extends StatelessWidget {
                               ),
                             ),
                             onPressed: () => onUpdate!(notice),
-                            child: const Text(
-                              'Update',
-                              style: TextStyle(
+                            child: Text(
+                              !kIsWeb &&
+                                      defaultTargetPlatform ==
+                                          TargetPlatform.windows
+                                  ? 'Update & Restart'
+                                  : 'Update',
+                              style: const TextStyle(
                                 fontSize: 11,
                                 fontWeight: FontWeight.w700,
                               ),

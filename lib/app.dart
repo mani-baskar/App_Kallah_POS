@@ -2130,6 +2130,45 @@ class _KallahAppState extends State<KallahApp>
     );
   }
 
+  Future<void> _triggerAppUpdate(SystemNotice notice) async {
+    final worker = _controller;
+    if (worker == null || worker.updating) return;
+    final messenger = ScaffoldMessenger.of(context);
+    if (!kIsWeb && Platform.isWindows) {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        barrierDismissible: !notice.isForceUpdate,
+        builder: (ctx) => AlertDialog(
+          title: Text('Update & Restart (${notice.title})'),
+          content: const Text(
+            'KALLAH POS will download the verified Windows installer, close '
+            'briefly to apply the update, and automatically reopen.\n\n'
+            'Your encrypted database and device activation will remain intact.',
+          ),
+          actions: [
+            if (!notice.isForceUpdate)
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(false),
+                child: const Text('Later'),
+              ),
+            FilledButton.icon(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              icon: const Icon(Icons.system_update_alt_rounded, size: 18),
+              label: const Text('Update & Restart'),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true || !mounted) return;
+    }
+    final ok = await worker.installUpdate(notice);
+    if (!ok && mounted && worker.updateError != null) {
+      messenger.showSnackBar(
+        SnackBar(content: Text(worker.updateError!)),
+      );
+    }
+  }
+
   Widget _workspace() {
     final current = _module(_selectedId);
     final title = _selectedId == 'people' ? 'People' : current?.title ?? 'KALLAH';
@@ -2336,17 +2375,7 @@ class _KallahAppState extends State<KallahApp>
                   updating: _controller?.updating ?? false,
                   updateProgress: _controller?.updateProgress,
                   updateStatus: _controller?.updateStatus,
-                  onUpdate: (notice) async {
-                    final worker = _controller;
-                    if (worker == null) return;
-                    final messenger = ScaffoldMessenger.of(context);
-                    final ok = await worker.installUpdate(notice);
-                    if (!ok && mounted && worker.updateError != null) {
-                      messenger.showSnackBar(
-                        SnackBar(content: Text(worker.updateError!)),
-                      );
-                    }
-                  },
+                  onUpdate: (notice) => unawaited(_triggerAppUpdate(notice)),
                   onDismiss: (notice) {
                     final worker = _controller;
                     if (worker != null) unawaited(worker.dismiss(notice));
@@ -2367,17 +2396,7 @@ class _KallahAppState extends State<KallahApp>
                       notices: _systemNotices,
                       appVersion: _appVersion,
                       onRequestRecovery: _requestSecretAccess,
-                      onInstallUpdate: (notice) async {
-                        final worker = _controller;
-                        if (worker == null) return;
-                        final messenger = ScaffoldMessenger.of(context);
-                        final ok = await worker.installUpdate(notice);
-                        if (!ok && mounted && worker.updateError != null) {
-                          messenger.showSnackBar(
-                            SnackBar(content: Text(worker.updateError!)),
-                          );
-                        }
-                      },
+                      onInstallUpdate: _triggerAppUpdate,
                     )
               : _selectedId == 'inventory' && _database != null
                   ? InventoryPage(
