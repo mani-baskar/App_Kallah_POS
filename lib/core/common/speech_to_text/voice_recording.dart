@@ -4,6 +4,8 @@ import 'dart:typed_data';
 
 import 'package:record/record.dart';
 
+export 'package:record/record.dart' show InputDevice, InputDeviceType;
+
 /// One PCM stream feeds both recognition and the training WAV. No second mic.
 final class VoiceRecording {
   const VoiceRecording(this.pcm);
@@ -70,6 +72,60 @@ final class VoiceSilenceDetector {
 
 /// Explicitly started by a foreground caller. Samples stay in memory.
 final class VoiceRecorder {
+  static final RegExp _virtualLoopbackPattern = RegExp(
+    r'vb-audio|cable\s*output|virtual\s*cable|stereo\s*mix|what\s*u\s*hear|'
+    r'wave\s*out\s*mix|loopback|voicemeeter|obs\s*virtual|soundflower|blackhole',
+    caseSensitive: false,
+  );
+
+  static bool isVirtualLoopbackLabel(String label) =>
+      _virtualLoopbackPattern.hasMatch(label);
+
+  /// Chooses the best real hardware microphone, skipping virtual audio cables
+  /// and desktop loopback endpoints (e.g. VB-Audio CABLE Output, Stereo Mix)
+  /// that emit digital silence when nothing is routed into them.
+  static InputDevice? selectPreferredInputDevice(List<InputDevice> devices) {
+    final valid = devices.where((d) => d.id.trim().isNotEmpty).toList();
+    if (valid.isEmpty) return null;
+    final realMics = valid
+        .where((d) => !isVirtualLoopbackLabel(d.label))
+        .toList();
+    if (realMics.isEmpty) return valid.first;
+    realMics.sort((a, b) => _devicePriority(b).compareTo(_devicePriority(a)));
+    return realMics.first;
+  }
+
+  static int _devicePriority(InputDevice d) {
+    var score = 0;
+    switch (d.type) {
+      case InputDeviceType.usb:
+      case InputDeviceType.wiredHeadset:
+        score += 30;
+      case InputDeviceType.bluetoothSco:
+      case InputDeviceType.bluetoothLe:
+        score += 20;
+      case InputDeviceType.builtIn:
+        score += 15;
+      default:
+        break;
+    }
+    final lower = d.label.toLowerCase();
+    if (lower.contains('headset') || lower.contains('usb')) score += 10;
+    if (lower.contains('microphone') || lower.contains('mic')) score += 10;
+    return score;
+  }
+
+  static Future<List<InputDevice>> listInputDevices() async {
+    final recorder = AudioRecorder();
+    try {
+      return await recorder.listInputDevices();
+    } catch (_) {
+      return const [];
+    } finally {
+      await recorder.dispose();
+    }
+  }
+
   final AudioRecorder _recorder = AudioRecorder();
   final Completer<void> _end = Completer<void>();
   bool _cancelled = false;
@@ -89,6 +145,7 @@ final class VoiceRecorder {
     int silenceMs = 1000,
     int maxDurationMs = 15000,
     double thresholdDb = -42,
+    InputDevice? device,
   }) async {
     if (_used) throw StateError('voice_recorder_already_used');
     _used = true;
@@ -114,10 +171,23 @@ final class VoiceRecorder {
         throw StateError('microphone_permission_denied');
       }
       if (_end.isCompleted) throw StateError('voice_cancelled');
-      final stream = await _recorder.startStream(const RecordConfig(
+      var resolvedDevice = device;
+      if (resolvedDevice == null) {
+        try {
+          final inputs = await _recorder.listInputDevices();
+          if (inputs.any((d) => isVirtualLoopbackLabel(d.label))) {
+            resolvedDevice = selectPreferredInputDevice(inputs);
+          }
+        } catch (_) {
+          // Fall back to OS default input endpoint if enumeration is unavailable.
+        }
+      }
+      if (_end.isCompleted) throw StateError('voice_cancelled');
+      final stream = await _recorder.startStream(RecordConfig(
         encoder: AudioEncoder.pcm16bits,
         sampleRate: VoiceRecording.sampleRate,
         numChannels: 1,
+        device: resolvedDevice,
       ));
       _started = true;
       subscription = stream.listen((chunk) {

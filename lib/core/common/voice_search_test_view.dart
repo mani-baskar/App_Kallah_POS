@@ -1,8 +1,10 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:audioplayers/audioplayers.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'speech_to_text/speech_to_text_engine.dart';
 import 'speech_to_text/voice_training.dart';
@@ -55,10 +57,17 @@ class _VoiceSearchTestViewState extends State<VoiceSearchTestView> {
   StreamSubscription<PlayerState>? _playerStateSubscription;
   StreamSubscription<void>? _playerCompleteSubscription;
 
+  static const _prefEncoderKey = 'kallah.voice_test.encoder_path';
+  static const _prefDecoderKey = 'kallah.voice_test.decoder_path';
+  static const _prefTokensKey = 'kallah.voice_test.tokens_path';
+  static const _prefMicIdKey = 'kallah.voice_test.mic_id';
+
   String _language = 'ta';
   String? _encoderPath;
   String? _decoderPath;
   String? _tokensPath;
+  List<InputDevice> _inputDevices = const [];
+  String? _selectedDeviceId;
   String? _expectedProductId;
   String? _confirmedProductId;
   String? _playingSessionId;
@@ -72,6 +81,15 @@ class _VoiceSearchTestViewState extends State<VoiceSearchTestView> {
   bool get _modelReady =>
       _encoderPath != null && _decoderPath != null && _tokensPath != null;
 
+  InputDevice? get _selectedInputDevice {
+    final id = _selectedDeviceId;
+    if (id == null) return null;
+    for (final d in _inputDevices) {
+      if (d.id == id) return d;
+    }
+    return null;
+  }
+
   @override
   void initState() {
     super.initState();
@@ -83,7 +101,50 @@ class _VoiceSearchTestViewState extends State<VoiceSearchTestView> {
       if (!mounted) return;
       setState(() => _playingSessionId = null);
     });
+    unawaited(_restoreSavedConfigAndDevices());
     unawaited(_loadHistory());
+  }
+
+  Future<void> _restoreSavedConfigAndDevices() async {
+    String? savedMicId;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final enc = prefs.getString(_prefEncoderKey);
+      final dec = prefs.getString(_prefDecoderKey);
+      final tok = prefs.getString(_prefTokensKey);
+      savedMicId = prefs.getString(_prefMicIdKey);
+      final validEnc =
+          enc != null && await File(enc).exists() ? enc : null;
+      final validDec =
+          dec != null && await File(dec).exists() ? dec : null;
+      final validTok =
+          tok != null && await File(tok).exists() ? tok : null;
+      if (mounted &&
+          (validEnc != null || validDec != null || validTok != null)) {
+        setState(() {
+          _encoderPath = validEnc;
+          _decoderPath = validDec;
+          _tokensPath = validTok;
+        });
+      }
+    } catch (_) {}
+    await _refreshInputDevices(preferredId: savedMicId);
+  }
+
+  Future<void> _refreshInputDevices({String? preferredId}) async {
+    final devices = await VoiceRecorder.listInputDevices();
+    if (!mounted) return;
+    final targetId = preferredId ?? _selectedDeviceId;
+    String? nextId;
+    if (targetId != null && devices.any((d) => d.id == targetId)) {
+      nextId = targetId;
+    } else {
+      nextId = VoiceRecorder.selectPreferredInputDevice(devices)?.id;
+    }
+    setState(() {
+      _inputDevices = devices;
+      _selectedDeviceId = nextId;
+    });
   }
 
   @override
@@ -118,8 +179,17 @@ class _VoiceSearchTestViewState extends State<VoiceSearchTestView> {
         } else if (label == 'Tokens') {
           _tokensPath = path;
         }
-        _statusMessage = label + ' model file selected.';
+        _statusMessage = '$label model file selected.';
       });
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        final key = switch (label) {
+          'Encoder' => _prefEncoderKey,
+          'Decoder' => _prefDecoderKey,
+          _ => _prefTokensKey,
+        };
+        await prefs.setString(key, path);
+      } catch (_) {}
     } catch (error) {
       if (!mounted) return;
       setState(() => _statusMessage = 'Could not select ' + label + ': ' + error.toString());
@@ -168,6 +238,7 @@ class _VoiceSearchTestViewState extends State<VoiceSearchTestView> {
         maxResults: 5,
         silenceDurationMs: 1000,
         maxDurationMs: 15000,
+        inputDevice: _selectedInputDevice,
       );
       if (!mounted) return;
       setState(() {
@@ -600,7 +671,7 @@ class _VoiceSearchTestViewState extends State<VoiceSearchTestView> {
                       ),
                       const SizedBox(height: 12),
                       DropdownButtonFormField<String>(
-                        value: _language,
+                        initialValue: _language,
                         decoration: const InputDecoration(
                           border: OutlineInputBorder(),
                           labelText: 'Recognition language',
@@ -613,6 +684,62 @@ class _VoiceSearchTestViewState extends State<VoiceSearchTestView> {
                             ? null
                             : (value) => setState(() => _language = value ?? 'ta'),
                       ),
+                      if (_inputDevices.isNotEmpty) ...[
+                        const SizedBox(height: 12),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: DropdownButtonFormField<String>(
+                                key: ValueKey('voice-mic-${_selectedDeviceId ?? "auto"}'),
+                                initialValue: _selectedDeviceId,
+                                isExpanded: true,
+                                decoration: const InputDecoration(
+                                  border: OutlineInputBorder(),
+                                  labelText: 'Microphone input device',
+                                ),
+                                items: [
+                                  for (final mic in _inputDevices)
+                                    DropdownMenuItem<String>(
+                                      value: mic.id,
+                                      child: Text(
+                                        VoiceRecorder.isVirtualLoopbackLabel(
+                                              mic.label,
+                                            )
+                                            ? '${mic.label} (Virtual/Silent)'
+                                            : mic.label,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
+                                ],
+                                onChanged: _busy
+                                    ? null
+                                    : (value) async {
+                                        setState(
+                                          () => _selectedDeviceId = value,
+                                        );
+                                        if (value != null) {
+                                          try {
+                                            final prefs =
+                                                await SharedPreferences
+                                                    .getInstance();
+                                            await prefs.setString(
+                                              _prefMicIdKey,
+                                              value,
+                                            );
+                                          } catch (_) {}
+                                        }
+                                      },
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            IconButton(
+                              tooltip: 'Refresh microphones',
+                              onPressed: _busy ? null : _refreshInputDevices,
+                              icon: const Icon(Icons.refresh),
+                            ),
+                          ],
+                        ),
+                      ],
                     ],
                   ),
                 ),

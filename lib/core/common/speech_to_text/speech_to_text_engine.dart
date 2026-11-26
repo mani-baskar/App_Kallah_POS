@@ -9,6 +9,7 @@ import 'voice_recording.dart';
 import 'voice_search.dart';
 import 'voice_training.dart';
 
+export 'voice_recording.dart' show InputDevice, InputDeviceType, VoiceRecorder;
 export 'voice_search.dart';
 export 'voice_training.dart' show VoiceTrainingScope;
 
@@ -200,6 +201,7 @@ final class SpeechToTextEngine {
     int silenceDurationMs = 1000,
     int maxDurationMs = 15000,
     double silenceThresholdDb = -42,
+    InputDevice? inputDevice,
   }) async {
     if (_voiceBusy || _starting || _ending || _active || _speech.isListening) {
       throw StateError('speech_session_busy');
@@ -237,6 +239,7 @@ final class SpeechToTextEngine {
         silenceMs: silenceDurationMs,
         maxDurationMs: maxDurationMs,
         thresholdDb: silenceThresholdDb,
+        device: inputDevice,
       );
       _voiceRecorder = null;
       await check();

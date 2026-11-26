@@ -65,4 +65,29 @@ void main() {
       expect(result.first.id, product.id, reason: product.name);
     }
   });
+  test('preferred microphone selector skips VB-Audio and Stereo Mix virtual loopbacks', () {
+    const vbCable = InputDevice(
+      id: '{0.0.1.00000000}.{5735521d}',
+      label: 'CABLE Output (VB-Audio Virtual Cable)',
+    );
+    const stereoMix = InputDevice(
+      id: '{0.0.1.00000000}.{92f0b12e}',
+      label: 'Stereo Mix (Realtek(R) Audio)',
+    );
+    const laptopMic = InputDevice(
+      id: '{0.0.1.00000000}.{42a92d51}',
+      label: 'Microphone Array (Intel® Smart Sound Technology)',
+      type: InputDeviceType.builtIn,
+    );
+    expect(VoiceRecorder.isVirtualLoopbackLabel(vbCable.label), isTrue);
+    expect(VoiceRecorder.isVirtualLoopbackLabel(stereoMix.label), isTrue);
+    expect(VoiceRecorder.isVirtualLoopbackLabel(laptopMic.label), isFalse);
+
+    final chosen = VoiceRecorder.selectPreferredInputDevice(const [
+      vbCable,
+      stereoMix,
+      laptopMic,
+    ]);
+    expect(chosen?.id, laptopMic.id);
+  });
 }
