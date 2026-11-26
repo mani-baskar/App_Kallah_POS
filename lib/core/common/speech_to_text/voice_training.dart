@@ -54,7 +54,7 @@ final class VoiceTrainingStore {
     }
     if (!create) throw StateError('voice_training_key_missing');
     final root = await _scopeDir(scope);
-    if (await root.exists() && await root.list().isNotEmpty) {
+    if (await root.exists() && !(await root.list().isEmpty)) {
       throw StateError('voice_training_key_missing_for_existing_data');
     }
     final key = await _cipher.newSecretKey();
