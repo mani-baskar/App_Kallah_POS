@@ -226,13 +226,7 @@ final class SpeechToTextEngine {
     try {
       await check();
       final language = localeId.split(RegExp('[-_]')).first.toLowerCase();
-      if (!RegExp(r'^[a-z]{2}
-    _active = false;
-    _onError = null;
-    _session++;
-  }
-}
-).hasMatch(language)) {
+      if (!RegExp(r'^[a-z]{2}$').hasMatch(language)) {
         throw ArgumentError('Invalid speech language');
       }
       await model.validate();
