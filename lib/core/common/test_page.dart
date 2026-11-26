@@ -4,6 +4,7 @@ import 'horizontal_scroll_template_view.dart';
 import 'print/print_test_view.dart';
 import 'vertical_scroll_template_view.dart';
 import 'sub_module_template_view.dart';
+import 'voice_model/voice_model_page.dart';
 import 'voice_search_test_view.dart';
 
 /// Developer-only template playground, separate from customer POS screens.
@@ -99,6 +100,12 @@ class _TestPageState extends State<TestPage> {
                       title: 'Voice Search Test',
                       icon: Icons.mic_none_outlined,
                     ),
+                    const SizedBox(width: 8),
+                    _button(
+                      index: 6,
+                      title: 'Voice Model',
+                      icon: Icons.record_voice_over_outlined,
+                    ),
                   ],
                 ),
               ),
@@ -111,6 +118,7 @@ class _TestPageState extends State<TestPage> {
               2 => const SubModuleTemplateView(),
               4 => const PrintTestView(),
               5 => const VoiceSearchTestView(),
+              6 => const VoiceModelPage(),
               _ => widget.shareTestBuilder?.call(context) ??
                   const Center(child: Text('Share test unavailable')),
             },
