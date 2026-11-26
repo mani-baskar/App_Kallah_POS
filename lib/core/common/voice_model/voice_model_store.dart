@@ -10,6 +10,7 @@ import 'package:path_provider/path_provider.dart';
 import '../../../activation/secure_device_store.dart';
 import '../../config/app_environment.dart';
 import 'voice_dsp.dart';
+import 'voice_neural_engine.dart';
 
 /// Product item shown in the guided 1-by-1 voice trainer.
 final class VoiceModelProduct {
@@ -118,24 +119,27 @@ final class VoiceSampleRecord {
       );
 }
 
-/// One trained acoustic template (MFCC+Delta sequence) linked to a product.
+/// One trained acoustic + neural spoken template linked to a product.
 final class VoiceProductTemplate {
   const VoiceProductTemplate({
     required this.sampleId,
     required this.productId,
     required this.productName,
     required this.features,
+    this.transcript,
   });
 
   final String sampleId;
   final String productId;
   final String productName;
   final List<List<double>> features;
+  final String? transcript;
 
   Map<String, Object?> toJson() => {
     'sample_id': sampleId,
     'product_id': productId,
     'product_name': productName,
+    'transcript': transcript,
     'features': features,
   };
 
@@ -149,16 +153,20 @@ final class VoiceProductTemplate {
               .toList(growable: false),
         )
         .toList(growable: false);
+    final rawTranscript = json['transcript']?.toString().trim();
     return VoiceProductTemplate(
       sampleId: json['sample_id']?.toString() ?? '',
       productId: json['product_id']?.toString() ?? '',
       productName: json['product_name']?.toString() ?? '',
+      transcript: (rawTranscript == null || rawTranscript.isEmpty)
+          ? null
+          : rawTranscript,
       features: frames,
     );
   }
 }
 
-/// Trained local acoustic model merging all existing + newly added clips.
+/// Trained local hybrid model merging all existing + newly added clips.
 final class TrainedVoiceModel {
   const TrainedVoiceModel({
     required this.modelVersion,
@@ -166,6 +174,8 @@ final class TrainedVoiceModel {
     required this.productCount,
     required this.sampleCount,
     required this.templates,
+    this.language = 'ta',
+    this.neuralEnabled = false,
     this.r2SyncStatus = 'pending',
     this.r2ObjectKey,
   });
@@ -175,6 +185,8 @@ final class TrainedVoiceModel {
   final int productCount;
   final int sampleCount;
   final List<VoiceProductTemplate> templates;
+  final String language;
+  final bool neuralEnabled;
   final String r2SyncStatus;
   final String? r2ObjectKey;
 
@@ -187,6 +199,8 @@ final class TrainedVoiceModel {
     productCount: productCount,
     sampleCount: sampleCount,
     templates: templates,
+    language: language,
+    neuralEnabled: neuralEnabled,
     r2SyncStatus: r2SyncStatus ?? this.r2SyncStatus,
     r2ObjectKey: r2ObjectKey ?? this.r2ObjectKey,
   );
@@ -196,6 +210,8 @@ final class TrainedVoiceModel {
     'trained_at_utc': trainedAtUtc,
     'product_count': productCount,
     'sample_count': sampleCount,
+    'language': language,
+    'neural_enabled': neuralEnabled,
     'r2_sync_status': r2SyncStatus,
     'r2_object_key': r2ObjectKey,
     'templates': [for (final t in templates) t.toJson()],
@@ -208,6 +224,8 @@ final class TrainedVoiceModel {
       trainedAtUtc: json['trained_at_utc']?.toString() ?? '',
       productCount: (json['product_count'] as num?)?.toInt() ?? 0,
       sampleCount: (json['sample_count'] as num?)?.toInt() ?? 0,
+      language: json['language']?.toString() ?? 'ta',
+      neuralEnabled: json['neural_enabled'] == true,
       r2SyncStatus: json['r2_sync_status']?.toString() ?? 'pending',
       r2ObjectKey: json['r2_object_key']?.toString(),
       templates: rawTemplates
@@ -222,7 +240,7 @@ final class TrainedVoiceModel {
   }
 }
 
-/// Ranked match candidate returned by [VoiceModelStore.matchClip].
+/// Ranked match candidate returned by [VoiceModelStore.matchAudio].
 final class VoiceMatchResult {
   const VoiceMatchResult({
     required this.productId,
@@ -230,6 +248,8 @@ final class VoiceMatchResult {
     required this.confidence,
     required this.distance,
     required this.matchedSampleId,
+    this.neuralScore,
+    this.matchedPhrase,
   });
 
   final String productId;
@@ -237,6 +257,21 @@ final class VoiceMatchResult {
   final double confidence; // 0.0 .. 1.0
   final double distance;
   final String matchedSampleId;
+  final double? neuralScore;
+  final String? matchedPhrase;
+}
+
+/// Full result of testing a spoken utterance against the hybrid model.
+final class VoiceMatchOutcome {
+  const VoiceMatchOutcome({
+    required this.matches,
+    required this.usedNeural,
+    this.heardText,
+  });
+
+  final List<VoiceMatchResult> matches;
+  final bool usedNeural;
+  final String? heardText;
 }
 
 /// Result of syncing pending local WAV samples + trained model to Cloudflare R2.
@@ -397,16 +432,39 @@ final class VoiceModelStore {
     if (await mdl.exists()) await mdl.delete();
   }
 
-  /// Trains (or re-trains) the unified model by combining ALL existing + newly
-  /// recorded local WAV clips across every product.
-  Future<TrainedVoiceModel> trainModel() async {
+  /// Trains (or re-trains) the hybrid model by combining ALL existing + newly
+  /// recorded local WAV clips across every product, extracting both:
+  /// - Neural spoken transcripts (`learned_phrases`) via local `sherpa_onnx`
+  /// - 36-dim acoustic MFCC+Delta+Delta2 templates for Subsequence DTW
+  Future<TrainedVoiceModel> trainModel({
+    String language = 'ta',
+    VoiceNeuralModelFiles? neuralFiles,
+    Future<String> Function(Uint8List pcm16, String language)? transcriber,
+    void Function(int current, int total, String productName)? onProgress,
+  }) async {
     final base = await _baseDir();
     final samples = await listSamples();
     final prevModel = await loadModel();
+    final resolvedNeural =
+        neuralFiles ?? (transcriber == null ? await VoiceNeuralEngine.discoverLocalModel() : null);
+    final useNeural = transcriber != null || resolvedNeural != null;
+
+    // Reuse previously transcribed phrases for unchanged samples in same language
+    final cachedTranscripts = <String, String>{};
+    if (prevModel != null && prevModel.language == language) {
+      for (final t in prevModel.templates) {
+        if (t.transcript != null && t.transcript!.isNotEmpty) {
+          cachedTranscripts[t.sampleId] = t.transcript!;
+        }
+      }
+    }
+
     final templates = <VoiceProductTemplate>[];
     final productIds = <String>{};
 
-    for (final sample in samples) {
+    for (var i = 0; i < samples.length; i++) {
+      final sample = samples[i];
+      onProgress?.call(i + 1, samples.length, sample.productName);
       final file = File(p.join(base.path, sample.wavRelativePath));
       if (!await file.exists()) continue;
       final wavBytes = await file.readAsBytes();
@@ -418,11 +476,30 @@ final class VoiceModelStore {
         noiseCancel: sample.noiseCancelled,
       );
       if (features.isEmpty) continue;
+
+      String? transcript = cachedTranscripts[sample.sampleId];
+      if (transcript == null && useNeural) {
+        try {
+          final decoded = transcriber != null
+              ? await transcriber(pcm, language)
+              : await VoiceNeuralEngine.transcribePcm16(
+                  pcm,
+                  resolvedNeural!,
+                  language: language,
+                );
+          final clean = VoiceNeuralEngine.normalizePhrase(decoded);
+          if (clean.isNotEmpty) transcript = clean;
+        } catch (_) {
+          // Keep acoustic template even if neural decode fails on one clip.
+        }
+      }
+
       templates.add(
         VoiceProductTemplate(
           sampleId: sample.sampleId,
           productId: sample.productId,
           productName: sample.productName,
+          transcript: transcript,
           features: features,
         ),
       );
@@ -434,6 +511,8 @@ final class VoiceModelStore {
       trainedAtUtc: DateTime.now().toUtc().toIso8601String(),
       productCount: productIds.length,
       sampleCount: templates.length,
+      language: language,
+      neuralEnabled: useNeural,
       templates: templates,
       r2SyncStatus: 'pending',
     );
@@ -442,41 +521,125 @@ final class VoiceModelStore {
     return model;
   }
 
-  /// Matches a freshly spoken clip against the trained local model using DTW.
-  Future<List<VoiceMatchResult>> matchAudio({
+  /// Matches a freshly spoken clip against the hybrid model using:
+  /// 1. Neural partial-phrase token/fuzzy match (handles "aavin paal" inside "aavin paal 100 ml")
+  /// 2. Subsequence DTW acoustic match (backup & tie-breaker)
+  Future<VoiceMatchOutcome> matchAudio({
     required Uint8List pcm16,
     required bool noiseCancel,
+    String language = 'ta',
     TrainedVoiceModel? modelOverride,
+    List<VoiceModelProduct> catalog = defaultVoiceModelProducts,
+    VoiceNeuralModelFiles? neuralFiles,
+    Future<String> Function(Uint8List pcm16, String language)? transcriber,
     int limit = 3,
   }) async {
     final model = modelOverride ?? await loadModel();
-    if (model == null || model.templates.isEmpty) return const [];
+    if (model == null || model.templates.isEmpty) {
+      return const VoiceMatchOutcome(matches: [], usedNeural: false);
+    }
+
     final queryFeatures = VoiceDsp.extractFeatures(
       VoiceDsp.pcm16ToFloat(pcm16),
       noiseCancel: noiseCancel,
     );
-    if (queryFeatures.isEmpty) return const [];
 
-    // Best template distance per product (handles multiple voices per product!)
-    final bestByProduct = <String, VoiceMatchResult>{};
-    for (final tpl in model.templates) {
-      final dist = VoiceDsp.dtwDistance(queryFeatures, tpl.features);
-      final conf = VoiceDsp.distanceToConfidence(dist);
-      final prev = bestByProduct[tpl.productId];
-      if (prev == null || dist < prev.distance) {
-        bestByProduct[tpl.productId] = VoiceMatchResult(
-          productId: tpl.productId,
-          productName: tpl.productName,
-          confidence: conf,
-          distance: dist,
-          matchedSampleId: tpl.sampleId,
-        );
-      }
+    final resolvedNeural =
+        neuralFiles ?? (transcriber == null ? await VoiceNeuralEngine.discoverLocalModel() : null);
+    String heard = '';
+    var usedNeural = false;
+    if (transcriber != null || resolvedNeural != null) {
+      try {
+        final raw = transcriber != null
+            ? await transcriber(pcm16, language)
+            : await VoiceNeuralEngine.transcribePcm16(
+                pcm16,
+                resolvedNeural!,
+                language: language,
+              );
+        heard = VoiceNeuralEngine.normalizePhrase(raw);
+        usedNeural = heard.isNotEmpty;
+      } catch (_) {}
     }
 
-    final ranked = bestByProduct.values.toList()
-      ..sort((a, b) => a.distance.compareTo(b.distance));
-    return ranked.take(limit).toList(growable: false);
+    // Group templates & learned phrases by product
+    final templatesByProduct = <String, List<VoiceProductTemplate>>{};
+    for (final tpl in model.templates) {
+      templatesByProduct.putIfAbsent(tpl.productId, () => []).add(tpl);
+    }
+    final catalogMap = <String, VoiceModelProduct>{
+      for (final p in catalog) p.id: p,
+    };
+
+    final scored = <VoiceMatchResult>[];
+    for (final entry in templatesByProduct.entries) {
+      final productId = entry.key;
+      final tpls = entry.value;
+      final productName = tpls.first.productName;
+
+      // 1. Acoustic Subsequence DTW score (best across all samples of this product)
+      var bestDist = 2.0;
+      var bestSampleId = tpls.first.sampleId;
+      if (queryFeatures.isNotEmpty) {
+        for (final tpl in tpls) {
+          final dist = VoiceDsp.subsequenceDtwDistance(
+            queryFeatures,
+            tpl.features,
+          );
+          if (dist < bestDist) {
+            bestDist = dist;
+            bestSampleId = tpl.sampleId;
+          }
+        }
+      }
+      final acousticConf = VoiceDsp.distanceToConfidence(bestDist);
+
+      // 2. Neural partial-phrase score across customer's learned phrases + catalog aliases
+      double? neuralScore;
+      String? matchedPhrase;
+      if (usedNeural) {
+        final phrases = <String>[
+          for (final tpl in tpls)
+            if (tpl.transcript != null && tpl.transcript!.isNotEmpty)
+              tpl.transcript!,
+          productName,
+          if (catalogMap[productId] != null)
+            ...catalogMap[productId]!.subtitle.split('·'),
+        ];
+        var bestPhraseScore = 0.0;
+        for (final ph in phrases) {
+          final s = VoiceNeuralEngine.scorePartialPhrase(heard, [ph]);
+          if (s > bestPhraseScore) {
+            bestPhraseScore = s;
+            matchedPhrase = ph.trim();
+          }
+        }
+        neuralScore = bestPhraseScore;
+      }
+
+      final finalConf = usedNeural
+          ? (0.85 * (neuralScore ?? 0.0) + 0.15 * acousticConf).clamp(0.0, 1.0)
+          : acousticConf;
+
+      scored.add(
+        VoiceMatchResult(
+          productId: productId,
+          productName: productName,
+          confidence: finalConf,
+          distance: bestDist,
+          matchedSampleId: bestSampleId,
+          neuralScore: neuralScore,
+          matchedPhrase: matchedPhrase,
+        ),
+      );
+    }
+
+    scored.sort((a, b) => b.confidence.compareTo(a.confidence));
+    return VoiceMatchOutcome(
+      matches: scored.take(limit).toList(growable: false),
+      usedNeural: usedNeural,
+      heardText: heard.isEmpty ? null : heard,
+    );
   }
 
   /// Uploads pending local WAV clips and latest `voice_model.json` to Cloudflare

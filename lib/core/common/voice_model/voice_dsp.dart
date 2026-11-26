@@ -438,6 +438,45 @@ abstract final class VoiceDsp {
     return baseDist + lengthPenalty;
   }
 
+  /// Subsequence DTW: allows a shorter query ("Aavin paal") to align against
+  /// any contiguous slice of a longer template ("Aavin paal 100 ml") without
+  /// penalizing unmatched leading/trailing words.
+  static double subsequenceDtwDistance(
+    List<List<double>> query,
+    List<List<double>> template,
+  ) {
+    final n = query.length;
+    final m = template.length;
+    if (n == 0 || m == 0) return 2.0;
+    // If query is longer than template, fall back to full DTW
+    if (n > m * 1.15) return dtwDistance(query, template);
+
+    const inf = 1e12;
+    // Free start anywhere along the template (0..m)
+    var prev = List<double>.filled(m + 1, 0.0);
+    var curr = List<double>.filled(m + 1, inf);
+
+    for (var i = 1; i <= n; i++) {
+      curr[0] = inf;
+      final fq = query[i - 1];
+      for (var j = 1; j <= m; j++) {
+        final cost = _cosineDistance(fq, template[j - 1]);
+        final bestPrev = math.min(prev[j], math.min(curr[j - 1], prev[j - 1]));
+        curr[j] = cost + bestPrev;
+      }
+      final tmp = prev;
+      prev = curr;
+      curr = tmp;
+    }
+
+    // Free end anywhere along the template (1..m)
+    var bestEnd = inf;
+    for (var j = 1; j <= m; j++) {
+      if (prev[j] < bestEnd) bestEnd = prev[j];
+    }
+    return bestEnd / (n * 1.65);
+  }
+
   static double distanceToConfidence(double distance) {
     final score = 1.0 - (distance / 0.56);
     return score.clamp(0.0, 1.0);

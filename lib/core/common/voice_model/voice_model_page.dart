@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../speech_to_text/voice_recording.dart' show InputDevice, VoiceRecorder;
 import 'voice_model_capture.dart';
 import 'voice_model_store.dart';
+import 'voice_neural_engine.dart';
 
 /// Guided 1-by-1 product voice model trainer, live amplitude visualizer,
 /// local-first WAV + MFCC/DTW trainer, R2 sync, and live Test Voice matcher.
@@ -32,6 +33,8 @@ class _VoiceModelPageState extends State<VoiceModelPage> {
 
   List<InputDevice> _inputDevices = const [];
   String? _selectedDeviceId;
+  VoiceNeuralModelFiles? _neuralFiles;
+  String _language = 'ta';
   bool _noiseCancel = true; // Default ON as requested
   int _silenceMs = 1200;
 
@@ -56,6 +59,7 @@ class _VoiceModelPageState extends State<VoiceModelPage> {
   List<VoiceSampleRecord> _samples = const [];
   TrainedVoiceModel? _model;
   List<VoiceMatchResult> _testMatches = const [];
+  String? _lastHeardText;
   String? _playingSampleId;
   bool _playing = false;
   String? _statusMessage;
@@ -99,6 +103,8 @@ class _VoiceModelPageState extends State<VoiceModelPage> {
       final prefs = await SharedPreferences.getInstance();
       savedMicId = prefs.getString(_prefMicIdKey);
     } catch (_) {}
+    final neural = await VoiceNeuralEngine.discoverLocalModel();
+    if (mounted) setState(() => _neuralFiles = neural);
     await _refreshInputDevices(preferredId: savedMicId);
     await _reloadStore();
   }
@@ -292,7 +298,18 @@ class _VoiceModelPageState extends State<VoiceModelPage> {
     });
     final sw = Stopwatch()..start();
     try {
-      final trained = await _store.trainModel();
+      final trained = await _store.trainModel(
+        language: _language,
+        neuralFiles: _neuralFiles,
+        onProgress: (cur, total, name) {
+          if (mounted) {
+            setState(
+              () => _statusMessage =
+                  'Training clip $cur / $total ("$name")${_neuralFiles != null ? " with Neural AI..." : "..."}',
+            );
+          }
+        },
+      );
       sw.stop();
       if (!mounted) return;
       setState(() {
@@ -307,8 +324,8 @@ class _VoiceModelPageState extends State<VoiceModelPage> {
         return;
       }
       _setStatus(
-        'Model v${trained.modelVersion} trained: ${trained.productCount} product(s), '
-        '${trained.sampleCount} voice clip(s) in ${sw.elapsedMilliseconds} ms! Ready for Test Voice.',
+        'Model v${trained.modelVersion} trained (${trained.neuralEnabled ? "Hybrid Neural + DTW" : "Acoustic DTW"}): '
+        '${trained.productCount} product(s), ${trained.sampleCount} clip(s) in ${(sw.elapsedMilliseconds / 1000).toStringAsFixed(1)}s! Ready for Test Voice.',
       );
       unawaited(_syncToR2(silent: true));
     } catch (e) {
@@ -318,7 +335,7 @@ class _VoiceModelPageState extends State<VoiceModelPage> {
     }
   }
 
-  /// Records a test utterance and matches it against the trained local model.
+  /// Records a test utterance and matches it against the trained hybrid model.
   Future<void> _runTestVoice() async {
     if (_model == null || _model!.templates.isEmpty) {
       _setStatus(
@@ -336,6 +353,7 @@ class _VoiceModelPageState extends State<VoiceModelPage> {
       _sessionActive = false;
       _testingVoice = true;
       _testMatches = const [];
+      _lastHeardText = null;
       _resetAmplitude();
       _statusMessage = 'Test Voice active — speak any trained product name...';
       _statusIsError = false;
@@ -348,11 +366,17 @@ class _VoiceModelPageState extends State<VoiceModelPage> {
         device: _selectedInputDevice,
         onAmplitude: _pushAmplitude,
       );
+      if (mounted) {
+        setState(() => _statusMessage = 'Matching voice against trained model...');
+      }
       final sw = Stopwatch()..start();
-      final matches = await _store.matchAudio(
+      final outcome = await _store.matchAudio(
         pcm16: clip.cleanedPcm,
         noiseCancel: _noiseCancel,
+        language: _language,
         modelOverride: _model,
+        catalog: widget.products,
+        neuralFiles: _neuralFiles,
         limit: 3,
       );
       sw.stop();
@@ -360,22 +384,26 @@ class _VoiceModelPageState extends State<VoiceModelPage> {
       setState(() {
         _testingVoice = false;
         _activeCapture = null;
-        _testMatches = matches;
+        _testMatches = outcome.matches;
+        _lastHeardText = outcome.heardText;
         _resetAmplitude();
       });
-      if (matches.isEmpty) {
+      if (outcome.matches.isEmpty) {
         _setStatus('No match found. Try speaking closer to the mic.', error: true);
       } else {
-        final top = matches.first;
+        final top = outcome.matches.first;
         final pct = (top.confidence * 100).round();
-        if (top.confidence < 0.38) {
+        final heardNote = outcome.heardText != null
+            ? ' · Heard: "${outcome.heardText}"'
+            : '';
+        if (top.confidence < 0.45) {
           _setStatus(
-            'Low confidence ($pct% · closest: "${top.productName}"). Speak clearly or add 1 more voice clip.',
+            'Low confidence ($pct% · closest: "${top.productName}"$heardNote). Speak clearly or add 1 more voice clip.',
             error: true,
           );
         } else {
           _setStatus(
-            'Matched "${top.productName}" ($pct% confidence · ${sw.elapsedMilliseconds} ms).',
+            'Matched "${top.productName}" ($pct% confidence · ${sw.elapsedMilliseconds} ms$heardNote).',
           );
         }
       }
@@ -642,6 +670,20 @@ class _VoiceModelPageState extends State<VoiceModelPage> {
                         runSpacing: 8,
                         children: [
                           Chip(
+                            avatar: Icon(
+                              _neuralFiles != null
+                                  ? Icons.psychology_outlined
+                                  : Icons.graphic_eq,
+                              size: 17,
+                              color: _neuralFiles != null ? colors.primary : null,
+                            ),
+                            label: Text(
+                              _neuralFiles != null
+                                  ? 'Neural AI: ${_neuralFiles!.label}'
+                                  : 'Mode: Acoustic DTW',
+                            ),
+                          ),
+                          Chip(
                             avatar: const Icon(Icons.audio_file_outlined, size: 17),
                             label: Text('Saved Clips: ${_samples.length}'),
                           ),
@@ -737,6 +779,23 @@ class _VoiceModelPageState extends State<VoiceModelPage> {
                               Text(
                                 'Noise Cancellation (${_noiseCancel ? "ON" : "OFF"})',
                                 style: const TextStyle(fontWeight: FontWeight.w600),
+                              ),
+                            ],
+                          ),
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Text('Language: '),
+                              const SizedBox(width: 6),
+                              SegmentedButton<String>(
+                                segments: const [
+                                  ButtonSegment(value: 'ta', label: Text('Tamil')),
+                                  ButtonSegment(value: 'en', label: Text('English')),
+                                ],
+                                selected: {_language},
+                                onSelectionChanged: _busy
+                                    ? null
+                                    : (s) => setState(() => _language = s.first),
                               ),
                             ],
                           ),
@@ -983,6 +1042,16 @@ class _VoiceModelPageState extends State<VoiceModelPage> {
                             fontWeight: FontWeight.w800,
                           ),
                         ),
+                        if (_lastHeardText != null) ...[
+                          const SizedBox(height: 4),
+                          Text(
+                            'Heard: "$_lastHeardText"',
+                            style: theme.textTheme.bodyMedium?.copyWith(
+                              color: colors.primary,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ],
                         const SizedBox(height: 10),
                         for (var i = 0; i < _testMatches.length; i++)
                           ListTile(
@@ -1040,6 +1109,16 @@ class _VoiceModelPageState extends State<VoiceModelPage> {
                     final prodClips = _samples
                         .where((s) => s.productId == prod.id)
                         .toList();
+                    final learnedPhrases = (_model?.templates ?? const [])
+                        .where(
+                          (t) =>
+                              t.productId == prod.id &&
+                              t.transcript != null &&
+                              t.transcript!.isNotEmpty,
+                        )
+                        .map((t) => t.transcript!)
+                        .toSet()
+                        .toList();
                     return Card(
                       margin: const EdgeInsets.only(bottom: 8),
                       child: Padding(
@@ -1068,6 +1147,15 @@ class _VoiceModelPageState extends State<VoiceModelPage> {
                                         prod.subtitle,
                                         style: theme.textTheme.bodySmall,
                                       ),
+                                      if (learnedPhrases.isNotEmpty)
+                                        Text(
+                                          'Learned voice: ${learnedPhrases.map((p) => '"$p"').join(' · ')}',
+                                          style: theme.textTheme.labelSmall
+                                              ?.copyWith(
+                                                color: colors.primary,
+                                                fontWeight: FontWeight.w600,
+                                              ),
+                                        ),
                                     ],
                                   ),
                                 ),

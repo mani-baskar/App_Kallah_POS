@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:app_kallah_pos/activation/secure_device_store.dart';
 import 'package:app_kallah_pos/core/common/voice_model/voice_dsp.dart';
 import 'package:app_kallah_pos/core/common/voice_model/voice_model_store.dart';
+import 'package:app_kallah_pos/core/common/voice_model/voice_neural_engine.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -89,22 +90,86 @@ void main() {
 
       // 3. Test Voice matching: slightly varied utterance for Milk must rank Milk #1
       final queryMilk = _synthUtterance(f1: 360, f2: 1120, durationMs: 680);
-      final matchesMilk = await store.matchAudio(
+      final outcomeMilk = await store.matchAudio(
         pcm16: queryMilk,
         noiseCancel: true,
       );
-      expect(matchesMilk, isNotEmpty);
-      expect(matchesMilk.first.productId, milk.id);
-      expect(matchesMilk.first.confidence, greaterThan(0.5));
+      expect(outcomeMilk.matches, isNotEmpty);
+      expect(outcomeMilk.matches.first.productId, milk.id);
+      expect(outcomeMilk.matches.first.confidence, greaterThan(0.5));
 
       // 4. Slightly varied utterance for Bread must rank Bread #1
       final queryBread = _synthUtterance(f1: 865, f2: 2620, durationMs: 720);
-      final matchesBread = await store.matchAudio(
+      final outcomeBread = await store.matchAudio(
         pcm16: queryBread,
         noiseCancel: true,
       );
-      expect(matchesBread, isNotEmpty);
-      expect(matchesBread.first.productId, bread.id);
+      expect(outcomeBread.matches, isNotEmpty);
+      expect(outcomeBread.matches.first.productId, bread.id);
+    } finally {
+      await tempDir.delete(recursive: true);
+    }
+  });
+
+  test('Hybrid neural partial-phrase matches "aavin paal" against trained "aavin paal 100 ml"', () async {
+    expect(
+      VoiceNeuralEngine.scorePartialPhrase('aavin paal', ['aavin paal 100 ml']),
+      greaterThan(0.90),
+    );
+    expect(
+      VoiceNeuralEngine.scorePartialPhrase('ஆவின் பால்', ['ஆவின் பால் 100 ml']),
+      greaterThan(0.90),
+    );
+    expect(
+      VoiceNeuralEngine.scorePartialPhrase('ஆவின் பால்', ['டாடா உப்பு 1kg']),
+      lessThan(0.45),
+    );
+
+    final tempDir = await Directory.systemTemp.createTemp('kallah_vm_hybrid_');
+    try {
+      final store = VoiceModelStore(
+        scopeKey: 'hybrid_test',
+        rootDirectoryProvider: () async => tempDir,
+      );
+      final milk = defaultVoiceModelProducts[0];
+      final salt = defaultVoiceModelProducts[2];
+
+      final milkPcm = _synthUtterance(f1: 350, f2: 1100, durationMs: 900);
+      final saltPcm = _synthUtterance(f1: 820, f2: 2400, durationMs: 700);
+      await store.saveSample(
+        product: milk,
+        wavBytes: VoiceDsp.encodeWav(milkPcm),
+        durationMs: 900,
+        noiseCancelled: true,
+      );
+      await store.saveSample(
+        product: salt,
+        wavBytes: VoiceDsp.encodeWav(saltPcm),
+        durationMs: 700,
+        noiseCancelled: true,
+      );
+
+      var call = 0;
+      final trained = await store.trainModel(
+        language: 'ta',
+        transcriber: (_, _) async => (call++ == 0)
+            ? 'ஆவின் பால் 100 ml'
+            : 'டாடா உப்பு 1 கிலோ',
+      );
+      expect(trained.neuralEnabled, isTrue);
+
+      // User tests with shortened phrase "ஆவின் பால்" (dropped "100 ml")
+      final shortQuery = _synthUtterance(f1: 355, f2: 1110, durationMs: 550);
+      final outcome = await store.matchAudio(
+        pcm16: shortQuery,
+        noiseCancel: true,
+        language: 'ta',
+        transcriber: (_, _) async => 'ஆவின் பால்',
+      );
+      expect(outcome.usedNeural, isTrue);
+      expect(outcome.heardText, 'ஆவின் பால்');
+      expect(outcome.matches.first.productId, milk.id);
+      expect(outcome.matches.first.confidence, greaterThan(0.85));
     } finally {
       await tempDir.delete(recursive: true);
     }
