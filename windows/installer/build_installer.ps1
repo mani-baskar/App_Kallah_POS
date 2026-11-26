@@ -39,13 +39,15 @@ try {
 
     # 3. Locate Inno Setup 6 compiler (ISCC.exe)
     $isccCandidates = @(
-        (Get-Command iscc -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -ErrorAction SilentlyContinue),
-        "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
-        "$env:ProgramFiles\Inno Setup 6\ISCC.exe",
-        "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe"
-    ) | Where-Object { $_ -and (Test-Path $_) }
+        @(
+            (Get-Command iscc -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -ErrorAction SilentlyContinue),
+            "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+            "$env:ProgramFiles\Inno Setup 6\ISCC.exe",
+            "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe"
+        ) | Where-Object { $_ -and (Test-Path $_) }
+    )
 
-    if (-not $isccCandidates -or $isccCandidates.Count -eq 0) {
+    if ($isccCandidates.Count -eq 0) {
         throw "Inno Setup 6 (ISCC.exe) not found. Install it once via: winget install JRSoftware.InnoSetup"
     }
     $iscc = $isccCandidates[0]
