@@ -213,10 +213,10 @@ class _PrintTestViewState extends State<PrintTestView> {
   });
 
   Future<void> _pickImage() => _manage(() async {
-    final result = await FilePicker.pickFiles(type: FileType.image, withData: true);
-    if (result == null) return 'Selection cancelled';
-    final bytes = result.files.single.bytes;
-    if (bytes == null || bytes.isEmpty || bytes.length > 10 * 1024 * 1024) {
+    final picked = await FilePicker.pickFiles(type: FileType.image);
+    if (picked.isEmpty) return 'Selection cancelled';
+    final bytes = await picked.first.readAsBytes();
+    if (bytes.isEmpty || bytes.length > 10 * 1024 * 1024) {
       throw ArgumentError('Select an image under 10 MB');
     }
     if (mounted) setState(() => _image = bytes);
