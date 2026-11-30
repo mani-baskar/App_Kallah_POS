@@ -4,6 +4,7 @@ import 'package:app_kallah_pos/core/common/print/print_engine.dart';
 import 'package:app_kallah_pos/core/common/print/printer_models.dart';
 import 'package:app_kallah_pos/core/common/print/printer_service.dart';
 import 'package:app_kallah_pos/core/common/print/printer_layout_renderer.dart';
+import 'package:app_kallah_pos/core/common/print/printer_bluetooth_android.dart';
 import 'package:app_kallah_pos/core/common/print/printer_escpos_adapter.dart';
 import 'package:app_kallah_pos/core/common/print/printer_usb_android.dart';
 import 'package:app_kallah_pos/core/common/print/print_test_view.dart';
@@ -67,6 +68,34 @@ void main() {
         layout: PrinterLayout.thermal80,
         name: 'Invalid',
         endpoint: 'not-a-vid-pid',
+      ).validate(),
+      throwsArgumentError,
+    );
+  });
+
+  test('Bluetooth ESC/POS profile validates MAC and round trips JSON', () {
+    final profile = PrinterProfile.bluetooth(
+      layout: PrinterLayout.thermal58,
+      name: 'Rugtek BP02 BT',
+      address: 'aa:bb:cc:11:22:33',
+    );
+    final restored = PrinterProfile.fromJson(profile.toJson());
+    expect(restored.transport, PrinterTransport.escposBluetooth);
+    expect(restored.endpoint, 'AA:BB:CC:11:22:33');
+    expect(restored.dots, 384);
+    expect(
+      () => PrinterProfile.bluetooth(
+        layout: PrinterLayout.a4Color,
+        name: 'Canon',
+        address: 'AA:BB:CC:11:22:33',
+      ).validate(),
+      throwsArgumentError,
+    );
+    expect(
+      () => PrinterProfile.bluetooth(
+        layout: PrinterLayout.thermal80,
+        name: 'Bad MAC',
+        address: 'not-a-mac',
       ).validate(),
       throwsArgumentError,
     );
@@ -253,5 +282,36 @@ void main() {
 
     expect(permissionRequestedFor, '0416:5011');
     expect(find.textContaining('Selected: Rugtek POS-80 USB Thermal'), findsOneWidget);
+  });
+
+  testWidgets('PrintTestView shows paired Android Bluetooth printer and allows selection', (tester) async {
+    const btPrinter = BluetoothPrinterDevice(
+      name: 'TVS RP-3200 BT',
+      address: '66:12:34:56:78:9A',
+      isPrinterClass: true,
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: PrintTestView(
+            loadCapabilities: () async => const PrintingInfo(
+              directPrint: false,
+              canListPrinters: false,
+              canPrint: true,
+            ),
+            loadPrinters: () async => const [],
+            loadUsbPrinters: () async => const [],
+            hasBluetoothPermission: () async => true,
+            loadBluetoothPrinters: () async => const [btPrinter],
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Paired Bluetooth Printers'), findsOneWidget);
+    expect(find.text('TVS RP-3200 BT'), findsOneWidget);
+    expect(find.text('Print to TVS RP-3200 BT'), findsOneWidget);
   });
 }

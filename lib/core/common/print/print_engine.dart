@@ -38,12 +38,12 @@ enum PrintPaperPreset {
     PrintPaperPreset.thermal58 => const PdfPageFormat(
       58 * PdfPageFormat.mm,
       double.infinity,
-      marginAll: 3 * PdfPageFormat.mm,
+      marginAll: 2 * PdfPageFormat.mm,
     ),
     PrintPaperPreset.thermal80 => const PdfPageFormat(
       80 * PdfPageFormat.mm,
       double.infinity,
-      marginAll: 4 * PdfPageFormat.mm,
+      marginAll: 2.5 * PdfPageFormat.mm,
     ),
     PrintPaperPreset.a4Color => PdfPageFormat.a4,
     PrintPaperPreset.a5Color => PdfPageFormat.a5,
@@ -271,9 +271,9 @@ abstract final class PrintEngine {
         : PrintPaperPreset.thermal80.pageFormat;
     final width = math.max(100.0, format.availableWidth);
     final isNarrow = preset == PrintPaperPreset.thermal58;
-    final titleSize = isNarrow ? 11.0 : 13.0;
-    final bodySize = isNarrow ? 7.5 : 8.5;
-    final totalSize = isNarrow ? 10.0 : 11.5;
+    final titleSize = isNarrow ? 13.5 : 15.0;
+    final bodySize = isNarrow ? 9.5 : 10.5;
+    final totalSize = isNarrow ? 12.5 : 14.0;
 
     final shopWidget = await localText(
       shopName,
@@ -889,7 +889,7 @@ abstract final class PrintEngine {
         ),
       );
     }
-    const scale = 3.0;
+    const scale = 4.0;
     final uiColor = Color.fromARGB(
       (color.alpha * 255).round().clamp(0, 255),
       (color.red * 255).round().clamp(0, 255),
@@ -902,7 +902,8 @@ abstract final class PrintEngine {
         style: TextStyle(
           color: uiColor,
           fontSize: size * scale,
-          fontWeight: bold ? FontWeight.w700 : FontWeight.w400,
+          fontWeight: bold ? FontWeight.w700 : FontWeight.w500,
+          letterSpacing: 0.15,
         ),
       ),
       textAlign: textAlign,

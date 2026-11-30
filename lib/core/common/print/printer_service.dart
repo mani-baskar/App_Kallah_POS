@@ -45,6 +45,10 @@ abstract final class PrinterService {
         await PrinterEscPosAdapter.sendUsb(
             profile: profile, pdf: bytes, authorize: authorize);
         return true;
+      case PrinterTransport.escposBluetooth:
+        await PrinterEscPosAdapter.sendBluetooth(
+            profile: profile, pdf: bytes, authorize: authorize);
+        return true;
       case PrinterTransport.systemDialog:
         return PrintEngine.printPdf(bytes: bytes, name: name,
             authorize: authorize, format: layout.format);

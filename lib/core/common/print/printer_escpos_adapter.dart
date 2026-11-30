@@ -1,16 +1,22 @@
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
 import 'package:printing/printing.dart';
 import 'print_engine.dart';
+import 'printer_bluetooth_android.dart';
 import 'printer_models.dart';
 import 'printer_usb_android.dart';
 
 /// Bounded monochrome raster output preserves locally rendered Tamil glyphs.
+/// Uses 300 DPI super-sampling + dark-preserving box downscaling so thin
+/// Tamil/English strokes print crisp and solid on 203 DPI thermal heads.
 /// No automatic cut, drawer pulse or retry.
 abstract final class PrinterEscPosAdapter {
   static Uint8List rasterCommands({
-    required Uint8List rgba, required int width,
-    required int height, required int dots,
+    required Uint8List rgba,
+    required int width,
+    required int height,
+    required int dots,
   }) {
     if (width <= 0 || height <= 0 || width > 4096 || height > 30000 ||
         rgba.length != width * height * 4 ||
@@ -22,13 +28,33 @@ abstract final class PrinterEscPosAdapter {
     final stride = dots ~/ 8;
     final packed = Uint8List(stride * scaledHeight);
     var lastInk = -1;
+
+    // Dark-preserving box filter: when downscaling 300 DPI -> 203 DPI dots,
+    // check all source pixels in each output dot's box and take the darkest
+    // weighted luminance so thin letter strokes never drop out.
     for (var y = 0; y < scaledHeight; y++) {
-      final sourceY = y * height ~/ scaledHeight;
+      final y0 = (y * height) ~/ scaledHeight;
+      final y1 = math.max(y0 + 1, ((y + 1) * height) ~/ scaledHeight).clamp(1, height);
       for (var x = 0; x < dots; x++) {
-        final i = (sourceY * width + x * width ~/ dots) * 4;
-        final l = (299 * rgba[i] + 587 * rgba[i + 1] + 114 * rgba[i + 2]) ~/ 1000;
-        final gray = (l * rgba[i + 3] + 255 * (255 - rgba[i + 3])) ~/ 255;
-        if (gray < 160) {
+        final x0 = (x * width) ~/ dots;
+        final x1 = math.max(x0 + 1, ((x + 1) * width) ~/ dots).clamp(1, width);
+        var minGray = 255;
+        var sumGray = 0;
+        var count = 0;
+        for (var sy = y0; sy < y1; sy++) {
+          final rowOffset = sy * width;
+          for (var sx = x0; sx < x1; sx++) {
+            final i = (rowOffset + sx) * 4;
+            final l = (299 * rgba[i] + 587 * rgba[i + 1] + 114 * rgba[i + 2]) ~/ 1000;
+            final gray = (l * rgba[i + 3] + 255 * (255 - rgba[i + 3])) ~/ 255;
+            if (gray < minGray) minGray = gray;
+            sumGray += gray;
+            count++;
+          }
+        }
+        // Blend 65% darkest pixel + 35% box average -> crisp anti-aliased text without bloating
+        final effectiveGray = (minGray * 65 + (sumGray ~/ count) * 35) ~/ 100;
+        if (effectiveGray < 200) {
           packed[y * stride + x ~/ 8] |= 0x80 >> (x % 8);
           lastInk = y;
         }
@@ -39,8 +65,11 @@ abstract final class PrinterEscPosAdapter {
     final output = BytesBuilder(copy: false);
     for (var y = 0; y < rows; y += 128) {
       final count = (rows - y).clamp(1, 128).toInt();
-      output.add([0x1d, 0x76, 0x30, 0, stride & 255, stride >> 8,
-          count & 255, count >> 8]);
+      output.add([
+        0x1d, 0x76, 0x30, 0,
+        stride & 255, stride >> 8,
+        count & 255, count >> 8,
+      ]);
       output.add(Uint8List.sublistView(packed, y * stride, (y + count) * stride));
     }
     return output.takeBytes();
@@ -50,20 +79,26 @@ abstract final class PrinterEscPosAdapter {
     PrintEngine.validatePdf(pdf);
     final output = BytesBuilder(copy: false)..add([0x1b, 0x40]);
     var pages = 0;
-    await for (final page in Printing.raster(pdf, dpi: 203)
-        .timeout(const Duration(seconds: 20))) {
+    // Super-sample at 300 DPI for crisp Tamil & English glyph edges.
+    await for (final page in Printing.raster(pdf, dpi: 300)
+        .timeout(const Duration(seconds: 25))) {
       if (++pages > 30) throw ArgumentError('Too many receipt pages');
-      output.add(rasterCommands(rgba: page.pixels, width: page.width,
-          height: page.height, dots: dots));
+      output.add(rasterCommands(
+        rgba: page.pixels,
+        width: page.width,
+        height: page.height,
+        dots: dots,
+      ));
       if (output.length > 4 * 1024 * 1024) throw ArgumentError('Receipt exceeds 4 MB');
     }
     if (pages == 0 || output.length == 2) throw StateError('No printable content');
-    output.add([0x0a, 0x0a, 0x0a]);
+    output.add([0x0a, 0x0a, 0x0a, 0x0a]);
     return output.takeBytes();
   }
 
   static Future<void> sendNetwork({
-    required PrinterProfile profile, required Uint8List pdf,
+    required PrinterProfile profile,
+    required Uint8List pdf,
     required OutputAuthorization authorize,
   }) async {
     profile.validate();
@@ -73,8 +108,11 @@ abstract final class PrinterEscPosAdapter {
     await authorize();
     final bytes = await encodePdf(pdf, profile.dots);
     await authorize();
-    final socket = await Socket.connect(profile.endpoint, profile.port,
-        timeout: const Duration(seconds: 5));
+    final socket = await Socket.connect(
+      profile.endpoint,
+      profile.port,
+      timeout: const Duration(seconds: 5),
+    );
     try {
       socket.add(bytes);
       await socket.flush().timeout(const Duration(seconds: 20));
@@ -82,7 +120,6 @@ abstract final class PrinterEscPosAdapter {
     } finally {
       socket.destroy();
     }
-    // Submission does not prove physical printing.
   }
 
   static Future<void> sendUsb({
@@ -105,6 +142,30 @@ abstract final class PrinterEscPosAdapter {
     await authorize();
     await AndroidUsbPrinter.writeBytes(
       endpoint: profile.endpoint,
+      bytes: bytes,
+    );
+  }
+
+  static Future<void> sendBluetooth({
+    required PrinterProfile profile,
+    required Uint8List pdf,
+    required OutputAuthorization authorize,
+  }) async {
+    profile.validate();
+    if (profile.transport != PrinterTransport.escposBluetooth) {
+      throw ArgumentError('Not an ESC/POS Bluetooth profile');
+    }
+    await authorize();
+    final granted = await AndroidBluetoothPrinter.requestPermission();
+    if (!granted) {
+      throw StateError(
+        'Bluetooth permission denied. Allow Nearby Devices / Bluetooth access and try again.',
+      );
+    }
+    final bytes = await encodePdf(pdf, profile.dots);
+    await authorize();
+    await AndroidBluetoothPrinter.writeBytes(
+      address: profile.endpoint,
       bytes: bytes,
     );
   }

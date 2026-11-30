@@ -33,7 +33,13 @@ enum PrinterLayout {
       : device.category == PrinterCategory.colorOrStandard;
 }
 
-enum PrinterTransport { systemDialog, systemQueue, escposNetwork, escposUsb }
+enum PrinterTransport {
+  systemDialog,
+  systemQueue,
+  escposNetwork,
+  escposUsb,
+  escposBluetooth,
+}
 
 class PrinterProfile {
   const PrinterProfile({
@@ -71,8 +77,24 @@ class PrinterProfile {
     printableDots: printableDots ?? (layout.isThermal ? layout.defaultDots : null),
   );
 
+  factory PrinterProfile.bluetooth({
+    required PrinterLayout layout,
+    required String name,
+    required String address,
+    int? printableDots,
+  }) => PrinterProfile(
+    layout: layout,
+    transport: PrinterTransport.escposBluetooth,
+    name: name,
+    endpoint: address.trim().toUpperCase(),
+    printableDots: printableDots ?? (layout.isThermal ? layout.defaultDots : null),
+  );
+
   static bool isUsbEndpoint(String value) =>
       RegExp(r'^[0-9a-fA-F]{4}:[0-9a-fA-F]{4}$').hasMatch(value.trim());
+
+  static bool isBluetoothMac(String value) =>
+      RegExp(r'^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$').hasMatch(value.trim());
 
   static bool isPrivateIpv4(String address) {
     final parts = address.split('.');
@@ -100,6 +122,11 @@ class PrinterProfile {
         (!layout.isThermal || !isUsbEndpoint(endpoint) ||
         dots < 128 || dots > 1024 || dots % 8 != 0)) {
       throw ArgumentError('Select a connected USB thermal printer and valid dot width');
+    }
+    if (transport == PrinterTransport.escposBluetooth &&
+        (!layout.isThermal || !isBluetoothMac(endpoint) ||
+        dots < 128 || dots > 1024 || dots % 8 != 0)) {
+      throw ArgumentError('Select a paired Bluetooth thermal printer and valid dot width');
     }
   }
 

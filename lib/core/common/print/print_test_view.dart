@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:printing/printing.dart';
 
 import 'print_engine.dart';
+import 'printer_bluetooth_android.dart';
 import 'printer_device_discovery.dart';
 import 'printer_layout_renderer.dart';
 import 'printer_models.dart';
@@ -20,6 +21,9 @@ class PrintTestView extends StatefulWidget {
     this.loadPrinters = PrintEngine.listPrinters,
     this.loadUsbPrinters = AndroidUsbPrinter.listPrinters,
     this.requestUsbPermission = AndroidUsbPrinter.requestPermission,
+    this.loadBluetoothPrinters = AndroidBluetoothPrinter.listPairedPrinters,
+    this.hasBluetoothPermission = AndroidBluetoothPrinter.hasPermission,
+    this.requestBluetoothPermission = AndroidBluetoothPrinter.requestPermission,
     this.loadProfiles,
     this.saveProfile,
     this.authorize,
@@ -29,6 +33,9 @@ class PrintTestView extends StatefulWidget {
   final Future<List<DiscoveredPrinter>> Function() loadPrinters;
   final Future<List<UsbPrinterDevice>> Function() loadUsbPrinters;
   final Future<bool> Function(String endpoint) requestUsbPermission;
+  final Future<List<BluetoothPrinterDevice>> Function() loadBluetoothPrinters;
+  final Future<bool> Function() hasBluetoothPermission;
+  final Future<bool> Function() requestBluetoothPermission;
   final Future<Map<PrinterLayout, PrinterProfile>> Function()? loadProfiles;
   final Future<void> Function(PrinterLayout, PrinterProfile?)? saveProfile;
   final OutputAuthorization? authorize;
@@ -41,6 +48,8 @@ class _PrintTestViewState extends State<PrintTestView> {
   PrintingInfo _info = PrintingInfo.unavailable;
   List<DiscoveredPrinter> _printers = const [];
   List<UsbPrinterDevice> _usbPrinters = const [];
+  List<BluetoothPrinterDevice> _btPrinters = const [];
+  bool _btPermissionGranted = false;
   PrinterLayout _preset = PrinterLayout.thermal80;
   PrinterProfile _selected = PrinterProfile.dialog(PrinterLayout.thermal80);
   Map<PrinterLayout, PrinterProfile> _defaults = {};
@@ -61,6 +70,8 @@ class _PrintTestViewState extends State<PrintTestView> {
   }
   String? get _selectedUsbEndpoint =>
       _selected.transport == PrinterTransport.escposUsb ? _selected.endpoint : null;
+  String? get _selectedBtAddress =>
+      _selected.transport == PrinterTransport.escposBluetooth ? _selected.endpoint : null;
   bool _includeTamil = true;
   bool _includeColorStrip = true;
   bool _loadingPrinters = true;
@@ -96,7 +107,8 @@ class _PrintTestViewState extends State<PrintTestView> {
       _address.text = _selected.endpoint;
       _port.text = _selected.port.toString();
       _dots.text = _selected.dots.toString();
-    } else if (_selected.transport == PrinterTransport.escposUsb) {
+    } else if (_selected.transport == PrinterTransport.escposUsb ||
+        _selected.transport == PrinterTransport.escposBluetooth) {
       _dots.text = _selected.dots.toString();
     }
   }
@@ -117,12 +129,24 @@ class _PrintTestViewState extends State<PrintTestView> {
       } catch (_) {
         usbPrinters = const [];
       }
+      bool btPerm = false;
+      List<BluetoothPrinterDevice> btPrinters = const [];
+      try {
+        btPerm = await widget.hasBluetoothPermission();
+        if (btPerm) {
+          btPrinters = await widget.loadBluetoothPrinters();
+        }
+      } catch (_) {
+        btPrinters = const [];
+      }
       final profiles = await widget.loadProfiles?.call();
       if (!mounted) return;
       setState(() {
         _info = info;
         _printers = printers;
         _usbPrinters = usbPrinters;
+        _btPermissionGranted = btPerm;
+        _btPrinters = btPrinters;
         if (profiles != null) _defaults = Map.of(profiles);
         if (_firstRefresh && _defaults.isEmpty) {
           final usable = printers.where((p) =>
@@ -130,22 +154,29 @@ class _PrintTestViewState extends State<PrintTestView> {
           if (usable.isNotEmpty) {
             _preset = usable.first.category == PrinterCategory.thermal
                 ? PrinterLayout.thermal80 : PrinterLayout.a4Color;
-          } else if (usbPrinters.isNotEmpty) {
+          } else if (usbPrinters.isNotEmpty || btPrinters.isNotEmpty) {
             _preset = PrinterLayout.thermal80;
           }
         }
         _firstRefresh = false;
         _selected = _resolve();
-        // Auto-select the first detected USB printer when no OS queue/saved default exists.
-        if (_selected.transport == PrinterTransport.systemDialog &&
-            _preset.isThermal &&
-            usbPrinters.isNotEmpty) {
-          final firstUsb = usbPrinters.first;
-          _selected = PrinterProfile.usb(
-            layout: _preset,
-            name: firstUsb.displayLabel,
-            endpoint: firstUsb.endpoint,
-          );
+        // Auto-select first detected USB or Bluetooth printer when no OS queue/default exists.
+        if (_selected.transport == PrinterTransport.systemDialog && _preset.isThermal) {
+          if (usbPrinters.isNotEmpty) {
+            final firstUsb = usbPrinters.first;
+            _selected = PrinterProfile.usb(
+              layout: _preset,
+              name: firstUsb.displayLabel,
+              endpoint: firstUsb.endpoint,
+            );
+          } else if (btPrinters.isNotEmpty) {
+            final firstBt = btPrinters.first;
+            _selected = PrinterProfile.bluetooth(
+              layout: _preset,
+              name: firstBt.displayLabel,
+              address: firstBt.address,
+            );
+          }
         }
         _updateNetworkFields();
         _loadingPrinters = false;
@@ -156,11 +187,57 @@ class _PrintTestViewState extends State<PrintTestView> {
         _loadingPrinters = false;
         _printers = const [];
         _usbPrinters = const [];
+        _btPrinters = const [];
         _statusMessage = 'Could not inspect printers: $error';
         _statusIsError = true;
       });
     }
   }
+
+  Future<void> _grantBluetoothAndScan() => _manage(() async {
+    final granted = await widget.requestBluetoothPermission();
+    if (!granted) {
+      throw StateError(
+        'Bluetooth permission denied. Allow Nearby Devices permission to list paired Bluetooth printers.',
+      );
+    }
+    final btPrinters = await widget.loadBluetoothPrinters();
+    if (mounted) {
+      setState(() {
+        _btPermissionGranted = true;
+        _btPrinters = btPrinters;
+      });
+    }
+    return btPrinters.isEmpty
+        ? 'Bluetooth allowed. Pair your thermal printer in Android Bluetooth Settings, then tap Refresh Printers.'
+        : 'Found ${btPrinters.length} paired Bluetooth device(s). Tap your printer below.';
+  });
+
+  Future<void> _selectBluetoothPrinter(BluetoothPrinterDevice bt) => _manage(() async {
+    final targetLayout = _preset.isThermal ? _preset : PrinterLayout.thermal80;
+    final parsedDots = int.tryParse(_dots.text.trim());
+    final dots = (parsedDots != null &&
+            parsedDots >= 128 &&
+            parsedDots <= 1024 &&
+            parsedDots % 8 == 0)
+        ? parsedDots
+        : targetLayout.defaultDots;
+    final profile = PrinterProfile.bluetooth(
+      layout: targetLayout,
+      name: bt.displayLabel,
+      address: bt.address,
+      printableDots: dots,
+    );
+    profile.validate();
+    if (mounted) {
+      setState(() {
+        _preset = targetLayout;
+        _selected = profile;
+        _updateNetworkFields();
+      });
+    }
+    return 'Bluetooth printer ${bt.displayLabel} (${bt.address}) selected for ${targetLayout.title}.';
+  });
 
   Future<void> _selectUsbPrinter(UsbPrinterDevice usb) => _manage(() async {
     final targetLayout = _preset.isThermal ? _preset : PrinterLayout.thermal80;
@@ -560,7 +637,7 @@ class _PrintTestViewState extends State<PrintTestView> {
                                 onTap: _busy ? null : () => _selectUsbPrinter(usb),
                               ),
                             ),
-                        ] else
+                        ] else if (_btPrinters.isEmpty)
                           Container(
                             padding: const EdgeInsets.all(12),
                             decoration: BoxDecoration(
@@ -579,12 +656,68 @@ class _PrintTestViewState extends State<PrintTestView> {
                                 const SizedBox(width: 10),
                                 const Expanded(
                                   child: Text(
-                                    'No USB OTG printer detected yet. Connect your thermal printer via OTG cable (ensure OTG is ON in Android Settings) and tap Refresh Printers. For Wi-Fi ESC/POS printers, enter the IP below; for Canon/HP sheet printers, use System Print Dialog.',
+                                    'No USB OTG or paired Bluetooth printer detected yet. Connect via OTG cable or pair your printer in Android Bluetooth Settings, then tap Refresh Printers.',
                                   ),
                                 ),
                               ],
                             ),
                           ),
+                        if (_btPrinters.isNotEmpty) ...[
+                          const SizedBox(height: 8),
+                          Text(
+                            'Paired Bluetooth Printers',
+                            style: theme.textTheme.labelLarge?.copyWith(
+                              fontWeight: FontWeight.w700,
+                              color: colors.primary,
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          for (final bt in _btPrinters)
+                            Card(
+                              elevation: 0,
+                              margin: const EdgeInsets.only(bottom: 8),
+                              color: _selectedBtAddress == bt.address
+                                  ? colors.primaryContainer.withValues(alpha: 0.45)
+                                  : colors.surfaceContainerLow,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(10),
+                                side: BorderSide(
+                                  color: _selectedBtAddress == bt.address
+                                      ? colors.primary
+                                      : colors.outlineVariant,
+                                ),
+                              ),
+                              child: ListTile(
+                                dense: true,
+                                leading: Icon(
+                                  Icons.bluetooth_connected_rounded,
+                                  color: _selectedBtAddress == bt.address
+                                      ? colors.primary
+                                      : colors.onSurfaceVariant,
+                                ),
+                                title: Text(
+                                  bt.displayLabel,
+                                  style: const TextStyle(fontWeight: FontWeight.w700),
+                                ),
+                                subtitle: Text(
+                                  'BT ${bt.address} · '
+                                  '${bt.isPrinterClass ? "Bluetooth Printer" : "Paired Bluetooth Device"}',
+                                ),
+                                trailing: _selectedBtAddress == bt.address
+                                    ? Icon(Icons.check_circle, color: colors.primary)
+                                    : const Icon(Icons.chevron_right),
+                                onTap: _busy ? null : () => _selectBluetoothPrinter(bt),
+                              ),
+                            ),
+                        ] else if (!_btPermissionGranted &&
+                            AndroidBluetoothPrinter.isSupported) ...[
+                          const SizedBox(height: 8),
+                          OutlinedButton.icon(
+                            onPressed: _busy ? null : _grantBluetoothAndScan,
+                            icon: const Icon(Icons.bluetooth_searching_rounded, size: 18),
+                            label: const Text('Allow Bluetooth to Find Paired Printers'),
+                          ),
+                        ],
                       ],
                       const SizedBox(height: 10),
                       OutlinedButton.icon(

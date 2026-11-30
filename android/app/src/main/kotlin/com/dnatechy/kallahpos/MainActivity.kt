@@ -1,6 +1,13 @@
 package com.dnatechy.kallahpos
 
+import android.Manifest
+import android.annotation.SuppressLint
 import android.app.PendingIntent
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothClass
+import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothManager
+import android.bluetooth.BluetoothSocket
 import android.content.ActivityNotFoundException
 import android.content.BroadcastReceiver
 import android.content.ClipData
@@ -8,11 +15,14 @@ import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.hardware.usb.UsbConstants
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbEndpoint
 import android.hardware.usb.UsbInterface
 import android.hardware.usb.UsbManager
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import android.os.Build
 import android.os.Environment
@@ -25,6 +35,7 @@ import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
+import java.util.UUID
 
 class MainActivity : FlutterFragmentActivity() {
     private val downloadsChannel = "kallah/secret_db_exports"
@@ -32,13 +43,35 @@ class MainActivity : FlutterFragmentActivity() {
     private val instagramChannel = "kallah/instagram_direct"
     private val appUpdaterChannel = "kallah/app_updater"
     private val usbPrinterChannel = "kallah/usb_printer"
+    private val btPrinterChannel = "kallah/bt_printer"
     private val usbPermissionAction = "com.dnatechy.kallahpos.USB_PRINTER_PERMISSION"
+    private val btPermissionRequestCode = 9412
+    private val sppUuid: UUID = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB")
     private var activeUsbReceiver: BroadcastReceiver? = null
+    private var pendingBtPermissionResult: MethodChannel.Result? = null
     private val mainHandler = Handler(Looper.getMainLooper())
 
     override fun onDestroy() {
         unregisterUsbReceiver()
+        pendingBtPermissionResult?.success(false)
+        pendingBtPermissionResult = null
         super.onDestroy()
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        if (requestCode == btPermissionRequestCode) {
+            val pending = pendingBtPermissionResult
+            pendingBtPermissionResult = null
+            val granted = grantResults.isNotEmpty() &&
+                grantResults.all { it == PackageManager.PERMISSION_GRANTED }
+            pending?.success(granted)
+            return
+        }
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
     }
 
     private fun unregisterUsbReceiver() {
@@ -415,6 +448,155 @@ class MainActivity : FlutterFragmentActivity() {
                     else -> result.notImplemented()
                 }
             }
+
+        // Direct Android Bluetooth Classic (SPP) printer discovery & raw RFCOMM write.
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, btPrinterChannel)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "hasPermission" -> result.success(hasBluetoothConnectPermission())
+                    "requestPermission" -> requestBluetoothConnectPermission(result)
+                    "listPairedPrinters" -> {
+                        try {
+                            result.success(listPairedBluetoothPrinters())
+                        } catch (error: Exception) {
+                            result.error(
+                                "BT_LIST_FAILED",
+                                error.message ?: "Cannot list paired Bluetooth printers",
+                                null
+                            )
+                        }
+                    }
+                    "writeBytes" -> {
+                        val address = call.argument<String>("address")?.trim()?.uppercase()
+                        val bytes = call.argument<ByteArray>("bytes")
+                        if (address.isNullOrBlank() || bytes == null || bytes.isEmpty() ||
+                            bytes.size > 4 * 1024 * 1024) {
+                            result.error("INVALID_BT_JOB", "Bluetooth address or payload is invalid", null)
+                            return@setMethodCallHandler
+                        }
+                        Thread({
+                            try {
+                                writeBytesToBluetoothPrinter(address, bytes)
+                                runOnUiThread { result.success(null) }
+                            } catch (error: Exception) {
+                                runOnUiThread {
+                                    result.error(
+                                        "BT_WRITE_FAILED",
+                                        error.message ?: "Failed to print to Bluetooth printer",
+                                        null
+                                    )
+                                }
+                            }
+                        }, "kallah-bt-print").start()
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+    }
+
+    private fun hasBluetoothConnectPermission(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return true
+        return ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.BLUETOOTH_CONNECT
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    private fun requestBluetoothConnectPermission(result: MethodChannel.Result) {
+        if (hasBluetoothConnectPermission()) {
+            result.success(true)
+            return
+        }
+        pendingBtPermissionResult?.success(false)
+        pendingBtPermissionResult = result
+        ActivityCompat.requestPermissions(
+            this,
+            arrayOf(Manifest.permission.BLUETOOTH_CONNECT),
+            btPermissionRequestCode
+        )
+    }
+
+    private fun getBluetoothAdapter(): BluetoothAdapter? {
+        val manager = getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
+        return manager?.adapter
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun listPairedBluetoothPrinters(): List<Map<String, Any>> {
+        if (!hasBluetoothConnectPermission()) return emptyList()
+        val adapter = getBluetoothAdapter() ?: return emptyList()
+        if (!adapter.isEnabled) return emptyList()
+        val entries = mutableListOf<Map<String, Any>>()
+        for (device in adapter.bondedDevices ?: emptySet()) {
+            val majorClass = device.bluetoothClass?.majorDeviceClass ?: 0
+            val deviceName = device.name ?: ""
+            val isImaging = majorClass == BluetoothClass.Device.Major.IMAGING ||
+                Regex(
+                    """printer|pos|thermal|mtp|rpp|bt-?58|bt-?80|tvs|rugtek|xprinter|rongta|epson|star|everycom|shreyans|bluprints|sunmi|hoin|gprinter|bixolon""",
+                    RegexOption.IGNORE_CASE
+                ).containsMatchIn(deviceName)
+            entries.add(
+                mapOf(
+                    "name" to deviceName,
+                    "address" to (device.address ?: ""),
+                    "isPrinterClass" to isImaging
+                )
+            )
+        }
+        entries.sortWith(
+            compareByDescending<Map<String, Any>> { it["isPrinterClass"] == true }
+                .thenBy { (it["name"] as? String ?: "").lowercase() }
+        )
+        return entries
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun writeBytesToBluetoothPrinter(address: String, bytes: ByteArray) {
+        if (!hasBluetoothConnectPermission()) {
+            throw SecurityException("Bluetooth permission not granted")
+        }
+        val adapter = getBluetoothAdapter()
+            ?: throw IOException("Bluetooth is not available on this device")
+        if (!adapter.isEnabled) {
+            throw IOException("Bluetooth is turned OFF. Turn on Bluetooth and try again.")
+        }
+        val device: BluetoothDevice = adapter.getRemoteDevice(address)
+        try {
+            if (adapter.isDiscovering) adapter.cancelDiscovery()
+        } catch (_: Exception) {}
+
+        var socket: BluetoothSocket? = null
+        try {
+            socket = try {
+                val s = device.createRfcommSocketToServiceRecord(sppUuid)
+                s.connect()
+                s
+            } catch (_: Exception) {
+                // Fallback to insecure RFCOMM SPP for older ESC/POS thermal printers.
+                val fallback = device.createInsecureRfcommSocketToServiceRecord(sppUuid)
+                fallback.connect()
+                fallback
+            }
+            val out = socket.outputStream
+            val chunkSize = 4096
+            var offset = 0
+            while (offset < bytes.size) {
+                val len = minOf(chunkSize, bytes.size - offset)
+                out.write(bytes, offset, len)
+                out.flush()
+                offset += len
+                if (offset < bytes.size) {
+                    Thread.sleep(15L)
+                }
+            }
+            out.flush()
+            // Allow printer Bluetooth buffer to finish draining before closing socket.
+            Thread.sleep(350L)
+        } finally {
+            try {
+                socket?.close()
+            } catch (_: Exception) {}
+        }
     }
 
     private fun usbEndpointKey(device: UsbDevice): String =

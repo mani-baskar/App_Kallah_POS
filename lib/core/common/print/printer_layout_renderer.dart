@@ -25,7 +25,9 @@ abstract final class PrinterLayoutRenderer {
     final format = finiteFormat(layout);
     final width = format.availableWidth;
     final sum = columns.fold<double>(0, (a, c) => a + c.weight);
-    final size = layout.isThermal ? 8.0 : 10.0;
+    final size = layout.isThermal
+        ? (layout == PrinterLayout.thermal58 ? 9.5 : 10.5)
+        : 10.0;
     if (columns.any((c) => width * c.weight / sum < 20)) {
       throw ArgumentError('Too many columns for this paper');
     }
