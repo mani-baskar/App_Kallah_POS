@@ -1,4 +1,10 @@
+import 'dart:typed_data';
+
 import 'package:app_kallah_pos/core/common/print/print_engine.dart';
+import 'package:app_kallah_pos/core/common/print/printer_models.dart';
+import 'package:app_kallah_pos/core/common/print/printer_service.dart';
+import 'package:app_kallah_pos/core/common/print/printer_layout_renderer.dart';
+import 'package:app_kallah_pos/core/common/print/printer_escpos_adapter.dart';
 import 'package:app_kallah_pos/core/common/print/print_test_view.dart';
 import 'package:app_kallah_pos/core/common/test_page.dart';
 import 'package:flutter/material.dart';
@@ -8,6 +14,56 @@ import 'package:printing/printing.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('Layout selects matching physical queue instead of first queue', () {
+    final devices = [
+      const DiscoveredPrinter(printer: Printer(url: 'canon', name: 'Canon',
+        isAvailable: true), category: PrinterCategory.colorOrStandard),
+      const DiscoveredPrinter(printer: Printer(url: 'posiflow', name: 'POSIFLOW',
+        isAvailable: true), category: PrinterCategory.thermal),
+    ];
+    expect(PrinterService.resolve(layout: PrinterLayout.thermal80,
+      defaults: {}, installed: devices).endpoint, 'posiflow');
+    expect(PrinterService.resolve(layout: PrinterLayout.a4Color,
+      defaults: {}, installed: devices).endpoint, 'canon');
+    expect(PrinterService.resolve(layout: PrinterLayout.a4Color,
+      defaults: {}, installed: [devices.last]).transport, PrinterTransport.systemDialog);
+  });
+
+  test('Network profile validates and round trips', () {
+    const profile = PrinterProfile(layout: PrinterLayout.thermal80,
+      transport: PrinterTransport.escposNetwork, name: 'POSIFLOW',
+      endpoint: '192.168.1.20');
+    final restored = PrinterProfile.fromJson(profile.toJson());
+    expect(restored.endpoint, profile.endpoint);
+    expect(restored.dots, 576);
+    expect(restored.layout, PrinterLayout.thermal80);
+    expect(() => const PrinterProfile(layout: PrinterLayout.a4Color,
+      transport: PrinterTransport.escposNetwork, name: 'Canon',
+      endpoint: '192.168.1.21').validate(), throwsArgumentError);
+  });
+
+  test('ESC/POS raster packs opaque black, ignores transparent pixel', () {
+    final pixels = Uint8List(128 * 4);
+    for (var i = 0; i < 128; i++) {
+      pixels.setRange(i * 4, i * 4 + 4, [255, 255, 255, 255]);
+    }
+    pixels.setRange(0, 4, [0, 0, 0, 255]);
+    pixels.setRange(4, 8, [0, 0, 0, 0]);
+    final bytes = PrinterEscPosAdapter.rasterCommands(
+      rgba: pixels, width: 128, height: 1, dots: 128);
+    expect(bytes.take(8), [0x1d, 0x76, 0x30, 0, 16, 0, 1, 0]);
+    expect(bytes[8], 0x80);
+  });
+
+  test('Generic supplier and purchase templates render at 4-inch width', () async {
+    for (final type in ['purchase', 'supplier']) {
+      final pdf = await PrinterLayoutRenderer.sample(
+        layout: PrinterLayout.thermal102, documentType: type,
+        includeTamil: true, includeColorStrip: false);
+      PrintEngine.validatePdf(pdf);
+    }
+  });
 
   test('PrintEngine classifies Thermal, Canon Color, and Virtual PDF printers', () {
     expect(

@@ -14,9 +14,11 @@ import 'business_settings_page.dart';
 import 'data_management_page.dart';
 import 'license_devices_page.dart';
 import 'overview_page.dart';
+import 'printer_setup_page.dart';
+import 'data_import_service.dart';
 import 'system_maintenance_page.dart';
 
-/// Administration's seven fixed sub-modules use UI Kit Template 04 only.
+/// Administration sub-modules use UI Kit Template 04 only.
 /// The global app menu, other modules and their layout preferences are unchanged.
 class AdministrationPage extends StatefulWidget {
   const AdministrationPage({
@@ -73,6 +75,12 @@ class _AdministrationPageState extends State<AdministrationPage> {
       title: 'Business Settings',
       subtitle: 'Tax, invoices and printing',
       icon: Icons.tune_outlined,
+    ),
+    UiItem(
+      id: 'printer_setup',
+      title: 'Printer Setup',
+      subtitle: 'Device-local layout defaults and test printing',
+      icon: Icons.print_outlined,
     ),
     UiItem(
       id: 'backup_sync',
@@ -196,6 +204,18 @@ class _AdministrationPageState extends State<AdministrationPage> {
           }
         }
       }
+      // Reuse the existing business-settings printer function entitlement.
+      if (enabled.contains('business_settings') && !adminViewDenied) {
+        try {
+          final policy = await AdministrationService(widget.database).loadPolicy();
+          if (policy.isActivated &&
+              policy.canUse(AdminFunctionKeys.businessSettingsPrinterSetup)) {
+            enabled.add('printer_setup');
+          }
+        } catch (_) {
+          // Deny Printer Setup without hiding unrelated Admin sections.
+        }
+      }
       if (!mounted) return;
       setState(() {
         _enabledSubmodules = Set<String>.unmodifiable(enabled);
@@ -249,6 +269,11 @@ class _AdministrationPageState extends State<AdministrationPage> {
           onRequestRecovery: widget.onRequestRecovery,
         ),
         'business_settings' => BusinessSettingsPage(
+          database: widget.database,
+          api: widget.api,
+          controller: widget.controller,
+        ),
+        'printer_setup' => PrinterSetupPage(
           database: widget.database,
           api: widget.api,
           controller: widget.controller,

@@ -1,8 +1,13 @@
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:printing/printing.dart';
 
 import 'print_engine.dart';
+import 'printer_device_discovery.dart';
+import 'printer_layout_renderer.dart';
+import 'printer_models.dart';
+import 'printer_service.dart';
 
 /// Interactive printer test console for both Mobile (Android/iOS) and
 /// Desktop (Windows/macOS/Linux). Lets the user choose between Thermal POS
@@ -12,10 +17,16 @@ class PrintTestView extends StatefulWidget {
     super.key,
     this.loadCapabilities = PrintEngine.capabilities,
     this.loadPrinters = PrintEngine.listPrinters,
+    this.loadProfiles,
+    this.saveProfile,
+    this.authorize,
   });
 
   final Future<PrintingInfo> Function() loadCapabilities;
   final Future<List<DiscoveredPrinter>> Function() loadPrinters;
+  final Future<Map<PrinterLayout, PrinterProfile>> Function()? loadProfiles;
+  final Future<void> Function(PrinterLayout, PrinterProfile?)? saveProfile;
+  final OutputAuthorization? authorize;
 
   @override
   State<PrintTestView> createState() => _PrintTestViewState();
@@ -24,8 +35,24 @@ class PrintTestView extends StatefulWidget {
 class _PrintTestViewState extends State<PrintTestView> {
   PrintingInfo _info = PrintingInfo.unavailable;
   List<DiscoveredPrinter> _printers = const [];
-  DiscoveredPrinter? _selectedPrinter;
-  PrintPaperPreset _preset = PrintPaperPreset.thermal80;
+  PrinterLayout _preset = PrinterLayout.thermal80;
+  PrinterProfile _selected = PrinterProfile.dialog(PrinterLayout.thermal80);
+  Map<PrinterLayout, PrinterProfile> _defaults = {};
+  String _documentType = 'sales';
+  Uint8List? _image;
+  bool _firstRefresh = true;
+  final _address = TextEditingController();
+  final _port = TextEditingController(text: '9100');
+  final _dots = TextEditingController(text: '576');
+
+  bool get _hasDirectTarget => _selected.transport != PrinterTransport.systemDialog;
+  DiscoveredPrinter? get _selectedPrinter {
+    if (_selected.transport != PrinterTransport.systemQueue) return null;
+    for (final printer in _printers) {
+      if (printer.url == _selected.endpoint) return printer;
+    }
+    return null;
+  }
   bool _includeTamil = true;
   bool _includeColorStrip = true;
   bool _loadingPrinters = true;
@@ -39,7 +66,30 @@ class _PrintTestViewState extends State<PrintTestView> {
     _refreshPrinters();
   }
 
-  Future<void> _authorizeTestPrint() async {}
+  @override
+  void dispose() {
+    _address.dispose();
+    _port.dispose();
+    _dots.dispose();
+    super.dispose();
+  }
+
+  Future<void> _authorizeTestPrint() async {
+    await widget.authorize?.call();
+  }
+
+  PrinterProfile _resolve() => PrinterService.resolve(
+    layout: _preset, defaults: _defaults, installed: _printers,
+  );
+
+  void _updateNetworkFields() {
+    _dots.text = _preset.isThermal ? _preset.defaultDots.toString() : '';
+    if (_selected.transport == PrinterTransport.escposNetwork) {
+      _address.text = _selected.endpoint;
+      _port.text = _selected.port.toString();
+      _dots.text = _selected.dots.toString();
+    }
+  }
 
   Future<void> _refreshPrinters() async {
     setState(() {
@@ -48,137 +98,195 @@ class _PrintTestViewState extends State<PrintTestView> {
       _statusIsError = false;
     });
     try {
+      await _authorizeTestPrint();
       final info = await widget.loadCapabilities();
       final printers = await widget.loadPrinters();
+      final profiles = await widget.loadProfiles?.call();
       if (!mounted) return;
-      DiscoveredPrinter? nextSelected = _selectedPrinter;
-      if (nextSelected != null) {
-        final match = printers.where((p) => p.url == nextSelected!.url);
-        nextSelected = match.isNotEmpty ? match.first : null;
-      }
-      nextSelected ??= printers.isNotEmpty ? printers.first : null;
-
       setState(() {
         _info = info;
         _printers = printers;
-        _selectedPrinter = nextSelected;
-        if (nextSelected != null && _loadingPrinters) {
-          _preset = nextSelected.suggestedPreset;
+        if (profiles != null) _defaults = Map.of(profiles);
+        if (_firstRefresh && _defaults.isEmpty) {
+          final usable = printers.where((p) =>
+              p.isAvailable && p.category != PrinterCategory.virtualPdf);
+          if (usable.isNotEmpty) {
+            _preset = usable.first.category == PrinterCategory.thermal
+                ? PrinterLayout.thermal80 : PrinterLayout.a4Color;
+          }
         }
+        _firstRefresh = false;
+        _selected = _resolve();
+        _updateNetworkFields();
         _loadingPrinters = false;
       });
     } catch (error) {
       if (!mounted) return;
       setState(() {
         _loadingPrinters = false;
+        _printers = const [];
         _statusMessage = 'Could not inspect printers: $error';
         _statusIsError = true;
       });
     }
   }
 
+  void _chooseLayout(PrinterLayout layout) {
+    setState(() {
+      _preset = layout;
+      _selected = _resolve();
+      _updateNetworkFields();
+      _statusMessage = null;
+      _statusIsError = false;
+    });
+  }
+
   void _selectPrinter(DiscoveredPrinter printer) {
+    if (_busy || _loadingPrinters || !printer.isAvailable) return;
+    if (printer.category == PrinterCategory.virtualPdf) {
+      setState(() {
+        _selected = PrinterProfile.dialog(_preset);
+        _statusMessage = 'Use the system print dialog to save as PDF.';
+        _statusIsError = false;
+      });
+      return;
+    }
     setState(() {
-      _selectedPrinter = printer;
-      _preset = printer.suggestedPreset;
-      _statusMessage =
-          'Selected "${printer.name}" (${printer.category.badgeLabel}) · Suggested: ${printer.suggestedPreset.title}';
+      if (!_preset.matches(printer)) {
+        _preset = printer.category == PrinterCategory.thermal
+            ? PrinterLayout.thermal80 : PrinterLayout.a4Color;
+      }
+      _selected = PrinterProfile.queue(_preset, printer);
+      _updateNetworkFields();
+      _statusMessage = 'Selected ${printer.name} for ${_preset.title}';
       _statusIsError = false;
     });
   }
 
-  Future<Uint8List> _generatePdf() {
-    return PrintEngine.buildTestDocument(
-      preset: _preset,
-      includeTamil: _includeTamil,
-      includeColorStrip: _includeColorStrip,
-      targetPrinterName: _selectedPrinter?.name,
+  Future<void> _manage(Future<String> Function() operation) async {
+    if (_busy || _loadingPrinters) return;
+    setState(() { _busy = true; _statusMessage = null; _statusIsError = false; });
+    try {
+      await _authorizeTestPrint();
+      final message = await operation();
+      if (mounted) setState(() => _statusMessage = message);
+    } catch (e) {
+      if (mounted) setState(() {
+        _statusMessage = e.toString();
+        _statusIsError = true;
+      });
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _selectNetwork() => _manage(() async {
+    final profile = PrinterProfile(
+      layout: _preset, transport: PrinterTransport.escposNetwork,
+      name: 'ESC/POS ${_address.text.trim()}',
+      endpoint: _address.text.trim(),
+      port: int.tryParse(_port.text.trim()) ?? -1,
+      printableDots: int.tryParse(_dots.text.trim()) ?? -1,
     );
-  }
+    profile.validate();
+    await PrinterDeviceDiscovery.probe(profile);
+    if (mounted) setState(() => _selected = profile);
+    return 'Port reachable. Verify this is your ESC/POS printer before printing.';
+  });
 
-  Future<void> _runPrint({bool forceSystemDialog = false}) async {
-    if (_busy) return;
+  Future<void> _remember({bool remove = false}) => _manage(() async {
+    final profile = remove ? null : _selected;
+    profile?.validate();
+    await widget.saveProfile?.call(_preset, profile);
+    if (!mounted) return 'Cancelled';
     setState(() {
-      _busy = true;
-      _statusMessage = 'Generating ${_preset.title} test print...';
-      _statusIsError = false;
+      if (profile == null) {
+        _defaults.remove(_preset);
+        _selected = _resolve();
+        _updateNetworkFields();
+      } else {
+        _defaults[_preset] = profile;
+      }
     });
-    final sw = Stopwatch()..start();
-    try {
-      final bytes = await _generatePdf();
-      final ok = await PrintEngine.printToPrinter(
-        bytes: bytes,
-        name: 'KALLAH_Print_Test_${_preset.name}',
-        authorize: _authorizeTestPrint,
-        printer: forceSystemDialog ? null : _selectedPrinter?.printer,
-        format: _preset.pageFormat,
-        forceSystemDialog: forceSystemDialog,
-      );
-      sw.stop();
-      if (!mounted) return;
-      final targetLabel = (!forceSystemDialog &&
-              _selectedPrinter != null &&
-              _info.directPrint)
-          ? _selectedPrinter!.name
-          : 'System Print Dialog';
-      setState(() {
-        _busy = false;
-        _statusIsError = !ok;
-        _statusMessage = ok
-            ? 'Sent ${_preset.title} test print to $targetLabel (${sw.elapsedMilliseconds} ms).'
-            : 'Print job was cancelled or did not complete.';
-      });
-    } catch (error) {
-      sw.stop();
-      if (!mounted) return;
-      setState(() {
-        _busy = false;
-        _statusIsError = true;
-        _statusMessage = 'Print failed: $error';
-      });
+    return remove ? 'Default removed' : widget.saveProfile == null
+        ? 'Added for this test session' : 'Device-local layout default saved';
+  });
+
+  Future<void> _pickImage() => _manage(() async {
+    final result = await FilePicker.pickFiles(type: FileType.image, withData: true);
+    if (result == null) return 'Selection cancelled';
+    final bytes = result.files.single.bytes;
+    if (bytes == null || bytes.isEmpty || bytes.length > 10 * 1024 * 1024) {
+      throw ArgumentError('Select an image under 10 MB');
     }
-  }
+    if (mounted) setState(() => _image = bytes);
+    return 'Image selected. Preview before printing.';
+  });
 
-  Future<void> _runPreview() async {
-    if (_busy) return;
-    setState(() {
-      _busy = true;
-      _statusMessage = 'Preparing ${_preset.title} preview...';
-      _statusIsError = false;
-    });
-    try {
-      final bytes = await _generatePdf();
-      if (!mounted) return;
-      setState(() {
-        _busy = false;
-        _statusMessage = null;
-      });
-      await PrintEngine.preview(
+  Future<Uint8List> _generatePdf() => _image != null
+      ? PrinterLayoutRenderer.imagePdf(_image!, _preset)
+      : PrinterLayoutRenderer.sample(
+        layout: _preset, documentType: _documentType,
+        includeTamil: _includeTamil, includeColorStrip: _includeColorStrip,
+        targetPrinterName: _selected.name,
+      );
+
+  Future<void> _runPrint({bool forceSystemDialog = false}) => _manage(() async {
+    final profile = forceSystemDialog ? PrinterProfile.dialog(_preset) : _selected;
+    if (profile.transport == PrinterTransport.escposNetwork) {
+      final confirm = await showDialog<bool>(
         context: context,
-        bytes: bytes,
-        name: 'Print Test · ${_preset.title}',
-        authorize: _authorizeTestPrint,
-        format: _preset.pageFormat,
-        targetPrinter: _selectedPrinter?.printer,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Confirm thermal printer'),
+          content: Text('Send ${_preset.title} to ${profile.endpoint}:${profile.port}? '
+              'Use only with a compatible ESC/POS printer.'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('Cancel')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('Print')),
+          ],
+        ),
       );
-    } catch (error) {
-      if (!mounted) return;
-      setState(() {
-        _busy = false;
-        _statusIsError = true;
-        _statusMessage = 'Preview failed: $error';
-      });
+      if (confirm != true || !mounted) return 'Cancelled';
     }
-  }
+    final bytes = await _generatePdf();
+    final ok = await PrinterService.submit(
+      layout: _preset, profile: profile, bytes: bytes,
+      name: 'KALLAH_Print_Test_${_preset.name}',
+      authorize: _authorizeTestPrint,
+    );
+    return ok
+        ? 'Submitted to ${profile.name}. Verify the physical paper output.'
+        : 'Print cancelled or not submitted.';
+  });
+
+  Future<void> _runPreview() => _manage(() async {
+    final bytes = await _generatePdf();
+    if (!mounted) return 'Cancelled';
+    await Navigator.of(context).push<void>(MaterialPageRoute(
+      builder: (_) => Scaffold(
+        appBar: AppBar(title: Text('Print Test · ${_preset.title}')),
+        body: PdfPreview(
+          initialPageFormat: PrinterLayoutRenderer.finiteFormat(_preset),
+          canChangePageFormat: false, canChangeOrientation: false,
+          allowSharing: false, allowPrinting: false,
+          build: (_) async { await _authorizeTestPrint(); return bytes; },
+        ),
+      ),
+    ));
+    return 'Preview closed. Use Print Now to submit to the selected printer.';
+  });
 
   Future<void> _runSavePdf() async {
-    if (_busy) return;
+    if (_busy || _loadingPrinters) return;
     setState(() {
       _busy = true;
       _statusMessage = 'Saving ${_preset.title} PDF...';
       _statusIsError = false;
     });
     try {
+      await _authorizeTestPrint();
       final bytes = await _generatePdf();
       final saved = await PrintEngine.savePdf(
         bytes: bytes,
@@ -353,12 +461,58 @@ class _PrintTestViewState extends State<PrintTestView> {
                               const SizedBox(width: 10),
                               const Expanded(
                                 child: Text(
-                                  'Mobile mode: Tap "Print Now" below to open the Android / iOS Print Picker. From there you can choose your Canon Wi-Fi Color Printer, Bluetooth/USB Thermal Print Service, or Save as PDF.',
+                                  'Android standard printers are available through the System Print Dialog. Direct Bluetooth/USB discovery is not implemented yet. For an ESC/POS Wi-Fi printer, enter its IP below.',
                                 ),
                               ),
                             ],
                           ),
                         ),
+                      const SizedBox(height: 10),
+                      OutlinedButton.icon(
+                        onPressed: _busy || _loadingPrinters ? null : () => setState(() {
+                          _selected = PrinterProfile.dialog(_preset);
+                        }),
+                        icon: const Icon(Icons.print_outlined),
+                        label: const Text('Select System Print Dialog'),
+                      ),
+                      if (_preset.isThermal) ...[
+                        const Divider(),
+                        Text('Direct LAN / Wi-Fi ESC/POS', style: theme.textTheme.titleSmall),
+                        const Text('Use the IP from your thermal printer self-test. A reachable port is not proof of printer compatibility.'),
+                        TextField(controller: _address, enabled: !_busy && !_loadingPrinters,
+                          decoration: const InputDecoration(labelText: 'Printer IPv4 address',
+                            hintText: '192.168.1.100')),
+                        Row(children: [
+                          Expanded(child: TextField(controller: _port,
+                            enabled: !_busy && !_loadingPrinters,
+                            keyboardType: TextInputType.number,
+                            decoration: const InputDecoration(labelText: 'TCP port'))),
+                          const SizedBox(width: 12),
+                          Expanded(child: TextField(controller: _dots,
+                            enabled: !_busy && !_loadingPrinters,
+                            keyboardType: TextInputType.number,
+                            decoration: const InputDecoration(labelText: 'Printable dots (203 dpi)'))),
+                        ]),
+                        OutlinedButton.icon(
+                          onPressed: _busy || _loadingPrinters ? null : _selectNetwork,
+                          icon: const Icon(Icons.add_link),
+                          label: const Text('Check & select network printer'),
+                        ),
+                      ],
+                      Text('Selected: ${_selected.name} · ${_preset.title}'),
+                      Text('Saved default: ${_defaults[_preset]?.name ?? "Not set"}'),
+                      Wrap(spacing: 8, children: [
+                        OutlinedButton(
+                          onPressed: _busy || _loadingPrinters ? null : () => _remember(),
+                          child: Text(widget.saveProfile == null
+                              ? 'Add for this session' : 'Save layout default'),
+                        ),
+                        if (_defaults.containsKey(_preset))
+                          TextButton(
+                            onPressed: _busy || _loadingPrinters ? null : () => _remember(remove: true),
+                            child: const Text('Remove default'),
+                          ),
+                      ]),
                     ],
                   ),
                 ),
@@ -388,7 +542,7 @@ class _PrintTestViewState extends State<PrintTestView> {
                         spacing: 10,
                         runSpacing: 10,
                         children: [
-                          for (final preset in PrintPaperPreset.values)
+                          for (final preset in PrinterLayout.values)
                             ChoiceChip(
                               key: ValueKey('print-preset-${preset.name}'),
                               selected: _preset == preset,
@@ -399,15 +553,34 @@ class _PrintTestViewState extends State<PrintTestView> {
                                 size: 18,
                               ),
                               label: Text(
-                                '${preset.title} · ${preset.subtitle}',
+                                preset.title,
                               ),
-                              onSelected: _busy
+                              onSelected: _busy || _loadingPrinters
                                   ? null
-                                  : (_) => setState(() => _preset = preset),
+                                  : (_) => _chooseLayout(preset),
                             ),
                         ],
                       ),
                       const SizedBox(height: 12),
+                      DropdownButtonFormField<String>(
+                        initialValue: _documentType,
+                        decoration: const InputDecoration(labelText: 'Sample document'),
+                        items: const [
+                          DropdownMenuItem(value: 'sales', child: Text('Sales bill')),
+                          DropdownMenuItem(value: 'purchase', child: Text('Purchase invoice')),
+                          DropdownMenuItem(value: 'supplier', child: Text('Supplier statement')),
+                        ],
+                        onChanged: _busy || _loadingPrinters ? null : (v) {
+                          if (v != null) setState(() { _documentType = v; _image = null; });
+                        },
+                      ),
+                      Wrap(spacing: 8, children: [
+                        OutlinedButton(onPressed: _busy || _loadingPrinters ? null : _pickImage,
+                          child: const Text('Choose image')),
+                        if (_image != null)
+                          TextButton(onPressed: _busy ? null : () => setState(() => _image = null),
+                            child: const Text('Use sample document')),
+                      ]),
                       Wrap(
                         spacing: 16,
                         runSpacing: 4,
@@ -455,7 +628,7 @@ class _PrintTestViewState extends State<PrintTestView> {
                         children: [
                           FilledButton.icon(
                             key: const ValueKey('print-test-primary-button'),
-                            onPressed: _busy ? null : () => _runPrint(),
+                            onPressed: _busy || _loadingPrinters ? null : () => _runPrint(),
                             icon: _busy
                                 ? const SizedBox(
                                     width: 16,
@@ -466,12 +639,12 @@ class _PrintTestViewState extends State<PrintTestView> {
                                   )
                                 : const Icon(Icons.print),
                             label: Text(
-                              _selectedPrinter != null && _info.directPrint
-                                  ? 'Print to ${_selectedPrinter!.name}'
+                              _hasDirectTarget
+                                  ? 'Print to ${_selected.name}'
                                   : 'Print Now (${_preset.title})',
                             ),
                           ),
-                          if (_info.canListPrinters)
+                          if (_info.canPrint)
                             OutlinedButton.icon(
                               key: const ValueKey('print-test-dialog-button'),
                               onPressed: _busy
@@ -482,7 +655,7 @@ class _PrintTestViewState extends State<PrintTestView> {
                             ),
                           OutlinedButton.icon(
                             key: const ValueKey('print-test-preview-button'),
-                            onPressed: _busy ? null : _runPreview,
+                            onPressed: _busy || _loadingPrinters ? null : _runPreview,
                             icon: const Icon(
                               Icons.visibility_outlined,
                               size: 18,
@@ -491,7 +664,7 @@ class _PrintTestViewState extends State<PrintTestView> {
                           ),
                           OutlinedButton.icon(
                             key: const ValueKey('print-test-save-button'),
-                            onPressed: _busy ? null : _runSavePdf,
+                            onPressed: _busy || _loadingPrinters ? null : _runSavePdf,
                             icon: const Icon(
                               Icons.download_outlined,
                               size: 18,

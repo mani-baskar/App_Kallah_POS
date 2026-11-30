@@ -12,6 +12,7 @@ import 'package:sqflite_common/sqlite_api.dart';
 
 import '../../activation/activation_service.dart';
 import '../../core/common/controlling/controlling_engine.dart';
+import '../../core/common/print/printer_models.dart';
 import '../../core/common/sync/infrastructure/infrastructure_engine.dart';
 import '../../core/common/sync/sync_policy.dart';
 import '../../core/common/sync/system_sync/system_sync_engine.dart';
@@ -1542,6 +1543,7 @@ class AdministrationService {
   static const _receiptTemplateKey = 'admin.business.receipt_template';
   static const _localeDefaultsKey = 'admin.business.locale_defaults';
   static const _billPrinterKey = 'device.printer.bill';
+  static const _printerLayoutsKey = 'device.printer.layouts';
   static const _barcodePrinterKey = 'device.printer.barcode';
   static const _backupRetentionKey = 'device.backup.retention_count';
 
@@ -3211,6 +3213,68 @@ class AdministrationService {
   // --------------------------------------------------------------------------
   // 5. Business Settings
   // --------------------------------------------------------------------------
+
+  Future<void> authorizePrinterSetup() async {
+    if (!isActivated) throw StateError('Activate this device before printer setup');
+    final policy = await loadPolicy();
+    policy.requireFunction(AdminFunctionKeys.businessSettingsPrinterSetup);
+  }
+
+  Future<Map<PrinterLayout, PrinterProfile>> loadPrinterProfiles() async {
+    await authorizePrinterSetup();
+    final db = await database.open();
+    final json = await _readSettingJson(db, scopeType: 'APP',
+      scopeUid: 'device:${database.deviceId}', key: _printerLayoutsKey);
+    final profiles = <PrinterLayout, PrinterProfile>{};
+    for (final entry in (json ?? <String, dynamic>{}).entries) {
+      if (entry.value is! Map) continue;
+      try {
+        final profile = PrinterProfile.fromJson(
+          Map<String, dynamic>.from(entry.value as Map),
+        );
+        if (profile.layout.name == entry.key) profiles[profile.layout] = profile;
+      } on Exception {
+        // Ignore malformed preferences, not a permission failure.
+      } on ArgumentError {
+        // Invalid profiles must never be selected automatically.
+      } on TypeError {
+        // Ignore malformed JSON values.
+      }
+    }
+    return profiles;
+  }
+
+  Future<void> savePrinterProfile(
+    PrinterLayout layout, PrinterProfile? profile,
+  ) async {
+    if (!isActivated) throw StateError('Activate this device before printer setup');
+    profile?.validate();
+    if (profile != null && profile.layout != layout) {
+      throw ArgumentError('Printer profile does not match layout');
+    }
+    await database.transaction((txn) async {
+      final policy = await loadPolicy(txn);
+      policy.requireFunction(AdminFunctionKeys.businessSettingsPrinterSetup, write: true);
+      final branchId = await _activeBranchId(txn);
+      final scopeUid = 'device:${database.deviceId}';
+      final existing = await _readSettingJson(txn,
+        scopeType: 'APP', scopeUid: scopeUid, key: _printerLayoutsKey);
+      final value = <String, Object?>{...?existing};
+      if (profile == null) {
+        value.remove(layout.name);
+      } else {
+        value[layout.name] = profile.toJson();
+      }
+      await _upsertSettingJson(txn, scopeType: 'APP', scopeUid: scopeUid,
+        key: _printerLayoutsKey, value: value, suppressPush: true);
+      await _insertAudit(txn, branchId: branchId, actorUserId: policy.actor.userId,
+        entityType: 'business_settings',
+        entityUid: AdminFunctionKeys.businessSettingsPrinterSetup,
+        action: 'UPDATE',
+        details: {'layout': layout.name, 'device_local': true,
+          'transport': profile?.transport.name, 'removed': profile == null});
+    });
+  }
 
   Future<Map<String, Object?>> loadBusinessSettingsSnapshot() async {
     final policy = await loadPolicy();
