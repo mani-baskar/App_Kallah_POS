@@ -10,8 +10,16 @@ import 'printer_usb_android.dart';
 /// Bounded monochrome raster output preserves locally rendered Tamil glyphs.
 /// Uses 300 DPI super-sampling + dark-preserving box downscaling so thin
 /// Tamil/English strokes print crisp and solid on 203 DPI thermal heads.
-/// No automatic cut, drawer pulse or retry.
+/// Appends feed + ESC/POS partial cut when [PrinterProfile.autoCut] is enabled
+/// (safely ignored by cutterless handheld printers). No drawer pulse or retry.
 abstract final class PrinterEscPosAdapter {
+  /// End-of-receipt feed and optional ESC/POS cut sequence.
+  /// `ESC d 5` advances paper past the cutter bar so text is never clipped;
+  /// `GS V 1` triggers partial/auto cut across Epson, TVS, Rugtek, Xprinter,
+  /// Everycom, and Posiflex thermal printers.
+  static Uint8List trailerCommands({bool autoCut = true}) => autoCut
+      ? Uint8List.fromList(const [0x1b, 0x64, 0x05, 0x1d, 0x56, 0x01])
+      : Uint8List.fromList(const [0x0a, 0x0a, 0x0a, 0x0a]);
   static Uint8List rasterCommands({
     required Uint8List rgba,
     required int width,
@@ -75,7 +83,11 @@ abstract final class PrinterEscPosAdapter {
     return output.takeBytes();
   }
 
-  static Future<Uint8List> encodePdf(Uint8List pdf, int dots) async {
+  static Future<Uint8List> encodePdf(
+    Uint8List pdf,
+    int dots, {
+    bool autoCut = true,
+  }) async {
     PrintEngine.validatePdf(pdf);
     final output = BytesBuilder(copy: false)..add([0x1b, 0x40]);
     var pages = 0;
@@ -92,7 +104,7 @@ abstract final class PrinterEscPosAdapter {
       if (output.length > 4 * 1024 * 1024) throw ArgumentError('Receipt exceeds 4 MB');
     }
     if (pages == 0 || output.length == 2) throw StateError('No printable content');
-    output.add([0x0a, 0x0a, 0x0a, 0x0a]);
+    output.add(trailerCommands(autoCut: autoCut));
     return output.takeBytes();
   }
 
@@ -106,7 +118,7 @@ abstract final class PrinterEscPosAdapter {
       throw ArgumentError('Not an ESC/POS network profile');
     }
     await authorize();
-    final bytes = await encodePdf(pdf, profile.dots);
+    final bytes = await encodePdf(pdf, profile.dots, autoCut: profile.autoCut);
     await authorize();
     final socket = await Socket.connect(
       profile.endpoint,
@@ -138,7 +150,7 @@ abstract final class PrinterEscPosAdapter {
         'USB printer permission denied or printer disconnected. Reconnect OTG cable and allow USB access.',
       );
     }
-    final bytes = await encodePdf(pdf, profile.dots);
+    final bytes = await encodePdf(pdf, profile.dots, autoCut: profile.autoCut);
     await authorize();
     await AndroidUsbPrinter.writeBytes(
       endpoint: profile.endpoint,
@@ -162,7 +174,7 @@ abstract final class PrinterEscPosAdapter {
         'Bluetooth permission denied. Allow Nearby Devices / Bluetooth access and try again.',
       );
     }
-    final bytes = await encodePdf(pdf, profile.dots);
+    final bytes = await encodePdf(pdf, profile.dots, autoCut: profile.autoCut);
     await authorize();
     await AndroidBluetoothPrinter.writeBytes(
       address: profile.endpoint,

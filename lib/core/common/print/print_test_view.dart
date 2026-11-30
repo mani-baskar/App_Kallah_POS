@@ -74,6 +74,7 @@ class _PrintTestViewState extends State<PrintTestView> {
       _selected.transport == PrinterTransport.escposBluetooth ? _selected.endpoint : null;
   bool _includeTamil = true;
   bool _includeColorStrip = true;
+  bool _autoCut = true;
   bool _loadingPrinters = true;
   bool _busy = false;
   String? _statusMessage;
@@ -379,7 +380,9 @@ class _PrintTestViewState extends State<PrintTestView> {
       );
 
   Future<void> _runPrint({bool forceSystemDialog = false}) => _manage(() async {
-    final profile = forceSystemDialog ? PrinterProfile.dialog(_preset) : _selected;
+    final profile = forceSystemDialog
+        ? PrinterProfile.dialog(_preset)
+        : _selected.copyWith(autoCut: _autoCut);
     if (profile.transport == PrinterTransport.escposNetwork) {
       final confirm = await showDialog<bool>(
         context: context,
@@ -844,6 +847,14 @@ class _PrintTestViewState extends State<PrintTestView> {
                                 ? null
                                 : (v) => setState(() => _includeTamil = v),
                           ),
+                          if (_preset.isThermal)
+                            FilterChip(
+                              label: const Text('Auto Cut Paper'),
+                              selected: _autoCut,
+                              onSelected: _busy
+                                  ? null
+                                  : (v) => setState(() => _autoCut = v),
+                            ),
                           if (!_preset.isThermal)
                             FilterChip(
                               label: const Text('Color Calibration Strip'),

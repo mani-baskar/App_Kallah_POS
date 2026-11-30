@@ -114,6 +114,26 @@ void main() {
     expect(bytes[8], 0x80);
   });
 
+  test('ESC/POS autoCut appends feed + GS V 1 cut and round trips in profile', () {
+    expect(
+      PrinterEscPosAdapter.trailerCommands(autoCut: true),
+      [0x1b, 0x64, 0x05, 0x1d, 0x56, 0x01],
+    );
+    expect(
+      PrinterEscPosAdapter.trailerCommands(autoCut: false),
+      [0x0a, 0x0a, 0x0a, 0x0a],
+    );
+    final profile = PrinterProfile.bluetooth(
+      layout: PrinterLayout.thermal80,
+      name: 'TVS BT',
+      address: '11:22:33:44:55:66',
+      autoCut: false,
+    );
+    final restored = PrinterProfile.fromJson(profile.toJson());
+    expect(restored.autoCut, isFalse);
+    expect(restored.copyWith(autoCut: true).autoCut, isTrue);
+  });
+
   test('Generic supplier and purchase templates render at 4-inch width', () async {
     for (final type in ['purchase', 'supplier']) {
       final pdf = await PrinterLayoutRenderer.sample(

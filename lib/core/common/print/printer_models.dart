@@ -45,6 +45,7 @@ class PrinterProfile {
   const PrinterProfile({
     required this.layout, required this.transport, required this.name,
     this.endpoint = '', this.port = 9100, this.printableDots,
+    this.autoCut = true,
   });
   final PrinterLayout layout;
   final PrinterTransport transport;
@@ -52,7 +53,18 @@ class PrinterProfile {
   final String endpoint;
   final int port;
   final int? printableDots;
+  final bool autoCut;
   int get dots => printableDots ?? layout.defaultDots;
+
+  PrinterProfile copyWith({bool? autoCut}) => PrinterProfile(
+    layout: layout,
+    transport: transport,
+    name: name,
+    endpoint: endpoint,
+    port: port,
+    printableDots: printableDots,
+    autoCut: autoCut ?? this.autoCut,
+  );
 
   factory PrinterProfile.dialog(PrinterLayout layout) => PrinterProfile(
       layout: layout, transport: PrinterTransport.systemDialog,
@@ -69,12 +81,14 @@ class PrinterProfile {
     required String name,
     required String endpoint,
     int? printableDots,
+    bool autoCut = true,
   }) => PrinterProfile(
     layout: layout,
     transport: PrinterTransport.escposUsb,
     name: name,
     endpoint: endpoint.trim().toLowerCase(),
     printableDots: printableDots ?? (layout.isThermal ? layout.defaultDots : null),
+    autoCut: autoCut,
   );
 
   factory PrinterProfile.bluetooth({
@@ -82,12 +96,14 @@ class PrinterProfile {
     required String name,
     required String address,
     int? printableDots,
+    bool autoCut = true,
   }) => PrinterProfile(
     layout: layout,
     transport: PrinterTransport.escposBluetooth,
     name: name,
     endpoint: address.trim().toUpperCase(),
     printableDots: printableDots ?? (layout.isThermal ? layout.defaultDots : null),
+    autoCut: autoCut,
   );
 
   static bool isUsbEndpoint(String value) =>
@@ -134,6 +150,7 @@ class PrinterProfile {
     'layout': layout.name, 'transport': transport.name, 'name': name,
     'endpoint': endpoint, 'port': port,
     if (printableDots != null) 'printable_dots': printableDots,
+    'auto_cut': autoCut,
   };
   factory PrinterProfile.fromJson(Map<String, dynamic> json) {
     final profile = PrinterProfile(
@@ -143,6 +160,7 @@ class PrinterProfile {
       endpoint: (json['endpoint'] as String?) ?? '',
       port: (json['port'] as int?) ?? 9100,
       printableDots: json['printable_dots'] as int?,
+      autoCut: (json['auto_cut'] as bool?) ?? true,
     );
     profile.validate();
     return profile;
