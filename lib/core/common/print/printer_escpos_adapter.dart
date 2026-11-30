@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:printing/printing.dart';
 import 'print_engine.dart';
 import 'printer_models.dart';
+import 'printer_usb_android.dart';
 
 /// Bounded monochrome raster output preserves locally rendered Tamil glyphs.
 /// No automatic cut, drawer pulse or retry.
@@ -82,5 +83,29 @@ abstract final class PrinterEscPosAdapter {
       socket.destroy();
     }
     // Submission does not prove physical printing.
+  }
+
+  static Future<void> sendUsb({
+    required PrinterProfile profile,
+    required Uint8List pdf,
+    required OutputAuthorization authorize,
+  }) async {
+    profile.validate();
+    if (profile.transport != PrinterTransport.escposUsb) {
+      throw ArgumentError('Not an ESC/POS USB profile');
+    }
+    await authorize();
+    final granted = await AndroidUsbPrinter.requestPermission(profile.endpoint);
+    if (!granted) {
+      throw StateError(
+        'USB printer permission denied or printer disconnected. Reconnect OTG cable and allow USB access.',
+      );
+    }
+    final bytes = await encodePdf(pdf, profile.dots);
+    await authorize();
+    await AndroidUsbPrinter.writeBytes(
+      endpoint: profile.endpoint,
+      bytes: bytes,
+    );
   }
 }

@@ -8,6 +8,7 @@ import 'printer_device_discovery.dart';
 import 'printer_layout_renderer.dart';
 import 'printer_models.dart';
 import 'printer_service.dart';
+import 'printer_usb_android.dart';
 
 /// Interactive printer test console for both Mobile (Android/iOS) and
 /// Desktop (Windows/macOS/Linux). Lets the user choose between Thermal POS
@@ -17,6 +18,8 @@ class PrintTestView extends StatefulWidget {
     super.key,
     this.loadCapabilities = PrintEngine.capabilities,
     this.loadPrinters = PrintEngine.listPrinters,
+    this.loadUsbPrinters = AndroidUsbPrinter.listPrinters,
+    this.requestUsbPermission = AndroidUsbPrinter.requestPermission,
     this.loadProfiles,
     this.saveProfile,
     this.authorize,
@@ -24,6 +27,8 @@ class PrintTestView extends StatefulWidget {
 
   final Future<PrintingInfo> Function() loadCapabilities;
   final Future<List<DiscoveredPrinter>> Function() loadPrinters;
+  final Future<List<UsbPrinterDevice>> Function() loadUsbPrinters;
+  final Future<bool> Function(String endpoint) requestUsbPermission;
   final Future<Map<PrinterLayout, PrinterProfile>> Function()? loadProfiles;
   final Future<void> Function(PrinterLayout, PrinterProfile?)? saveProfile;
   final OutputAuthorization? authorize;
@@ -35,6 +40,7 @@ class PrintTestView extends StatefulWidget {
 class _PrintTestViewState extends State<PrintTestView> {
   PrintingInfo _info = PrintingInfo.unavailable;
   List<DiscoveredPrinter> _printers = const [];
+  List<UsbPrinterDevice> _usbPrinters = const [];
   PrinterLayout _preset = PrinterLayout.thermal80;
   PrinterProfile _selected = PrinterProfile.dialog(PrinterLayout.thermal80);
   Map<PrinterLayout, PrinterProfile> _defaults = {};
@@ -53,6 +59,8 @@ class _PrintTestViewState extends State<PrintTestView> {
     }
     return null;
   }
+  String? get _selectedUsbEndpoint =>
+      _selected.transport == PrinterTransport.escposUsb ? _selected.endpoint : null;
   bool _includeTamil = true;
   bool _includeColorStrip = true;
   bool _loadingPrinters = true;
@@ -88,6 +96,8 @@ class _PrintTestViewState extends State<PrintTestView> {
       _address.text = _selected.endpoint;
       _port.text = _selected.port.toString();
       _dots.text = _selected.dots.toString();
+    } else if (_selected.transport == PrinterTransport.escposUsb) {
+      _dots.text = _selected.dots.toString();
     }
   }
 
@@ -101,11 +111,18 @@ class _PrintTestViewState extends State<PrintTestView> {
       await _authorizeTestPrint();
       final info = await widget.loadCapabilities();
       final printers = await widget.loadPrinters();
+      List<UsbPrinterDevice> usbPrinters = const [];
+      try {
+        usbPrinters = await widget.loadUsbPrinters();
+      } catch (_) {
+        usbPrinters = const [];
+      }
       final profiles = await widget.loadProfiles?.call();
       if (!mounted) return;
       setState(() {
         _info = info;
         _printers = printers;
+        _usbPrinters = usbPrinters;
         if (profiles != null) _defaults = Map.of(profiles);
         if (_firstRefresh && _defaults.isEmpty) {
           final usable = printers.where((p) =>
@@ -113,10 +130,23 @@ class _PrintTestViewState extends State<PrintTestView> {
           if (usable.isNotEmpty) {
             _preset = usable.first.category == PrinterCategory.thermal
                 ? PrinterLayout.thermal80 : PrinterLayout.a4Color;
+          } else if (usbPrinters.isNotEmpty) {
+            _preset = PrinterLayout.thermal80;
           }
         }
         _firstRefresh = false;
         _selected = _resolve();
+        // Auto-select the first detected USB printer when no OS queue/saved default exists.
+        if (_selected.transport == PrinterTransport.systemDialog &&
+            _preset.isThermal &&
+            usbPrinters.isNotEmpty) {
+          final firstUsb = usbPrinters.first;
+          _selected = PrinterProfile.usb(
+            layout: _preset,
+            name: firstUsb.displayLabel,
+            endpoint: firstUsb.endpoint,
+          );
+        }
         _updateNetworkFields();
         _loadingPrinters = false;
       });
@@ -125,11 +155,51 @@ class _PrintTestViewState extends State<PrintTestView> {
       setState(() {
         _loadingPrinters = false;
         _printers = const [];
+        _usbPrinters = const [];
         _statusMessage = 'Could not inspect printers: $error';
         _statusIsError = true;
       });
     }
   }
+
+  Future<void> _selectUsbPrinter(UsbPrinterDevice usb) => _manage(() async {
+    final targetLayout = _preset.isThermal ? _preset : PrinterLayout.thermal80;
+    final granted = usb.hasPermission
+        ? true
+        : await widget.requestUsbPermission(usb.endpoint);
+    if (!granted) {
+      throw StateError(
+        'USB access denied for ${usb.displayLabel}. Tap again and press Allow on the Android USB popup.',
+      );
+    }
+    final parsedDots = int.tryParse(_dots.text.trim());
+    final dots = (parsedDots != null &&
+            parsedDots >= 128 &&
+            parsedDots <= 1024 &&
+            parsedDots % 8 == 0)
+        ? parsedDots
+        : targetLayout.defaultDots;
+    final profile = PrinterProfile.usb(
+      layout: targetLayout,
+      name: usb.displayLabel,
+      endpoint: usb.endpoint,
+      printableDots: dots,
+    );
+    profile.validate();
+    List<UsbPrinterDevice> refreshed = _usbPrinters;
+    try {
+      refreshed = await widget.loadUsbPrinters();
+    } catch (_) {}
+    if (mounted) {
+      setState(() {
+        _preset = targetLayout;
+        _usbPrinters = refreshed;
+        _selected = profile;
+        _updateNetworkFields();
+      });
+    }
+    return 'USB printer ${usb.displayLabel} (${usb.endpoint}) ready for ${targetLayout.title}.';
+  });
 
   void _chooseLayout(PrinterLayout layout) {
     setState(() {
@@ -442,31 +512,80 @@ class _PrintTestViewState extends State<PrintTestView> {
                                 ),
                             ],
                           ),
-                      ] else
-                        Container(
-                          padding: const EdgeInsets.all(12),
-                          decoration: BoxDecoration(
-                            color: colors.secondaryContainer.withValues(
-                              alpha: 0.45,
+                      ] else ...[
+                        if (_usbPrinters.isNotEmpty) ...[
+                          Text(
+                            'Connected USB Printers (OTG)',
+                            style: theme.textTheme.labelLarge?.copyWith(
+                              fontWeight: FontWeight.w700,
+                              color: colors.primary,
                             ),
-                            borderRadius: BorderRadius.circular(10),
                           ),
-                          child: Row(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Icon(
-                                Icons.smartphone_outlined,
-                                color: colors.secondary,
-                              ),
-                              const SizedBox(width: 10),
-                              const Expanded(
-                                child: Text(
-                                  'Android standard printers are available through the System Print Dialog. Direct Bluetooth/USB discovery is not implemented yet. For an ESC/POS Wi-Fi printer, enter its IP below.',
+                          const SizedBox(height: 6),
+                          for (final usb in _usbPrinters)
+                            Card(
+                              elevation: 0,
+                              margin: const EdgeInsets.only(bottom: 8),
+                              color: _selectedUsbEndpoint == usb.endpoint
+                                  ? colors.primaryContainer.withValues(alpha: 0.45)
+                                  : colors.surfaceContainerLow,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(10),
+                                side: BorderSide(
+                                  color: _selectedUsbEndpoint == usb.endpoint
+                                      ? colors.primary
+                                      : colors.outlineVariant,
                                 ),
                               ),
-                            ],
+                              child: ListTile(
+                                dense: true,
+                                leading: Icon(
+                                  Icons.usb_rounded,
+                                  color: _selectedUsbEndpoint == usb.endpoint
+                                      ? colors.primary
+                                      : colors.onSurfaceVariant,
+                                ),
+                                title: Text(
+                                  usb.displayLabel,
+                                  style: const TextStyle(fontWeight: FontWeight.w700),
+                                ),
+                                subtitle: Text(
+                                  'USB ${usb.endpoint} · '
+                                  '${usb.isPrinterClass ? "USB Printer" : "USB Serial/Bulk"} · '
+                                  '${usb.hasPermission ? "Permission Granted" : "Tap to allow USB"}',
+                                ),
+                                trailing: _selectedUsbEndpoint == usb.endpoint
+                                    ? Icon(Icons.check_circle, color: colors.primary)
+                                    : const Icon(Icons.chevron_right),
+                                onTap: _busy ? null : () => _selectUsbPrinter(usb),
+                              ),
+                            ),
+                        ] else
+                          Container(
+                            padding: const EdgeInsets.all(12),
+                            decoration: BoxDecoration(
+                              color: colors.secondaryContainer.withValues(
+                                alpha: 0.45,
+                              ),
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Icon(
+                                  Icons.usb_outlined,
+                                  color: colors.secondary,
+                                ),
+                                const SizedBox(width: 10),
+                                const Expanded(
+                                  child: Text(
+                                    'No USB OTG printer detected yet. Connect your thermal printer via OTG cable (ensure OTG is ON in Android Settings) and tap Refresh Printers. For Wi-Fi ESC/POS printers, enter the IP below; for Canon/HP sheet printers, use System Print Dialog.',
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
-                        ),
+                      ],
                       const SizedBox(height: 10),
                       OutlinedButton.icon(
                         onPressed: _busy || _loadingPrinters ? null : () => setState(() {

@@ -5,6 +5,7 @@ import 'package:app_kallah_pos/core/common/print/printer_models.dart';
 import 'package:app_kallah_pos/core/common/print/printer_service.dart';
 import 'package:app_kallah_pos/core/common/print/printer_layout_renderer.dart';
 import 'package:app_kallah_pos/core/common/print/printer_escpos_adapter.dart';
+import 'package:app_kallah_pos/core/common/print/printer_usb_android.dart';
 import 'package:app_kallah_pos/core/common/print/print_test_view.dart';
 import 'package:app_kallah_pos/core/common/test_page.dart';
 import 'package:flutter/material.dart';
@@ -41,6 +42,34 @@ void main() {
     expect(() => const PrinterProfile(layout: PrinterLayout.a4Color,
       transport: PrinterTransport.escposNetwork, name: 'Canon',
       endpoint: '192.168.1.21').validate(), throwsArgumentError);
+  });
+
+  test('USB ESC/POS profile validates VID:PID and round trips JSON', () {
+    final profile = PrinterProfile.usb(
+      layout: PrinterLayout.thermal80,
+      name: 'TVS RP-3200 Thermal',
+      endpoint: '0416:5011',
+    );
+    final restored = PrinterProfile.fromJson(profile.toJson());
+    expect(restored.transport, PrinterTransport.escposUsb);
+    expect(restored.endpoint, '0416:5011');
+    expect(restored.dots, 576);
+    expect(
+      () => PrinterProfile.usb(
+        layout: PrinterLayout.a4Color,
+        name: 'Canon',
+        endpoint: '04a9:176d',
+      ).validate(),
+      throwsArgumentError,
+    );
+    expect(
+      () => PrinterProfile.usb(
+        layout: PrinterLayout.thermal80,
+        name: 'Invalid',
+        endpoint: 'not-a-vid-pid',
+      ).validate(),
+      throwsArgumentError,
+    );
   });
 
   test('ESC/POS raster packs opaque black, ignores transparent pixel', () {
@@ -180,5 +209,49 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Print to Canon G3010 Color'), findsOneWidget);
+  });
+
+  testWidgets('PrintTestView shows connected Android USB OTG printer and grants selection', (tester) async {
+    var permissionRequestedFor = '';
+    const usbPrinter = UsbPrinterDevice(
+      endpoint: '0416:5011',
+      deviceName: '/dev/bus/usb/001/002',
+      vendorId: 0x0416,
+      productId: 0x5011,
+      name: 'POS-80 USB Thermal',
+      manufacturer: 'Rugtek',
+      hasPermission: false,
+      isPrinterClass: true,
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: PrintTestView(
+            loadCapabilities: () async => const PrintingInfo(
+              directPrint: false,
+              canListPrinters: false,
+              canPrint: true,
+            ),
+            loadPrinters: () async => const [],
+            loadUsbPrinters: () async => const [usbPrinter],
+            requestUsbPermission: (ep) async {
+              permissionRequestedFor = ep;
+              return true;
+            },
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Connected USB Printers (OTG)'), findsOneWidget);
+    expect(find.text('Rugtek POS-80 USB Thermal'), findsOneWidget);
+
+    await tester.tap(find.text('Rugtek POS-80 USB Thermal'));
+    await tester.pumpAndSettle();
+
+    expect(permissionRequestedFor, '0416:5011');
+    expect(find.textContaining('Selected: Rugtek POS-80 USB Thermal'), findsOneWidget);
   });
 }

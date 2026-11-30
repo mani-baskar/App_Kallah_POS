@@ -1,12 +1,23 @@
 package com.dnatechy.kallahpos
 
+import android.app.PendingIntent
 import android.content.ActivityNotFoundException
+import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ContentValues
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.hardware.usb.UsbConstants
+import android.hardware.usb.UsbDevice
+import android.hardware.usb.UsbEndpoint
+import android.hardware.usb.UsbInterface
+import android.hardware.usb.UsbManager
 import androidx.core.content.FileProvider
 import android.os.Build
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
 import android.provider.MediaStore
 import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -20,6 +31,25 @@ class MainActivity : FlutterFragmentActivity() {
     private val whatsappChannel = "kallah/whatsapp_direct"
     private val instagramChannel = "kallah/instagram_direct"
     private val appUpdaterChannel = "kallah/app_updater"
+    private val usbPrinterChannel = "kallah/usb_printer"
+    private val usbPermissionAction = "com.dnatechy.kallahpos.USB_PRINTER_PERMISSION"
+    private var activeUsbReceiver: BroadcastReceiver? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    override fun onDestroy() {
+        unregisterUsbReceiver()
+        super.onDestroy()
+    }
+
+    private fun unregisterUsbReceiver() {
+        val receiver = activeUsbReceiver ?: return
+        activeUsbReceiver = null
+        try {
+            unregisterReceiver(receiver)
+        } catch (_: Exception) {
+            // Receiver may already be unregistered.
+        }
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -335,6 +365,232 @@ class MainActivity : FlutterFragmentActivity() {
                     }
                 }, "kallah-apk-installer").start()
             }
+
+        // Direct Android USB Host (OTG) ESC/POS printer discovery & raw bulk write.
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, usbPrinterChannel)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "listUsbPrinters" -> {
+                        try {
+                            result.success(listConnectedUsbPrinters())
+                        } catch (error: Exception) {
+                            result.error(
+                                "USB_LIST_FAILED",
+                                error.message ?: "Cannot enumerate USB printers",
+                                null
+                            )
+                        }
+                    }
+                    "requestPermission" -> {
+                        val endpoint = call.argument<String>("endpoint")?.trim()?.lowercase()
+                        if (endpoint.isNullOrBlank()) {
+                            result.error("INVALID_USB_ENDPOINT", "USB endpoint is required", null)
+                            return@setMethodCallHandler
+                        }
+                        requestUsbPrinterPermission(endpoint, result)
+                    }
+                    "writeBytes" -> {
+                        val endpoint = call.argument<String>("endpoint")?.trim()?.lowercase()
+                        val bytes = call.argument<ByteArray>("bytes")
+                        if (endpoint.isNullOrBlank() || bytes == null || bytes.isEmpty() ||
+                            bytes.size > 4 * 1024 * 1024) {
+                            result.error("INVALID_USB_JOB", "USB endpoint or payload is invalid", null)
+                            return@setMethodCallHandler
+                        }
+                        Thread({
+                            try {
+                                writeBytesToUsbPrinter(endpoint, bytes)
+                                runOnUiThread { result.success(null) }
+                            } catch (error: Exception) {
+                                runOnUiThread {
+                                    result.error(
+                                        "USB_WRITE_FAILED",
+                                        error.message ?: "Failed to print to USB printer",
+                                        null
+                                    )
+                                }
+                            }
+                        }, "kallah-usb-print").start()
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+    }
+
+    private fun usbEndpointKey(device: UsbDevice): String =
+        "%04x:%04x".format(device.vendorId, device.productId)
+
+    private fun findPrinterInterfaceAndEndpoint(device: UsbDevice): Pair<UsbInterface, UsbEndpoint>? {
+        var fallback: Pair<UsbInterface, UsbEndpoint>? = null
+        for (i in 0 until device.interfaceCount) {
+            val iface = device.getInterface(i)
+            for (e in 0 until iface.endpointCount) {
+                val ep = iface.getEndpoint(e)
+                if (ep.type == UsbConstants.USB_ENDPOINT_XFER_BULK &&
+                    ep.direction == UsbConstants.USB_DIR_OUT) {
+                    if (iface.interfaceClass == UsbConstants.USB_CLASS_PRINTER ||
+                        device.deviceClass == UsbConstants.USB_CLASS_PRINTER) {
+                        return Pair(iface, ep)
+                    }
+                    if (fallback == null) {
+                        fallback = Pair(iface, ep)
+                    }
+                }
+            }
+        }
+        return fallback
+    }
+
+    private fun isUsbPrinterClass(device: UsbDevice): Boolean {
+        if (device.deviceClass == UsbConstants.USB_CLASS_PRINTER) return true
+        for (i in 0 until device.interfaceCount) {
+            if (device.getInterface(i).interfaceClass == UsbConstants.USB_CLASS_PRINTER) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private fun listConnectedUsbPrinters(): List<Map<String, Any>> {
+        val usbManager = getSystemService(Context.USB_SERVICE) as? UsbManager ?: return emptyList()
+        val entries = mutableListOf<Map<String, Any>>()
+        for (device in usbManager.deviceList.values) {
+            // Only list USB devices that expose a Bulk-OUT endpoint (printers / serial thermal printers).
+            val hasBulkOut = findPrinterInterfaceAndEndpoint(device) != null
+            if (!hasBulkOut) continue
+            val isPrinter = isUsbPrinterClass(device)
+            val productName = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                device.productName ?: ""
+            } else {
+                ""
+            }
+            val manufacturerName = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                device.manufacturerName ?: ""
+            } else {
+                ""
+            }
+            entries.add(
+                mapOf(
+                    "endpoint" to usbEndpointKey(device),
+                    "deviceName" to device.deviceName,
+                    "vendorId" to device.vendorId,
+                    "productId" to device.productId,
+                    "productName" to productName,
+                    "manufacturerName" to manufacturerName,
+                    "hasPermission" to usbManager.hasPermission(device),
+                    "isPrinterClass" to isPrinter
+                )
+            )
+        }
+        // Sort genuine USB printer class devices first.
+        entries.sortByDescending { it["isPrinterClass"] == true }
+        return entries
+    }
+
+    private fun findUsbDeviceByEndpoint(usbManager: UsbManager, endpoint: String): UsbDevice? {
+        for (device in usbManager.deviceList.values) {
+            if (usbEndpointKey(device) == endpoint || device.deviceName.lowercase() == endpoint) {
+                return device
+            }
+        }
+        return null
+    }
+
+    private fun requestUsbPrinterPermission(endpoint: String, result: MethodChannel.Result) {
+        val usbManager = getSystemService(Context.USB_SERVICE) as? UsbManager
+        if (usbManager == null) {
+            result.error("USB_UNAVAILABLE", "USB Host service is unavailable on this device", null)
+            return
+        }
+        val device = findUsbDeviceByEndpoint(usbManager, endpoint)
+        if (device == null) {
+            result.success(false)
+            return
+        }
+        if (usbManager.hasPermission(device)) {
+            result.success(true)
+            return
+        }
+
+        unregisterUsbReceiver()
+        var completed = false
+        val timeoutRunnable = Runnable {
+            if (!completed) {
+                completed = true
+                unregisterUsbReceiver()
+                result.success(usbManager.hasPermission(device))
+            }
+        }
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                if (intent?.action != usbPermissionAction || completed) return
+                completed = true
+                mainHandler.removeCallbacks(timeoutRunnable)
+                unregisterUsbReceiver()
+                val granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false) ||
+                    usbManager.hasPermission(device)
+                result.success(granted)
+            }
+        }
+        activeUsbReceiver = receiver
+        val filter = IntentFilter(usbPermissionAction)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            @Suppress("DEPRECATION")
+            registerReceiver(receiver, filter)
+        }
+
+        val explicitIntent = Intent(usbPermissionAction).apply { setPackage(packageName) }
+        val flags = PendingIntent.FLAG_UPDATE_CURRENT or
+            (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0)
+        val pendingIntent = PendingIntent.getBroadcast(this, 0, explicitIntent, flags)
+        mainHandler.postDelayed(timeoutRunnable, 20_000L)
+        usbManager.requestPermission(device, pendingIntent)
+    }
+
+    private fun writeBytesToUsbPrinter(endpoint: String, bytes: ByteArray) {
+        val usbManager = getSystemService(Context.USB_SERVICE) as? UsbManager
+            ?: throw IOException("USB Host service is unavailable on this device")
+        val device = findUsbDeviceByEndpoint(usbManager, endpoint)
+            ?: throw IOException("USB printer ($endpoint) is not connected. Check OTG cable.")
+        if (!usbManager.hasPermission(device)) {
+            throw SecurityException("USB permission not granted for printer ($endpoint)")
+        }
+        val pair = findPrinterInterfaceAndEndpoint(device)
+            ?: throw IOException("USB device does not expose a printable Bulk-OUT endpoint")
+        val (usbInterface, outEndpoint) = pair
+        val connection = usbManager.openDevice(device)
+            ?: throw IOException("Could not open USB connection to printer")
+        var claimed = false
+        try {
+            claimed = connection.claimInterface(usbInterface, true)
+            if (!claimed) {
+                throw IOException("Could not claim USB printer interface")
+            }
+            val chunkSize = 16 * 1024
+            var offset = 0
+            while (offset < bytes.size) {
+                val len = minOf(chunkSize, bytes.size - offset)
+                val chunk = if (offset == 0 && len == bytes.size) {
+                    bytes
+                } else {
+                    bytes.copyOfRange(offset, offset + len)
+                }
+                val sent = connection.bulkTransfer(outEndpoint, chunk, chunk.size, 5000)
+                if (sent < 0) {
+                    throw IOException("USB bulk transfer failed at byte $offset of ${bytes.size}")
+                }
+                offset += sent
+            }
+        } finally {
+            if (claimed) {
+                try {
+                    connection.releaseInterface(usbInterface)
+                } catch (_: Exception) {}
+            }
+            connection.close()
+        }
     }
 
     private fun verifyAndPrepareUpdateApk(source: File, expectedSha256: String): File {

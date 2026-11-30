@@ -33,7 +33,7 @@ enum PrinterLayout {
       : device.category == PrinterCategory.colorOrStandard;
 }
 
-enum PrinterTransport { systemDialog, systemQueue, escposNetwork }
+enum PrinterTransport { systemDialog, systemQueue, escposNetwork, escposUsb }
 
 class PrinterProfile {
   const PrinterProfile({
@@ -58,6 +58,22 @@ class PrinterProfile {
         name: device.name, endpoint: device.url);
   }
 
+  factory PrinterProfile.usb({
+    required PrinterLayout layout,
+    required String name,
+    required String endpoint,
+    int? printableDots,
+  }) => PrinterProfile(
+    layout: layout,
+    transport: PrinterTransport.escposUsb,
+    name: name,
+    endpoint: endpoint.trim().toLowerCase(),
+    printableDots: printableDots ?? (layout.isThermal ? layout.defaultDots : null),
+  );
+
+  static bool isUsbEndpoint(String value) =>
+      RegExp(r'^[0-9a-fA-F]{4}:[0-9a-fA-F]{4}$').hasMatch(value.trim());
+
   static bool isPrivateIpv4(String address) {
     final parts = address.split('.');
     if (parts.length != 4) return false;
@@ -79,6 +95,11 @@ class PrinterProfile {
         (!layout.isThermal || !isPrivateIpv4(endpoint) ||
         port < 1 || port > 65535 || dots < 128 || dots > 1024 || dots % 8 != 0)) {
       throw ArgumentError('Enter a local IPv4 ESC/POS printer and valid dot width');
+    }
+    if (transport == PrinterTransport.escposUsb &&
+        (!layout.isThermal || !isUsbEndpoint(endpoint) ||
+        dots < 128 || dots > 1024 || dots % 8 != 0)) {
+      throw ArgumentError('Select a connected USB thermal printer and valid dot width');
     }
   }
 

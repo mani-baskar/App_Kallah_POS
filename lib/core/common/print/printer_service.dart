@@ -41,6 +41,10 @@ abstract final class PrinterService {
         await PrinterEscPosAdapter.sendNetwork(
             profile: profile, pdf: bytes, authorize: authorize);
         return true;
+      case PrinterTransport.escposUsb:
+        await PrinterEscPosAdapter.sendUsb(
+            profile: profile, pdf: bytes, authorize: authorize);
+        return true;
       case PrinterTransport.systemDialog:
         return PrintEngine.printPdf(bytes: bytes, name: name,
             authorize: authorize, format: layout.format);
