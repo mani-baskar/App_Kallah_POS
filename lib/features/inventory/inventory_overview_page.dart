@@ -365,26 +365,85 @@ class _InventoryOverviewPageState extends State<InventoryOverviewPage> {
             )
           else
             for (final movement in recent.take(8))
-              Card(
-                child: ListTile(
-                  dense: true,
-                  leading: Icon(
-                    Icons.swap_vert,
-                    color: theme.colorScheme.primary,
+              () {
+                final reason = (movement['reason']?.toString() ?? '')
+                    .trim()
+                    .toUpperCase();
+                final notes = (movement['notes']?.toString() ?? '').trim();
+                final delta = InventoryService.number(
+                  movement['qty_delta_milli'],
+                );
+                final visual = _movementVisual(reason, notes, delta, colors);
+                final deltaColor = delta >= 0
+                    ? const Color(0xFF2E7D32)
+                    : colors.error;
+                return Card(
+                  margin: const EdgeInsets.only(bottom: 7),
+                  elevation: 0.6,
+                  color: colors.surface,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    side: BorderSide(
+                      color: colors.outlineVariant.withValues(alpha: 0.85),
+                    ),
                   ),
-                  title: Text('${movement['item_name']}'),
-                  subtitle: Text(
-                    '${movement['reason']} · ${movement['item_code']}'
-                    '${movement['notes'] == null ? '' : ' · ${movement['notes']}'}',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+                  child: ListTile(
+                    dense: true,
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 2,
+                    ),
+                    leading: Container(
+                      width: 38,
+                      height: 38,
+                      decoration: BoxDecoration(
+                        color: visual.color.withValues(alpha: 0.13),
+                        borderRadius: BorderRadius.circular(11),
+                      ),
+                      child: Icon(
+                        visual.icon,
+                        color: visual.color,
+                        size: 20,
+                      ),
+                    ),
+                    title: Text(
+                      '${movement['item_name']}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    subtitle: Text(
+                      '$reason · ${movement['item_code']}'
+                      '${notes.isEmpty ? '' : ' · $notes'}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: colors.onSurfaceVariant,
+                      ),
+                    ),
+                    trailing: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 3,
+                      ),
+                      decoration: BoxDecoration(
+                        color: deltaColor.withValues(alpha: 0.11),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text(
+                        '${delta > 0 ? '+' : ''}${InventoryService.quantity(delta)}',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w900,
+                          fontSize: 12.5,
+                          color: deltaColor,
+                        ),
+                      ),
+                    ),
                   ),
-                  trailing: Text(
-                    '${InventoryService.number(movement['qty_delta_milli']) > 0 ? '+' : ''}'
-                    '${InventoryService.quantity(InventoryService.number(movement['qty_delta_milli']))}',
-                  ),
-                ),
-              ),
+                );
+              }(),
         ],
         const SizedBox(height: 18),
         Container(
@@ -411,5 +470,59 @@ class _InventoryOverviewPageState extends State<InventoryOverviewPage> {
         ),
       ],
     );
+  }
+
+  ({IconData icon, Color color}) _movementVisual(
+    String reason,
+    String notes,
+    int delta,
+    ColorScheme colors,
+  ) {
+    if (notes.startsWith('[TRANSFER_IN]')) {
+      return (icon: Icons.move_down_rounded, color: const Color(0xFF00796B));
+    }
+    if (notes.startsWith('[TRANSFER_OUT]')) {
+      return (icon: Icons.move_up_rounded, color: const Color(0xFF1565C0));
+    }
+    return switch (reason) {
+      'SALE' => (
+        icon: Icons.point_of_sale_rounded,
+        color: const Color(0xFFD84315),
+      ),
+      'PURCHASE' => (
+        icon: Icons.local_shipping_outlined,
+        color: const Color(0xFF2E7D32),
+      ),
+      'OPENING' => (
+        icon: Icons.inventory_2_outlined,
+        color: const Color(0xFF283593),
+      ),
+      'ADJUSTMENT' => (
+        icon: Icons.fact_check_outlined,
+        color: const Color(0xFF6A1B9A),
+      ),
+      'SALE_RETURN' => (
+        icon: Icons.assignment_return_outlined,
+        color: const Color(0xFF00838F),
+      ),
+      'PURCHASE_RETURN' => (
+        icon: Icons.keyboard_return_rounded,
+        color: const Color(0xFFE65100),
+      ),
+      'TRANSFER_IN' => (
+        icon: Icons.move_down_rounded,
+        color: const Color(0xFF00796B),
+      ),
+      'TRANSFER_OUT' => (
+        icon: Icons.move_up_rounded,
+        color: const Color(0xFF1565C0),
+      ),
+      _ => (
+        icon: delta >= 0
+            ? Icons.arrow_downward_rounded
+            : Icons.arrow_upward_rounded,
+        color: colors.primary,
+      ),
+    };
   }
 }
