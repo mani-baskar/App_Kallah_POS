@@ -168,6 +168,7 @@ class SalesNewBillPage extends StatefulWidget {
     required this.snapshot,
     required this.onSaved,
     this.draftSaleId,
+    this.initialQuotation,
     this.isFullscreen = false,
     this.onToggleFullscreen,
     this.onResetDraft,
@@ -176,6 +177,7 @@ class SalesNewBillPage extends StatefulWidget {
   final SalesService service;
   final SalesSnapshot snapshot;
   final int? draftSaleId;
+  final Map<String, Object?>? initialQuotation;
   final VoidCallback onSaved;
   final bool isFullscreen;
   final VoidCallback? onToggleFullscreen;
@@ -260,7 +262,58 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
         }
       }
       _restoreDraft();
+    } else if (widget.initialQuotation != null) {
+      _loadInitialQuotation(widget.initialQuotation!);
     }
+  }
+
+  void _loadInitialQuotation(Map<String, Object?> doc) {
+    final decoded = SalesService.decodeQuotationNote(doc['note']);
+    for (final raw in decoded.lines) {
+      final rawId = SalesService.integer(raw['item_id']);
+      final rawCode = (raw['item_code']?.toString() ?? '').trim();
+      final qtyMilli = SalesService.integer(raw['qty_milli']);
+      if (qtyMilli <= 0) continue;
+      _CatalogProduct? match = _byId[rawId];
+      if (match == null && rawCode.isNotEmpty) {
+        for (final p in _allProducts) {
+          if (p.code.toLowerCase() == rawCode.toLowerCase()) {
+            match = p;
+            break;
+          }
+        }
+      }
+      if (match == null) continue;
+      final existingIdx = _lines.indexWhere((l) => l.itemId == match!.id);
+      if (existingIdx >= 0) {
+        _lines[existingIdx].setQtyMilli(
+          _lines[existingIdx].qtyMilli + qtyMilli,
+        );
+      } else {
+        _lines.add(_CartLine(itemId: match.id, qtyMilli: qtyMilli));
+      }
+    }
+
+    // Auto-select matching customer if present in branch customers.
+    final partyUid = (doc['party_uid']?.toString() ?? '').trim();
+    final partyName = (doc['counterparty_ref']?.toString() ?? '').trim();
+    for (final c in widget.snapshot.customers) {
+      final cId = SalesService.integer(c['party_id']);
+      final cUid = (c['party_uid']?.toString() ?? '').trim();
+      final cName = (c['party_name']?.toString() ?? '').trim();
+      if ((partyUid.isNotEmpty && cUid == partyUid) ||
+          (partyName.isNotEmpty &&
+              cName.toLowerCase() == partyName.toLowerCase())) {
+        _customerId = cId;
+        _customerName = cName;
+        break;
+      }
+    }
+
+    final code = SalesService.shortDocCode(doc);
+    _statusBanner = _lines.isEmpty
+        ? 'Loaded $code — add items and tap Cash, UPI, or Credit to convert.'
+        : 'Converting $code (${_lines.length} ${_lines.length == 1 ? 'item' : 'items'}) — tap Cash, UPI, or Credit to complete.';
   }
 
   @override
@@ -872,6 +925,16 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
         draftSaleId: widget.draftSaleId,
         customerId: effectiveCustomerId,
       );
+      // Mark source Quotation / Proforma CONVERTED only after bill is actually posted!
+      if (post && widget.initialQuotation != null) {
+        final quoteUid = '${widget.initialQuotation!['record_uid'] ?? ''}'.trim();
+        if (quoteUid.isNotEmpty) {
+          await widget.service.updateQuotationState(
+            recordUid: quoteUid,
+            nextState: 'CONVERTED',
+          );
+        }
+      }
       if (!mounted) return;
       final customerLabel =
           (effectiveCustomerName ?? _customers[effectiveCustomerId] ?? '')

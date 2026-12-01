@@ -23,6 +23,8 @@ class _SalesBulkImportPageState extends State<SalesBulkImportPage> {
   SalesHistoryDraft? _draft;
   String? _accessProblem;
   String? _message;
+  String? _upiStatementName;
+  int? _upiStatementBytes;
   bool _checking = true;
   bool _busy = false;
 
@@ -65,6 +67,33 @@ class _SalesBulkImportPageState extends State<SalesBulkImportPage> {
       );
     } catch (error) {
       if (mounted) setState(() => _message = error.toString());
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _uploadUpiStatement() async {
+    setState(() {
+      _busy = true;
+      _message = null;
+    });
+    try {
+      final selection = await FilePicker.pickFile(
+        type: FileType.custom,
+        allowedExtensions: const ['csv', 'xlsx', 'xls', 'pdf'],
+      );
+      if (selection == null) return;
+      final length = await selection.length();
+      if (length == null || length <= 0 || length > DataImportService.maxBytes) {
+        throw StateError('Statement file must be nonempty and at most 12 MB.');
+      }
+      if (!mounted) return;
+      setState(() {
+        _upiStatementName = selection.name;
+        _upiStatementBytes = length;
+      });
+    } catch (error) {
+      if (mounted) setState(() => _message = '$error');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -289,6 +318,135 @@ class _SalesBulkImportPageState extends State<SalesBulkImportPage> {
               ),
             ),
           ],
+          const SizedBox(height: 16),
+          Card(
+            elevation: 0,
+            color: colors.surfaceContainerLow,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(16),
+              side: BorderSide(color: colors.outlineVariant),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Container(
+                        width: 36,
+                        height: 36,
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF245A9C)
+                              .withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: const Icon(
+                          Icons.qr_code_2_rounded,
+                          color: Color(0xFF245A9C),
+                          size: 20,
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'UPI Payment Statement',
+                              style: theme.textTheme.titleSmall?.copyWith(
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                            Text(
+                              'Upload UPI / Bank statement (CSV, Excel, or PDF) for reconciliation.',
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: colors.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  SizedBox(
+                    width: double.infinity,
+                    height: 44,
+                    child: OutlinedButton.icon(
+                      key: const ValueKey('sales-upload-upi-statement-btn'),
+                      onPressed: _busy ? null : _uploadUpiStatement,
+                      icon: const Icon(Icons.upload_file_outlined, size: 18),
+                      label: Text(
+                        _upiStatementName == null
+                            ? 'Upload UPI Statement'
+                            : 'Change Statement File',
+                      ),
+                      style: OutlinedButton.styleFrom(
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                      ),
+                    ),
+                  ),
+                  if (_upiStatementName != null) ...[
+                    const SizedBox(height: 10),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 8,
+                      ),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF245A9C).withValues(alpha: 0.1),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(
+                            Icons.description_outlined,
+                            size: 18,
+                            color: Color(0xFF245A9C),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  _upiStatementName!,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 12.5,
+                                  ),
+                                ),
+                                Text(
+                                  '${((_upiStatementBytes ?? 0) / 1024).toStringAsFixed(1)} KB · Statement attached (reconciliation ready to wire)',
+                                  style: theme.textTheme.labelSmall?.copyWith(
+                                    color: colors.onSurfaceVariant,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          IconButton(
+                            tooltip: 'Remove statement',
+                            visualDensity: VisualDensity.compact,
+                            icon: const Icon(Icons.close, size: 18),
+                            onPressed: () => setState(() {
+                              _upiStatementName = null;
+                              _upiStatementBytes = null;
+                            }),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
         ],
         if (_message != null) ...[
           const SizedBox(height: 12),

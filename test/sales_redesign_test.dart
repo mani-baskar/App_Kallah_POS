@@ -1,5 +1,6 @@
 import 'package:app_kallah_pos/core/common/module_foundation/module_foundation.dart';
 import 'package:app_kallah_pos/core/database/app_database.dart';
+import 'package:app_kallah_pos/features/sales/sales_new_bill_page.dart';
 import 'package:app_kallah_pos/features/sales/sales_quotation_builder_page.dart';
 import 'package:app_kallah_pos/features/sales/sales_service.dart';
 import 'package:flutter/material.dart';
@@ -135,5 +136,61 @@ void main() {
 
     expect(find.text('₹50.00'), findsWidgets);
     expect(find.text('2 items'), findsOneWidget);
+  });
+
+  testWidgets('SalesNewBillPage pre-fills cart items & customer from initialQuotation', (
+    tester,
+  ) async {
+    final service = _fakeSalesService();
+    final snapshot = SalesSnapshot(
+      policy: _allowAllSalesPolicy(),
+      products: const [
+        {
+          'item_id': 1,
+          'item_uid': 'item-bun',
+          'item_code': 'PRD001',
+          'item_name': 'Butter Bun',
+          'item_type': 'PRODUCT',
+          'unit_code': 'BOX',
+          'decimal_precision': 0,
+          'selling_price_paise': 1500,
+          'is_available': 1,
+          'branch_item_id': 1,
+          'stock_milli': 20000,
+          'category_code': 'SNACKS',
+          'category_name': 'Snacks',
+        },
+      ],
+      bills: const [],
+      customers: const [
+        {'party_id': 7, 'party_uid': 'cust-7', 'party_name': 'Ravi Kumar'},
+      ],
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SalesNewBillPage(
+            service: service,
+            snapshot: snapshot,
+            onSaved: () {},
+            initialQuotation: const {
+              'record_uid': 'quo-1',
+              'step_kind': 'QUOTATION',
+              'document_no': 'Q0001',
+              'party_uid': 'cust-7',
+              'counterparty_ref': 'Ravi Kumar',
+              'note':
+                  '{"note":"","lines":[{"item_id":1,"item_code":"PRD001","item_name":"Butter Bun","qty_milli":2000,"unit_price_paise":1500,"line_total_paise":3000}]}',
+            },
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(find.textContaining('Converting Q0001'), findsOneWidget);
+    expect(find.text('Ravi Kumar'), findsOneWidget);
+    expect(find.text('₹ 30.00'), findsWidgets);
   });
 }

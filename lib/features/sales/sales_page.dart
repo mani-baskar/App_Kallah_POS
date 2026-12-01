@@ -42,6 +42,7 @@ class _SalesPageState extends State<SalesPage> {
   SalesSnapshot? _lastData;
   String _selected = 'overview';
   int? _resumeId;
+  Map<String, Object?>? _pendingQuotation;
   int _billRevision = 0;
   bool _billingFullscreen = false;
 
@@ -167,8 +168,9 @@ class _SalesPageState extends State<SalesPage> {
   }
 
   void _billSaved() => setState(() {
-    if (_resumeId != null) {
+    if (_resumeId != null || _pendingQuotation != null) {
       _resumeId = null;
+      _pendingQuotation = null;
       _billRevision++;
     }
     _snapshot = _service.load();
@@ -176,6 +178,14 @@ class _SalesPageState extends State<SalesPage> {
 
   void _resume(int id) => setState(() {
     _resumeId = id;
+    _pendingQuotation = null;
+    _billRevision++;
+    _selected = 'billing';
+  });
+
+  void _convertQuotation(Map<String, Object?> doc) => setState(() {
+    _pendingQuotation = doc;
+    _resumeId = null;
     _billRevision++;
     _selected = 'billing';
   });
@@ -190,13 +200,15 @@ class _SalesPageState extends State<SalesPage> {
       service: _service,
       snapshot: data,
       draftSaleId: _resumeId,
+      initialQuotation: _pendingQuotation,
       onSaved: _billSaved,
       isFullscreen: _effectiveFullscreen,
       onToggleFullscreen: () => _setFullscreen(!_effectiveFullscreen),
-      onResetDraft: _resumeId == null
+      onResetDraft: _resumeId == null && _pendingQuotation == null
           ? null
           : () => setState(() {
               _resumeId = null;
+              _pendingQuotation = null;
               _billRevision++;
             }),
     ),
@@ -204,7 +216,7 @@ class _SalesPageState extends State<SalesPage> {
       service: _service,
       snapshot: data,
       onSaved: _refresh,
-      onOpenBilling: () => setState(() => _selected = 'billing'),
+      onConvertToBill: _convertQuotation,
     ),
     'hold' => SalesHoldRecurringPage(
       service: _service,

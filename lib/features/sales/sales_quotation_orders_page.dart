@@ -13,13 +13,13 @@ class SalesQuotationOrdersPage extends StatefulWidget {
     required this.service,
     required this.snapshot,
     required this.onSaved,
-    required this.onOpenBilling,
+    required this.onConvertToBill,
   });
 
   final SalesService service;
   final SalesSnapshot snapshot;
   final VoidCallback onSaved;
-  final VoidCallback onOpenBilling;
+  final ValueChanged<Map<String, Object?>> onConvertToBill;
 
   @override
   State<SalesQuotationOrdersPage> createState() =>
@@ -46,9 +46,8 @@ class _SalesQuotationOrdersPageState extends State<SalesQuotationOrdersPage> {
 
   Future<void> _updateState(
     Map<String, Object?> doc,
-    String nextState, {
-    bool openBillingAfter = false,
-  }) async {
+    String nextState,
+  ) async {
     setState(() => _busy = true);
     try {
       await widget.service.updateQuotationState(
@@ -61,7 +60,6 @@ class _SalesQuotationOrdersPageState extends State<SalesQuotationOrdersPage> {
         context,
       ).showSnackBar(SnackBar(content: Text('$code marked $nextState.')));
       widget.onSaved();
-      if (openBillingAfter) widget.onOpenBilling();
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(
@@ -494,11 +492,7 @@ class _SalesQuotationOrdersPageState extends State<SalesQuotationOrdersPage> {
                                         child: FilledButton.tonalIcon(
                                           onPressed: _busy
                                               ? null
-                                              : () => _updateState(
-                                                  doc,
-                                                  'CONVERTED',
-                                                  openBillingAfter: true,
-                                                ),
+                                              : () => widget.onConvertToBill(doc),
                                           icon: const Icon(
                                             Icons.receipt_long_outlined,
                                             size: 15,
