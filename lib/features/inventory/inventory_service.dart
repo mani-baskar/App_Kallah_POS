@@ -2020,6 +2020,66 @@ ORDER BY ds.occurred_at_ms DESC
     }
   }
 
+  /// Loads a category's saved social share caption (WhatsApp / Instagram) from
+  /// local `app_settings` (`scope_type='APP'`, `scope_uid='category:<uid>'`).
+  Future<String> loadCategorySocialCaption(String categoryUid) async {
+    final cleanUid = categoryUid.trim();
+    if (cleanUid.isEmpty) return '';
+    try {
+      final db = await database.open();
+      final rows = await db.query(
+        'app_settings',
+        columns: ['value_json'],
+        where: 'scope_type=? AND scope_uid=? AND setting_key=?',
+        whereArgs: ['APP', 'category:$cleanUid', 'social_caption'],
+        limit: 1,
+      );
+      if (rows.isEmpty) return '';
+      final decoded = jsonDecode(rows.single['value_json'].toString());
+      if (decoded is Map && decoded['caption'] is String) {
+        return (decoded['caption'] as String).trim();
+      }
+      return '';
+    } catch (_) {
+      return '';
+    }
+  }
+
+  /// Saves a category's social share caption locally in `app_settings`.
+  Future<void> saveCategorySocialCaption({
+    required String categoryUid,
+    required String caption,
+  }) async {
+    final cleanUid = categoryUid.trim();
+    if (cleanUid.isEmpty) return;
+    final db = await database.open();
+    final valueJson = jsonEncode({'caption': caption.trim()});
+    final existing = await db.query(
+      'app_settings',
+      columns: ['setting_id'],
+      where: 'scope_type=? AND scope_uid=? AND setting_key=?',
+      whereArgs: ['APP', 'category:$cleanUid', 'social_caption'],
+      limit: 1,
+    );
+    if (existing.isEmpty) {
+      await db.insert('app_settings', {
+        'setting_uid': 'set-cat-caption-$cleanUid',
+        'scope_type': 'APP',
+        'scope_uid': 'category:$cleanUid',
+        'setting_key': 'social_caption',
+        'value_json': valueJson,
+        'deleted_at_ms': null,
+      });
+    } else {
+      await db.update(
+        'app_settings',
+        {'value_json': valueJson, 'deleted_at_ms': null},
+        where: 'setting_id=?',
+        whereArgs: [existing.single['setting_id']],
+      );
+    }
+  }
+
   /// Soft-activates or deactivates a product without erasing historical lines
   /// (`inventory.products.product_lifecycle`).
   Future<void> setProductActive({

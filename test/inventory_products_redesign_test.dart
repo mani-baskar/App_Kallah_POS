@@ -1,4 +1,6 @@
 import 'package:app_kallah_pos/core/database/app_database.dart';
+import 'package:app_kallah_pos/features/inventory/inventory_categories_units_page.dart';
+import 'package:app_kallah_pos/features/inventory/inventory_category_detail_page.dart';
 import 'package:app_kallah_pos/features/inventory/inventory_product_detail_page.dart';
 import 'package:app_kallah_pos/features/inventory/inventory_products_page.dart';
 import 'package:app_kallah_pos/features/inventory/inventory_service.dart';
@@ -410,6 +412,89 @@ void main() {
       expect(copiedPrompt, contains('Instagram'));
       expect(copiedPrompt, contains('Butter Bun'));
       expect(copiedPrompt, contains('₹15.00'));
+    },
+  );
+
+  test(
+    'CategorySocialCaptionPromptBuilder generates platform prompt and composes item count/highlights',
+    () {
+      final prompt = CategorySocialCaptionPromptBuilder.build(
+        platform: 'Instagram',
+        categoryName: 'Snacks',
+        branchName: 'Ponmalar Bakery',
+        productCount: 4,
+        highlightProducts: const ['Butter Bun', 'Ghee Biscuit'],
+      );
+      expect(prompt, contains('Instagram'));
+      expect(prompt, contains('Snacks'));
+      expect(prompt, contains('4 products'));
+      expect(prompt, contains('Butter Bun, Ghee Biscuit'));
+
+      final caption = CategorySocialCaptionPromptBuilder.composeShareCaption(
+        categoryName: 'Snacks',
+        savedCaption: 'Crispy fresh bakery snacks!',
+        includeProductCount: true,
+        productCount: 4,
+        includeTopProducts: true,
+        topProducts: const ['Butter Bun', 'Ghee Biscuit'],
+      );
+      expect(caption, contains('Crispy fresh bakery snacks!'));
+      expect(caption, contains('4 items available now'));
+      expect(caption, contains('Featured: Butter Bun · Ghee Biscuit'));
+    },
+  );
+
+  testWidgets(
+    'InventoryCategoriesUnitsPage renders HD grid, frozen controls, and opens full-page Category detail',
+    (tester) async {
+      final service = _fakeService();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: InventoryCategoriesUnitsPage(
+              snapshot: _sampleSnapshot(),
+              service: service,
+              onSaved: () {},
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      // Verify compact Add button, section tabs, frozen right-side grid/density controls
+      expect(find.byKey(const ValueKey('categories-add-btn')), findsOneWidget);
+      expect(find.byKey(const ValueKey('section-tab-categories')), findsOneWidget);
+      expect(find.byKey(const ValueKey('section-tab-units')), findsOneWidget);
+      expect(find.byKey(const ValueKey('categories-grid-columns')), findsOneWidget);
+      expect(find.byKey(const ValueKey('categories-result-density')), findsOneWidget);
+
+      // Tap Snacks category card -> opens Full Page detail
+      await tester.tap(find.byKey(const ValueKey('inventory-category-card-1')));
+      await tester.pumpAndSettle();
+
+      // View mode: Back + Instagram -> WhatsApp -> Edit; Camera hidden in View mode
+      expect(find.byKey(const ValueKey('category-detail-back-btn')), findsOneWidget);
+      expect(find.byKey(const ValueKey('category-detail-camera-btn')), findsNothing);
+      final igX = tester
+          .getCenter(find.byKey(const ValueKey('category-detail-instagram-btn')))
+          .dx;
+      final waX = tester
+          .getCenter(find.byKey(const ValueKey('category-detail-whatsapp-btn')))
+          .dx;
+      final editX = tester
+          .getCenter(find.byKey(const ValueKey('category-detail-edit-btn')))
+          .dx;
+      expect(igX, lessThan(waX));
+      expect(waX, lessThan(editX));
+
+      // Switch to Edit mode -> Camera appears before Instagram, Delete Category button exists
+      await tester.tap(find.byKey(const ValueKey('category-detail-edit-btn')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('category-detail-camera-btn')), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('delete-category-detail-btn')),
+        findsOneWidget,
+      );
     },
   );
 }

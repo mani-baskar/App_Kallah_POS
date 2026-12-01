@@ -1,7 +1,9 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 
-import '../../core/common/dropdown_suggestion/dropdown_suggestion_engine.dart';
 import '../../core/common/image_process/image_process_engine.dart';
+import 'inventory_category_detail_page.dart';
 import 'inventory_service.dart';
 
 /// Categories, Units & Rational Unit Conversions covering all 4 canonical
@@ -26,18 +28,28 @@ class InventoryCategoriesUnitsPage extends StatefulWidget {
 
 class _InventoryCategoriesUnitsPageState
     extends State<InventoryCategoriesUnitsPage> {
+  String _section = 'categories'; // 'categories' | 'units' | 'conversions'
   String _lookupQuery = '';
+  String _statusFilter = 'active'; // 'active' | 'inactive' | 'all'
+  String _hierarchyFilter = 'all'; // 'all' | 'top' | 'sub'
+  bool _compact = false;
+  int? _userColumns;
 
-  Future<void> _editCategory([Map<String, Object?>? existing]) async {
-    final saved = await showDialog<bool>(
-      context: context,
-      builder: (_) => _CategoryDialog(
-        existing: existing,
-        categories: widget.snapshot.categories,
-        service: widget.service,
+  Future<void> _openCategoryPage(
+    Map<String, Object?>? category, {
+    bool initialEditMode = false,
+  }) async {
+    final changed = await Navigator.of(context).push<bool>(
+      MaterialPageRoute<bool>(
+        builder: (_) => InventoryCategoryDetailPage(
+          snapshot: widget.snapshot,
+          service: widget.service,
+          category: category,
+          initialEditMode: initialEditMode,
+        ),
       ),
     );
-    if (saved == true && mounted) {
+    if (changed == true && mounted) {
       widget.onSaved();
     }
   }
@@ -45,10 +57,7 @@ class _InventoryCategoriesUnitsPageState
   Future<void> _editUnit([Map<String, Object?>? existing]) async {
     final saved = await showDialog<bool>(
       context: context,
-      builder: (_) => _UnitDialog(
-        existing: existing,
-        service: widget.service,
-      ),
+      builder: (_) => _UnitDialog(existing: existing, service: widget.service),
     );
     if (saved == true && mounted) {
       widget.onSaved();
@@ -59,7 +68,9 @@ class _InventoryCategoriesUnitsPageState
     if (widget.snapshot.products.isEmpty || widget.snapshot.units.length < 2) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Need at least 1 product and 2 units for conversions.'),
+          content: Text(
+            'Need at least 1 product and 2 units for conversions.',
+          ),
         ),
       );
       return;
@@ -91,53 +102,21 @@ class _InventoryCategoriesUnitsPageState
       widget.onSaved();
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Could not archive rule: $e')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Could not archive rule: $e')));
     }
   }
 
-  Future<void> _confirmAndDeleteCategory(Map<String, Object?> category) async {
-    final name = '${category['name'] ?? 'this category'}';
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Delete Category?'),
-        content: Text(
-          'Delete "$name"? It will be hidden across all devices (products in this category will move to Uncategorized, and database records stay safe).',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(
-              backgroundColor: Theme.of(ctx).colorScheme.error,
-              foregroundColor: Theme.of(ctx).colorScheme.onError,
-            ),
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('Delete'),
-          ),
-        ],
-      ),
-    );
-    if (confirmed != true || !mounted) return;
-    try {
-      await widget.service.deleteCategory(
-        categoryId: InventoryService.number(category['category_id']),
-      );
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Category "$name" deleted across all devices.')),
-      );
-      widget.onSaved();
-    } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('Delete failed: $e')));
+  Map<int, int> _buildCategoryProductCounts() {
+    final counts = <int, int>{};
+    for (final p in widget.snapshot.products) {
+      final rawId = p['category_id'];
+      if (rawId == null) continue;
+      final id = InventoryService.number(rawId);
+      counts[id] = (counts[id] ?? 0) + 1;
     }
+    return counts;
   }
 
   @override
@@ -150,453 +129,973 @@ class _InventoryCategoriesUnitsPageState
     final canConv = policy.can(InventoryFunctionKeys.unitConversion);
     final canLookup = policy.can(InventoryFunctionKeys.masterLookup);
 
-    final q = _lookupQuery.trim().toLowerCase();
-    final categories = widget.snapshot.categories
-        .where(
-          (c) =>
-              q.isEmpty ||
-              '${c['name']} ${c['category_code']} ${c['parent_name'] ?? ''}'
-                  .toLowerCase()
-                  .contains(q),
-        )
-        .toList();
-    final units = widget.snapshot.units
-        .where(
-          (u) =>
-              q.isEmpty ||
-              '${u['unit_name']} ${u['unit_code']}'.toLowerCase().contains(q),
-        )
-        .toList();
+    // Determine effective active section based on feature-key permissions.
+    final allowedSections = <String>[
+      if (canCat) 'categories',
+      if (canUnit) 'units',
+      if (canConv) 'conversions',
+    ];
+    if (allowedSections.isEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Text(
+            'No Categories & Units permissions enabled for this role.',
+            style: theme.textTheme.bodyMedium?.copyWith(
+              color: colors.onSurfaceVariant,
+            ),
+          ),
+        ),
+      );
+    }
+    final activeSection = allowedSections.contains(_section)
+        ? _section
+        : allowedSections.first;
 
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(15, 16, 15, 30),
+    final q = _lookupQuery.trim().toLowerCase();
+    final productCounts = _buildCategoryProductCounts();
+
+    // Filter Categories by status -> hierarchy -> search
+    final statusCategories = widget.snapshot.categories.where((c) {
+      final isActive = InventoryService.number(c['is_active'] ?? 1) == 1;
+      if (_statusFilter == 'active' && !isActive) return false;
+      if (_statusFilter == 'inactive' && isActive) return false;
+      return true;
+    }).toList();
+
+    final topCount = statusCategories
+        .where((c) => c['parent_category_id'] == null)
+        .length;
+    final subCount = statusCategories.length - topCount;
+
+    final filteredCategories = statusCategories.where((c) {
+      final hasParent = c['parent_category_id'] != null;
+      if (_hierarchyFilter == 'top' && hasParent) return false;
+      if (_hierarchyFilter == 'sub' && !hasParent) return false;
+      if (q.isEmpty) return true;
+      return '${c['name']} ${c['category_code']} ${c['parent_name'] ?? ''}'
+          .toLowerCase()
+          .contains(q);
+    }).toList();
+
+    // Filter Units by status -> search
+    final filteredUnits = widget.snapshot.units.where((u) {
+      final isActive = InventoryService.number(u['is_active'] ?? 1) == 1;
+      if (_statusFilter == 'active' && !isActive) return false;
+      if (_statusFilter == 'inactive' && isActive) return false;
+      if (q.isEmpty) return true;
+      return '${u['unit_name']} ${u['unit_code']}'.toLowerCase().contains(q);
+    }).toList();
+
+    // Filter Conversions by search
+    final filteredConversions = widget.snapshot.unitConversions.where((conv) {
+      if (q.isEmpty) return true;
+      return '${conv['item_name']} ${conv['item_code']} ${conv['from_unit_code']} ${conv['to_unit_code']}'
+          .toLowerCase()
+          .contains(q);
+    }).toList();
+
+    final addTooltip = activeSection == 'categories'
+        ? 'Add Category'
+        : activeSection == 'units'
+        ? 'Add Unit'
+        : 'Add Conversion Rule';
+
+    return Column(
       children: [
-        if (canLookup) ...[
-          TextField(
-            onChanged: (v) => setState(() => _lookupQuery = v),
-            decoration: InputDecoration(
-               prefixIcon: Icon(Icons.search, color: colors.primary),
-               hintText: 'Master lookup (categories & units)',
-               isDense: true,
-               filled: true,
-               fillColor: colors.surfaceContainerLow,
-               contentPadding: const EdgeInsets.symmetric(
-                 horizontal: 15, vertical: 17,
-               ),
-               enabledBorder: OutlineInputBorder(
-                 borderRadius: BorderRadius.circular(19),
-                 borderSide: BorderSide(color: colors.outlineVariant),
-               ),
-               border: OutlineInputBorder(
-                 borderRadius: BorderRadius.circular(19),
-               ),
-             ),
-          ),
-          const SizedBox(height: 12),
-        ],
-        if (canCat) ...[
-          Row(
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Expanded(
-                child: Text(
-                  'Categories (${categories.length})',
-                  style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800),
-                ),
-              ),
-              FilledButton.icon(
-                onPressed: () => _editCategory(),
-                icon: const Icon(Icons.add),
-                label: const Text('Category'),
-                 style: FilledButton.styleFrom(
-                   shape: const StadiumBorder(),
-                   minimumSize: const Size(110, 46),
-                 ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 5),
-          if (categories.isEmpty)
-            const ListTile(title: Text('No categories yet'))
-          else
-            for (final category in categories)
-              Card(
-                margin: const EdgeInsets.only(bottom: 11),
-                elevation: 1.2,
-                shadowColor: colors.primary.withValues(alpha: 0.12),
-                color: colors.primaryContainer.withValues(alpha: 0.25),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(21),
-                  side: BorderSide(color: colors.outlineVariant),
-                ),
-                child: ListTile(
-                  contentPadding: const EdgeInsets.symmetric(
-                    horizontal: 14, vertical: 9,
-                  ),
-                  leading: EntityImageAvatar(
-                    entityKind: 'category',
-                    entityUid: '${category['category_uid'] ?? ''}',
-                    label: '${category['name'] ?? ''}',
-                    size: 49,
-                    inactive: InventoryService.number(category['is_active'] ?? 1) != 1,
-                  ),
-                  title: Text(
-                    '${category['name']}'
-                    '${InventoryService.number(category['is_active'] ?? 1) == 1 ? '' : ' (Inactive)'}',
-                  ),
-                  subtitle: Text(
-                    '${category['category_code']}'
-                    '${category['parent_name'] != null ? ' · Parent: ${category['parent_name']}' : ''}',
-                  ),
-                  trailing: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      IconButton(
-                        icon: const Icon(Icons.edit_outlined),
-                        tooltip: 'Edit category',
-                        style: IconButton.styleFrom(
-                          backgroundColor: colors.surfaceContainerLow,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(13),
+              // Row 1: Compact Search + Add (matching Products 40px compact row)
+              Row(
+                children: [
+                  if (canLookup)
+                    Expanded(
+                      child: SizedBox(
+                        height: 40,
+                        child: TextField(
+                          key: const ValueKey('categories-search-field'),
+                          onChanged: (v) => setState(() => _lookupQuery = v),
+                          style: theme.textTheme.bodyMedium,
+                          decoration: InputDecoration(
+                            prefixIcon: Icon(
+                              Icons.search,
+                              size: 19,
+                              color: colors.primary,
+                            ),
+                            prefixIconConstraints: const BoxConstraints(
+                              minWidth: 36,
+                            ),
+                            hintText: activeSection == 'categories'
+                                ? 'Search category name / code'
+                                : activeSection == 'units'
+                                ? 'Search unit name / symbol'
+                                : 'Search product / unit rule',
+                            isDense: true,
+                            filled: true,
+                            fillColor: colors.surfaceContainerLow,
+                            contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 10,
+                            ),
+                            enabledBorder: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(14),
+                              borderSide: BorderSide(
+                                color: colors.outlineVariant,
+                              ),
+                            ),
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(14),
+                            ),
                           ),
                         ),
-                        onPressed: () => _editCategory(category),
                       ),
-                      const SizedBox(width: 4),
-                      IconButton(
-                        key: ValueKey(
-                          'delete-category-${category['category_id']}',
+                    )
+                  else
+                    const Spacer(),
+                  const SizedBox(width: 8),
+                  SizedBox(
+                    width: 86,
+                    height: 40,
+                    child: Tooltip(
+                      message: addTooltip,
+                      child: FilledButton.icon(
+                        key: const ValueKey('categories-add-btn'),
+                        onPressed: activeSection == 'categories'
+                            ? () =>
+                                  _openCategoryPage(null, initialEditMode: true)
+                            : activeSection == 'units'
+                            ? () => _editUnit()
+                            : _addConversion,
+                        icon: const Icon(Icons.add, size: 17),
+                        label: const Text('Add'),
+                        style: FilledButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(horizontal: 10),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14),
+                          ),
                         ),
-                        icon: Icon(Icons.delete_outline, color: colors.error),
-                        tooltip: 'Delete category',
-                        style: IconButton.styleFrom(
-                          backgroundColor: colors.errorContainer.withValues(
-                            alpha: 0.35,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+
+              // Row 2: Section Pills (Categories / Units / Conversions) — feature-key gated
+              if (allowedSections.length > 1) ...[
+                const SizedBox(height: 8),
+                SizedBox(
+                  height: 36,
+                  child: ListView(
+                    scrollDirection: Axis.horizontal,
+                    children: [
+                      if (canCat) ...[
+                        _MasterPillButton(
+                          key: const ValueKey('section-tab-categories'),
+                          icon: Icons.category_outlined,
+                          label: 'Categories (${widget.snapshot.categories.length})',
+                          selected: activeSection == 'categories',
+                          onTap: () => setState(() => _section = 'categories'),
+                        ),
+                        const SizedBox(width: 6),
+                      ],
+                      if (canUnit) ...[
+                        _MasterPillButton(
+                          key: const ValueKey('section-tab-units'),
+                          icon: Icons.straighten_outlined,
+                          label: 'Units (${widget.snapshot.units.length})',
+                          selected: activeSection == 'units',
+                          onTap: () => setState(() => _section = 'units'),
+                        ),
+                        const SizedBox(width: 6),
+                      ],
+                      if (canConv)
+                        _MasterPillButton(
+                          key: const ValueKey('section-tab-conversions'),
+                          icon: Icons.swap_horiz,
+                          label:
+                              'Conversions (${widget.snapshot.unitConversions.length})',
+                          selected: activeSection == 'conversions',
+                          onTap: () => setState(() => _section = 'conversions'),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+
+              // Row 3: Active / Inactive / All (for Categories & Units)
+              if (activeSection == 'categories' || activeSection == 'units') ...[
+                const SizedBox(height: 8),
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      for (final opt in const [
+                        ('active', 'Active'),
+                        ('inactive', 'Inactive'),
+                        ('all', 'All'),
+                      ]) ...[
+                        ChoiceChip(
+                          key: ValueKey('categories-status-${opt.$1}'),
+                          visualDensity: VisualDensity.compact,
+                          materialTapTargetSize:
+                              MaterialTapTargetSize.shrinkWrap,
+                          label: Text(opt.$2),
+                          selected: _statusFilter == opt.$1,
+                          labelStyle: theme.textTheme.labelMedium?.copyWith(
+                            fontWeight: FontWeight.w700,
                           ),
                           shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(13),
+                            borderRadius: BorderRadius.circular(12),
                           ),
+                          side: BorderSide(color: colors.outlineVariant),
+                          onSelected: (_) => setState(() {
+                            _statusFilter = opt.$1;
+                            _hierarchyFilter = 'all';
+                          }),
                         ),
-                        onPressed: () => _confirmAndDeleteCategory(category),
+                        const SizedBox(width: 6),
+                      ],
+                    ],
+                  ),
+                ),
+              ],
+
+              // Row 4 (Categories): Hierarchy Pills + Frozen Right-Side Grid Columns & Compact Toggle
+              if (activeSection == 'categories') ...[
+                const SizedBox(height: 8),
+                SizedBox(
+                  height: 36,
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: ListView(
+                          scrollDirection: Axis.horizontal,
+                          children: [
+                            _MasterPillButton(
+                              key: const ValueKey('categories-hier-all'),
+                              label: 'All (${statusCategories.length})',
+                              selected: _hierarchyFilter == 'all',
+                              onTap: () =>
+                                  setState(() => _hierarchyFilter = 'all'),
+                            ),
+                            const SizedBox(width: 6),
+                            _MasterPillButton(
+                              key: const ValueKey('categories-hier-top'),
+                              label: 'Top-level ($topCount)',
+                              selected: _hierarchyFilter == 'top',
+                              onTap: () =>
+                                  setState(() => _hierarchyFilter = 'top'),
+                            ),
+                            if (subCount > 0) ...[
+                              const SizedBox(width: 6),
+                              _MasterPillButton(
+                                key: const ValueKey('categories-hier-sub'),
+                                label: 'Sub-categories ($subCount)',
+                                selected: _hierarchyFilter == 'sub',
+                                onTap: () =>
+                                    setState(() => _hierarchyFilter = 'sub'),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                      // Frozen right-side controls matching Products & Sales Billing
+                      PopupMenuButton<int>(
+                        key: const ValueKey('categories-grid-columns'),
+                        tooltip: 'Category grid columns',
+                        padding: const EdgeInsets.symmetric(horizontal: 6),
+                        onSelected: (cols) => setState(() {
+                          _compact = false;
+                          _userColumns = cols;
+                        }),
+                        icon: const Icon(Icons.grid_view_rounded, size: 20),
+                        itemBuilder: (context) {
+                          final width = MediaQuery.sizeOf(context).width;
+                          final allowedCols = width >= 820
+                              ? const [2, 3, 4, 5]
+                              : const [1, 2, 3, 4];
+                          final defaultCols = width >= 1100
+                              ? 5
+                              : width >= 820
+                              ? 4
+                              : width >= 560
+                              ? 3
+                              : 2;
+                          final activeCols = _userColumns ?? defaultCols;
+                          return [
+                            PopupMenuItem<int>(
+                              enabled: false,
+                              height: 30,
+                              child: Text(
+                                'Grid Columns',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                  color: colors.primary,
+                                ),
+                              ),
+                            ),
+                            const PopupMenuDivider(height: 6),
+                            for (final col in allowedCols)
+                              PopupMenuItem<int>(
+                                key: ValueKey('categories-grid-col-$col'),
+                                value: col,
+                                child: Row(
+                                  children: [
+                                    Icon(
+                                      !_compact && activeCols == col
+                                          ? Icons.radio_button_checked
+                                          : Icons.radio_button_off,
+                                      size: 18,
+                                      color: !_compact && activeCols == col
+                                          ? colors.primary
+                                          : colors.onSurfaceVariant,
+                                    ),
+                                    const SizedBox(width: 10),
+                                    Text(
+                                      col == 1 ? '1 Column' : '$col Columns',
+                                      style: TextStyle(
+                                        fontWeight:
+                                            !_compact && activeCols == col
+                                            ? FontWeight.w700
+                                            : FontWeight.w400,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                          ];
+                        },
+                      ),
+                      IconButton(
+                        key: const ValueKey('categories-result-density'),
+                        tooltip: _compact
+                            ? 'Expand category cards'
+                            : 'Compact category list',
+                        visualDensity: VisualDensity.compact,
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints(
+                          minWidth: 34,
+                          minHeight: 34,
+                        ),
+                        onPressed: () => setState(() => _compact = !_compact),
+                        icon: Icon(
+                          _compact ? Icons.unfold_more : Icons.unfold_less,
+                          size: 21,
+                        ),
                       ),
                     ],
                   ),
                 ),
-              ),
-          const SizedBox(height: 16),
-        ],
-        if (canUnit) ...[
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  'Units (${units.length})',
-                  style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800),
-                ),
-              ),
-              FilledButton.icon(
-                onPressed: () => _editUnit(),
-                icon: const Icon(Icons.add),
-                label: const Text('Unit'),
-                 style: FilledButton.styleFrom(
-                   shape: const StadiumBorder(),
-                   minimumSize: const Size(90, 46),
-                 ),
-              ),
+              ],
             ],
           ),
-          const SizedBox(height: 5),
-          if (units.isEmpty)
-            const ListTile(title: Text('No units yet'))
-          else
-            for (final unit in units)
-              Card(
-                margin: const EdgeInsets.only(bottom: 11),
-                elevation: 1.2,
-                shadowColor: colors.primary.withValues(alpha: 0.12),
-                color: colors.tertiaryContainer.withValues(alpha: 0.24),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(21),
-                  side: BorderSide(color: colors.outlineVariant),
+        ),
+
+        // Main Content Area
+        Expanded(
+          child: activeSection == 'categories'
+              ? _buildCategoriesBody(
+                  colors: colors,
+                  categories: filteredCategories,
+                  productCounts: productCounts,
+                )
+              : activeSection == 'units'
+              ? _buildUnitsBody(theme: theme, colors: colors, units: filteredUnits)
+              : _buildConversionsBody(
+                  theme: theme,
+                  colors: colors,
+                  conversions: filteredConversions,
                 ),
-                child: ListTile(
-                  contentPadding: const EdgeInsets.symmetric(
-                    horizontal: 14, vertical: 9,
-                  ),
-                  leading: Container(
-                    width: 49,
-                    height: 49,
-                    decoration: BoxDecoration(
-                      color: colors.tertiaryContainer,
-                      borderRadius: BorderRadius.circular(15),
-                    ),
-                    child: Icon(Icons.straighten_outlined,
-                        color: colors.tertiary),
-                  ),
-                  title: Text(
-                    '${unit['unit_name']}'
-                    '${InventoryService.number(unit['is_active'] ?? 1) == 1 ? '' : ' (Inactive)'}',
-                  ),
-                  subtitle: Text(
-                    '${unit['unit_code']} · up to ${unit['decimal_precision']} decimals',
-                  ),
-                  trailing: IconButton(
-                    tooltip: 'Edit unit',
-                     style: IconButton.styleFrom(
-                       backgroundColor: colors.surfaceContainerLow,
-                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(13)),
-                     ),
-                    icon: const Icon(Icons.edit_outlined),
-                    onPressed: () => _editUnit(unit),
-                  ),
-                ),
-              ),
-          const SizedBox(height: 16),
-        ],
-        if (canConv) ...[
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  'Unit Conversions (${widget.snapshot.unitConversions.length})',
-                  style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800),
-                ),
-              ),
-              FilledButton.icon(
-                onPressed: _addConversion,
-                icon: const Icon(Icons.swap_horiz),
-                label: const Text('Conversion'),
-                 style: FilledButton.styleFrom(
-                   shape: const StadiumBorder(),
-                   minimumSize: const Size(124, 46),
-                 ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 5),
-          if (widget.snapshot.unitConversions.isEmpty)
-            const ListTile(
-              title: Text('No unit conversion rules configured yet.'),
-            )
-          else
-            for (final conv in widget.snapshot.unitConversions)
-              Card(
-                margin: const EdgeInsets.only(bottom: 11),
-                elevation: 1.2,
-                shadowColor: colors.primary.withValues(alpha: 0.12),
-                color: colors.secondaryContainer.withValues(alpha: 0.24),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(21),
-                  side: BorderSide(color: colors.outlineVariant),
-                ),
-                child: ListTile(
-                  contentPadding: const EdgeInsets.symmetric(
-                    horizontal: 14, vertical: 9,
-                  ),
-                  leading: Container(
-                    width: 49,
-                    height: 49,
-                    decoration: BoxDecoration(
-                      color: colors.secondaryContainer,
-                      borderRadius: BorderRadius.circular(15),
-                    ),
-                    child: Icon(Icons.compare_arrows_outlined,
-                        color: colors.secondary),
-                  ),
-                  title: Text(
-                    '${conv['item_name']} (${conv['item_code']})',
-                  ),
-                  subtitle: Text(
-                    '1 ${conv['from_unit_code']} = '
-                    '${conv['numerator']}/${conv['denominator']} ${conv['to_unit_code']} '
-                    '(1000 milli → ${InventoryService.quantity(InventoryService.convertQuantityMilli(qtyMilli: 1000, numerator: InventoryService.number(conv['numerator']), denominator: InventoryService.number(conv['denominator'])))} ${conv['to_unit_code']})',
-                  ),
-                  trailing: IconButton(
-                    tooltip: 'Archive conversion rule',
-                     style: IconButton.styleFrom(
-                       backgroundColor: colors.surfaceContainerLow,
-                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(13)),
-                     ),
-                    icon: const Icon(Icons.delete_outline),
-                    onPressed: () => _archiveConversion(conv),
-                  ),
-                ),
-              ),
-        ],
+        ),
       ],
+    );
+  }
+
+  Widget _buildCategoriesBody({
+    required ColorScheme colors,
+    required List<Map<String, Object?>> categories,
+    required Map<int, int> productCounts,
+  }) {
+    if (categories.isEmpty) {
+      return _EmptyMasterBox(
+        icon: Icons.category_outlined,
+        message: 'No matching categories found.',
+      );
+    }
+    if (_compact) {
+      return ListView.separated(
+        padding: const EdgeInsets.fromLTRB(12, 4, 12, 92),
+        itemCount: categories.length,
+        separatorBuilder: (_, _) => const SizedBox(height: 6),
+        itemBuilder: (context, index) {
+          final row = categories[index];
+          final id = InventoryService.number(row['category_id']);
+          return _InventoryCompactCategoryRow(
+            key: ValueKey('inventory-category-card-$id'),
+            category: row,
+            productCount: productCounts[id] ?? 0,
+            onTap: () => _openCategoryPage(row),
+          );
+        },
+      );
+    }
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = constraints.maxWidth;
+        final defaultCols = width >= 1100
+            ? 5
+            : width >= 820
+            ? 4
+            : width >= 560
+            ? 3
+            : 2;
+        final cols = (_userColumns ?? defaultCols).clamp(1, 6);
+        final tileWidth = ((width - 24 - (cols - 1) * 10) / cols).clamp(
+          80.0,
+          320.0,
+        );
+        final textScale = MediaQuery.textScalerOf(context).scale(14) / 14;
+        // Exact 1:1 square image box matching 480x480 / 512x512 square thumbs.
+        final imageHeight = tileWidth;
+        final footerHeight = (54.0 * textScale).clamp(52.0, 84.0);
+        final mainExtent = imageHeight + footerHeight;
+
+        return GridView.builder(
+          padding: const EdgeInsets.fromLTRB(12, 4, 12, 92),
+          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: cols,
+            mainAxisExtent: mainExtent,
+            crossAxisSpacing: 10,
+            mainAxisSpacing: 10,
+          ),
+          itemCount: categories.length,
+          itemBuilder: (context, index) {
+            final row = categories[index];
+            final id = InventoryService.number(row['category_id']);
+            return _InventoryCategoryGridCard(
+              key: ValueKey('inventory-category-card-$id'),
+              category: row,
+              productCount: productCounts[id] ?? 0,
+              onTap: () => _openCategoryPage(row),
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Widget _buildUnitsBody({
+    required ThemeData theme,
+    required ColorScheme colors,
+    required List<Map<String, Object?>> units,
+  }) {
+    if (units.isEmpty) {
+      return const _EmptyMasterBox(
+        icon: Icons.straighten_outlined,
+        message: 'No matching units found.',
+      );
+    }
+    return ListView.separated(
+      padding: const EdgeInsets.fromLTRB(12, 4, 12, 92),
+      itemCount: units.length,
+      separatorBuilder: (_, _) => const SizedBox(height: 8),
+      itemBuilder: (context, index) {
+        final unit = units[index];
+        final isActive = InventoryService.number(unit['is_active'] ?? 1) == 1;
+        return Card(
+          margin: EdgeInsets.zero,
+          elevation: 0,
+          color: colors.surfaceContainerLow,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+            side: BorderSide(color: colors.outlineVariant.withValues(alpha: 0.85)),
+          ),
+          child: ListTile(
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: 12,
+              vertical: 4,
+            ),
+            onTap: () => _editUnit(unit),
+            leading: Container(
+              width: 42,
+              height: 42,
+              decoration: BoxDecoration(
+                color: isActive
+                    ? colors.tertiaryContainer
+                    : colors.errorContainer.withValues(alpha: 0.5),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Icon(
+                Icons.straighten_outlined,
+                color: isActive ? colors.tertiary : colors.error,
+              ),
+            ),
+            title: Text(
+              '${unit['unit_name']}${isActive ? '' : ' (Inactive)'}',
+              style: theme.textTheme.titleSmall?.copyWith(
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            subtitle: Text(
+              '${unit['unit_code']} · up to ${unit['decimal_precision']} decimals',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: colors.onSurfaceVariant,
+              ),
+            ),
+            trailing: const Icon(Icons.edit_outlined, size: 19),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildConversionsBody({
+    required ThemeData theme,
+    required ColorScheme colors,
+    required List<Map<String, Object?>> conversions,
+  }) {
+    if (conversions.isEmpty) {
+      return const _EmptyMasterBox(
+        icon: Icons.compare_arrows_outlined,
+        message: 'No unit conversion rules configured yet.',
+      );
+    }
+    return ListView.separated(
+      padding: const EdgeInsets.fromLTRB(12, 4, 12, 92),
+      itemCount: conversions.length,
+      separatorBuilder: (_, _) => const SizedBox(height: 8),
+      itemBuilder: (context, index) {
+        final conv = conversions[index];
+        return Card(
+          margin: EdgeInsets.zero,
+          elevation: 0,
+          color: colors.surfaceContainerLow,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+            side: BorderSide(color: colors.outlineVariant.withValues(alpha: 0.85)),
+          ),
+          child: ListTile(
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: 12,
+              vertical: 4,
+            ),
+            leading: Container(
+              width: 42,
+              height: 42,
+              decoration: BoxDecoration(
+                color: colors.secondaryContainer,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Icon(
+                Icons.compare_arrows_outlined,
+                color: colors.secondary,
+              ),
+            ),
+            title: Text(
+              '${conv['item_name']} (${conv['item_code']})',
+              style: theme.textTheme.titleSmall?.copyWith(
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            subtitle: Text(
+              '1 ${conv['from_unit_code']} = '
+              '${conv['numerator']}/${conv['denominator']} ${conv['to_unit_code']} '
+              '(1000 milli → ${InventoryService.quantity(InventoryService.convertQuantityMilli(qtyMilli: 1000, numerator: InventoryService.number(conv['numerator']), denominator: InventoryService.number(conv['denominator'])))} ${conv['to_unit_code']})',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: colors.onSurfaceVariant,
+              ),
+            ),
+            trailing: IconButton(
+              tooltip: 'Archive conversion rule',
+              icon: Icon(Icons.delete_outline, color: colors.error, size: 20),
+              onPressed: () => _archiveConversion(conv),
+            ),
+          ),
+        );
+      },
     );
   }
 }
 
-class _CategoryDialog extends StatefulWidget {
-  const _CategoryDialog({
-    required this.existing,
-    required this.categories,
-    required this.service,
-  });
+class _EmptyMasterBox extends StatelessWidget {
+  const _EmptyMasterBox({required this.icon, required this.message});
 
-  final Map<String, Object?>? existing;
-  final List<Map<String, Object?>> categories;
-  final InventoryService service;
-
-  @override
-  State<_CategoryDialog> createState() => _CategoryDialogState();
-}
-
-class _CategoryDialogState extends State<_CategoryDialog> {
-  late final TextEditingController _nameField = TextEditingController(
-    text: '${widget.existing?['name'] ?? ''}',
-  );
-  late int? _parentId = widget.existing?['parent_category_id'] as int?;
-  late bool _isActive =
-      InventoryService.number(widget.existing?['is_active'] ?? 1) == 1;
-  late final String _imageUid =
-      '${widget.existing?['category_uid'] ?? 'draft_cat_${DateTime.now().microsecondsSinceEpoch}'}';
-  bool _hasPickedImage = false;
-  String? _error;
-  bool _saving = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _nameField.addListener(_onNameChanged);
-  }
-
-  void _onNameChanged() {
-    if (mounted) setState(() {});
-  }
-
-  @override
-  void dispose() {
-    _nameField.removeListener(_onNameChanged);
-    _nameField.dispose();
-    super.dispose();
-  }
-
-  Future<void> _save() async {
-    setState(() {
-      _saving = true;
-      _error = null;
-    });
-    try {
-      final selfId = widget.existing == null
-          ? null
-          : InventoryService.number(widget.existing!['category_id']);
-      final savedId = await widget.service.saveCategory(
-        categoryId: selfId,
-        name: _nameField.text.trim(),
-        parentCategoryId: _parentId,
-        isActive: _isActive,
-      );
-      if (_hasPickedImage && widget.existing == null) {
-        final db = await widget.service.database.open();
-        final rows = await db.query(
-          'mst_categories',
-          columns: ['category_uid'],
-          where: 'category_id=?',
-          whereArgs: [savedId],
-          limit: 1,
-        );
-        if (rows.isNotEmpty) {
-          final realUid = '${rows.single['category_uid'] ?? ''}';
-          if (realUid.isNotEmpty) {
-            await ImageProcessEngine.instance.promoteDraft(
-              entityKind: 'category',
-              fromUid: _imageUid,
-              toUid: realUid,
-            );
-          }
-        }
-      }
-      if (!mounted) return;
-      Navigator.pop(context, true);
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _error = e.toString();
-        _saving = false;
-      });
-    }
-  }
+  final IconData icon;
+  final String message;
 
   @override
   Widget build(BuildContext context) {
-    final selfId = widget.existing == null
-        ? null
-        : InventoryService.number(widget.existing!['category_id']);
-    return AlertDialog(
-      title: Text(widget.existing == null ? 'Add category' : 'Edit category'),
-      content: SingleChildScrollView(
-        child: SizedBox(
-          width: 400,
-          child: Column(
+    final colors = Theme.of(context).colorScheme;
+    return Center(
+      child: Container(
+        margin: const EdgeInsets.all(14),
+        padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 28),
+        width: double.infinity,
+        decoration: BoxDecoration(
+          color: colors.primaryContainer.withValues(alpha: 0.22),
+          border: Border.all(color: colors.outlineVariant),
+          borderRadius: BorderRadius.circular(18),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 42, color: colors.primary),
+            const SizedBox(height: 10),
+            Text(message),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _MasterPillButton extends StatelessWidget {
+  const _MasterPillButton({
+    super.key,
+    this.icon,
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final IconData? icon;
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return Material(
+      color: selected ? colors.primary : colors.surfaceContainerLow,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(18),
+        side: BorderSide(
+          color: selected ? colors.primary : colors.outlineVariant,
+        ),
+      ),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(18),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 7),
+          child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              SmartSuggestionField(
-                controller: _nameField,
-                database: widget.service.database,
-                kind: 'category',
-                labelText: 'Category name *',
-                autofocus: true,
-              ),
-              const SizedBox(height: 10),
-              EntityImagePickerField(
-                entityKind: 'category',
-                entityUid: _imageUid,
-                label: _nameField.text,
-                labelController: _nameField,
-                onChanged: (img) => _hasPickedImage = img != null,
-              ),
-              const SizedBox(height: 8),
-              DropdownButtonFormField<int?>(
-                initialValue: _parentId,
-                isExpanded: true,
-                decoration: const InputDecoration(
-                  labelText: 'Parent category (optional)',
+              if (icon != null) ...[
+                Icon(
+                  icon,
+                  size: 15,
+                  color: selected ? colors.onPrimary : colors.primary,
                 ),
-                items: [
-                  const DropdownMenuItem<int?>(
-                    value: null,
-                    child: Text('Top-level category'),
-                  ),
-                  for (final c in widget.categories)
-                    if (InventoryService.number(c['category_id']) != selfId)
-                      DropdownMenuItem<int?>(
-                        value: InventoryService.number(c['category_id']),
-                        child: Text('${c['name']}'),
-                      ),
-                ],
-                onChanged: (v) => setState(() => _parentId = v),
-              ),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Active'),
-                value: _isActive,
-                onChanged: (v) => setState(() => _isActive = v),
-              ),
-              if (_error != null)
-                Padding(
-                  padding: const EdgeInsets.only(top: 10),
-                  child: Text(
-                    _error!,
-                    style: TextStyle(
-                      color: Theme.of(context).colorScheme.error,
-                    ),
-                  ),
+                const SizedBox(width: 5),
+              ],
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w700,
+                  color: selected ? colors.onPrimary : colors.onSurface,
                 ),
+              ),
             ],
           ),
         ),
       ),
-      actions: [
-        TextButton(
-          onPressed: _saving ? null : () => Navigator.pop(context, false),
-          child: const Text('Cancel'),
+    );
+  }
+}
+
+class _InventoryCategoryGridCard extends StatefulWidget {
+  const _InventoryCategoryGridCard({
+    super.key,
+    required this.category,
+    required this.productCount,
+    required this.onTap,
+  });
+
+  final Map<String, Object?> category;
+  final int productCount;
+  final VoidCallback onTap;
+
+  @override
+  State<_InventoryCategoryGridCard> createState() =>
+      _InventoryCategoryGridCardState();
+}
+
+class _InventoryCategoryGridCardState
+    extends State<_InventoryCategoryGridCard> {
+  String? _resolvedPath;
+  int _req = 0;
+
+  String get _uid => '${widget.category['category_uid'] ?? ''}'.trim();
+
+  @override
+  void initState() {
+    super.initState();
+    _loadImage();
+  }
+
+  @override
+  void didUpdateWidget(covariant _InventoryCategoryGridCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if ('${oldWidget.category['category_uid'] ?? ''}' != _uid) {
+      _loadImage();
+    }
+  }
+
+  void _loadImage() {
+    final req = ++_req;
+    if (_uid.isEmpty) {
+      _resolvedPath = null;
+      return;
+    }
+    final engine = ImageProcessEngine.instance;
+    if (engine.hasCached('category', _uid)) {
+      _resolvedPath = engine.cachedPathSync('category', _uid);
+      return;
+    }
+    engine.resolveExisting(entityKind: 'category', entityUid: _uid).then((res) {
+      if (!mounted || req != _req) return;
+      final next = res?.preferredThumbPath;
+      if (next != _resolvedPath) setState(() => _resolvedPath = next);
+    }, onError: (_) {});
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final row = widget.category;
+    final isActive = InventoryService.number(row['is_active'] ?? 1) == 1;
+    final name = '${row['name'] ?? ''}';
+    final code = '${row['category_code'] ?? ''}';
+    final parentName = row['parent_name']?.toString().trim() ?? '';
+
+    final statusBg = isActive
+        ? colors.surface.withValues(alpha: 0.92)
+        : colors.errorContainer;
+    final statusFg = isActive ? colors.onSurface : colors.onErrorContainer;
+
+    return Card(
+      margin: EdgeInsets.zero,
+      clipBehavior: Clip.antiAlias,
+      elevation: 1,
+      color: colors.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: BorderSide(color: colors.outlineVariant.withValues(alpha: 0.85)),
+      ),
+      child: InkWell(
+        onTap: widget.onTap,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Expanded(
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  ValueListenableBuilder<int>(
+                    valueListenable: ImageProcessEngine.instance.version,
+                    builder: (_, ver, _) {
+                      final engine = ImageProcessEngine.instance;
+                      final raw =
+                          _uid.isNotEmpty && engine.hasCached('category', _uid)
+                          ? engine.cachedPathSync('category', _uid)
+                          : _resolvedPath;
+                      final resolved = ImageProcessEngine.resolvePlatformPath(
+                        raw,
+                      );
+                      if (resolved != null) {
+                        return Opacity(
+                          opacity: isActive ? 1.0 : 0.55,
+                          child: Image.file(
+                            File(resolved),
+                            key: ValueKey('$resolved::$ver'),
+                            fit: BoxFit.cover,
+                            cacheWidth: ImageProcessEngine.windowsThumbSize,
+                            filterQuality: FilterQuality.medium,
+                            gaplessPlayback: true,
+                            errorBuilder: (_, _, _) =>
+                                _fallback(colors, name, isActive),
+                          ),
+                        );
+                      }
+                      return _fallback(colors, name, isActive);
+                    },
+                  ),
+                  // Top-left Active / Inactive pill
+                  Positioned(
+                    top: 6,
+                    left: 6,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 7,
+                        vertical: 2.5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: statusBg,
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text(
+                        isActive ? 'Active' : 'Inactive',
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w700,
+                          color: statusFg,
+                        ),
+                      ),
+                    ),
+                  ),
+                  // Bottom-left Product Count pill
+                  Positioned(
+                    bottom: 6,
+                    left: 6,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 7,
+                        vertical: 2.5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: colors.surface.withValues(alpha: 0.94),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text(
+                        '${widget.productCount} ${widget.productCount == 1 ? 'item' : 'items'}',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w800,
+                          color: colors.primary,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(9, 7, 9, 8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    parentName.isEmpty ? '$code · Top-level' : '$code · $parentName',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: colors.onSurfaceVariant,
+                      fontSize: 11.5,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
         ),
-        FilledButton(
-          onPressed: _saving ? null : _save,
-          child: Text(_saving ? 'Saving...' : 'Save'),
+      ),
+    );
+  }
+
+  Widget _fallback(ColorScheme colors, String name, bool isActive) => Container(
+    color: colors.surfaceContainerHighest.withValues(alpha: 0.65),
+    child: Center(
+      child: Icon(
+        ImageProcessEngine.defaultIconFor(
+          entityKind: 'category',
+          label: name,
         ),
-      ],
+        size: 38,
+        color: isActive ? colors.primary : colors.outline,
+      ),
+    ),
+  );
+}
+
+class _InventoryCompactCategoryRow extends StatelessWidget {
+  const _InventoryCompactCategoryRow({
+    super.key,
+    required this.category,
+    required this.productCount,
+    required this.onTap,
+  });
+
+  final Map<String, Object?> category;
+  final int productCount;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final isActive = InventoryService.number(category['is_active'] ?? 1) == 1;
+    final name = '${category['name'] ?? ''}';
+    final code = '${category['category_code'] ?? ''}';
+    final parentName = category['parent_name']?.toString().trim() ?? '';
+
+    return Card(
+      margin: EdgeInsets.zero,
+      elevation: 0,
+      color: colors.surfaceContainerLow,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: BorderSide(color: colors.outlineVariant.withValues(alpha: 0.85)),
+      ),
+      child: ListTile(
+        dense: true,
+        visualDensity: VisualDensity.compact,
+        onTap: onTap,
+        leading: EntityImageAvatar(
+          entityKind: 'category',
+          entityUid: '${category['category_uid'] ?? ''}',
+          label: name,
+          size: 40,
+          inactive: !isActive,
+        ),
+        title: Text(
+          name,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: theme.textTheme.titleSmall?.copyWith(
+            fontWeight: FontWeight.w800,
+          ),
+        ),
+        subtitle: Text(
+          '$code · ${parentName.isEmpty ? 'Top-level' : parentName}${isActive ? '' : ' · Inactive'}',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: theme.textTheme.bodySmall?.copyWith(
+            color: isActive ? colors.onSurfaceVariant : colors.error,
+          ),
+        ),
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              '$productCount ${productCount == 1 ? 'item' : 'items'}',
+              style: TextStyle(
+                fontWeight: FontWeight.w800,
+                fontSize: 12,
+                color: colors.primary,
+              ),
+            ),
+            const SizedBox(width: 4),
+            const Icon(Icons.chevron_right, size: 18),
+          ],
+        ),
+      ),
     );
   }
 }

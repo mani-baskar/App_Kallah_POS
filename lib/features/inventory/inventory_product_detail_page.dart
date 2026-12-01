@@ -626,7 +626,7 @@ class _InventoryProductDetailPageState
               IconButton(
                 key: const ValueKey('product-detail-instagram-btn'),
                 tooltip: 'Share to Instagram (with AI caption)',
-                icon: const _InstagramLogoIcon(size: 22),
+                icon: const InventoryInstagramLogoIcon(size: 22),
                 onPressed: _saving
                     ? null
                     : () => _openSocialShareSheet(
@@ -636,7 +636,7 @@ class _InventoryProductDetailPageState
               IconButton(
                 key: const ValueKey('product-detail-whatsapp-btn'),
                 tooltip: 'Share to WhatsApp',
-                icon: const _WhatsAppLogoIcon(size: 22),
+                icon: const InventoryWhatsAppLogoIcon(size: 22),
                 onPressed: _saving
                     ? null
                     : () => _openSocialShareSheet(ShareDestination.whatsApp),
@@ -795,19 +795,19 @@ class _InventoryProductDetailPageState
                         spacing: 6,
                         runSpacing: 6,
                         children: [
-                          _StatusBadge(
+                          InventoryStatusBadge(
                             label: _isActive ? 'Active' : 'Inactive',
                             color: _isActive
                                 ? const Color(0xFF2E7D32)
                                 : colors.error,
                           ),
-                          _StatusBadge(
+                          InventoryStatusBadge(
                             label: _isAvailable ? 'Available' : 'Not available',
                             color: _isAvailable
                                 ? const Color(0xFF7B3FA0)
                                 : Colors.orange.shade800,
                           ),
-                          _StatusBadge(
+                          InventoryStatusBadge(
                             label: _trackInventory
                                 ? 'Inventory Tracked'
                                 : 'Non-Inventory',
@@ -825,33 +825,33 @@ class _InventoryProductDetailPageState
             const SizedBox(height: 20),
 
             // Card 1: Pricing & Stock (Frosted Glass Card)
-            _FrostedDetailCard(
+            InventoryFrostedDetailCard(
               title: 'Pricing & Stock',
               trailingIcon: Icons.credit_card_outlined,
               gradientColors: const [Color(0xE8FFFFFF), Color(0xE0F5ECF9)],
               child: Column(
                 children: [
-                  _DetailRow(
+                  InventoryDetailRow(
                     icon: Icons.sell_outlined,
                     label: 'Selling Price',
                     value: priceText,
                     highlightValue: true,
                   ),
                   if (_canCost)
-                    _DetailRow(
+                    InventoryDetailRow(
                       icon: Icons.receipt_long_outlined,
                       label: 'Cost Price',
                       value: costText,
                     ),
                   if (_trackInventory && _canViewOnHand)
-                    _DetailRow(
+                    InventoryDetailRow(
                       icon: Icons.inventory_2_outlined,
                       label: 'On-Hand Stock',
                       value:
                           '${InventoryService.quantity(_initialQtyMilli)} $_unitCode',
                     ),
                   if (_trackInventory)
-                    _DetailRow(
+                    InventoryDetailRow(
                       icon: Icons.warning_amber_rounded,
                       label: 'Reorder Level',
                       value: _reorderLevel.text.trim().isEmpty
@@ -864,24 +864,24 @@ class _InventoryProductDetailPageState
             const SizedBox(height: 14),
 
             // Card 2: Product Information (Frosted Glass Card)
-            _FrostedDetailCard(
+            InventoryFrostedDetailCard(
               title: 'Product Information',
               trailingIcon: Icons.info_outline,
               gradientColors: const [Color(0xE8FDF2F6), Color(0xE0EEF3FC)],
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  _DetailRow(
+                  InventoryDetailRow(
                     icon: Icons.folder_outlined,
                     label: 'Category',
                     value: _currentCategoryName(),
                   ),
-                  _DetailRow(
+                  InventoryDetailRow(
                     icon: Icons.view_in_ar_outlined,
                     label: 'Unit',
                     value: _unitCode,
                   ),
-                  _DetailRow(
+                  InventoryDetailRow(
                     icon: Icons.qr_code_2_outlined,
                     label: 'Barcode / QR',
                     value: _barcode.text.trim().isEmpty
@@ -890,7 +890,7 @@ class _InventoryProductDetailPageState
                     mutedValue: _barcode.text.trim().isEmpty,
                   ),
                   if (_description.text.trim().isNotEmpty)
-                    _DetailRow(
+                    InventoryDetailRow(
                       icon: Icons.notes_outlined,
                       label: 'Description',
                       value: _description.text.trim(),
@@ -917,7 +917,7 @@ class _InventoryProductDetailPageState
             ),
             if (_savedCaption.isNotEmpty) ...[
               const SizedBox(height: 14),
-              _FrostedDetailCard(
+              InventoryFrostedDetailCard(
                 title: 'Saved Social Share Caption',
                 trailingIcon: Icons.auto_awesome_outlined,
                 gradientColors: const [Color(0xE8FFFFFF), Color(0xE0F3F0FA)],
@@ -1406,11 +1406,11 @@ class _ProductSocialShareSheetState extends State<_ProductSocialShareSheet> {
       Uint8List bytes = origFile.existsSync()
           ? await origFile.readAsBytes()
           : await thumbFile.readAsBytes();
-      String mime = _detectSupportedImageMime(bytes);
+      String mime = detectSupportedImageMime(bytes);
       // If original is WebP/GIF/BMP (not PNG/JPEG), fall back to our HD local PNG thumb.
       if (mime.isEmpty && thumbFile.existsSync()) {
         bytes = await thumbFile.readAsBytes();
-        mime = _detectSupportedImageMime(bytes);
+        mime = detectSupportedImageMime(bytes);
       }
       if (mime.isEmpty) {
         throw const FormatException(
@@ -1456,8 +1456,8 @@ class _ProductSocialShareSheetState extends State<_ProductSocialShareSheet> {
             Row(
               children: [
                 widget.platform == 'Instagram'
-                    ? const _InstagramLogoIcon(size: 22)
-                    : const _WhatsAppLogoIcon(size: 22),
+                    ? const InventoryInstagramLogoIcon(size: 22)
+                    : const InventoryWhatsAppLogoIcon(size: 22),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
@@ -1575,7 +1575,7 @@ class _ProductSocialShareSheetState extends State<_ProductSocialShareSheet> {
 
 /// Detects PNG or JPEG directly from file magic bytes so WhatsApp/Instagram
 /// share never fails when extension metadata differs from actual bytes.
-String _detectSupportedImageMime(Uint8List bytes) {
+String detectSupportedImageMime(Uint8List bytes) {
   if (bytes.length >= 8 &&
       bytes[0] == 137 &&
       bytes[1] == 80 &&
@@ -1596,8 +1596,12 @@ String _detectSupportedImageMime(Uint8List bytes) {
   return '';
 }
 
-class _StatusBadge extends StatelessWidget {
-  const _StatusBadge({required this.label, required this.color});
+class InventoryStatusBadge extends StatelessWidget {
+  const InventoryStatusBadge({
+    super.key,
+    required this.label,
+    required this.color,
+  });
   final String label;
   final Color color;
 
@@ -1638,8 +1642,9 @@ class _StatusBadge extends StatelessWidget {
   );
 }
 
-class _FrostedDetailCard extends StatelessWidget {
-  const _FrostedDetailCard({
+class InventoryFrostedDetailCard extends StatelessWidget {
+  const InventoryFrostedDetailCard({
+    super.key,
     required this.title,
     required this.trailingIcon,
     required this.gradientColors,
@@ -1700,8 +1705,9 @@ class _FrostedDetailCard extends StatelessWidget {
   }
 }
 
-class _DetailRow extends StatelessWidget {
-  const _DetailRow({
+class InventoryDetailRow extends StatelessWidget {
+  const InventoryDetailRow({
+    super.key,
     required this.icon,
     required this.label,
     required this.value,
@@ -1753,8 +1759,8 @@ class _DetailRow extends StatelessWidget {
 }
 
 /// Crisp vector Instagram brand glyph (gradient rounded square + lens + dot).
-class _InstagramLogoIcon extends StatelessWidget {
-  const _InstagramLogoIcon({this.size = 22});
+class InventoryInstagramLogoIcon extends StatelessWidget {
+  const InventoryInstagramLogoIcon({super.key, this.size = 22});
   final double size;
 
   @override
@@ -1815,8 +1821,8 @@ class _InstagramLogoPainter extends CustomPainter {
 }
 
 /// Crisp vector WhatsApp brand glyph (green speech circle with tail + handset).
-class _WhatsAppLogoIcon extends StatelessWidget {
-  const _WhatsAppLogoIcon({this.size = 22});
+class InventoryWhatsAppLogoIcon extends StatelessWidget {
+  const InventoryWhatsAppLogoIcon({super.key, this.size = 22});
   final double size;
 
   @override
