@@ -2445,7 +2445,8 @@ class _KallahAppState extends State<KallahApp>
                       database: _database!,
                       controller: _controller,
                     )
-              : _selectedId == 'credit_dues' && _database != null
+              : (_selectedId == 'credit_dues' || _selectedId == 'credit') &&
+                      _database != null
                   ? CreditDuesPage(
                       database: _database!,
                       controller: _controller,

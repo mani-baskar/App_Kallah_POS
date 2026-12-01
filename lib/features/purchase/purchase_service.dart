@@ -410,8 +410,9 @@ class PurchaseService {
           'AND d.record_version=? AND d.deleted_at_ms IS NULL AND w.deleted_at_ms IS NULL',
           [p.branchId, uid, expectedVersion],
         );
+        final isOwner = p.actorRoleCode.toUpperCase() == 'OWNER';
         if (rows.length != 1 ||
-            rows.single['requested_by'] == '${p.actorUserId}' ||
+            (!isOwner && rows.single['requested_by'] == '${p.actorUserId}') ||
             rows.single['review_state'] != 'REQUESTED') {
           throw StateError(
             'Another reviewer and unchanged receipt are required.',
@@ -461,11 +462,15 @@ class PurchaseService {
           where: 'branch_id=? AND record_uid=?',
           whereArgs: [p.branchId, line['record_uid']],
         );
+        final decidedBy =
+            isOwner && rows.single['requested_by'] == '${p.actorUserId}'
+            ? '${p.actorUserId}:owner_approved'
+            : '${p.actorUserId}';
         await txn.update(
           'ops_work_items',
           {
             'state': accept ? 'APPROVED' : 'REJECTED',
-            'decided_by': '${p.actorUserId}',
+            'decided_by': decidedBy,
             'decided_at_ms': now,
             'reason': note,
             'record_version': 2,
@@ -655,8 +660,9 @@ class PurchaseService {
           'AND d.deleted_at_ms IS NULL AND w.deleted_at_ms IS NULL',
           [p.branchId, uid, expectedVersion],
         );
+        final isOwner = p.actorRoleCode.toUpperCase() == 'OWNER';
         if (rows.length != 1 ||
-            rows.single['requested_by'] == '${p.actorUserId}' ||
+            (!isOwner && rows.single['requested_by'] == '${p.actorUserId}') ||
             rows.single['review_state'] != 'REQUESTED' ||
             rows.single['review_amount'] != rows.single['total_paise']) {
           throw StateError(
@@ -704,11 +710,15 @@ class PurchaseService {
           where: 'branch_id=? AND purchase_uid=?',
           whereArgs: [p.branchId, uid],
         );
+        final decidedBy =
+            isOwner && rows.single['requested_by'] == '${p.actorUserId}'
+            ? '${p.actorUserId}:owner_approved'
+            : '${p.actorUserId}';
         await txn.update(
           'ops_work_items',
           {
             'state': 'APPROVED',
-            'decided_by': '${p.actorUserId}',
+            'decided_by': decidedBy,
             'decided_at_ms': now,
             'reason': note,
             'record_version': 2,
@@ -724,10 +734,17 @@ class PurchaseService {
               "branch_id=? AND step_kind='SUPPLIER_INVOICE' AND source_uid=?",
           whereArgs: [p.branchId, uid],
         );
-        await CreditDuesService(
+        final creditPolicy = await ModuleFoundation(
           database,
+          moduleCode: 'credit_dues',
           controller: controller,
-        ).originatePurchaseInTransaction(txn, p, uid);
+        ).loadPolicyInTransaction(txn);
+        if (creditPolicy.can(CreditDuesFunctionKeys.supplierDuesOpen)) {
+          await CreditDuesService(
+            database,
+            controller: controller,
+          ).originatePurchaseInTransaction(txn, p, uid);
+        }
       },
     );
   }

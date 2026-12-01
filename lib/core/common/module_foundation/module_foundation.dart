@@ -92,9 +92,11 @@ class ModulePolicySnapshot {
     // Legacy catalog fallback ONLY when canonical 3-part keys haven't been seeded
     // for this module yet on Hosting; still respects explicit disables above.
     if (!hasCanonicalKeysSeeded) {
-      if (enabledFeatures.contains('$moduleCode.manage') ||
-          enabledFeatures.contains('$moduleCode.view') ||
-          enabledFeatures.contains(moduleCode)) {
+      final effectiveCode =
+          moduleCode == 'credit_dues' ? 'credit' : moduleCode.toLowerCase();
+      if (enabledFeatures.contains('$effectiveCode.manage') ||
+          enabledFeatures.contains('$effectiveCode.view') ||
+          enabledFeatures.contains(effectiveCode)) {
         return true;
       }
     }

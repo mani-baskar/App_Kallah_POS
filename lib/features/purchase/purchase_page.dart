@@ -93,7 +93,14 @@ class _PurchasePageState extends State<PurchasePage> {
     if (p.can(PurchaseFunctionKeys.historyOpen)) _tabs[5],
   ];
   Future<void> _openPoDialog(PurchaseSnapshot data) async {
-    if (data.suppliers.isEmpty) return;
+    if (data.suppliers.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Add an active supplier in Suppliers module first.'),
+        ),
+      );
+      return;
+    }
     final saved = await showDialog<bool>(
       context: context,
       builder: (_) => _PoDialog(suppliers: data.suppliers, service: _service),
@@ -102,7 +109,18 @@ class _PurchasePageState extends State<PurchasePage> {
   }
 
   Future<void> _openReceiptDialog(PurchaseSnapshot data) async {
-    if (data.suppliers.isEmpty || data.items.isEmpty) return;
+    if (data.suppliers.isEmpty || data.items.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            data.suppliers.isEmpty
+                ? 'Add an active supplier in Suppliers module first.'
+                : 'Add an active product in Inventory first.',
+          ),
+        ),
+      );
+      return;
+    }
     final saved = await showDialog<bool>(
       context: context,
       builder: (_) => _ReceiptDialog(
@@ -133,6 +151,7 @@ class _PurchasePageState extends State<PurchasePage> {
         accept: accept,
         reason: decision.reason,
       );
+      if (accept) AppDataProvider.shared.notifyCatalogChanged();
       _refresh();
     } catch (e) {
       if (mounted)
@@ -376,7 +395,8 @@ class _PurchasePageState extends State<PurchasePage> {
                     children: [
                       if (r['state'] == 'DRAFT' &&
                           p.isSupervisor &&
-                          r['requested_by'] != '${p.actorUserId}' &&
+                          (p.actorRoleCode.toUpperCase() == 'OWNER' ||
+                              r['requested_by'] != '${p.actorUserId}') &&
                           p.can(
                             PurchaseFunctionKeys.approveOrRejectReceipt,
                           )) ...[
@@ -424,7 +444,8 @@ class _PurchasePageState extends State<PurchasePage> {
                   trailing:
                       r['status'] == 'DRAFT' &&
                           p.isSupervisor &&
-                          r['requested_by'] != '${p.actorUserId}' &&
+                          (p.actorRoleCode.toUpperCase() == 'OWNER' ||
+                              r['requested_by'] != '${p.actorUserId}') &&
                           p.can(PurchaseFunctionKeys.approveAndPostInvoice)
                       ? TextButton(
                           onPressed: () => _approveInvoice(r),
