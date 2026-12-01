@@ -615,8 +615,13 @@ class _InventoryProductsPageState extends State<InventoryProductsPage> {
                           80.0,
                           320.0,
                         );
-                    final imageHeight = (tileWidth * 0.78).clamp(80.0, 175.0);
-                    final mainExtent = imageHeight + 70;
+                    final textScale =
+                        MediaQuery.textScalerOf(context).scale(14) / 14;
+                    // Exact 1:1 square image box matching 480x480 / 512x512
+                    // square thumbnails so top ribbons & bottom labels never crop.
+                    final imageHeight = tileWidth;
+                    final footerHeight = (54.0 * textScale).clamp(52.0, 84.0);
+                    final mainExtent = imageHeight + footerHeight;
 
                     return GridView.builder(
                       padding: const EdgeInsets.fromLTRB(12, 4, 12, 92),
