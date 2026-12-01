@@ -4,6 +4,7 @@ import 'dart:developer' as developer;
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
 import '../../../activation/secure_device_store.dart';
@@ -102,10 +103,20 @@ class MediaSyncService {
     'Content-Type': 'application/json',
   };
 
+  void _log(String message) {
+    developer.log(message, name: 'Kallah.MediaSync');
+    if (kDebugMode) {
+      debugPrint('[Kallah.MediaSync] $message');
+    }
+  }
+
   Map<String, dynamic> _decodeApiData(http.Response response) {
     if (response.statusCode < 200 || response.statusCode >= 300) {
+      final snippet = response.body.length > 240
+          ? response.body.substring(0, 240)
+          : response.body;
       throw HttpException(
-        'Media API returned HTTP ${response.statusCode}',
+        'Media API returned HTTP ${response.statusCode}: $snippet',
       );
     }
     final decoded = jsonDecode(response.body);
@@ -255,9 +266,8 @@ class MediaSyncService {
           uploadedCount++;
         } catch (e) {
           lastError = e.toString();
-          developer.log(
+          _log(
             'Media push deferred for ${meta.entityKind}/${meta.entityUid}: $e',
-            name: 'Kallah.MediaSync',
           );
         }
       }
@@ -398,15 +408,12 @@ class MediaSyncService {
           pulledCount++;
         } catch (e) {
           lastError = e.toString();
-          developer.log(
-            'Media pull skipped for $entityKind/$entityUid: $e',
-            name: 'Kallah.MediaSync',
-          );
+          _log('Media pull skipped for $entityKind/$entityUid: $e');
         }
       }
     } catch (e) {
       lastError = e.toString();
-      developer.log('Media sync cycle error: $e', name: 'Kallah.MediaSync');
+      _log('Media sync cycle error: $e');
     } finally {
       client.close();
     }

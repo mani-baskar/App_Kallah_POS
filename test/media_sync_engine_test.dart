@@ -297,6 +297,64 @@ void main() {
   );
 
   test(
+    'Legacy kallah_media/<kind>/<uid>/original.<ext> folder auto-migrates and syncs to other devices',
+    () async {
+      final dirPhone = await Directory.systemTemp.createTemp('kallah_leg_ph_');
+      final dirEmu = await Directory.systemTemp.createTemp('kallah_leg_em_');
+      addTearDown(() async {
+        for (final d in [dirPhone, dirEmu]) {
+          if (await d.exists()) await d.delete(recursive: true);
+        }
+      });
+
+      // Seed legacy folder on Phone exactly like pre-update installs (`item-0ce7.../original.png`).
+      final legacyDir = Directory(
+        p.join(
+          dirPhone.path,
+          'kallah_media',
+          'product',
+          'item-0ce703d17028681075121eeabc84704f',
+        ),
+      );
+      await legacyDir.create(recursive: true);
+      await File(p.join(legacyDir.path, 'original.png')).writeAsBytes(_greenPng);
+
+      final server = _FakeR2MediaServer();
+      final enginePhone = ImageProcessEngine(
+        documentsDirectory: () async => dirPhone,
+      );
+      final engineEmu = ImageProcessEngine(
+        documentsDirectory: () async => dirEmu,
+      );
+
+      final syncPhone = MediaSyncService(
+        engine: enginePhone,
+        httpClientFactory: server.createClient,
+        baseUri: Uri.parse('https://api.kallah.in'),
+      )..attachSessionProvider(() async => _fakeSession('phone-1'));
+
+      final syncEmu = MediaSyncService(
+        engine: engineEmu,
+        httpClientFactory: server.createClient,
+        baseUri: Uri.parse('https://api.kallah.in'),
+      )..attachSessionProvider(() async => _fakeSession('emu-1'));
+
+      final push = await syncPhone.syncNow();
+      expect(push.uploadedCount, 1);
+      expect(server.r2Objects.values.single, _greenPng);
+
+      final pull = await syncEmu.syncNow();
+      expect(pull.pulledCount, 1);
+      final emuResolved = await engineEmu.resolveExisting(
+        entityKind: 'product',
+        entityUid: 'item-0ce703d17028681075121eeabc84704f',
+      );
+      expect(emuResolved, isNotNull);
+      expect(await File(emuResolved!.originalPath).readAsBytes(), _greenPng);
+    },
+  );
+
+  test(
     'Fetch Online Photos searches server catalog and saves original locally for offline use',
     () async {
       final dir = await Directory.systemTemp.createTemp('kallah_cat_');

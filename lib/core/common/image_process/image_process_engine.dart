@@ -799,10 +799,14 @@ class ImageProcessEngine {
       if (kindEntry is! Directory) continue;
       final kind = p.basename(kindEntry.path);
       if (!RegExp(r'^[a-z][a-z0-9_]{0,40}$').hasMatch(kind)) continue;
-      await for (final entityDir in kindEntry.list(followLinks: false)) {
+      final kindEntries = await kindEntry
+          .list(followLinks: false)
+          .toList();
+      for (final entityDir in kindEntries) {
         if (entityDir is! Directory) continue;
         final dirName = p.basename(entityDir.path);
         String? decodedUid;
+        var targetDir = entityDir;
         if (dirName.startsWith('uid_')) {
           final hex = dirName.substring(4);
           if (hex.length.isEven && RegExp(r'^[0-9a-f]+$').hasMatch(hex)) {
@@ -816,19 +820,32 @@ class ImageProcessEngine {
               decodedUid = null;
             }
           }
+        } else if (!dirName.startsWith('draft_') &&
+            RegExp(r'^[a-zA-Z0-9_-]{3,120}$').hasMatch(dirName)) {
+          // Auto-migrate legacy folder (e.g., `item-.../original.png`) into
+          // `uid_<hex>` with `meta.json` so pre-existing local photos sync too!
+          final migrated = await _migrateLegacyDirIfNeeded(
+            entityKind: kind,
+            entityUid: dirName,
+            legacyDir: entityDir,
+          );
+          if (migrated != null) {
+            decodedUid = dirName;
+            targetDir = migrated;
+          }
         }
         if (decodedUid == null ||
             decodedUid.isEmpty ||
             decodedUid.startsWith('draft_')) {
           continue;
         }
-        final meta = await _readMetaInDir(entityDir, kind, decodedUid);
+        final meta = await _readMetaInDir(targetDir, kind, decodedUid);
         if (meta == null || !meta.pendingUpload) continue;
         String? activeOrig;
         if (meta.activeSha256.isNotEmpty) {
           for (final h in meta.history) {
             if (h.sha256 == meta.activeSha256) {
-              final path = p.join(entityDir.path, h.originalFile);
+              final path = p.join(targetDir.path, h.originalFile);
               if (await File(path).exists()) activeOrig = path;
               break;
             }
@@ -838,6 +855,54 @@ class ImageProcessEngine {
       }
     }
     return pending;
+  }
+
+  /// Migrates an older `kallah_media/<kind>/<rawUid>/original.<ext>` folder
+  /// into the canonical `uid_<hex>` directory with `meta.json` (`pendingUpload: true`).
+  Future<Directory?> _migrateLegacyDirIfNeeded({
+    required String entityKind,
+    required String entityUid,
+    required Directory legacyDir,
+  }) async {
+    try {
+      final canonicalDir = await _mediaDir(entityKind, entityUid);
+      if (await File(p.join(canonicalDir.path, 'meta.json')).exists()) {
+        return null; // Already canonicalized; do not duplicate.
+      }
+      File? originalFile;
+      await for (final entry in legacyDir.list(followLinks: false)) {
+        if (entry is File && p.basename(entry.path).startsWith('original.')) {
+          originalFile = entry;
+          break;
+        }
+      }
+      if (originalFile == null) return null;
+      final bytes = await originalFile.readAsBytes();
+      if (bytes.isEmpty) return null;
+      final ext = p
+          .extension(originalFile.path)
+          .replaceAll('.', '')
+          .toLowerCase();
+      final modifiedMs =
+          (await originalFile.lastModified()).toUtc().millisecondsSinceEpoch;
+      await processBytes(
+        entityKind: entityKind,
+        entityUid: entityUid,
+        bytes: bytes,
+        extension: ext.isEmpty ? 'jpg' : ext,
+        source: 'local',
+        markPendingUpload: true,
+        updatedAtMs: modifiedMs,
+      );
+      try {
+        await legacyDir.delete(recursive: true);
+      } on FileSystemException {
+        // Safe to keep legacy dir if locked; canonical meta.json prevents re-migration.
+      }
+      return canonicalDir;
+    } catch (_) {
+      return null;
+    }
   }
 
   /// Marks an entity's current revision as synced after R2 upload + manifest push.
