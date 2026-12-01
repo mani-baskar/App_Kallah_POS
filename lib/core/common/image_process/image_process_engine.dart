@@ -94,6 +94,7 @@ class LocalEntityMediaMeta {
   const LocalEntityMediaMeta({
     required this.entityKind,
     required this.entityUid,
+    this.entityName = '',
     required this.activeSha256,
     required this.activeExtension,
     required this.activeUpdatedAtMs,
@@ -104,6 +105,7 @@ class LocalEntityMediaMeta {
 
   final String entityKind;
   final String entityUid;
+  final String entityName;
   final String activeSha256;
   final String activeExtension;
   final int activeUpdatedAtMs;
@@ -115,6 +117,7 @@ class LocalEntityMediaMeta {
     'schema': 1,
     'entity_kind': entityKind,
     'entity_uid': entityUid,
+    if (entityName.isNotEmpty) 'entity_name': entityName,
     'active_sha256': activeSha256,
     'active_extension': activeExtension,
     'active_updated_at_ms': activeUpdatedAtMs,
@@ -129,6 +132,7 @@ class LocalEntityMediaMeta {
     return LocalEntityMediaMeta(
       entityKind: json['entity_kind']?.toString() ?? '',
       entityUid: json['entity_uid']?.toString() ?? '',
+      entityName: (json['entity_name']?.toString() ?? '').trim(),
       activeSha256: (json['active_sha256']?.toString() ?? '').toLowerCase(),
       activeExtension: (json['active_extension']?.toString() ?? '')
           .toLowerCase(),
@@ -225,8 +229,32 @@ class ImageProcessEngine {
     required OnlineCatalogPhoto photo,
     required String entityKind,
     required String entityUid,
+    String? entityName,
   })?
   onlineCatalogDownload;
+
+  /// Validates that an entity name is meaningfully entered before allowing
+  /// image upload or online catalog fetch (supports English & Tamil names).
+  static bool isValidEntityName(String? raw) {
+    final clean = (raw ?? '').trim();
+    if (clean.length < 2) return false;
+    final meaningful = clean.replaceAll(RegExp(r'[\s_\-.,/\\|!@#$%^&*()+=:;?"<>~`]+'), '');
+    return meaningful.length >= 2;
+  }
+
+  /// Converts a human entity name (e.g. "Masala Tea 100ml") into a clean,
+  /// filesystem & R2-safe slug (`masala_tea_100ml`), falling back to [fallback].
+  static String sanitizeNameSlug(String? name, {required String fallback}) {
+    final tokens = RegExp(r'[a-z0-9]+')
+        .allMatches((name ?? '').trim().toLowerCase())
+        .map((m) => m.group(0)!)
+        .toList();
+    if (tokens.isEmpty) return fallback;
+    final joined = tokens.join('_');
+    final clipped = joined.length > 48 ? joined.substring(0, 48) : joined;
+    final trimmed = clipped.replaceAll(RegExp(r'^_+|_+$'), '');
+    return trimmed.isEmpty ? fallback : trimmed;
+  }
 
   /// Returns the root `<app_docs>/kallah_media` directory used for backups.
   Future<Directory> mediaRootDirectory() async {
@@ -330,6 +358,7 @@ class ImageProcessEngine {
   Future<ProcessedEntityImage?> pickAndProcess({
     required String entityKind,
     required String entityUid,
+    String? entityName,
     Future<void> Function()? authorize,
   }) async {
     await authorize?.call();
@@ -345,6 +374,7 @@ class ImageProcessEngine {
     return processBytes(
       entityKind: entityKind,
       entityUid: entityUid,
+      entityName: entityName,
       bytes: bytes,
       extension: ext.isEmpty ? 'jpg' : ext,
     );
@@ -358,6 +388,7 @@ class ImageProcessEngine {
     required String entityKind,
     required String entityUid,
     required Uint8List bytes,
+    String? entityName,
     String extension = 'jpg',
     String source = 'local',
     bool markPendingUpload = true,
@@ -369,6 +400,7 @@ class ImageProcessEngine {
     () => _processBytes(
       entityKind: entityKind,
       entityUid: entityUid,
+      entityName: entityName,
       bytes: bytes,
       extension: extension,
       source: source,
@@ -477,6 +509,7 @@ class ImageProcessEngine {
   Future<ProcessedEntityImage> _processBytes({
     required String entityKind,
     required String entityUid,
+    String? entityName,
     required Uint8List bytes,
     required String extension,
     required String source,
@@ -504,6 +537,9 @@ class ImageProcessEngine {
     final dir = await _mediaDir(entityKind, entityUid);
     await dir.create(recursive: true);
     final existingMeta = await _readMetaInDir(dir, entityKind, entityUid);
+    final resolvedName = (entityName ?? '').trim().isNotEmpty
+        ? entityName!.trim()
+        : (existingMeta?.entityName ?? '');
 
     // Deduplicate: if this exact original bytes hash already exists in local
     // history and all three files exist, switch to it without duplicating disk files.
@@ -530,6 +566,7 @@ class ImageProcessEngine {
           final updatedMeta = LocalEntityMediaMeta(
             entityKind: entityKind,
             entityUid: entityUid,
+            entityName: resolvedName,
             activeSha256: sha256,
             activeExtension: h.extension,
             activeUpdatedAtMs: nowMs,
@@ -575,14 +612,12 @@ class ImageProcessEngine {
       // Decode and validate both thumbnails locally; only original goes to R2.
       final win = await _cropAndResize(sourceImage, windowsThumbSize);
       final mob = await _cropAndResize(sourceImage, mobileThumbSize);
-      final generation = List.generate(
-        12,
-        (_) => Random.secure().nextInt(256),
-      ).map((v) => v.toRadixString(16).padLeft(2, '0')).join();
+      final slug = sanitizeNameSlug(resolvedName, fallback: entityKind);
+      final shortHash = sha256.substring(0, 8);
       final names = [
-        'original_$generation.$normalizedExt',
-        'win_$generation.png',
-        'mob_$generation.png',
+        '${slug}_$shortHash.$normalizedExt',
+        'win_$shortHash.png',
+        'mob_$shortHash.png',
       ];
       final files = names.map((name) => File(p.join(dir.path, name))).toList();
       try {
@@ -616,6 +651,7 @@ class ImageProcessEngine {
       final updatedMeta = LocalEntityMediaMeta(
         entityKind: entityKind,
         entityUid: entityUid,
+        entityName: resolvedName,
         activeSha256: sha256,
         activeExtension: normalizedExt,
         activeUpdatedAtMs: nowMs,
@@ -752,6 +788,7 @@ class ImageProcessEngine {
     final updatedMeta = LocalEntityMediaMeta(
       entityKind: entityKind,
       entityUid: entityUid,
+      entityName: meta.entityName,
       activeSha256: found.sha256,
       activeExtension: found.extension,
       activeUpdatedAtMs: nowMs,
@@ -921,6 +958,7 @@ class ImageProcessEngine {
     final updated = LocalEntityMediaMeta(
       entityKind: meta.entityKind,
       entityUid: meta.entityUid,
+      entityName: meta.entityName,
       activeSha256: meta.activeSha256,
       activeExtension: meta.activeExtension,
       activeUpdatedAtMs: meta.activeUpdatedAtMs,
@@ -935,6 +973,7 @@ class ImageProcessEngine {
     required String entityKind,
     required String fromUid,
     required String toUid,
+    String? entityName,
   }) async {
     if (fromUid == toUid) {
       return resolveExisting(entityKind: entityKind, entityUid: toUid);
@@ -944,10 +983,18 @@ class ImageProcessEngine {
       entityUid: fromUid,
     );
     if (draft == null) return null;
+    final draftMeta = await readEntityMeta(
+      entityKind: entityKind,
+      entityUid: fromUid,
+    );
+    final resolvedName = (entityName ?? '').trim().isNotEmpty
+        ? entityName!.trim()
+        : (draftMeta?.entityName ?? '');
     final ext = p.extension(draft.originalPath).replaceAll('.', '');
     final result = await processBytes(
       entityKind: entityKind,
       entityUid: toUid,
+      entityName: resolvedName,
       bytes: await File(draft.originalPath).readAsBytes(),
       extension: ext.isEmpty ? 'jpg' : ext,
       source: 'local',
@@ -1046,6 +1093,7 @@ class ImageProcessEngine {
       final updated = LocalEntityMediaMeta(
         entityKind: entityKind,
         entityUid: entityUid,
+        entityName: meta?.entityName ?? '',
         activeSha256: '',
         activeExtension: '',
         activeUpdatedAtMs: nowMs,
@@ -1390,6 +1438,8 @@ class EntityImagePickerField extends StatefulWidget {
     required this.entityKind,
     required this.entityUid,
     required this.label,
+    this.labelController,
+    this.requireNameBeforeImage = true,
     this.initialPath,
     this.authorize,
     this.engine,
@@ -1401,6 +1451,8 @@ class EntityImagePickerField extends StatefulWidget {
   final String entityKind;
   final String entityUid;
   final String label;
+  final TextEditingController? labelController;
+  final bool requireNameBeforeImage;
   final String? initialPath;
   final Future<void> Function()? authorize;
   final ImageProcessEngine? engine;
@@ -1414,6 +1466,7 @@ class EntityImagePickerField extends StatefulWidget {
     required OnlineCatalogPhoto photo,
     required String entityKind,
     required String entityUid,
+    String? entityName,
   })?
   downloadOnlinePhoto;
   final ValueChanged<ProcessedEntityImage?> onChanged;
@@ -1429,25 +1482,60 @@ class _EntityImagePickerFieldState extends State<EntityImagePickerField> {
 
   ImageProcessEngine get _engine => widget.engine ?? ImageProcessEngine.instance;
 
+  String get _effectiveLabel =>
+      (widget.labelController?.text ?? widget.label).trim();
+
+  bool get _hasValidName =>
+      !widget.requireNameBeforeImage ||
+      ImageProcessEngine.isValidEntityName(_effectiveLabel);
+
   bool get _supportsOnlineCatalog {
     final kind = widget.entityKind.toLowerCase();
     return kind == 'product' || kind == 'category';
+  }
+
+  void _onLabelChanged() {
+    if (mounted) setState(() {});
   }
 
   @override
   void initState() {
     super.initState();
     _currentPath = widget.initialPath;
+    widget.labelController?.addListener(_onLabelChanged);
     _loadCurrentAndHistory();
   }
 
   @override
   void didUpdateWidget(covariant EntityImagePickerField oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.labelController != widget.labelController) {
+      oldWidget.labelController?.removeListener(_onLabelChanged);
+      widget.labelController?.addListener(_onLabelChanged);
+    }
     if (oldWidget.entityUid != widget.entityUid ||
         oldWidget.entityKind != widget.entityKind) {
       _loadCurrentAndHistory();
     }
+  }
+
+  @override
+  void dispose() {
+    widget.labelController?.removeListener(_onLabelChanged);
+    super.dispose();
+  }
+
+  bool _ensureValidNameOrWarn() {
+    if (_hasValidName) return true;
+    final kindLabel = widget.entityKind.toLowerCase();
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          'Please enter a valid $kindLabel name first before adding an image.',
+        ),
+      ),
+    );
+    return false;
   }
 
   Future<void> _loadCurrentAndHistory() async {
@@ -1483,12 +1571,14 @@ class _EntityImagePickerFieldState extends State<EntityImagePickerField> {
   }
 
   Future<void> _pick() async {
+    if (!_ensureValidNameOrWarn()) return;
     setState(() => _busy = true);
     try {
       await widget.authorize?.call();
       final result = await _engine.pickAndProcess(
         entityKind: widget.entityKind,
         entityUid: widget.entityUid,
+        entityName: _effectiveLabel,
         authorize: widget.authorize,
       );
       if (!mounted) return;
@@ -1537,6 +1627,7 @@ class _EntityImagePickerFieldState extends State<EntityImagePickerField> {
   }
 
   Future<void> _openOnlineCatalogPicker() async {
+    if (!_ensureValidNameOrWarn()) return;
     final searchFn = widget.searchOnlinePhotos ?? _engine.onlineCatalogSearch;
     final downloadFn =
         widget.downloadOnlinePhoto ?? _engine.onlineCatalogDownload;
@@ -1556,7 +1647,7 @@ class _EntityImagePickerFieldState extends State<EntityImagePickerField> {
       context: context,
       builder: (ctx) => _OnlineCatalogPhotoDialog(
         entityKind: widget.entityKind,
-        initialQuery: widget.label.trim(),
+        initialQuery: _effectiveLabel,
         searchOnlinePhotos: searchFn,
       ),
     );
@@ -1568,6 +1659,7 @@ class _EntityImagePickerFieldState extends State<EntityImagePickerField> {
         photo: picked,
         entityKind: widget.entityKind,
         entityUid: widget.entityUid,
+        entityName: _effectiveLabel,
       );
       if (!mounted) return;
       setState(() => _currentPath = result.preferredThumbPath);
@@ -1628,7 +1720,7 @@ class _EntityImagePickerFieldState extends State<EntityImagePickerField> {
             EntityImageAvatar(
               entityKind: widget.entityKind,
               imagePath: _currentPath,
-              label: widget.label,
+              label: _effectiveLabel,
               size: 52,
             ),
             const SizedBox(width: 12),
@@ -1637,10 +1729,14 @@ class _EntityImagePickerFieldState extends State<EntityImagePickerField> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    _currentPath == null
+                    !_hasValidName
+                        ? 'Enter name first to add or fetch an image'
+                        : _currentPath == null
                         ? 'Default icon (auto-matched)'
                         : 'Saved locally (offline-first + auto-sync)',
-                    style: theme.textTheme.bodySmall,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: !_hasValidName ? colors.error : null,
+                    ),
                   ),
                   const SizedBox(height: 4),
                   Wrap(

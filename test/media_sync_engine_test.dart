@@ -72,10 +72,15 @@ class _FakeR2MediaServer {
     if (uri.path == '/api/v1/media/upload-url' && request.method == 'POST') {
       final body = jsonDecode(request.body) as Map<String, dynamic>;
       final kind = body['entity_kind'] as String;
-      final uid = body['entity_uid'] as String;
       final sha = body['sha256'] as String;
       final ext = body['extension'] as String;
-      final key = 'tenants/1/branches/1/media/$kind/$uid/$sha.$ext';
+      final entityName = (body['entity_name'] as String?) ?? '';
+      final slug = ImageProcessEngine.sanitizeNameSlug(
+        entityName,
+        fallback: kind,
+      );
+      final key =
+          'tenants/KALLAH01-BR01/media/$kind/DEV-1/${slug}_${sha.substring(0, 8)}.$ext';
       final exists = r2Objects.containsKey(key);
       return http.Response(
         jsonEncode({
@@ -205,22 +210,28 @@ void main() {
         baseUri: Uri.parse('https://api.kallah.in'),
       )..attachSessionProvider(() async => _fakeSession('dev-c'));
 
-      // 1. Device A adds Photo A (red) offline for Product A.
+      // 1. Device A adds Photo A (red) offline for Product A with readable name.
       final savedA = await engineA.processBytes(
         entityKind: 'product',
         entityUid: 'prod_tea',
+        entityName: 'Masala Tea',
         bytes: _redPng,
         extension: 'png',
         updatedAtMs: 1000,
       );
+      expect(p.basename(savedA.originalPath), startsWith('masala_tea_'));
       expect(await File(savedA.originalPath).readAsBytes(), _redPng);
       expect(await File(savedA.windowsThumbPath).exists(), isTrue);
       expect(await File(savedA.mobileThumbPath).exists(), isTrue);
 
-      // 2. Device A syncs -> ONLY exact original bytes are uploaded to R2.
+      // 2. Device A syncs -> ONLY exact original bytes are uploaded to R2 under readable key.
       final pushA = await syncA.syncNow();
       expect(pushA.uploadedCount, 1);
       expect(server.r2Objects.length, 1);
+      expect(
+        server.r2Objects.keys.single,
+        contains('tenants/KALLAH01-BR01/media/product/DEV-1/masala_tea_'),
+      );
       expect(server.r2Objects.values.single, _redPng);
 
       // 3. Device B syncs -> downloads original from R2 and generates local thumbs.
@@ -558,6 +569,68 @@ void main() {
 
       expect(changedTo, isNotNull);
       expect(changedTo!.sha256, first.sha256);
+    },
+  );
+
+  testWidgets(
+    'EntityImagePickerField requires valid entity name before allowing image upload or online fetch',
+    (tester) async {
+      final controller = TextEditingController();
+      addTearDown(controller.dispose);
+      var searchCalled = false;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Padding(
+              padding: const EdgeInsets.all(16),
+              child: EntityImagePickerField(
+                entityKind: 'product',
+                entityUid: 'draft_test_name_guard',
+                label: '',
+                labelController: controller,
+                searchOnlinePhotos: ({
+                  required String entityKind,
+                  required String query,
+                  int limit = 24,
+                }) async {
+                  searchCalled = true;
+                  return const [];
+                },
+                downloadOnlinePhoto: ({
+                  required OnlineCatalogPhoto photo,
+                  required String entityKind,
+                  required String entityUid,
+                  String? entityName,
+                }) async => throw UnimplementedError(),
+                onChanged: (_) {},
+              ),
+            ),
+          ),
+        ),
+      );
+
+      expect(
+        find.text('Enter name first to add or fetch an image'),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(const ValueKey('fetch-online-photos-btn')));
+      await tester.pump();
+      expect(searchCalled, isFalse);
+      expect(
+        find.text(
+          'Please enter a valid product name first before adding an image.',
+        ),
+        findsOneWidget,
+      );
+
+      // Typing a valid product name immediately unlocks the picker live.
+      controller.text = 'Lemon Tea';
+      await tester.pump();
+      expect(find.text('Default icon (auto-matched)'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('fetch-online-photos-btn')));
+      await tester.pump();
+      expect(searchCalled, isTrue);
     },
   );
 }

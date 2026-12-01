@@ -354,6 +354,7 @@ class _AssetDialogState extends State<_AssetDialog> {
               entityKind: 'asset',
               entityUid: 'draft_ast_${DateTime.now().millisecondsSinceEpoch}',
               label: _name.text,
+              labelController: _name,
               onChanged: (_) {},
             ),
             TextField(

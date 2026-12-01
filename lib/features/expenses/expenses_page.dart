@@ -452,6 +452,7 @@ class _ExpenseDialogState extends State<_ExpenseDialog> {
                   ExpensesFunctionKeys.attachReceipt,
                 ),
                 label: _cat.text,
+                labelController: _cat,
                 onChanged: (_) {},
               ),
             TextField(

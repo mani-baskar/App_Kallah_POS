@@ -476,6 +476,7 @@ class _CategoryDialogState extends State<_CategoryDialog> {
                 entityKind: 'category',
                 entityUid: _imageUid,
                 label: _nameField.text,
+                labelController: _nameField,
                 onChanged: (img) => _hasPickedImage = img != null,
               ),
               const SizedBox(height: 8),

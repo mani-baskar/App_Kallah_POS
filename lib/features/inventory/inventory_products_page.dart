@@ -708,6 +708,7 @@ class _ProductDialogState extends State<_ProductDialog> {
               entityKind: 'product',
               fromUid: _imageUid,
               toUid: realUid,
+              entityName: _name.text.trim(),
             );
           }
         }
@@ -744,6 +745,7 @@ class _ProductDialogState extends State<_ProductDialog> {
               entityKind: 'product',
               entityUid: _imageUid,
               label: _name.text,
+              labelController: _name,
               onChanged: (img) => _hasPickedImage = img != null,
             ),
             const SizedBox(height: 10),

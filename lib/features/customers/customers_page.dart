@@ -596,6 +596,7 @@ class _CustomerDialogState extends State<_CustomerDialog> {
                 CustomersFunctionKeys.addCustomer,
               ),
               label: _name.text,
+              labelController: _name,
               onChanged: (_) {},
             ),
             TextField(

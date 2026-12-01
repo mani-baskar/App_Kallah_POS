@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:developer' as developer;
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
@@ -190,6 +189,7 @@ class MediaSyncService {
             manifestBatch.add({
               'entity_kind': meta.entityKind,
               'entity_uid': meta.entityUid,
+              'entity_name': meta.entityName,
               'active_sha256': '',
               'extension': '',
               'object_key': '',
@@ -217,6 +217,7 @@ class MediaSyncService {
                 body: jsonEncode({
                   'entity_kind': meta.entityKind,
                   'entity_uid': meta.entityUid,
+                  'entity_name': meta.entityName,
                   'sha256': meta.activeSha256,
                   'extension': ext,
                   'size_bytes': originalBytes.length,
@@ -251,6 +252,7 @@ class MediaSyncService {
           manifestBatch.add({
             'entity_kind': meta.entityKind,
             'entity_uid': meta.entityUid,
+            'entity_name': meta.entityName,
             'active_sha256': meta.activeSha256,
             'extension': ext,
             'object_key': objectKey,
@@ -305,6 +307,7 @@ class MediaSyncService {
         if (raw is! Map) continue;
         final entityKind = raw['entity_kind']?.toString() ?? '';
         final entityUid = raw['entity_uid']?.toString() ?? '';
+        final remoteName = (raw['entity_name']?.toString() ?? '').trim();
         final remoteSha = (raw['active_sha256']?.toString() ?? '').toLowerCase();
         final remoteExt = (raw['extension']?.toString() ?? 'jpg').toLowerCase();
         final remoteKey = raw['object_key']?.toString() ?? '';
@@ -398,6 +401,7 @@ class MediaSyncService {
           await _engine.processBytes(
             entityKind: entityKind,
             entityUid: entityUid,
+            entityName: remoteName,
             bytes: bytes,
             extension: remoteExt.isEmpty ? 'jpg' : remoteExt,
             source: 'sync',
@@ -477,6 +481,7 @@ class MediaSyncService {
     required OnlineCatalogPhoto photo,
     required String entityKind,
     required String entityUid,
+    String? entityName,
   }) async {
     final client = _httpClientFactory();
     try {
@@ -492,6 +497,9 @@ class MediaSyncService {
       return await _engine.processBytes(
         entityKind: entityKind,
         entityUid: entityUid,
+        entityName: (entityName ?? '').trim().isNotEmpty
+            ? entityName!.trim()
+            : photo.title,
         bytes: bytes,
         extension: photo.extension.isEmpty ? 'jpg' : photo.extension,
         source: 'catalog',

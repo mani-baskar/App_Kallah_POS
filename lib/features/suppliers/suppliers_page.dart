@@ -439,6 +439,7 @@ class _SupplierDialogState extends State<_SupplierDialog> {
                 SuppliersFunctionKeys.createSupplier,
               ),
               label: _name.text,
+              labelController: _name,
               onChanged: (_) {},
             ),
             TextField(
