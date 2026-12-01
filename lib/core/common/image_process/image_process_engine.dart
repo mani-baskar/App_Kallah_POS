@@ -10,6 +10,144 @@ import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
+import '../sync/sync_policy.dart';
+
+/// One curated photo returned from the server's R2 catalog (`catalog/products/`
+/// or `catalog/categories/`). Always stores the original file in R2; once
+/// selected by the user, the original is downloaded and processed locally so
+/// the POS renders only from local disk offline.
+class OnlineCatalogPhoto {
+  const OnlineCatalogPhoto({
+    required this.objectKey,
+    required this.title,
+    required this.extension,
+    required this.sizeBytes,
+    required this.downloadUrl,
+  });
+
+  final String objectKey;
+  final String title;
+  final String extension;
+  final int sizeBytes;
+  final String downloadUrl;
+
+  factory OnlineCatalogPhoto.fromJson(Map<String, dynamic> json) =>
+      OnlineCatalogPhoto(
+        objectKey: json['object_key']?.toString() ?? '',
+        title: json['title']?.toString() ?? '',
+        extension: json['extension']?.toString() ?? 'jpg',
+        sizeBytes: (json['size_bytes'] as num?)?.toInt() ?? 0,
+        downloadUrl: json['download_url']?.toString() ?? '',
+      );
+}
+
+/// One locally retained image revision in an entity's offline history.
+class LocalMediaHistoryEntry {
+  const LocalMediaHistoryEntry({
+    required this.sha256,
+    required this.extension,
+    required this.originalFile,
+    required this.windowsThumbFile,
+    required this.mobileThumbFile,
+    required this.addedAtMs,
+    required this.source,
+    this.resolvedOriginalPath = '',
+    this.resolvedThumbPath = '',
+    this.isActive = false,
+  });
+
+  final String sha256;
+  final String extension;
+  final String originalFile;
+  final String windowsThumbFile;
+  final String mobileThumbFile;
+  final int addedAtMs;
+  final String source; // 'local' | 'sync' | 'catalog'
+  final String resolvedOriginalPath;
+  final String resolvedThumbPath;
+  final bool isActive;
+
+  Map<String, Object?> toJson() => {
+    'sha256': sha256,
+    'extension': extension,
+    'original_file': originalFile,
+    'win_file': windowsThumbFile,
+    'mob_file': mobileThumbFile,
+    'added_at_ms': addedAtMs,
+    'source': source,
+  };
+
+  factory LocalMediaHistoryEntry.fromJson(Map<String, dynamic> json) =>
+      LocalMediaHistoryEntry(
+        sha256: (json['sha256']?.toString() ?? '').toLowerCase(),
+        extension: (json['extension']?.toString() ?? 'jpg').toLowerCase(),
+        originalFile: json['original_file']?.toString() ?? '',
+        windowsThumbFile: json['win_file']?.toString() ?? '',
+        mobileThumbFile: json['mob_file']?.toString() ?? '',
+        addedAtMs: (json['added_at_ms'] as num?)?.toInt() ?? 0,
+        source: json['source']?.toString() ?? 'local',
+      );
+}
+
+/// Local per-entity media sync & history state persisted in `meta.json`.
+class LocalEntityMediaMeta {
+  const LocalEntityMediaMeta({
+    required this.entityKind,
+    required this.entityUid,
+    required this.activeSha256,
+    required this.activeExtension,
+    required this.activeUpdatedAtMs,
+    required this.pendingUpload,
+    this.r2ObjectKey,
+    this.history = const [],
+  });
+
+  final String entityKind;
+  final String entityUid;
+  final String activeSha256;
+  final String activeExtension;
+  final int activeUpdatedAtMs;
+  final bool pendingUpload;
+  final String? r2ObjectKey;
+  final List<LocalMediaHistoryEntry> history;
+
+  Map<String, Object?> toJson() => {
+    'schema': 1,
+    'entity_kind': entityKind,
+    'entity_uid': entityUid,
+    'active_sha256': activeSha256,
+    'active_extension': activeExtension,
+    'active_updated_at_ms': activeUpdatedAtMs,
+    'pending_upload': pendingUpload,
+    if (r2ObjectKey != null && r2ObjectKey!.isNotEmpty)
+      'r2_object_key': r2ObjectKey,
+    'history': history.map((e) => e.toJson()).toList(growable: false),
+  };
+
+  factory LocalEntityMediaMeta.fromJson(Map<String, dynamic> json) {
+    final rawHistory = (json['history'] as List?) ?? const [];
+    return LocalEntityMediaMeta(
+      entityKind: json['entity_kind']?.toString() ?? '',
+      entityUid: json['entity_uid']?.toString() ?? '',
+      activeSha256: (json['active_sha256']?.toString() ?? '').toLowerCase(),
+      activeExtension: (json['active_extension']?.toString() ?? '')
+          .toLowerCase(),
+      activeUpdatedAtMs: (json['active_updated_at_ms'] as num?)?.toInt() ?? 0,
+      pendingUpload: json['pending_upload'] == true,
+      r2ObjectKey: json['r2_object_key']?.toString(),
+      history: rawHistory
+          .whereType<Map>()
+          .map(
+            (m) => LocalMediaHistoryEntry.fromJson(
+              m.map((k, v) => MapEntry(k.toString(), v)),
+            ),
+          )
+          .where((e) => e.sha256.isNotEmpty && e.originalFile.isNotEmpty)
+          .toList(growable: false),
+    );
+  }
+}
+
 /// Result of processing an uploaded/selected image through [ImageProcessEngine].
 class ProcessedEntityImage {
   const ProcessedEntityImage({
@@ -18,6 +156,8 @@ class ProcessedEntityImage {
     required this.originalPath,
     required this.windowsThumbPath,
     required this.mobileThumbPath,
+    this.sha256 = '',
+    this.extension = 'jpg',
   });
 
   final String entityKind;
@@ -25,6 +165,8 @@ class ProcessedEntityImage {
   final String originalPath;
   final String windowsThumbPath;
   final String mobileThumbPath;
+  final String sha256;
+  final String extension;
 
   /// Returns the platform-appropriate thumbnail path (Windows 256px vs Mobile 160px),
   /// falling back to the original if a thumbnail file is missing.
@@ -65,6 +207,43 @@ class ImageProcessEngine {
 
   static const int windowsThumbSize = 256;
   static const int mobileThumbSize = 160;
+  static const int maxHistoryEntries = 10;
+
+  /// Optional background sync nudge invoked when a non-draft local image is
+  /// saved, switched from history, or removed. Wired by [MediaSyncService].
+  void Function(String entityKind, String entityUid)? onLocalMediaChanged;
+
+  /// Optional online catalog search & download hooks wired by [MediaSyncService].
+  Future<List<OnlineCatalogPhoto>> Function({
+    required String entityKind,
+    required String query,
+    int limit,
+  })?
+  onlineCatalogSearch;
+
+  Future<ProcessedEntityImage> Function({
+    required OnlineCatalogPhoto photo,
+    required String entityKind,
+    required String entityUid,
+  })?
+  onlineCatalogDownload;
+
+  /// Returns the root `<app_docs>/kallah_media` directory used for backups.
+  Future<Directory> mediaRootDirectory() async {
+    final docs = await _documentsDirectory();
+    return Directory(p.join(docs.path, 'kallah_media'));
+  }
+
+  /// Clears in-memory path caches and bumps [version] after a backup restore.
+  void reloadAllCaches() {
+    for (final cached in _resolvedCache.values) {
+      if (cached != null && cached.isNotEmpty) {
+        _evictFile(cached);
+      }
+    }
+    _resolvedCache.clear();
+    version.value = version.value + 1;
+  }
 
   /// Incremented whenever any entity image is saved, promoted, or cleared so
   /// all visible [EntityImageAvatar] widgets refresh immediately.
@@ -172,12 +351,18 @@ class ImageProcessEngine {
   }
 
   /// Saves original bytes and produces center-cropped compressed thumbnails
-  /// for both Windows (256×256) and Mobile (160×160).
+  /// for both Windows (256×256) and Mobile (160×160). Retains up to
+  /// [maxHistoryEntries] previous images locally (deduplicated by SHA-256) so
+  /// users can re-select earlier local photos offline and sync only originals.
   Future<ProcessedEntityImage> processBytes({
     required String entityKind,
     required String entityUid,
     required Uint8List bytes,
     String extension = 'jpg',
+    String source = 'local',
+    bool markPendingUpload = true,
+    int? updatedAtMs,
+    String? r2ObjectKey,
   }) => _mutate(
     entityKind,
     entityUid,
@@ -186,16 +371,121 @@ class ImageProcessEngine {
       entityUid: entityUid,
       bytes: bytes,
       extension: extension,
+      source: source,
+      markPendingUpload: markPendingUpload,
+      updatedAtMs: updatedAtMs,
+      r2ObjectKey: r2ObjectKey,
     ),
   );
+
+  bool _isSafeFileName(String name) =>
+      name.isNotEmpty &&
+      name != '.' &&
+      name != '..' &&
+      RegExp(r'^[a-zA-Z0-9_.-]+$').hasMatch(name);
+
+  Future<LocalEntityMediaMeta?> _readMetaInDir(
+    Directory dir,
+    String entityKind,
+    String entityUid,
+  ) async {
+    final metaFile = File(p.join(dir.path, 'meta.json'));
+    if (await metaFile.exists()) {
+      try {
+        final raw = await metaFile.readAsString();
+        final decoded = jsonDecode(raw);
+        if (decoded is Map) {
+          return LocalEntityMediaMeta.fromJson(
+            decoded.map((k, v) => MapEntry(k.toString(), v)),
+          );
+        }
+      } catch (_) {
+        // Fall through to current.json migration if meta.json is corrupted.
+      }
+    }
+    // Migrate existing pre-history current.json lazily on first read.
+    final currentFile = File(p.join(dir.path, 'current.json'));
+    if (!await currentFile.exists()) return null;
+    try {
+      final names = jsonDecode(await currentFile.readAsString());
+      if (names is! List || names.length != 3) return null;
+      final originalName = names[0].toString();
+      final winName = names[1].toString();
+      final mobName = names[2].toString();
+      if (!_isSafeFileName(originalName) ||
+          !_isSafeFileName(winName) ||
+          !_isSafeFileName(mobName)) {
+        return null;
+      }
+      final originalFile = File(p.join(dir.path, originalName));
+      if (!await originalFile.exists()) return null;
+      final bytes = await originalFile.readAsBytes();
+      final sha = KallahCrypto.sha256Hex(bytes);
+      final ext = p.extension(originalName).replaceAll('.', '').toLowerCase();
+      final modifiedMs =
+          (await originalFile.lastModified()).toUtc().millisecondsSinceEpoch;
+      final entry = LocalMediaHistoryEntry(
+        sha256: sha,
+        extension: ext.isEmpty ? 'jpg' : ext,
+        originalFile: originalName,
+        windowsThumbFile: winName,
+        mobileThumbFile: mobName,
+        addedAtMs: modifiedMs,
+        source: 'local',
+      );
+      final migrated = LocalEntityMediaMeta(
+        entityKind: entityKind,
+        entityUid: entityUid,
+        activeSha256: sha,
+        activeExtension: entry.extension,
+        activeUpdatedAtMs: modifiedMs,
+        pendingUpload: !entityUid.startsWith('draft_'),
+        history: [entry],
+      );
+      await _writeMetaAtomic(dir, migrated);
+      return migrated;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _writeMetaAtomic(
+    Directory dir,
+    LocalEntityMediaMeta meta,
+  ) async {
+    final token = List.generate(
+      8,
+      (_) => Random.secure().nextInt(256),
+    ).map((v) => v.toRadixString(16).padLeft(2, '0')).join();
+    final tmp = File(p.join(dir.path, 'meta_tmp_$token.json'));
+    final target = File(p.join(dir.path, 'meta.json'));
+    await tmp.writeAsString(jsonEncode(meta.toJson()), flush: true);
+    await tmp.rename(target.path);
+  }
+
+  Future<void> _writeCurrentPointer(Directory dir, List<String> names) async {
+    final token = List.generate(
+      8,
+      (_) => Random.secure().nextInt(256),
+    ).map((v) => v.toRadixString(16).padLeft(2, '0')).join();
+    final pending = File(p.join(dir.path, 'pending_$token.json'));
+    final pointer = File(p.join(dir.path, 'current.json'));
+    await pending.writeAsString(jsonEncode(names), flush: true);
+    await pending.rename(pointer.path);
+  }
 
   Future<ProcessedEntityImage> _processBytes({
     required String entityKind,
     required String entityUid,
     required Uint8List bytes,
     required String extension,
+    required String source,
+    required bool markPendingUpload,
+    int? updatedAtMs,
+    String? r2ObjectKey,
   }) async {
     _validateIdentity(entityKind, entityUid);
+    final normalizedExt = extension.toLowerCase().replaceAll('.', '');
     if (bytes.isEmpty ||
         bytes.length > maxBytes ||
         !const {
@@ -205,13 +495,71 @@ class ImageProcessEngine {
           'webp',
           'gif',
           'bmp',
-        }.contains(extension.toLowerCase())) {
+        }.contains(normalizedExt)) {
       throw ArgumentError('Invalid image format or size');
     }
+
+    final sha256 = KallahCrypto.sha256Hex(bytes);
+    final nowMs = updatedAtMs ?? DateTime.now().toUtc().millisecondsSinceEpoch;
+    final dir = await _mediaDir(entityKind, entityUid);
+    await dir.create(recursive: true);
+    final existingMeta = await _readMetaInDir(dir, entityKind, entityUid);
+
+    // Deduplicate: if this exact original bytes hash already exists in local
+    // history and all three files exist, switch to it without duplicating disk files.
+    if (existingMeta != null) {
+      for (final h in existingMeta.history) {
+        if (h.sha256 == sha256 &&
+            await File(p.join(dir.path, h.originalFile)).exists() &&
+            await File(p.join(dir.path, h.windowsThumbFile)).exists() &&
+            await File(p.join(dir.path, h.mobileThumbFile)).exists()) {
+          final names = [h.originalFile, h.windowsThumbFile, h.mobileThumbFile];
+          await _writeCurrentPointer(dir, names);
+          final reordered = <LocalMediaHistoryEntry>[
+            LocalMediaHistoryEntry(
+              sha256: h.sha256,
+              extension: h.extension,
+              originalFile: h.originalFile,
+              windowsThumbFile: h.windowsThumbFile,
+              mobileThumbFile: h.mobileThumbFile,
+              addedAtMs: nowMs,
+              source: h.source,
+            ),
+            ...existingMeta.history.where((e) => e.sha256 != sha256),
+          ];
+          final updatedMeta = LocalEntityMediaMeta(
+            entityKind: entityKind,
+            entityUid: entityUid,
+            activeSha256: sha256,
+            activeExtension: h.extension,
+            activeUpdatedAtMs: nowMs,
+            pendingUpload: markPendingUpload && !entityUid.startsWith('draft_'),
+            r2ObjectKey: r2ObjectKey ?? existingMeta.r2ObjectKey,
+            history: reordered.take(maxHistoryEntries).toList(growable: false),
+          );
+          await _writeMetaAtomic(dir, updatedMeta);
+          final result = ProcessedEntityImage(
+            entityKind: entityKind,
+            entityUid: entityUid,
+            originalPath: p.join(dir.path, h.originalFile),
+            windowsThumbPath: p.join(dir.path, h.windowsThumbFile),
+            mobileThumbPath: p.join(dir.path, h.mobileThumbFile),
+            sha256: sha256,
+            extension: h.extension,
+          );
+          _notifyChanged(entityKind, entityUid, result.preferredThumbPath);
+          if (markPendingUpload && !entityUid.startsWith('draft_')) {
+            onLocalMediaChanged?.call(entityKind, entityUid);
+          }
+          return result;
+        }
+      }
+    }
+
     final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
     ui.ImageDescriptor? descriptor;
     ui.Codec? codec;
-    ui.Image? source;
+    ui.Image? sourceImage;
     try {
       descriptor = await ui.ImageDescriptor.encoded(buffer);
       if (descriptor.width * descriptor.height > maxPixels) {
@@ -223,51 +571,86 @@ class ImageProcessEngine {
         targetWidth: max(1, (descriptor.width * scale).round()),
         targetHeight: max(1, (descriptor.height * scale).round()),
       );
-      source = (await codec.getNextFrame()).image;
-      // Decode and validate both thumbnails before replacing the current image.
-      final win = await _cropAndResize(source, windowsThumbSize);
-      final mob = await _cropAndResize(source, mobileThumbSize);
-      final dir = await _mediaDir(entityKind, entityUid);
-      await dir.create(recursive: true);
+      sourceImage = (await codec.getNextFrame()).image;
+      // Decode and validate both thumbnails locally; only original goes to R2.
+      final win = await _cropAndResize(sourceImage, windowsThumbSize);
+      final mob = await _cropAndResize(sourceImage, mobileThumbSize);
       final generation = List.generate(
         12,
         (_) => Random.secure().nextInt(256),
       ).map((v) => v.toRadixString(16).padLeft(2, '0')).join();
       final names = [
-        'original_$generation.${extension.toLowerCase()}',
+        'original_$generation.$normalizedExt',
         'win_$generation.png',
         'mob_$generation.png',
       ];
       final files = names.map((name) => File(p.join(dir.path, name))).toList();
-      final pointer = File(p.join(dir.path, 'current.json'));
-      final pending = File(p.join(dir.path, 'pending_$generation.json'));
       try {
         await files[0].writeAsBytes(bytes, flush: true);
         await files[1].writeAsBytes(win, flush: true);
         await files[2].writeAsBytes(mob, flush: true);
-        await pending.writeAsString(jsonEncode(names), flush: true);
-        // Replacing one small manifest publishes the complete generation.
-        await pending.rename(pointer.path);
+        await _writeCurrentPointer(dir, names);
       } catch (_) {
-        for (final file in [...files, pending]) {
+        for (final file in files) {
           if (await file.exists()) await file.delete();
         }
         rethrow;
       }
+
+      final newHistoryEntry = LocalMediaHistoryEntry(
+        sha256: sha256,
+        extension: normalizedExt,
+        originalFile: names[0],
+        windowsThumbFile: names[1],
+        mobileThumbFile: names[2],
+        addedAtMs: nowMs,
+        source: source,
+      );
+      final mergedHistory = <LocalMediaHistoryEntry>[
+        newHistoryEntry,
+        ...(existingMeta?.history ?? const <LocalMediaHistoryEntry>[]).where(
+          (e) => e.sha256 != sha256,
+        ),
+      ].take(maxHistoryEntries).toList(growable: false);
+
+      final updatedMeta = LocalEntityMediaMeta(
+        entityKind: entityKind,
+        entityUid: entityUid,
+        activeSha256: sha256,
+        activeExtension: normalizedExt,
+        activeUpdatedAtMs: nowMs,
+        pendingUpload: markPendingUpload && !entityUid.startsWith('draft_'),
+        r2ObjectKey: r2ObjectKey,
+        history: mergedHistory,
+      );
+      await _writeMetaAtomic(dir, updatedMeta);
+
       final result = ProcessedEntityImage(
         entityKind: entityKind,
         entityUid: entityUid,
         originalPath: files[0].path,
         windowsThumbPath: files[1].path,
         mobileThumbPath: files[2].path,
+        sha256: sha256,
+        extension: normalizedExt,
       );
       _notifyChanged(entityKind, entityUid, result.preferredThumbPath);
-      // Reclaim only obsolete generated files after publishing all three files.
+
+      // Retain every file referenced by current.json OR local history; prune only
+      // files evicted past maxHistoryEntries.
+      final retainedNames = <String>{...names};
+      for (final h in mergedHistory) {
+        retainedNames.add(h.originalFile);
+        retainedNames.add(h.windowsThumbFile);
+        retainedNames.add(h.mobileThumbFile);
+      }
       await for (final entry in dir.list(followLinks: false)) {
+        final base = p.basename(entry.path);
         if (entry is File &&
-            !names.contains(p.basename(entry.path)) &&
-            RegExp(r'^(original_|win_|mob_|pending_)[0-9a-f]{24}\.')
-                .hasMatch(p.basename(entry.path))) {
+            !retainedNames.contains(base) &&
+            RegExp(
+              r'^(original_|win_|mob_|pending_|meta_tmp_)[0-9a-f]+\.',
+            ).hasMatch(base)) {
           try {
             _evictFile(entry.path);
             await entry.delete();
@@ -276,14 +659,212 @@ class ImageProcessEngine {
           }
         }
       }
+      if (markPendingUpload && !entityUid.startsWith('draft_')) {
+        onLocalMediaChanged?.call(entityKind, entityUid);
+      }
       return result;
     } finally {
-      source?.dispose();
+      sourceImage?.dispose();
       codec?.dispose();
       descriptor?.dispose();
       buffer.dispose();
     }
   }
+
+  /// Lists all locally saved image revisions for [entityKind]/[entityUid]
+  /// (newest first), with resolved local file paths for offline UI display.
+  Future<List<LocalMediaHistoryEntry>> listLocalHistory({
+    required String entityKind,
+    required String entityUid,
+  }) async {
+    if (entityUid.trim().isEmpty) return const [];
+    final dir = await _mediaDir(entityKind, entityUid);
+    if (!await dir.exists()) return const [];
+    final meta = await _readMetaInDir(dir, entityKind, entityUid);
+    if (meta == null || meta.history.isEmpty) return const [];
+    final isDesktop =
+        !kIsWeb && (Platform.isWindows || Platform.isLinux || Platform.isMacOS);
+    final result = <LocalMediaHistoryEntry>[];
+    for (final h in meta.history) {
+      final origPath = p.join(dir.path, h.originalFile);
+      if (!await File(origPath).exists()) continue;
+      final preferredThumb = p.join(
+        dir.path,
+        isDesktop ? h.windowsThumbFile : h.mobileThumbFile,
+      );
+      final resolvedThumb = await File(preferredThumb).exists()
+          ? preferredThumb
+          : origPath;
+      result.add(
+        LocalMediaHistoryEntry(
+          sha256: h.sha256,
+          extension: h.extension,
+          originalFile: h.originalFile,
+          windowsThumbFile: h.windowsThumbFile,
+          mobileThumbFile: h.mobileThumbFile,
+          addedAtMs: h.addedAtMs,
+          source: h.source,
+          resolvedOriginalPath: origPath,
+          resolvedThumbPath: resolvedThumb,
+          isActive: h.sha256 == meta.activeSha256,
+        ),
+      );
+    }
+    return result;
+  }
+
+  /// Switches the active image of an entity to an already-local history item
+  /// (100% offline, zero re-encoding). Marks `pendingUpload` when user-triggered
+  /// so other devices switch to this revision during sync.
+  Future<ProcessedEntityImage?> activateFromHistory({
+    required String entityKind,
+    required String entityUid,
+    required String sha256,
+    bool markPendingUpload = true,
+    int? updatedAtMs,
+    String? r2ObjectKey,
+  }) => _mutate(entityKind, entityUid, () async {
+    _validateIdentity(entityKind, entityUid);
+    final targetSha = sha256.trim().toLowerCase();
+    final dir = await _mediaDir(entityKind, entityUid);
+    if (!await dir.exists()) return null;
+    final meta = await _readMetaInDir(dir, entityKind, entityUid);
+    if (meta == null) return null;
+    LocalMediaHistoryEntry? found;
+    for (final h in meta.history) {
+      if (h.sha256 == targetSha) {
+        found = h;
+        break;
+      }
+    }
+    if (found == null) return null;
+    final origPath = p.join(dir.path, found.originalFile);
+    final winPath = p.join(dir.path, found.windowsThumbFile);
+    final mobPath = p.join(dir.path, found.mobileThumbFile);
+    if (!await File(origPath).exists()) return null;
+
+    await _writeCurrentPointer(dir, [
+      found.originalFile,
+      found.windowsThumbFile,
+      found.mobileThumbFile,
+    ]);
+    final nowMs = updatedAtMs ?? DateTime.now().toUtc().millisecondsSinceEpoch;
+    final updatedMeta = LocalEntityMediaMeta(
+      entityKind: entityKind,
+      entityUid: entityUid,
+      activeSha256: found.sha256,
+      activeExtension: found.extension,
+      activeUpdatedAtMs: nowMs,
+      pendingUpload: markPendingUpload && !entityUid.startsWith('draft_'),
+      r2ObjectKey: r2ObjectKey ?? meta.r2ObjectKey,
+      history: meta.history,
+    );
+    await _writeMetaAtomic(dir, updatedMeta);
+    final result = ProcessedEntityImage(
+      entityKind: entityKind,
+      entityUid: entityUid,
+      originalPath: origPath,
+      windowsThumbPath: winPath,
+      mobileThumbPath: mobPath,
+      sha256: found.sha256,
+      extension: found.extension,
+    );
+    _notifyChanged(entityKind, entityUid, result.preferredThumbPath);
+    if (markPendingUpload && !entityUid.startsWith('draft_')) {
+      onLocalMediaChanged?.call(entityKind, entityUid);
+    }
+    return result;
+  });
+
+  /// Reads sync metadata for one entity (returns null if no local media exists).
+  Future<LocalEntityMediaMeta?> readEntityMeta({
+    required String entityKind,
+    required String entityUid,
+  }) async {
+    if (entityUid.trim().isEmpty) return null;
+    final dir = await _mediaDir(entityKind, entityUid);
+    if (!await dir.exists()) return null;
+    return _readMetaInDir(dir, entityKind, entityUid);
+  }
+
+  /// Scans `<app_docs>/kallah_media/` for all non-draft entities that still have
+  /// `pendingUpload == true` (offline-first queue persisted directly on disk).
+  Future<List<({LocalEntityMediaMeta meta, String? activeOriginalPath})>>
+  listPendingSyncEntities() async {
+    final root = await mediaRootDirectory();
+    if (!await root.exists()) return const [];
+    final pending =
+        <({LocalEntityMediaMeta meta, String? activeOriginalPath})>[];
+    await for (final kindEntry in root.list(followLinks: false)) {
+      if (kindEntry is! Directory) continue;
+      final kind = p.basename(kindEntry.path);
+      if (!RegExp(r'^[a-z][a-z0-9_]{0,40}$').hasMatch(kind)) continue;
+      await for (final entityDir in kindEntry.list(followLinks: false)) {
+        if (entityDir is! Directory) continue;
+        final dirName = p.basename(entityDir.path);
+        String? decodedUid;
+        if (dirName.startsWith('uid_')) {
+          final hex = dirName.substring(4);
+          if (hex.length.isEven && RegExp(r'^[0-9a-f]+$').hasMatch(hex)) {
+            try {
+              final rawBytes = <int>[];
+              for (var i = 0; i < hex.length; i += 2) {
+                rawBytes.add(int.parse(hex.substring(i, i + 2), radix: 16));
+              }
+              decodedUid = utf8.decode(rawBytes);
+            } catch (_) {
+              decodedUid = null;
+            }
+          }
+        }
+        if (decodedUid == null ||
+            decodedUid.isEmpty ||
+            decodedUid.startsWith('draft_')) {
+          continue;
+        }
+        final meta = await _readMetaInDir(entityDir, kind, decodedUid);
+        if (meta == null || !meta.pendingUpload) continue;
+        String? activeOrig;
+        if (meta.activeSha256.isNotEmpty) {
+          for (final h in meta.history) {
+            if (h.sha256 == meta.activeSha256) {
+              final path = p.join(entityDir.path, h.originalFile);
+              if (await File(path).exists()) activeOrig = path;
+              break;
+            }
+          }
+        }
+        pending.add((meta: meta, activeOriginalPath: activeOrig));
+      }
+    }
+    return pending;
+  }
+
+  /// Marks an entity's current revision as synced after R2 upload + manifest push.
+  Future<void> markSynced({
+    required String entityKind,
+    required String entityUid,
+    required String expectedSha256,
+    String? r2ObjectKey,
+  }) => _mutate(entityKind, entityUid, () async {
+    final dir = await _mediaDir(entityKind, entityUid);
+    if (!await dir.exists()) return;
+    final meta = await _readMetaInDir(dir, entityKind, entityUid);
+    if (meta == null) return;
+    // Do not clear pendingUpload if user changed the photo while upload was in flight.
+    if (meta.activeSha256 != expectedSha256.toLowerCase()) return;
+    final updated = LocalEntityMediaMeta(
+      entityKind: meta.entityKind,
+      entityUid: meta.entityUid,
+      activeSha256: meta.activeSha256,
+      activeExtension: meta.activeExtension,
+      activeUpdatedAtMs: meta.activeUpdatedAtMs,
+      pendingUpload: false,
+      r2ObjectKey: r2ObjectKey ?? meta.r2ObjectKey,
+      history: meta.history,
+    );
+    await _writeMetaAtomic(dir, updated);
+  });
 
   Future<ProcessedEntityImage?> promoteDraft({
     required String entityKind,
@@ -298,13 +879,21 @@ class ImageProcessEngine {
       entityUid: fromUid,
     );
     if (draft == null) return null;
+    final ext = p.extension(draft.originalPath).replaceAll('.', '');
     final result = await processBytes(
       entityKind: entityKind,
       entityUid: toUid,
       bytes: await File(draft.originalPath).readAsBytes(),
-      extension: p.extension(draft.originalPath).substring(1),
+      extension: ext.isEmpty ? 'jpg' : ext,
+      source: 'local',
+      markPendingUpload: true,
     );
-    await clear(entityKind: entityKind, entityUid: fromUid);
+    await clear(
+      entityKind: entityKind,
+      entityUid: fromUid,
+      preserveHistory: false,
+      markPendingUpload: false,
+    );
     return result;
   }
 
@@ -377,15 +966,39 @@ class ImageProcessEngine {
   Future<void> clear({
     required String entityKind,
     required String entityUid,
+    bool preserveHistory = true,
+    bool markPendingUpload = true,
+    int? updatedAtMs,
   }) => _mutate(entityKind, entityUid, () async {
     _validateIdentity(entityKind, entityUid);
-    for (final dir in [
-      await _mediaDir(entityKind, entityUid),
-      await _legacyDir(entityKind, entityUid),
-    ]) {
-      if (!await dir.exists()) continue;
+    final dir = await _mediaDir(entityKind, entityUid);
+    final isDraft = entityUid.startsWith('draft_');
+    if (preserveHistory && !isDraft && await dir.exists()) {
+      final meta = await _readMetaInDir(dir, entityKind, entityUid);
+      final pointer = File(p.join(dir.path, 'current.json'));
+      if (await pointer.exists()) await pointer.delete();
+      final nowMs = updatedAtMs ?? DateTime.now().toUtc().millisecondsSinceEpoch;
+      final updated = LocalEntityMediaMeta(
+        entityKind: entityKind,
+        entityUid: entityUid,
+        activeSha256: '',
+        activeExtension: '',
+        activeUpdatedAtMs: nowMs,
+        pendingUpload: markPendingUpload,
+        r2ObjectKey: null,
+        history: meta?.history ?? const [],
+      );
+      await _writeMetaAtomic(dir, updated);
+      _notifyChanged(entityKind, entityUid, null);
+      if (markPendingUpload) {
+        onLocalMediaChanged?.call(entityKind, entityUid);
+      }
+      return;
+    }
+    for (final targetDir in [dir, await _legacyDir(entityKind, entityUid)]) {
+      if (!await targetDir.exists()) continue;
       // All paths derive from validated identities within app media storage.
-      await dir.delete(recursive: true);
+      await targetDir.delete(recursive: true);
     }
     _notifyChanged(entityKind, entityUid, null);
   });
@@ -704,7 +1317,8 @@ class _EntityImageAvatarState extends State<EntityImageAvatar> {
   );
 }
 
-/// Reusable form control for picking, compressing, previewing, or clearing an image.
+/// Reusable form control for picking, compressing, previewing, switching local
+/// recommended history, fetching curated online catalog photos, or clearing an image.
 class EntityImagePickerField extends StatefulWidget {
   const EntityImagePickerField({
     super.key,
@@ -713,6 +1327,9 @@ class EntityImagePickerField extends StatefulWidget {
     required this.label,
     this.initialPath,
     this.authorize,
+    this.engine,
+    this.searchOnlinePhotos,
+    this.downloadOnlinePhoto,
     required this.onChanged,
   });
 
@@ -721,6 +1338,19 @@ class EntityImagePickerField extends StatefulWidget {
   final String label;
   final String? initialPath;
   final Future<void> Function()? authorize;
+  final ImageProcessEngine? engine;
+  final Future<List<OnlineCatalogPhoto>> Function({
+    required String entityKind,
+    required String query,
+    int limit,
+  })?
+  searchOnlinePhotos;
+  final Future<ProcessedEntityImage> Function({
+    required OnlineCatalogPhoto photo,
+    required String entityKind,
+    required String entityUid,
+  })?
+  downloadOnlinePhoto;
   final ValueChanged<ProcessedEntityImage?> onChanged;
 
   @override
@@ -729,37 +1359,69 @@ class EntityImagePickerField extends StatefulWidget {
 
 class _EntityImagePickerFieldState extends State<EntityImagePickerField> {
   String? _currentPath;
+  List<LocalMediaHistoryEntry> _history = const [];
   bool _busy = false;
+
+  ImageProcessEngine get _engine => widget.engine ?? ImageProcessEngine.instance;
+
+  bool get _supportsOnlineCatalog {
+    final kind = widget.entityKind.toLowerCase();
+    return kind == 'product' || kind == 'category';
+  }
 
   @override
   void initState() {
     super.initState();
     _currentPath = widget.initialPath;
-    if (_currentPath == null && widget.entityUid.trim().isNotEmpty) {
-      ImageProcessEngine.instance
-          .resolveExisting(
-            entityKind: widget.entityKind,
-            entityUid: widget.entityUid,
-          )
-          .then(
-            (existing) {
-              if (!mounted || existing == null) return;
-              if (existing.entityUid == widget.entityUid) {
-                setState(() => _currentPath = existing.preferredThumbPath);
-              }
-            },
-            onError: (Object error) {
-              if (mounted) setState(() => _currentPath = null);
-            },
-          );
+    _loadCurrentAndHistory();
+  }
+
+  @override
+  void didUpdateWidget(covariant EntityImagePickerField oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.entityUid != widget.entityUid ||
+        oldWidget.entityKind != widget.entityKind) {
+      _loadCurrentAndHistory();
     }
+  }
+
+  Future<void> _loadCurrentAndHistory() async {
+    if (widget.entityUid.trim().isEmpty) return;
+    try {
+      final existing = await _engine.resolveExisting(
+        entityKind: widget.entityKind,
+        entityUid: widget.entityUid,
+      );
+      final history = await _engine.listLocalHistory(
+        entityKind: widget.entityKind,
+        entityUid: widget.entityUid,
+      );
+      if (!mounted) return;
+      setState(() {
+        if (_currentPath == null && existing != null) {
+          _currentPath = existing.preferredThumbPath;
+        }
+        _history = history;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _history = const []);
+    }
+  }
+
+  Future<void> _refreshHistoryOnly() async {
+    if (widget.entityUid.trim().isEmpty) return;
+    final history = await _engine.listLocalHistory(
+      entityKind: widget.entityKind,
+      entityUid: widget.entityUid,
+    );
+    if (mounted) setState(() => _history = history);
   }
 
   Future<void> _pick() async {
     setState(() => _busy = true);
     try {
       await widget.authorize?.call();
-      final result = await ImageProcessEngine.instance.pickAndProcess(
+      final result = await _engine.pickAndProcess(
         entityKind: widget.entityKind,
         entityUid: widget.entityUid,
         authorize: widget.authorize,
@@ -768,6 +1430,7 @@ class _EntityImagePickerFieldState extends State<EntityImagePickerField> {
       if (result != null) {
         setState(() => _currentPath = result.preferredThumbPath);
         widget.onChanged(result);
+        await _refreshHistoryOnly();
       }
     } catch (error) {
       if (mounted) {
@@ -780,18 +1443,102 @@ class _EntityImagePickerFieldState extends State<EntityImagePickerField> {
     }
   }
 
+  Future<void> _activateHistory(LocalMediaHistoryEntry entry) async {
+    if (_busy || entry.isActive) return;
+    setState(() => _busy = true);
+    try {
+      await widget.authorize?.call();
+      final result = await _engine.activateFromHistory(
+        entityKind: widget.entityKind,
+        entityUid: widget.entityUid,
+        sha256: entry.sha256,
+        markPendingUpload: true,
+      );
+      if (!mounted) return;
+      if (result != null) {
+        setState(() => _currentPath = result.preferredThumbPath);
+        widget.onChanged(result);
+        await _refreshHistoryOnly();
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not switch local image: $error')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _openOnlineCatalogPicker() async {
+    final searchFn = widget.searchOnlinePhotos ?? _engine.onlineCatalogSearch;
+    final downloadFn =
+        widget.downloadOnlinePhoto ?? _engine.onlineCatalogDownload;
+    if (searchFn == null || downloadFn == null) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Online photo catalog requires an active signed-in POS session.',
+            ),
+          ),
+        );
+      }
+      return;
+    }
+    final picked = await showDialog<OnlineCatalogPhoto>(
+      context: context,
+      builder: (ctx) => _OnlineCatalogPhotoDialog(
+        entityKind: widget.entityKind,
+        initialQuery: widget.label.trim(),
+        searchOnlinePhotos: searchFn,
+      ),
+    );
+    if (picked == null || !mounted) return;
+    setState(() => _busy = true);
+    try {
+      await widget.authorize?.call();
+      final result = await downloadFn(
+        photo: picked,
+        entityKind: widget.entityKind,
+        entityUid: widget.entityUid,
+      );
+      if (!mounted) return;
+      setState(() => _currentPath = result.preferredThumbPath);
+      widget.onChanged(result);
+      await _refreshHistoryOnly();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Saved "${picked.title}" locally for offline use.'),
+          ),
+        );
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Failed to download photo: $error')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Future<void> _clear() async {
     if (_busy) return;
     setState(() => _busy = true);
     try {
       await widget.authorize?.call();
-      await ImageProcessEngine.instance.clear(
+      await _engine.clear(
         entityKind: widget.entityKind,
         entityUid: widget.entityUid,
       );
       if (!mounted) return;
       setState(() => _currentPath = null);
       widget.onChanged(null);
+      await _refreshHistoryOnly();
     } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -804,44 +1551,340 @@ class _EntityImagePickerFieldState extends State<EntityImagePickerField> {
   }
 
   @override
-  Widget build(BuildContext context) => Row(
-    children: [
-      EntityImageAvatar(
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Row(
+          children: [
+            EntityImageAvatar(
+              entityKind: widget.entityKind,
+              imagePath: _currentPath,
+              label: widget.label,
+              size: 52,
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    _currentPath == null
+                        ? 'Default icon (auto-matched)'
+                        : 'Saved locally (offline-first + auto-sync)',
+                    style: theme.textTheme.bodySmall,
+                  ),
+                  const SizedBox(height: 4),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      OutlinedButton.icon(
+                        onPressed: _busy ? null : _pick,
+                        icon: const Icon(
+                          Icons.photo_library_outlined,
+                          size: 16,
+                        ),
+                        label: Text(_busy ? 'Processing...' : 'Upload Image'),
+                      ),
+                      if (_supportsOnlineCatalog)
+                        OutlinedButton.icon(
+                          key: const ValueKey('fetch-online-photos-btn'),
+                          onPressed: _busy ? null : _openOnlineCatalogPicker,
+                          icon: const Icon(
+                            Icons.cloud_download_outlined,
+                            size: 16,
+                          ),
+                          label: const Text('Fetch Online Photos'),
+                        ),
+                      if (_currentPath != null)
+                        TextButton(
+                          onPressed: _busy ? null : _clear,
+                          child: const Text('Remove'),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+        if (_history.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          Text(
+            'Recommended (Saved Locally)',
+            style: theme.textTheme.labelSmall?.copyWith(
+              color: colors.onSurfaceVariant,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(height: 6),
+          SizedBox(
+            height: 54,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              itemCount: _history.length,
+              separatorBuilder: (_, _) => const SizedBox(width: 8),
+              itemBuilder: (_, index) {
+                final item = _history[index];
+                final selected = item.isActive;
+                return Tooltip(
+                  message: selected
+                      ? 'Active local photo'
+                      : 'Tap to reuse this saved local photo',
+                  child: InkWell(
+                    key: ValueKey('local-history-${item.sha256.substring(0, 8)}'),
+                    borderRadius: BorderRadius.circular(10),
+                    onTap: _busy ? null : () => _activateHistory(item),
+                    child: Container(
+                      width: 52,
+                      height: 52,
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(
+                          color: selected
+                              ? colors.primary
+                              : colors.outlineVariant,
+                          width: selected ? 2.2 : 1,
+                        ),
+                      ),
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(8),
+                            child: Image.file(
+                              File(item.resolvedThumbPath),
+                              fit: BoxFit.cover,
+                              errorBuilder: (_, _, _) => Icon(
+                                Icons.broken_image_outlined,
+                                size: 20,
+                                color: colors.outline,
+                              ),
+                            ),
+                          ),
+                          if (selected)
+                            Positioned(
+                              right: 2,
+                              bottom: 2,
+                              child: Container(
+                                decoration: BoxDecoration(
+                                  color: colors.primary,
+                                  shape: BoxShape.circle,
+                                ),
+                                padding: const EdgeInsets.all(2),
+                                child: Icon(
+                                  Icons.check,
+                                  size: 11,
+                                  color: colors.onPrimary,
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+class _OnlineCatalogPhotoDialog extends StatefulWidget {
+  const _OnlineCatalogPhotoDialog({
+    required this.entityKind,
+    required this.initialQuery,
+    required this.searchOnlinePhotos,
+  });
+
+  final String entityKind;
+  final String initialQuery;
+  final Future<List<OnlineCatalogPhoto>> Function({
+    required String entityKind,
+    required String query,
+    int limit,
+  })
+  searchOnlinePhotos;
+
+  @override
+  State<_OnlineCatalogPhotoDialog> createState() =>
+      _OnlineCatalogPhotoDialogState();
+}
+
+class _OnlineCatalogPhotoDialogState extends State<_OnlineCatalogPhotoDialog> {
+  late final TextEditingController _queryController;
+  List<OnlineCatalogPhoto> _items = const [];
+  bool _loading = true;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _queryController = TextEditingController(text: widget.initialQuery);
+    _runSearch();
+  }
+
+  @override
+  void dispose() {
+    _queryController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _runSearch() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final results = await widget.searchOnlinePhotos(
         entityKind: widget.entityKind,
-        imagePath: _currentPath,
-        label: widget.label,
-        size: 52,
-      ),
-      const SizedBox(width: 12),
-      Expanded(
+        query: _queryController.text.trim(),
+        limit: 24,
+      );
+      if (!mounted) return;
+      setState(() {
+        _items = results;
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = e.toString();
+        _loading = false;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return AlertDialog(
+      title: const Text('Fetch Online Photos'),
+      content: SizedBox(
+        width: 520,
+        height: 420,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
-              _currentPath == null
-                  ? 'Default icon (auto-matched)'
-                  : 'Image ready (Win + Mobile thumbs)',
-              style: Theme.of(context).textTheme.bodySmall,
-            ),
-            const SizedBox(height: 4),
-            Wrap(
-              spacing: 8,
+            Row(
               children: [
-                OutlinedButton.icon(
-                  onPressed: _busy ? null : _pick,
-                  icon: const Icon(Icons.photo_library_outlined, size: 16),
-                  label: Text(_busy ? 'Processing...' : 'Upload Image'),
-                ),
-                if (_currentPath != null)
-                  TextButton(
-                    onPressed: _busy ? null : _clear,
-                    child: const Text('Remove'),
+                Expanded(
+                  child: TextField(
+                    controller: _queryController,
+                    decoration: const InputDecoration(
+                      labelText: 'Search product photo (e.g. Tea, Lemon Tea)',
+                      prefixIcon: Icon(Icons.search),
+                      isDense: true,
+                    ),
+                    onSubmitted: (_) => _runSearch(),
                   ),
+                ),
+                const SizedBox(width: 8),
+                FilledButton(
+                  onPressed: _loading ? null : _runSearch,
+                  child: const Text('Search'),
+                ),
               ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Selected photo downloads once to this device and displays 100% offline.',
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: colors.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: 10),
+            Expanded(
+              child: _loading
+                  ? const Center(child: CircularProgressIndicator())
+                  : _error != null
+                  ? Center(
+                      child: Text(
+                        'Unable to fetch online photos:\n$_error',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(color: colors.error),
+                      ),
+                    )
+                  : _items.isEmpty
+                  ? const Center(
+                      child: Text(
+                        'No matching server photos found. Try another keyword or upload from device.',
+                        textAlign: TextAlign.center,
+                      ),
+                    )
+                  : GridView.builder(
+                      gridDelegate:
+                          const SliverGridDelegateWithMaxCrossAxisExtent(
+                            maxCrossAxisExtent: 150,
+                            crossAxisSpacing: 10,
+                            mainAxisSpacing: 10,
+                            childAspectRatio: 0.84,
+                          ),
+                      itemCount: _items.length,
+                      itemBuilder: (_, index) {
+                        final photo = _items[index];
+                        return InkWell(
+                          key: ValueKey('online-catalog-item-$index'),
+                          borderRadius: BorderRadius.circular(10),
+                          onTap: () => Navigator.of(context).pop(photo),
+                          child: Container(
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(color: colors.outlineVariant),
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                Expanded(
+                                  child: ClipRRect(
+                                    borderRadius: const BorderRadius.vertical(
+                                      top: Radius.circular(9),
+                                    ),
+                                    child: Image.network(
+                                      photo.downloadUrl,
+                                      fit: BoxFit.cover,
+                                      errorBuilder: (_, _, _) => Icon(
+                                        Icons.image_outlined,
+                                        color: colors.outline,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                                Padding(
+                                  padding: const EdgeInsets.all(6),
+                                  child: Text(
+                                    photo.title,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    textAlign: TextAlign.center,
+                                    style: Theme.of(
+                                      context,
+                                    ).textTheme.labelSmall,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        );
+                      },
+                    ),
             ),
           ],
         ),
       ),
-    ],
-  );
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Close'),
+        ),
+      ],
+    );
+  }
 }

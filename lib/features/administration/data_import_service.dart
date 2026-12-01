@@ -12,6 +12,8 @@ import 'package:sqflite_common/sqlite_api.dart';
 
 import '../../activation/activation_service.dart';
 import '../../core/common/controlling/controlling_engine.dart';
+import '../../core/common/image_process/image_process_engine.dart';
+import '../../core/common/image_process/media_backup_bundle.dart';
 import '../../core/common/print/printer_models.dart';
 import '../../core/common/sync/infrastructure/infrastructure_engine.dart';
 import '../../core/common/sync/sync_policy.dart';
@@ -3896,6 +3898,11 @@ class AdministrationService {
         createdAtMs: now,
         integrity: 'ok',
       );
+      final mediaRoot = await ImageProcessEngine.instance.mediaRootDirectory();
+      final mediaFilesCount = await MediaBackupBundle.packMediaOnly(
+        mediaRoot: mediaRoot,
+        destinationFile: File(path.join(snapDir.path, 'media_bundle.kmba')),
+      );
       await File(path.join(snapDir.path, 'manifest.json')).writeAsString(
         jsonEncode({
           'tenant_uid': record.tenantUid,
@@ -3908,6 +3915,7 @@ class AdministrationService {
           'created_at_ms': record.createdAtMs,
           'integrity': record.integrity,
           'encrypted': true,
+          'media_files_count': mediaFilesCount,
         }),
         flush: true,
       );
@@ -4160,6 +4168,18 @@ class AdministrationService {
           },
         );
       });
+      final mediaBundleFile = File(
+        path.join(candidate.directoryPath, 'media_bundle.kmba'),
+      );
+      if (await mediaBundleFile.exists()) {
+        final mediaRoot =
+            await ImageProcessEngine.instance.mediaRootDirectory();
+        await MediaBackupBundle.unpack(
+          bundleBytes: await mediaBundleFile.readAsBytes(),
+          mediaRoot: mediaRoot,
+        );
+        ImageProcessEngine.instance.reloadAllCaches();
+      }
       if (await rollbackFile.exists()) await rollbackFile.delete();
       controller?.resume();
       return check;
@@ -4175,6 +4195,90 @@ class AdministrationService {
       }
       await database.open();
       controller?.resume();
+      rethrow;
+    }
+  }
+
+  /// Packages an encrypted backup snapshot together with all local offline
+  /// media (`kallah_media/`) into a single `.kallahbackup` export payload.
+  Future<Uint8List> exportBackupBundle(AdminBackupRecord backup) async {
+    final dbFile = File(backup.filePath);
+    final manifestFile = File(path.join(backup.directoryPath, 'manifest.json'));
+    final mediaBundleInSnap = File(
+      path.join(backup.directoryPath, 'media_bundle.kmba'),
+    );
+    if (await mediaBundleInSnap.exists()) {
+      // Unpack the snapshot's exact media state into a temp dir so the exported
+      // bundle carries the exact photos captured with this backup.
+      final tempDir = await Directory.systemTemp.createTemp('kallah_exp_');
+      try {
+        final tempMedia = Directory(path.join(tempDir.path, 'kallah_media'));
+        await MediaBackupBundle.unpack(
+          bundleBytes: await mediaBundleInSnap.readAsBytes(),
+          mediaRoot: tempMedia,
+        );
+        return await MediaBackupBundle.pack(
+          dbFile: dbFile,
+          manifestFile: manifestFile,
+          mediaRoot: tempMedia,
+        );
+      } finally {
+        if (await tempDir.exists()) await tempDir.delete(recursive: true);
+      }
+    }
+    final liveMediaRoot =
+        await ImageProcessEngine.instance.mediaRootDirectory();
+    return MediaBackupBundle.pack(
+      dbFile: dbFile,
+      manifestFile: manifestFile,
+      mediaRoot: liveMediaRoot,
+    );
+  }
+
+  /// Imports an exported `.kallahbackup` bundle (encrypted DB + local photos)
+  /// into the local backups directory so it can be verified and restored.
+  Future<({String directoryPath, int mediaFilesCount})> importBackupBundle(
+    Uint8List bundleBytes, {
+    Directory? backupDirOverride,
+  }) async {
+    if (!MediaBackupBundle.isBundleBytes(bundleBytes)) {
+      throw const FormatException(
+        'Selected file is not a valid KALLAH backup bundle (.kallahbackup).',
+      );
+    }
+    final rootDir = await _resolveBackupDir(override: backupDirOverride);
+    final now = DateTime.now().toUtc().millisecondsSinceEpoch;
+    final snapDir = Directory(
+      path.join(rootDir.path, 'kallah_backup_import_$now'),
+    );
+    final tempMedia = Directory(path.join(snapDir.path, '_media_stage'));
+    await snapDir.create(recursive: true);
+    try {
+      final manifestFile = File(path.join(snapDir.path, 'manifest.json'));
+      final result = await MediaBackupBundle.unpack(
+        bundleBytes: bundleBytes,
+        mediaRoot: tempMedia,
+        extractDbDir: snapDir,
+        extractManifestTo: manifestFile,
+      );
+      if (result.dbFileName == null || !await manifestFile.exists()) {
+        throw const FormatException(
+          'Backup bundle is missing database or manifest.',
+        );
+      }
+      var packedMedia = 0;
+      if (result.mediaFilesRestored > 0 && await tempMedia.exists()) {
+        packedMedia = await MediaBackupBundle.packMediaOnly(
+          mediaRoot: tempMedia,
+          destinationFile: File(path.join(snapDir.path, 'media_bundle.kmba')),
+        );
+      }
+      if (await tempMedia.exists()) {
+        await tempMedia.delete(recursive: true);
+      }
+      return (directoryPath: snapDir.path, mediaFilesCount: packedMedia);
+    } catch (_) {
+      if (await snapDir.exists()) await snapDir.delete(recursive: true);
       rethrow;
     }
   }

@@ -1,10 +1,9 @@
-import 'dart:io';
-
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
 import '../../activation/activation_service.dart';
 import '../../core/common/controlling/controlling_engine.dart';
+import '../../core/common/image_process/media_sync_service.dart';
 import '../../core/common/sync/infrastructure/infrastructure_engine.dart';
 import '../../core/database/app_database.dart';
 import 'data_import_service.dart';
@@ -262,21 +261,53 @@ class _BackupSyncPageState extends State<BackupSyncPage> {
   }
 
   Future<void> _exportBackupCopy(AdminBackupRecord backup) async {
+    setState(() {
+      _busy = true;
+      _error = null;
+      _message = null;
+    });
     try {
-      final file = File(backup.filePath);
-      final bytes = await file.readAsBytes();
+      final bytes = await _service!.exportBackupBundle(backup);
       final saved = await FilePicker.saveFile(
-        dialogTitle: 'Export encrypted backup copy',
-        fileName: 'kallah_backup_${backup.createdAtMs}_${backup.fileName}',
+        dialogTitle: 'Export encrypted backup with all local photos',
+        fileName: 'kallah_backup_${backup.createdAtMs}.kallahbackup',
         bytes: bytes,
       );
       if (saved != null && mounted) {
         setState(
-          () => _message = 'Encrypted backup copy exported (encryption key is NOT included).',
+          () => _message =
+              'Exported encrypted backup + local photos (${_formatBytes(bytes.length)}; encryption key is NOT included).',
         );
       }
     } catch (e) {
       if (mounted) setState(() => _error = e.toString());
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _importBackupCopy() async {
+    setState(() {
+      _busy = true;
+      _error = null;
+      _message = null;
+    });
+    try {
+      final picked = await FilePicker.pickFile(type: FileType.any);
+      if (picked == null) return;
+      final bytes = await picked.readAsBytes();
+      final res = await _service!.importBackupBundle(bytes);
+      await _load();
+      if (mounted) {
+        setState(
+          () => _message =
+              'Imported backup bundle (${res.mediaFilesCount} local photo file(s) included). Tap "Preview Restore" to apply.',
+        );
+      }
+    } catch (e) {
+      if (mounted) setState(() => _error = e.toString());
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
   }
 
@@ -296,10 +327,17 @@ class _BackupSyncPageState extends State<BackupSyncPage> {
     try {
       ctrl.request({SyncChannel.outbox, SyncChannel.recovery});
       final ok = await ctrl.refreshAll();
+      final mediaSummary = await MediaSyncService.instance.syncNow();
       await _load();
       if (mounted) {
+        final mediaInfo =
+            mediaSummary.uploadedCount > 0 || mediaSummary.pulledCount > 0
+            ? ' Photos synced: ↑${mediaSummary.uploadedCount} ↓${mediaSummary.pulledCount}.'
+            : '';
         setState(
-          () => _message = ok ? 'Sync retry completed.' : 'Sync retry queued; automatic backoff will retry if Hosting is unreachable.',
+          () => _message = ok
+              ? 'Sync retry completed.$mediaInfo'
+              : 'Sync retry queued; automatic backoff will retry if Hosting is unreachable.$mediaInfo',
         );
       }
     } catch (e) {
@@ -538,6 +576,14 @@ class _BackupSyncPageState extends State<BackupSyncPage> {
                         icon: const Icon(Icons.verified_outlined, size: 18),
                         label: const Text('Verify DB Integrity'),
                       ),
+                    ),
+                    const SizedBox(width: 8),
+                    OutlinedButton.icon(
+                      onPressed: (_busy || !actor.isManagerOrOwner)
+                          ? null
+                          : _importBackupCopy,
+                      icon: const Icon(Icons.upload_file_outlined, size: 18),
+                      label: const Text('Import'),
                     ),
                     const SizedBox(width: 10),
                     SizedBox(

@@ -6,6 +6,7 @@ import '../../../activation/secure_device_store.dart';
 import '../../database/app_database.dart';
 import '../app_data_provider.dart';
 import '../device_data_access/device_data_request_engine.dart';
+import '../image_process/media_sync_service.dart';
 import '../sync/business_transaction/business_transaction_engine.dart';
 import '../sync/infrastructure/infrastructure_engine.dart';
 import '../sync/system_sync/system_sync_engine.dart';
@@ -50,11 +51,14 @@ class ControllingEngine {
          database,
          sessionProvider,
          channel: commandChannel,
-       ) {
+       ),
+       _sessionProvider = sessionProvider {
+    MediaSyncService.instance.attachSessionProvider(sessionProvider);
     _subscription = database.outboxCommitted.listen(
       (_) => request({SyncChannel.outbox}),
     );
   }
+  final Future<ActivationSession> Function() _sessionProvider;
   final AppDataProvider _provider;
   final SystemSyncEngine _system;
   final BusinessTransactionEngine _business;
@@ -308,6 +312,21 @@ class ControllingEngine {
             work.contains(SyncChannel.commands)) {
           await _requests.check(active);
         }
+        // Best-effort offline-first media sync (original files only in R2;
+        // never blocks business sync or puts core channels into retry hold).
+        if (active() &&
+            (work.contains(SyncChannel.outbox) ||
+                work.contains(SyncChannel.recovery) ||
+                work.contains(SyncChannel.page))) {
+          try {
+            await MediaSyncService.instance.syncNow();
+          } catch (mediaError) {
+            developer.log(
+              'Media sync postponed: $mediaError',
+              name: 'Kallah.MediaSync',
+            );
+          }
+        }
         infrastructure.recovered();
       } catch (error) {
         if (error is FormatException ||
@@ -360,6 +379,7 @@ class ControllingEngine {
 
   Future<void> dispose() async {
     _disposed = true;
+    MediaSyncService.instance.detachSessionProvider(_sessionProvider);
     pause();
     _system.dispose();
     infrastructure.dispose();
