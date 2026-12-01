@@ -101,6 +101,7 @@ class LocalEntityMediaMeta {
     required this.activeExtension,
     required this.activeUpdatedAtMs,
     required this.pendingUpload,
+    this.thumbVersion = 1,
     this.r2ObjectKey,
     this.history = const [],
   });
@@ -112,11 +113,13 @@ class LocalEntityMediaMeta {
   final String activeExtension;
   final int activeUpdatedAtMs;
   final bool pendingUpload;
+  final int thumbVersion;
   final String? r2ObjectKey;
   final List<LocalMediaHistoryEntry> history;
 
   Map<String, Object?> toJson() => {
     'schema': 1,
+    'thumb_version': thumbVersion,
     'entity_kind': entityKind,
     'entity_uid': entityUid,
     if (entityName.isNotEmpty) 'entity_name': entityName,
@@ -140,6 +143,7 @@ class LocalEntityMediaMeta {
           .toLowerCase(),
       activeUpdatedAtMs: (json['active_updated_at_ms'] as num?)?.toInt() ?? 0,
       pendingUpload: json['pending_upload'] == true,
+      thumbVersion: (json['thumb_version'] as num?)?.toInt() ?? 1,
       r2ObjectKey: json['r2_object_key']?.toString(),
       history: rawHistory
           .whereType<Map>()
@@ -211,9 +215,11 @@ class ImageProcessEngine {
   final Future<Directory> Function() _documentsDirectory;
   static final ImageProcessEngine instance = ImageProcessEngine._();
 
-  static const int windowsThumbSize = 256;
-  static const int mobileThumbSize = 160;
+  static const int windowsThumbSize = 512;
+  static const int mobileThumbSize = 480;
+  static const int currentThumbVersion = 2;
   static const int maxHistoryEntries = 10;
+  final Set<String> _upgradedThumbKeys = <String>{};
 
   /// Optional background sync nudge invoked when a non-draft local image is
   /// saved, switched from history, or removed. Wired by [MediaSyncService].
@@ -605,7 +611,7 @@ class ImageProcessEngine {
         throw ArgumentError('Image exceeds 24 megapixels');
       }
       final longest = max(descriptor.width, descriptor.height);
-      final scale = longest > 1024 ? 1024 / longest : 1.0;
+      final scale = longest > 1536 ? 1536 / longest : 1.0;
       codec = await descriptor.instantiateCodec(
         targetWidth: max(1, (descriptor.width * scale).round()),
         targetHeight: max(1, (descriptor.height * scale).round()),
@@ -658,6 +664,7 @@ class ImageProcessEngine {
         activeExtension: normalizedExt,
         activeUpdatedAtMs: nowMs,
         pendingUpload: markPendingUpload && !entityUid.startsWith('draft_'),
+        thumbVersion: currentThumbVersion,
         r2ObjectKey: r2ObjectKey,
         history: mergedHistory,
       );
@@ -1074,8 +1081,97 @@ class ImageProcessEngine {
     );
     _resolvedCache[_cacheKey(entityKind, entityUid)] =
         result.preferredThumbPath;
+
+    // Lazily upgrade older 160px/256px local thumbnails once in the background
+    // from the already-local original file (zero network, zero blocking).
+    final upgradeKey = _cacheKey(entityKind, entityUid);
+    if (!_upgradedThumbKeys.contains(upgradeKey) && await dir.exists()) {
+      final meta = await _readMetaInDir(dir, entityKind, entityUid);
+      if (meta != null && meta.thumbVersion < currentThumbVersion) {
+        _upgradedThumbKeys.add(upgradeKey);
+        unawaited(
+          _upgradeThumbnailsFromOriginal(
+            entityKind: entityKind,
+            entityUid: entityUid,
+            originalPath: paths[0],
+            windowsThumbPath: paths[1],
+            mobileThumbPath: paths[2],
+          ),
+        );
+      } else {
+        _upgradedThumbKeys.add(upgradeKey);
+      }
+    }
     return result;
   }
+
+  Future<void> _upgradeThumbnailsFromOriginal({
+    required String entityKind,
+    required String entityUid,
+    required String originalPath,
+    required String windowsThumbPath,
+    required String mobileThumbPath,
+  }) => _mutate(entityKind, entityUid, () async {
+    try {
+      final origFile = File(originalPath);
+      if (!await origFile.exists()) return;
+      final bytes = await origFile.readAsBytes();
+      if (bytes.isEmpty) return;
+      final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
+      ui.ImageDescriptor? descriptor;
+      ui.Codec? codec;
+      ui.Image? sourceImage;
+      try {
+        descriptor = await ui.ImageDescriptor.encoded(buffer);
+        if (descriptor.width * descriptor.height > maxPixels) return;
+        final longest = max(descriptor.width, descriptor.height);
+        final scale = longest > 1536 ? 1536 / longest : 1.0;
+        codec = await descriptor.instantiateCodec(
+          targetWidth: max(1, (descriptor.width * scale).round()),
+          targetHeight: max(1, (descriptor.height * scale).round()),
+        );
+        sourceImage = (await codec.getNextFrame()).image;
+        final win = await _cropAndResize(sourceImage, windowsThumbSize);
+        final mob = await _cropAndResize(sourceImage, mobileThumbSize);
+        await File(windowsThumbPath).writeAsBytes(win, flush: true);
+        await File(mobileThumbPath).writeAsBytes(mob, flush: true);
+        _evictFile(windowsThumbPath);
+        _evictFile(mobileThumbPath);
+      } finally {
+        sourceImage?.dispose();
+        codec?.dispose();
+        descriptor?.dispose();
+        buffer.dispose();
+      }
+      final dir = await _mediaDir(entityKind, entityUid);
+      final meta = await _readMetaInDir(dir, entityKind, entityUid);
+      if (meta != null) {
+        await _writeMetaAtomic(
+          dir,
+          LocalEntityMediaMeta(
+            entityKind: meta.entityKind,
+            entityUid: meta.entityUid,
+            entityName: meta.entityName,
+            activeSha256: meta.activeSha256,
+            activeExtension: meta.activeExtension,
+            activeUpdatedAtMs: meta.activeUpdatedAtMs,
+            pendingUpload: meta.pendingUpload,
+            thumbVersion: currentThumbVersion,
+            r2ObjectKey: meta.r2ObjectKey,
+            history: meta.history,
+          ),
+        );
+      }
+      final preferred =
+          (!kIsWeb &&
+              (Platform.isWindows || Platform.isLinux || Platform.isMacOS))
+          ? windowsThumbPath
+          : mobileThumbPath;
+      _notifyChanged(entityKind, entityUid, preferred);
+    } catch (_) {
+      // Non-fatal: existing thumbnail remains usable.
+    }
+  });
 
   Future<void> clear({
     required String entityKind,
@@ -1391,6 +1487,11 @@ class _EntityImageAvatarState extends State<EntityImageAvatar> {
         }
         final resolved = ImageProcessEngine.resolvePlatformPath(raw);
         if (resolved != null) {
+          final dpr = MediaQuery.maybeDevicePixelRatioOf(context) ?? 2.0;
+          final decodeWidth = (widget.size * dpr).round().clamp(
+            64,
+            ImageProcessEngine.windowsThumbSize,
+          );
           return ClipRRect(
             borderRadius: BorderRadius.circular(12),
             child: Image.file(
@@ -1400,6 +1501,9 @@ class _EntityImageAvatarState extends State<EntityImageAvatar> {
               ),
               width: widget.size,
               height: widget.size,
+              cacheWidth: decodeWidth,
+              filterQuality: FilterQuality.medium,
+              gaplessPlayback: true,
               fit: BoxFit.cover,
               errorBuilder: (_, _, _) => _fallback(theme),
             ),
@@ -1480,7 +1584,6 @@ class EntityImagePickerField extends StatefulWidget {
 class _EntityImagePickerFieldState extends State<EntityImagePickerField> {
   String? _currentPath;
   List<LocalMediaHistoryEntry> _history = const [];
-  bool _busy = false;
 
   ImageProcessEngine get _engine => widget.engine ?? ImageProcessEngine.instance;
 
@@ -1490,11 +1593,6 @@ class _EntityImagePickerFieldState extends State<EntityImagePickerField> {
   bool get _hasValidName =>
       !widget.requireNameBeforeImage ||
       ImageProcessEngine.isValidEntityName(_effectiveLabel);
-
-  bool get _supportsOnlineCatalog {
-    final kind = widget.entityKind.toLowerCase();
-    return kind == 'product' || kind == 'category';
-  }
 
   void _onLabelChanged() {
     if (mounted) setState(() {});
@@ -1563,324 +1661,71 @@ class _EntityImagePickerFieldState extends State<EntityImagePickerField> {
     }
   }
 
-  Future<void> _refreshHistoryOnly() async {
-    if (widget.entityUid.trim().isEmpty) return;
-    final history = await _engine.listLocalHistory(
-      entityKind: widget.entityKind,
-      entityUid: widget.entityUid,
-    );
-    if (mounted) setState(() => _history = history);
-  }
-
-  Future<void> _pick() async {
+  Future<void> _openEditImageDialog() async {
     if (!_ensureValidNameOrWarn()) return;
-    setState(() => _busy = true);
-    try {
-      await widget.authorize?.call();
-      final result = await _engine.pickAndProcess(
-        entityKind: widget.entityKind,
-        entityUid: widget.entityUid,
-        entityName: _effectiveLabel,
-        authorize: widget.authorize,
-      );
-      if (!mounted) return;
-      if (result != null) {
-        setState(() => _currentPath = result.preferredThumbPath);
-        widget.onChanged(result);
-        await _refreshHistoryOnly();
-      }
-    } catch (error) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Image could not be saved: $error')),
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  Future<void> _activateHistory(LocalMediaHistoryEntry entry) async {
-    if (_busy || entry.isActive) return;
-    setState(() => _busy = true);
-    try {
-      await widget.authorize?.call();
-      final result = await _engine.activateFromHistory(
-        entityKind: widget.entityKind,
-        entityUid: widget.entityUid,
-        sha256: entry.sha256,
-        markPendingUpload: true,
-      );
-      if (!mounted) return;
-      if (result != null) {
-        setState(() => _currentPath = result.preferredThumbPath);
-        widget.onChanged(result);
-        await _refreshHistoryOnly();
-      }
-    } catch (error) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Could not switch local image: $error')),
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  Future<void> _openOnlineCatalogPicker() async {
-    if (!_ensureValidNameOrWarn()) return;
-    final searchFn = widget.searchOnlinePhotos ?? _engine.onlineCatalogSearch;
-    final downloadFn =
-        widget.downloadOnlinePhoto ?? _engine.onlineCatalogDownload;
-    if (searchFn == null || downloadFn == null) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text(
-              'Online photo catalog requires an active signed-in POS session.',
-            ),
-          ),
-        );
-      }
-      return;
-    }
-    final picked = await showDialog<OnlineCatalogPhoto>(
+    await showDialog<void>(
       context: context,
-      builder: (ctx) => _OnlineCatalogPhotoDialog(
-        entityKind: widget.entityKind,
-        initialQuery: _effectiveLabel,
-        searchOnlinePhotos: searchFn,
-      ),
-    );
-    if (picked == null || !mounted) return;
-    setState(() => _busy = true);
-    try {
-      await widget.authorize?.call();
-      final result = await downloadFn(
-        photo: picked,
+      builder: (ctx) => _UnifiedEditImageDialog(
         entityKind: widget.entityKind,
         entityUid: widget.entityUid,
-        entityName: _effectiveLabel,
-      );
-      if (!mounted) return;
-      setState(() => _currentPath = result.preferredThumbPath);
-      widget.onChanged(result);
-      await _refreshHistoryOnly();
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Saved "${picked.title}" locally for offline use.'),
-          ),
-        );
-      }
-    } catch (error) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed to download photo: $error')),
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  Future<void> _openPromptBuilderDialog() async {
-    if (!_ensureValidNameOrWarn()) return;
-    final copied = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => _EntityImagePromptDialog(
-        entityKind: widget.entityKind,
         initialSubject: _effectiveLabel,
+        initialPath: _currentPath,
+        initialHistory: _history,
+        engine: _engine,
+        authorize: widget.authorize,
+        searchOnlinePhotos: widget.searchOnlinePhotos,
+        downloadOnlinePhoto: widget.downloadOnlinePhoto,
+        onImageUpdated: (result, history) {
+          if (!mounted) return;
+          setState(() {
+            _currentPath = result?.preferredThumbPath;
+            _history = history;
+          });
+          widget.onChanged(result);
+        },
       ),
     );
-    if (copied == true && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-            'AI image prompt copied! Paste it into Gemini or ChatGPT, then upload the generated image here.',
-          ),
-        ),
-      );
-    }
-  }
-
-  Future<void> _clear() async {
-    if (_busy) return;
-    setState(() => _busy = true);
-    try {
-      await widget.authorize?.call();
-      await _engine.clear(
-        entityKind: widget.entityKind,
-        entityUid: widget.entityUid,
-      );
-      if (!mounted) return;
-      setState(() => _currentPath = null);
-      widget.onChanged(null);
-      await _refreshHistoryOnly();
-    } catch (error) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Image could not be removed: $error')),
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
+    await _loadCurrentAndHistory();
   }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      mainAxisSize: MainAxisSize.min,
+    return Row(
       children: [
-        Row(
-          children: [
-            EntityImageAvatar(
-              entityKind: widget.entityKind,
-              imagePath: _currentPath,
-              label: _effectiveLabel,
-              size: 52,
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    !_hasValidName
-                        ? 'Enter name first to add or fetch an image'
-                        : _currentPath == null
-                        ? 'Default icon (auto-matched)'
-                        : 'Saved locally (offline-first + auto-sync)',
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: !_hasValidName ? colors.error : null,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 6,
-                    children: [
-                      OutlinedButton.icon(
-                        onPressed: _busy ? null : _pick,
-                        icon: const Icon(
-                          Icons.photo_library_outlined,
-                          size: 16,
-                        ),
-                        label: Text(_busy ? 'Processing...' : 'Upload Image'),
-                      ),
-                      if (_supportsOnlineCatalog)
-                        OutlinedButton.icon(
-                          key: const ValueKey('fetch-online-photos-btn'),
-                          onPressed: _busy ? null : _openOnlineCatalogPicker,
-                          icon: const Icon(
-                            Icons.cloud_download_outlined,
-                            size: 16,
-                          ),
-                          label: const Text('Fetch Online Photos'),
-                        ),
-                      OutlinedButton.icon(
-                        key: const ValueKey('ai-image-prompt-btn'),
-                        onPressed: _busy ? null : _openPromptBuilderDialog,
-                        icon: const Icon(Icons.auto_awesome_outlined, size: 16),
-                        label: const Text('Prompt'),
-                      ),
-                      if (_currentPath != null)
-                        TextButton(
-                          onPressed: _busy ? null : _clear,
-                          child: const Text('Remove'),
-                        ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          ],
+        EntityImageAvatar(
+          entityKind: widget.entityKind,
+          imagePath: _currentPath,
+          label: _effectiveLabel,
+          size: 56,
         ),
-        if (_history.isNotEmpty) ...[
-          const SizedBox(height: 8),
-          Text(
-            'Recommended (Saved Locally)',
-            style: theme.textTheme.labelSmall?.copyWith(
-              color: colors.onSurfaceVariant,
-              fontWeight: FontWeight.w600,
-            ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                !_hasValidName
+                    ? 'Enter name first to edit image'
+                    : _currentPath == null
+                    ? 'Default icon (auto-matched)'
+                    : 'Saved locally (HD offline + auto-sync)',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: !_hasValidName ? colors.error : null,
+                ),
+              ),
+              const SizedBox(height: 6),
+              OutlinedButton.icon(
+                key: const ValueKey('edit-image-btn'),
+                onPressed: _openEditImageDialog,
+                icon: const Icon(Icons.edit_outlined, size: 16),
+                label: const Text('Edit Image'),
+              ),
+            ],
           ),
-          const SizedBox(height: 6),
-          SizedBox(
-            height: 54,
-            child: ListView.separated(
-              scrollDirection: Axis.horizontal,
-              itemCount: _history.length,
-              separatorBuilder: (_, _) => const SizedBox(width: 8),
-              itemBuilder: (_, index) {
-                final item = _history[index];
-                final selected = item.isActive;
-                return Tooltip(
-                  message: selected
-                      ? 'Active local photo'
-                      : 'Tap to reuse this saved local photo',
-                  child: InkWell(
-                    key: ValueKey('local-history-${item.sha256.substring(0, 8)}'),
-                    borderRadius: BorderRadius.circular(10),
-                    onTap: _busy ? null : () => _activateHistory(item),
-                    child: Container(
-                      width: 52,
-                      height: 52,
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(10),
-                        border: Border.all(
-                          color: selected
-                              ? colors.primary
-                              : colors.outlineVariant,
-                          width: selected ? 2.2 : 1,
-                        ),
-                      ),
-                      child: Stack(
-                        fit: StackFit.expand,
-                        children: [
-                          ClipRRect(
-                            borderRadius: BorderRadius.circular(8),
-                            child: Image.file(
-                              File(item.resolvedThumbPath),
-                              fit: BoxFit.cover,
-                              errorBuilder: (_, _, _) => Icon(
-                                Icons.broken_image_outlined,
-                                size: 20,
-                                color: colors.outline,
-                              ),
-                            ),
-                          ),
-                          if (selected)
-                            Positioned(
-                              right: 2,
-                              bottom: 2,
-                              child: Container(
-                                decoration: BoxDecoration(
-                                  color: colors.primary,
-                                  shape: BoxShape.circle,
-                                ),
-                                padding: const EdgeInsets.all(2),
-                                child: Icon(
-                                  Icons.check,
-                                  size: 11,
-                                  color: colors.onPrimary,
-                                ),
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
-                  ),
-                );
-              },
-            ),
-          ),
-        ],
+        ),
       ],
     );
   }
@@ -2078,27 +1923,68 @@ class _OnlineCatalogPhotoDialogState extends State<_OnlineCatalogPhotoDialog> {
   }
 }
 
-class _EntityImagePromptDialog extends StatefulWidget {
-  const _EntityImagePromptDialog({
+class _UnifiedEditImageDialog extends StatefulWidget {
+  const _UnifiedEditImageDialog({
     required this.entityKind,
+    required this.entityUid,
     required this.initialSubject,
+    required this.initialPath,
+    required this.initialHistory,
+    required this.engine,
+    required this.authorize,
+    required this.searchOnlinePhotos,
+    required this.downloadOnlinePhoto,
+    required this.onImageUpdated,
   });
 
   final String entityKind;
+  final String entityUid;
   final String initialSubject;
+  final String? initialPath;
+  final List<LocalMediaHistoryEntry> initialHistory;
+  final ImageProcessEngine engine;
+  final Future<void> Function()? authorize;
+  final Future<List<OnlineCatalogPhoto>> Function({
+    required String entityKind,
+    required String query,
+    int limit,
+  })?
+  searchOnlinePhotos;
+  final Future<ProcessedEntityImage> Function({
+    required OnlineCatalogPhoto photo,
+    required String entityKind,
+    required String entityUid,
+    String? entityName,
+  })?
+  downloadOnlinePhoto;
+  final void Function(
+    ProcessedEntityImage? result,
+    List<LocalMediaHistoryEntry> history,
+  )
+  onImageUpdated;
 
   @override
-  State<_EntityImagePromptDialog> createState() =>
-      _EntityImagePromptDialogState();
+  State<_UnifiedEditImageDialog> createState() =>
+      _UnifiedEditImageDialogState();
 }
 
-class _EntityImagePromptDialogState extends State<_EntityImagePromptDialog> {
+class _UnifiedEditImageDialogState extends State<_UnifiedEditImageDialog> {
   late final TextEditingController _subjectController;
   late final TextEditingController _text1Controller;
   late final TextEditingController _text2Controller;
+  String? _currentPath;
+  List<LocalMediaHistoryEntry> _history = const [];
+  bool _busy = false;
   bool _blurredBackground = true;
   bool _relatedIngredients = true;
   String _text1Language = 'English';
+  String? _bannerMessage;
+  bool _bannerIsError = false;
+
+  bool get _supportsOnlineCatalog {
+    final kind = widget.entityKind.toLowerCase();
+    return kind == 'product' || kind == 'category';
+  }
 
   bool get _showIngredients =>
       EntityImagePromptBuilder.supportsRelatedIngredients(widget.entityKind);
@@ -2106,9 +1992,13 @@ class _EntityImagePromptDialogState extends State<_EntityImagePromptDialog> {
   @override
   void initState() {
     super.initState();
+    _currentPath = widget.initialPath;
+    _history = widget.initialHistory;
     _subjectController = TextEditingController(text: widget.initialSubject);
-    _text1Controller = TextEditingController();
+    // Default Text 1 pre-filled with the product/entity name.
+    _text1Controller = TextEditingController(text: widget.initialSubject);
     _text2Controller = TextEditingController();
+    _refreshFromDisk();
   }
 
   @override
@@ -2117,6 +2007,208 @@ class _EntityImagePromptDialogState extends State<_EntityImagePromptDialog> {
     _text1Controller.dispose();
     _text2Controller.dispose();
     super.dispose();
+  }
+
+  Future<void> _refreshFromDisk() async {
+    if (widget.entityUid.trim().isEmpty) return;
+    try {
+      final existing = await widget.engine.resolveExisting(
+        entityKind: widget.entityKind,
+        entityUid: widget.entityUid,
+      );
+      final history = await widget.engine.listLocalHistory(
+        entityKind: widget.entityKind,
+        entityUid: widget.entityUid,
+      );
+      if (!mounted) return;
+      setState(() {
+        _currentPath = existing?.preferredThumbPath;
+        _history = history;
+      });
+    } catch (_) {}
+  }
+
+  Future<void> _uploadFromDevice() async {
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _bannerMessage = null;
+      _bannerIsError = false;
+    });
+    try {
+      await widget.authorize?.call();
+      final result = await widget.engine.pickAndProcess(
+        entityKind: widget.entityKind,
+        entityUid: widget.entityUid,
+        entityName: _subjectController.text.trim(),
+        authorize: widget.authorize,
+      );
+      if (!mounted) return;
+      if (result != null) {
+        final history = await widget.engine.listLocalHistory(
+          entityKind: widget.entityKind,
+          entityUid: widget.entityUid,
+        );
+        if (!mounted) return;
+        setState(() {
+          _currentPath = result.preferredThumbPath;
+          _history = history;
+          _bannerMessage = 'Image saved locally (HD thumbnail ready).';
+          _bannerIsError = false;
+        });
+        widget.onImageUpdated(result, history);
+      }
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _bannerMessage = 'Image could not be saved: $error';
+          _bannerIsError = true;
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _activateHistory(LocalMediaHistoryEntry entry) async {
+    if (_busy || entry.isActive) return;
+    setState(() {
+      _busy = true;
+      _bannerMessage = null;
+      _bannerIsError = false;
+    });
+    try {
+      await widget.authorize?.call();
+      final result = await widget.engine.activateFromHistory(
+        entityKind: widget.entityKind,
+        entityUid: widget.entityUid,
+        sha256: entry.sha256,
+        markPendingUpload: true,
+      );
+      if (!mounted) return;
+      if (result != null) {
+        final history = await widget.engine.listLocalHistory(
+          entityKind: widget.entityKind,
+          entityUid: widget.entityUid,
+        );
+        if (!mounted) return;
+        setState(() {
+          _currentPath = result.preferredThumbPath;
+          _history = history;
+          _bannerMessage = 'Switched to saved local photo.';
+          _bannerIsError = false;
+        });
+        widget.onImageUpdated(result, history);
+      }
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _bannerMessage = 'Could not switch local image: $error';
+          _bannerIsError = true;
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _fetchOnlinePhotos() async {
+    if (_busy) return;
+    final searchFn =
+        widget.searchOnlinePhotos ?? widget.engine.onlineCatalogSearch;
+    final downloadFn =
+        widget.downloadOnlinePhoto ?? widget.engine.onlineCatalogDownload;
+    if (searchFn == null || downloadFn == null) {
+      setState(() {
+        _bannerMessage =
+            'Online photo catalog requires an active signed-in POS session.';
+        _bannerIsError = true;
+      });
+      return;
+    }
+    final picked = await showDialog<OnlineCatalogPhoto>(
+      context: context,
+      builder: (ctx) => _OnlineCatalogPhotoDialog(
+        entityKind: widget.entityKind,
+        initialQuery: _subjectController.text.trim(),
+        searchOnlinePhotos: searchFn,
+      ),
+    );
+    if (picked == null || !mounted) return;
+    setState(() {
+      _busy = true;
+      _bannerMessage = null;
+      _bannerIsError = false;
+    });
+    try {
+      await widget.authorize?.call();
+      final result = await downloadFn(
+        photo: picked,
+        entityKind: widget.entityKind,
+        entityUid: widget.entityUid,
+        entityName: _subjectController.text.trim(),
+      );
+      if (!mounted) return;
+      final history = await widget.engine.listLocalHistory(
+        entityKind: widget.entityKind,
+        entityUid: widget.entityUid,
+      );
+      if (!mounted) return;
+      setState(() {
+        _currentPath = result.preferredThumbPath;
+        _history = history;
+        _bannerMessage = 'Saved "${picked.title}" locally for offline use.';
+        _bannerIsError = false;
+      });
+      widget.onImageUpdated(result, history);
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _bannerMessage = 'Failed to download photo: $error';
+          _bannerIsError = true;
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _removeImage() async {
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _bannerMessage = null;
+      _bannerIsError = false;
+    });
+    try {
+      await widget.authorize?.call();
+      await widget.engine.clear(
+        entityKind: widget.entityKind,
+        entityUid: widget.entityUid,
+      );
+      if (!mounted) return;
+      final history = await widget.engine.listLocalHistory(
+        entityKind: widget.entityKind,
+        entityUid: widget.entityUid,
+      );
+      if (!mounted) return;
+      setState(() {
+        _currentPath = null;
+        _history = history;
+        _bannerMessage = 'Active image removed (local history kept below).';
+        _bannerIsError = false;
+      });
+      widget.onImageUpdated(null, history);
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _bannerMessage = 'Image could not be removed: $error';
+          _bannerIsError = true;
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
   }
 
   String get _generatedPrompt => EntityImagePromptBuilder.build(
@@ -2132,17 +2224,20 @@ class _EntityImagePromptDialogState extends State<_EntityImagePromptDialog> {
   Future<void> _copyPrompt() async {
     final subject = _subjectController.text.trim();
     if (!ImageProcessEngine.isValidEntityName(subject)) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            'Enter a valid ${EntityImagePromptBuilder.kindLabel(widget.entityKind).toLowerCase()} name first.',
-          ),
-        ),
-      );
+      setState(() {
+        _bannerMessage =
+            'Enter a valid ${EntityImagePromptBuilder.kindLabel(widget.entityKind).toLowerCase()} name first.';
+        _bannerIsError = true;
+      });
       return;
     }
     await Clipboard.setData(ClipboardData(text: _generatedPrompt));
-    if (mounted) Navigator.of(context).pop(true);
+    if (!mounted) return;
+    setState(() {
+      _bannerMessage =
+          'Prompt copied! Paste into Gemini or ChatGPT, then tap Upload Image above.';
+      _bannerIsError = false;
+    });
   }
 
   @override
@@ -2155,11 +2250,11 @@ class _EntityImagePromptDialogState extends State<_EntityImagePromptDialog> {
     return AlertDialog(
       title: Row(
         children: [
-          Icon(Icons.auto_awesome_outlined, color: colors.primary, size: 22),
+          Icon(Icons.image_outlined, color: colors.primary, size: 22),
           const SizedBox(width: 8),
           Expanded(
             child: Text(
-              'AI Image Prompt · $kindTitle',
+              'Edit Image · $kindTitle',
               overflow: TextOverflow.ellipsis,
             ),
           ),
@@ -2172,6 +2267,204 @@ class _EntityImagePromptDialogState extends State<_EntityImagePromptDialog> {
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
             children: [
+              // ── Top Section: Image Preview, Upload, Online Catalog & Local History ──
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  EntityImageAvatar(
+                    entityKind: widget.entityKind,
+                    imagePath: _currentPath,
+                    label: _subjectController.text.trim(),
+                    size: 84,
+                  ),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          _currentPath == null
+                              ? 'Default icon (auto-matched)'
+                              : 'Saved locally (HD 480–512px + original sync)',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: colors.onSurfaceVariant,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 6,
+                          children: [
+                            FilledButton.tonalIcon(
+                              key: const ValueKey('upload-image-btn'),
+                              onPressed: _busy ? null : _uploadFromDevice,
+                              icon: const Icon(
+                                Icons.photo_library_outlined,
+                                size: 16,
+                              ),
+                              label: Text(
+                                _busy ? 'Processing...' : 'Upload Image',
+                              ),
+                            ),
+                            if (_supportsOnlineCatalog)
+                              OutlinedButton.icon(
+                                key: const ValueKey('fetch-online-photos-btn'),
+                                onPressed: _busy ? null : _fetchOnlinePhotos,
+                                icon: const Icon(
+                                  Icons.cloud_download_outlined,
+                                  size: 16,
+                                ),
+                                label: const Text('Fetch Online Photos'),
+                              ),
+                            if (_currentPath != null)
+                              TextButton.icon(
+                                onPressed: _busy ? null : _removeImage,
+                                icon: const Icon(Icons.delete_outline, size: 16),
+                                label: const Text('Remove'),
+                              ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              if (_bannerMessage != null) ...[
+                const SizedBox(height: 10),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 8,
+                  ),
+                  decoration: BoxDecoration(
+                    color: _bannerIsError
+                        ? colors.errorContainer
+                        : colors.primaryContainer.withValues(alpha: 0.55),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(
+                    _bannerMessage!,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: _bannerIsError
+                          ? colors.onErrorContainer
+                          : colors.onPrimaryContainer,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ),
+              ],
+              if (_history.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                Text(
+                  'Recommended (Saved Locally)',
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    color: colors.onSurfaceVariant,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                SizedBox(
+                  height: 60,
+                  child: ListView.separated(
+                    scrollDirection: Axis.horizontal,
+                    itemCount: _history.length,
+                    separatorBuilder: (_, _) => const SizedBox(width: 8),
+                    itemBuilder: (_, index) {
+                      final item = _history[index];
+                      final selected = item.isActive;
+                      return Tooltip(
+                        message: selected
+                            ? 'Active local photo'
+                            : 'Tap to reuse this saved local photo',
+                        child: InkWell(
+                          key: ValueKey(
+                            'local-history-${item.sha256.substring(0, 8)}',
+                          ),
+                          borderRadius: BorderRadius.circular(10),
+                          onTap: _busy ? null : () => _activateHistory(item),
+                          child: Container(
+                            width: 58,
+                            height: 58,
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(
+                                color: selected
+                                    ? colors.primary
+                                    : colors.outlineVariant,
+                                width: selected ? 2.2 : 1,
+                              ),
+                            ),
+                            child: Stack(
+                              fit: StackFit.expand,
+                              children: [
+                                ClipRRect(
+                                  borderRadius: BorderRadius.circular(8),
+                                  child: Image.file(
+                                    File(item.resolvedThumbPath),
+                                    cacheWidth: 160,
+                                    filterQuality: FilterQuality.medium,
+                                    fit: BoxFit.cover,
+                                    errorBuilder: (_, _, _) => Icon(
+                                      Icons.broken_image_outlined,
+                                      size: 20,
+                                      color: colors.outline,
+                                    ),
+                                  ),
+                                ),
+                                if (selected)
+                                  Positioned(
+                                    right: 2,
+                                    bottom: 2,
+                                    child: Container(
+                                      decoration: BoxDecoration(
+                                        color: colors.primary,
+                                        shape: BoxShape.circle,
+                                      ),
+                                      padding: const EdgeInsets.all(2),
+                                      child: Icon(
+                                        Icons.check,
+                                        size: 11,
+                                        color: colors.onPrimary,
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ],
+
+              // ── Bottom Section (Scroll Down): Built-in AI Image Prompt Generator ──
+              const Divider(height: 26),
+              Row(
+                children: [
+                  Icon(
+                    Icons.auto_awesome_outlined,
+                    color: colors.primary,
+                    size: 19,
+                  ),
+                  const SizedBox(width: 6),
+                  Text(
+                    'AI Image Prompt Generator ($kindTitle)',
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'Generate a custom photorealistic prompt for Gemini / ChatGPT and upload the result above.',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: colors.onSurfaceVariant,
+                ),
+              ),
+              const SizedBox(height: 10),
               TextField(
                 key: const ValueKey('prompt-subject-field'),
                 controller: _subjectController,
@@ -2182,7 +2475,7 @@ class _EntityImagePromptDialogState extends State<_EntityImagePromptDialog> {
                   isDense: true,
                 ),
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: 10),
               Text(
                 'Background',
                 style: theme.textTheme.labelMedium?.copyWith(
@@ -2198,7 +2491,8 @@ class _EntityImagePromptDialogState extends State<_EntityImagePromptDialog> {
                     key: const ValueKey('prompt-bg-yes'),
                     label: const Text('YES · Blurred Bokeh'),
                     selected: _blurredBackground,
-                    onSelected: (_) => setState(() => _blurredBackground = true),
+                    onSelected: (_) =>
+                        setState(() => _blurredBackground = true),
                   ),
                   ChoiceChip(
                     key: const ValueKey('prompt-bg-no'),
@@ -2210,7 +2504,7 @@ class _EntityImagePromptDialogState extends State<_EntityImagePromptDialog> {
                 ],
               ),
               if (_showIngredients) ...[
-                const SizedBox(height: 8),
+                const SizedBox(height: 6),
                 SwitchListTile(
                   key: const ValueKey('prompt-ingredients-switch'),
                   contentPadding: EdgeInsets.zero,
@@ -2224,13 +2518,6 @@ class _EntityImagePromptDialogState extends State<_EntityImagePromptDialog> {
                   onChanged: (v) => setState(() => _relatedIngredients = v),
                 ),
               ],
-              const Divider(height: 20),
-              Text(
-                'Optional Text Overlays (Leave blank for pure photo)',
-                style: theme.textTheme.labelMedium?.copyWith(
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
               const SizedBox(height: 8),
               Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -2242,17 +2529,27 @@ class _EntityImagePromptDialogState extends State<_EntityImagePromptDialog> {
                       controller: _text1Controller,
                       onChanged: (_) => setState(() {}),
                       decoration: InputDecoration(
-                        labelText: 'Text 1 (Bottom Overlay)',
-                        hintText: 'Leave empty for NONE',
+                        labelText: 'Text 1 (Bottom-Right Overlay)',
+                        hintText: 'Clear for pure photo (no text)',
                         isDense: true,
-                        suffixIcon: IconButton(
-                          tooltip: 'Use $kindTitle Name',
-                          icon: const Icon(Icons.copy_all_outlined, size: 18),
-                          onPressed: () => setState(
-                            () => _text1Controller.text =
-                                _subjectController.text.trim(),
-                          ),
-                        ),
+                        suffixIcon: _text1Controller.text.isNotEmpty
+                            ? IconButton(
+                                tooltip: 'Clear Text 1',
+                                icon: const Icon(Icons.close, size: 17),
+                                onPressed: () =>
+                                    setState(() => _text1Controller.clear()),
+                              )
+                            : IconButton(
+                                tooltip: 'Use $kindTitle Name',
+                                icon: const Icon(
+                                  Icons.copy_all_outlined,
+                                  size: 17,
+                                ),
+                                onPressed: () => setState(
+                                  () => _text1Controller.text =
+                                      _subjectController.text.trim(),
+                                ),
+                              ),
                       ),
                     ),
                   ),
@@ -2308,18 +2605,30 @@ class _EntityImagePromptDialogState extends State<_EntityImagePromptDialog> {
                     ),
                 ],
               ),
-              const SizedBox(height: 12),
-              Text(
-                'Generated Prompt Preview',
-                style: theme.textTheme.labelSmall?.copyWith(
-                  color: colors.onSurfaceVariant,
-                  fontWeight: FontWeight.w600,
-                ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'Generated Prompt Preview',
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: colors.onSurfaceVariant,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  FilledButton.icon(
+                    key: const ValueKey('copy-ai-prompt-btn'),
+                    onPressed: _copyPrompt,
+                    icon: const Icon(Icons.copy_outlined, size: 16),
+                    label: const Text('Copy Prompt'),
+                  ),
+                ],
               ),
-              const SizedBox(height: 4),
+              const SizedBox(height: 6),
               Container(
                 width: double.infinity,
-                constraints: const BoxConstraints(maxHeight: 165),
+                constraints: const BoxConstraints(maxHeight: 150),
                 padding: const EdgeInsets.all(10),
                 decoration: BoxDecoration(
                   color: colors.surfaceContainerHighest.withValues(alpha: 0.55),
@@ -2344,14 +2653,8 @@ class _EntityImagePromptDialogState extends State<_EntityImagePromptDialog> {
       ),
       actions: [
         TextButton(
-          onPressed: () => Navigator.of(context).pop(false),
-          child: const Text('Close'),
-        ),
-        FilledButton.icon(
-          key: const ValueKey('copy-ai-prompt-btn'),
-          onPressed: _copyPrompt,
-          icon: const Icon(Icons.copy_outlined, size: 17),
-          label: const Text('Copy Prompt'),
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Done'),
         ),
       ],
     );

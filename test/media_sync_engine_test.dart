@@ -544,6 +544,8 @@ void main() {
           ),
         ),
       );
+      expect(find.byKey(const ValueKey('edit-image-btn')), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('edit-image-btn')));
       for (var i = 0; i < 30; i++) {
         await tester.runAsync(
           () => Future<void>.delayed(const Duration(milliseconds: 20)),
@@ -554,10 +556,11 @@ void main() {
         }
       }
 
+      expect(find.text('Edit Image · Product'), findsOneWidget);
       expect(find.text('Fetch Online Photos'), findsOneWidget);
       expect(find.text('Recommended (Saved Locally)'), findsOneWidget);
 
-      // Tap the previously saved local photo in the Recommended strip.
+      // Tap the previously saved local photo in the Recommended strip inside the unified dialog.
       await tester.tap(
         find.byKey(ValueKey('local-history-${first.sha256.substring(0, 8)}')),
       );
@@ -574,7 +577,7 @@ void main() {
   );
 
   testWidgets(
-    'EntityImagePickerField requires valid entity name before allowing image upload or online fetch',
+    'EntityImagePickerField requires valid entity name before opening unified Edit Image dialog',
     (tester) async {
       final controller = TextEditingController();
       addTearDown(controller.dispose);
@@ -611,13 +614,10 @@ void main() {
         ),
       );
 
-      expect(
-        find.text('Enter name first to add or fetch an image'),
-        findsOneWidget,
-      );
-      await tester.tap(find.byKey(const ValueKey('fetch-online-photos-btn')));
+      expect(find.text('Enter name first to edit image'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('edit-image-btn')));
       await tester.pump();
-      expect(searchCalled, isFalse);
+      expect(find.text('Edit Image · Product'), findsNothing);
       expect(
         find.text(
           'Please enter a valid product name first before adding an image.',
@@ -625,10 +625,14 @@ void main() {
         findsOneWidget,
       );
 
-      // Typing a valid product name immediately unlocks the picker live.
+      // Typing a valid product name unlocks the unified Edit Image dialog live.
       controller.text = 'Lemon Tea';
       await tester.pump();
       expect(find.text('Default icon (auto-matched)'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('edit-image-btn')));
+      await tester.pumpAndSettle();
+      expect(find.text('Edit Image · Product'), findsOneWidget);
+
       await tester.tap(find.byKey(const ValueKey('fetch-online-photos-btn')));
       await tester.pump();
       expect(searchCalled, isTrue);
@@ -636,8 +640,11 @@ void main() {
   );
 
   test(
-    'EntityImagePromptBuilder adapts per entityKind, background, language, and conditional overlays',
+    'EntityImagePromptBuilder uses bottom-right Text 1 alignment and adapts per entityKind',
     () {
+      expect(ImageProcessEngine.mobileThumbSize, 480);
+      expect(ImageProcessEngine.windowsThumbSize, 512);
+
       final pureProduct = EntityImagePromptBuilder.build(
         entityKind: 'product',
         subjectName: 'Watermelon Juice',
@@ -647,7 +654,7 @@ void main() {
       expect(pureProduct, contains('Product: Watermelon Juice'));
       expect(pureProduct, contains('Background: NO'));
       expect(pureProduct, contains('Related Ingredients: AUTO'));
-      expect(pureProduct, contains('Text 1 (Bottom Overlay): NONE'));
+      expect(pureProduct, contains('Text 1 (Bottom-Right Overlay): NONE'));
       expect(pureProduct, contains('Text 2 (Top-Right Ribbon): NONE'));
       expect(pureProduct, contains('#FFFFFF solid white'));
       expect(pureProduct, contains('Do NOT add ANY text'));
@@ -663,6 +670,8 @@ void main() {
       );
       expect(overlaidProduct, contains('Background: YES'));
       expect(overlaidProduct, contains('Text 1 Language: Tamil'));
+      expect(overlaidProduct, contains('RIGHT-ALIGNED'));
+      expect(overlaidProduct, contains('bottom-left 38% completely clear'));
       expect(overlaidProduct, contains('"தர்பூசணி ஜூஸ்" in Tamil script'));
       expect(overlaidProduct, contains('45-degree diagonal corner ribbon'));
       expect(overlaidProduct, contains('"PARCEL"'));
@@ -679,7 +688,7 @@ void main() {
   );
 
   testWidgets(
-    'EntityImagePickerField Prompt button opens popup, builds prompt live, and copies to clipboard',
+    'Unified Edit Image dialog defaults Text 1 to product name and copies prompt to clipboard',
     (tester) async {
       String? copiedText;
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -714,28 +723,37 @@ void main() {
         ),
       );
 
-      await tester.tap(find.byKey(const ValueKey('ai-image-prompt-btn')));
+      await tester.tap(find.byKey(const ValueKey('edit-image-btn')));
       await tester.pumpAndSettle();
 
-      expect(find.text('AI Image Prompt · Product'), findsOneWidget);
-
-      await tester.tap(find.byKey(const ValueKey('prompt-bg-no')));
-      await tester.enterText(
+      expect(find.text('Edit Image · Product'), findsOneWidget);
+      // Verify Text 1 defaults to the product name right away!
+      final text1Field = tester.widget<TextField>(
         find.byKey(const ValueKey('prompt-text1-field')),
-        'லெமன் டீ',
       );
+      expect(text1Field.controller?.text, 'Lemon Tea');
+
+      await tester.ensureVisible(find.byKey(const ValueKey('prompt-bg-no')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('prompt-bg-no')));
+
       await tester.ensureVisible(find.text('PARCEL'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('PARCEL'));
       await tester.pump();
 
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('copy-ai-prompt-btn')),
+      );
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('copy-ai-prompt-btn')));
       await tester.pumpAndSettle();
 
       expect(copiedText, isNotNull);
       expect(copiedText, contains('Product: Lemon Tea'));
       expect(copiedText, contains('Background: NO'));
-      expect(copiedText, contains('லெமன் டீ'));
+      expect(copiedText, contains('Text 1 (Bottom-Right Overlay): Lemon Tea'));
+      expect(copiedText, contains('RIGHT-ALIGNED'));
       expect(copiedText, contains('PARCEL'));
     },
   );

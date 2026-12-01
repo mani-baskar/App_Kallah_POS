@@ -95,7 +95,7 @@ abstract final class EntityImagePromptBuilder {
       buf.writeln('Related Ingredients: ${relatedIngredients ? 'AUTO' : 'NO'}');
     }
     buf.writeln(
-      'Text 1 (Bottom Overlay): ${cleanText1.isEmpty ? 'NONE' : cleanText1}',
+      'Text 1 (Bottom-Right Overlay): ${cleanText1.isEmpty ? 'NONE' : cleanText1}',
     );
     if (cleanText1.isNotEmpty) {
       buf.writeln('Text 1 Language: $cleanLang');
@@ -160,11 +160,11 @@ abstract final class EntityImagePromptBuilder {
     } else {
       if (cleanText1.isEmpty) {
         buf.writeln(
-          '- Text 1 (Bottom Overlay): NONE. Do NOT add any bottom overlay bar or bottom text.',
+          '- Text 1 (Bottom-Right Overlay): NONE. Do NOT add any bottom overlay bar or bottom text.',
         );
       } else {
         buf.writeln(
-          '- Text 1 (Bottom Overlay): Shift the main subject slightly upward so nothing important is covered. Add a sleek, subtle dark translucent gradient strip along the bottom edge (bottom 18% of the square) with clean, bold, centered white typography reading "$cleanText1" in $cleanLang script (accurate, crisp, properly formed characters legible even at 160px).',
+          '- Text 1 (Bottom-Right Overlay): Shift the main subject slightly upward so nothing important is covered. Add a sleek, subtle dark translucent gradient strip along the bottom edge (bottom 18% of the square) with clean, bold, RIGHT-ALIGNED white typography placed strictly in the bottom-right corner reading "$cleanText1" in $cleanLang script. Leave the bottom-left 38% completely clear and empty for the POS price badge so the price and product name never overlap. Ensure crisp, properly formed characters legible at thumbnail size.',
         );
       }
       if (cleanText2.isEmpty) {

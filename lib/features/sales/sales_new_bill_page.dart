@@ -3457,6 +3457,9 @@ class _FullBleedEntityPhotoState extends State<_FullBleedEntityPhoto> {
           File(path),
           key: ValueKey('$path::$ver'),
           fit: BoxFit.cover,
+          cacheWidth: ImageProcessEngine.windowsThumbSize,
+          filterQuality: FilterQuality.medium,
+          gaplessPlayback: true,
           errorBuilder: (_, _, _) => _fallback(),
         );
       }
