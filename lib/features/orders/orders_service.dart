@@ -405,9 +405,11 @@ class OrdersService {
             'created_at_ms': now,
           });
           // Seed initial persistent KOT step ('NEW')
+          final initKotUid = _uid();
           await txn.insert('ops_document_steps', {
             'branch_id': branchId,
-            'record_uid': _uid(),
+            'record_uid': initKotUid,
+            'request_key': 'req-$initKotUid',
             'step_kind': 'KOT',
             'source_uid': newUid,
             'counterparty_ref': 'Kitchen',
@@ -509,6 +511,7 @@ class OrdersService {
           await txn.insert('ops_document_steps', {
             'branch_id': policy.branchId,
             'record_uid': kotUid,
+            'request_key': 'req-$kotUid',
             'step_kind': 'KOT',
             'source_uid': saleUid,
             'counterparty_ref': cleanStation,
@@ -675,6 +678,7 @@ class OrdersService {
         await txn.insert('ops_document_steps', {
           'branch_id': branchId,
           'record_uid': stepUid,
+          'request_key': 'req-$stepUid',
           'step_kind': 'ORDER_MERGE',
           'source_uid': '${src['sale_uid']}',
           'previous_uid': '${dst['sale_uid']}',
@@ -737,6 +741,7 @@ class OrdersService {
         await txn.insert('ops_document_steps', {
           'branch_id': branchId,
           'record_uid': stepUid,
+          'request_key': 'req-$stepUid',
           'step_kind': 'ORDER_CANCEL',
           'source_uid': '${order['sale_uid']}',
           'state': 'VOID',
