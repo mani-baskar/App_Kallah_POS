@@ -350,6 +350,61 @@ class _InventoryProductDetailPageState
     }
   }
 
+  Future<void> _confirmAndDeleteProduct() async {
+    if (_isNew || !_canLifecycle || _saving) return;
+    final prodName = _name.text.trim().isEmpty
+        ? '${widget.product?['item_name'] ?? 'this product'}'
+        : _name.text.trim();
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Delete Product?'),
+        content: Text(
+          'Delete "$prodName"? It will be hidden across all devices while keeping past bills and database records safe.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(ctx).colorScheme.error,
+              foregroundColor: Theme.of(ctx).colorScheme.onError,
+            ),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      await widget.service.deleteProduct(
+        itemId: InventoryService.number(widget.product!['item_id']),
+      );
+      if (!mounted) return;
+      _hasChanges = true;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('"$prodName" deleted across all devices.')),
+      );
+      Navigator.of(context).pop(true);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = e.toString().replaceFirst(
+          RegExp(r'^(FormatException|StateError):\s*'),
+          '',
+        );
+        _saving = false;
+      });
+    }
+  }
+
   Future<void> _saveAll() async {
     setState(() {
       _saving = true;
@@ -1187,6 +1242,25 @@ class _InventoryProductDetailPageState
           ),
         ),
       ),
+      if (!_isNew && _canLifecycle) ...[
+        const SizedBox(height: 12),
+        OutlinedButton.icon(
+          key: const ValueKey('delete-product-detail-btn'),
+          onPressed: _saving ? null : _confirmAndDeleteProduct,
+          icon: Icon(Icons.delete_outline, color: colors.error),
+          label: Text(
+            'Delete Product',
+            style: TextStyle(color: colors.error, fontWeight: FontWeight.w700),
+          ),
+          style: OutlinedButton.styleFrom(
+            minimumSize: const Size(double.infinity, 46),
+            side: BorderSide(color: colors.error.withValues(alpha: 0.65)),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(14),
+            ),
+          ),
+        ),
+      ],
     ],
   );
 }

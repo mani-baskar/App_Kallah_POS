@@ -2047,7 +2047,7 @@ ORDER BY ds.occurred_at_ms DESC
       aggregateUid: itemUid,
       auditAction: isActive ? 'ACTIVATE_PRODUCT' : 'DEACTIVATE_PRODUCT',
       commandBody: {
-        'action': isActive ? 'upsert' : 'archive',
+        'action': 'upsert',
         'fields': {
           'item_code': item['item_code'],
           'item_name': item['item_name'],
@@ -2067,6 +2067,122 @@ ORDER BY ds.occurred_at_ms DESC
           {'is_active': isActive ? 1 : 0},
           where: 'item_id=?',
           whereArgs: [itemId],
+        );
+      },
+    );
+  }
+
+  /// Soft-deletes a product (`deleted_at_ms = now`, `is_active = 0`) while
+  /// keeping the database row intact for historical bills & audit, and syncs
+  /// `action: 'archive'` so all devices hide it (`inventory.products.product_lifecycle`).
+  Future<void> deleteProduct({required int itemId}) async {
+    final tenant = database.tenantUid!;
+    final db = await database.open();
+    final rows = await db.rawQuery(
+      'SELECT i.*, u.unit_uid, u.unit_code, c.category_uid, c.category_code '
+      'FROM mst_items i '
+      'JOIN mst_units u ON u.unit_id=i.unit_id '
+      'LEFT JOIN mst_categories c ON c.category_id=i.category_id '
+      'WHERE i.tenant_uid=? AND i.item_id=? AND i.deleted_at_ms IS NULL LIMIT 1',
+      [tenant, itemId],
+    );
+    if (rows.isEmpty) throw StateError('Product not found.');
+    final item = rows.single;
+    final itemUid = item['item_uid'] as String;
+    final nowMs = DateTime.now().toUtc().millisecondsSinceEpoch;
+
+    await _commitEnvelope<void>(
+      canonicalKey: InventoryFunctionKeys.productsLifecycle,
+      domain: 'inv_product',
+      aggregateUid: itemUid,
+      auditAction: 'DELETE_PRODUCT',
+      commandBody: {
+        'action': 'archive',
+        'fields': {
+          'item_code': item['item_code'],
+          'item_name': item['item_name'],
+          'item_type': item['item_type'],
+          'unit_uid': item['unit_uid'],
+          'unit_code': item['unit_code'],
+          'category_uid': item['category_uid'],
+          'category_code': item['category_code'],
+          'barcode': item['barcode'],
+          'description': item['description'],
+          'is_active': 0,
+          'deleted': true,
+        },
+      },
+      writeLocal: (txn, policy) async {
+        await txn.update(
+          'mst_items',
+          {'is_active': 0, 'deleted_at_ms': nowMs},
+          where: 'item_id=?',
+          whereArgs: [itemId],
+        );
+        await txn.update(
+          'mst_branch_items',
+          {'is_available': 0, 'deleted_at_ms': nowMs},
+          where: 'branch_id=? AND item_id=?',
+          whereArgs: [policy.branchId, itemId],
+        );
+      },
+    );
+  }
+
+  /// Soft-deletes a category (`deleted_at_ms = now`, `is_active = 0`) while
+  /// keeping the row in the database, detaches any linked products/sub-categories
+  /// to Uncategorized, and syncs `action: 'archive'` across all devices.
+  Future<void> deleteCategory({required int categoryId}) async {
+    final tenant = database.tenantUid!;
+    final db = await database.open();
+    final rows = await db.rawQuery(
+      'SELECT c.*, p.category_uid AS parent_category_uid, '
+      '       p.category_code AS parent_category_code '
+      'FROM mst_categories c '
+      'LEFT JOIN mst_categories p ON p.category_id=c.parent_category_id '
+      'WHERE c.tenant_uid=? AND c.category_id=? AND c.deleted_at_ms IS NULL LIMIT 1',
+      [tenant, categoryId],
+    );
+    if (rows.isEmpty) throw StateError('Category not found.');
+    final cat = rows.single;
+    final catUid = cat['category_uid'] as String;
+    final nowMs = DateTime.now().toUtc().millisecondsSinceEpoch;
+
+    await _commitEnvelope<void>(
+      canonicalKey: InventoryFunctionKeys.categoriesList,
+      domain: 'inv_category',
+      aggregateUid: catUid,
+      auditAction: 'DELETE_CATEGORY',
+      commandBody: {
+        'action': 'archive',
+        'fields': {
+          'category_code': cat['category_code'],
+          'name': cat['name'],
+          'parent_category_uid': cat['parent_category_uid'],
+          'parent_category_code': cat['parent_category_code'],
+          'sort_order': number(cat['sort_order']),
+          'is_active': 0,
+          'deleted': true,
+        },
+      },
+      writeLocal: (txn, _) async {
+        await txn.update(
+          'mst_categories',
+          {'parent_category_id': null},
+          where: 'tenant_uid=? AND parent_category_id=?',
+          whereArgs: [tenant, categoryId],
+        );
+        await txn.update(
+          'mst_items',
+          {'category_id': null},
+          where: 'tenant_uid=? AND category_id=?',
+          whereArgs: [tenant, categoryId],
+        );
+        await txn.update(
+          'mst_categories',
+          {'is_active': 0, 'deleted_at_ms': nowMs},
+          where: 'category_id=?',
+          whereArgs: [categoryId],
         );
       },
     );

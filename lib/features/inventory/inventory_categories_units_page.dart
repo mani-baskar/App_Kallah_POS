@@ -97,6 +97,49 @@ class _InventoryCategoriesUnitsPageState
     }
   }
 
+  Future<void> _confirmAndDeleteCategory(Map<String, Object?> category) async {
+    final name = '${category['name'] ?? 'this category'}';
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Delete Category?'),
+        content: Text(
+          'Delete "$name"? It will be hidden across all devices (products in this category will move to Uncategorized, and database records stay safe).',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(ctx).colorScheme.error,
+              foregroundColor: Theme.of(ctx).colorScheme.onError,
+            ),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    try {
+      await widget.service.deleteCategory(
+        categoryId: InventoryService.number(category['category_id']),
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Category "$name" deleted across all devices.')),
+      );
+      widget.onSaved();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Delete failed: $e')));
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -204,14 +247,38 @@ class _InventoryCategoriesUnitsPageState
                     '${category['category_code']}'
                     '${category['parent_name'] != null ? ' · Parent: ${category['parent_name']}' : ''}',
                   ),
-                  trailing: IconButton(
-                    icon: const Icon(Icons.edit_outlined),
-                    tooltip: 'Edit category',
-                     style: IconButton.styleFrom(
-                       backgroundColor: colors.surfaceContainerLow,
-                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(13)),
-                     ),
-                    onPressed: () => _editCategory(category),
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      IconButton(
+                        icon: const Icon(Icons.edit_outlined),
+                        tooltip: 'Edit category',
+                        style: IconButton.styleFrom(
+                          backgroundColor: colors.surfaceContainerLow,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(13),
+                          ),
+                        ),
+                        onPressed: () => _editCategory(category),
+                      ),
+                      const SizedBox(width: 4),
+                      IconButton(
+                        key: ValueKey(
+                          'delete-category-${category['category_id']}',
+                        ),
+                        icon: Icon(Icons.delete_outline, color: colors.error),
+                        tooltip: 'Delete category',
+                        style: IconButton.styleFrom(
+                          backgroundColor: colors.errorContainer.withValues(
+                            alpha: 0.35,
+                          ),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(13),
+                          ),
+                        ),
+                        onPressed: () => _confirmAndDeleteCategory(category),
+                      ),
+                    ],
                   ),
                 ),
               ),

@@ -302,6 +302,15 @@ void main() {
         find.byKey(const ValueKey('mandatory-stock-qty-field')),
         findsOneWidget,
       );
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('delete-product-detail-btn')),
+        200,
+        scrollable: detailScrollable,
+      );
+      expect(
+        find.byKey(const ValueKey('delete-product-detail-btn')),
+        findsOneWidget,
+      );
     },
   );
 
