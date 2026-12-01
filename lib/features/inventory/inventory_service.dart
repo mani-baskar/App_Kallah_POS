@@ -1119,10 +1119,13 @@ LIMIT 200
       final movements = await txn.rawQuery('''
 SELECT m.movement_id, m.movement_uid, m.item_id, m.reason, m.qty_delta_milli,
        m.movement_at_ms, m.notes, m.sale_line_id, m.purchase_line_id,
-       m.return_line_id, i.item_name, i.item_code, u.unit_code
+       m.return_line_id, i.item_uid, i.item_name, i.item_code, u.unit_code,
+       c.name AS category_name
 FROM inv_stock_movements m
 JOIN mst_items i ON i.item_id=m.item_id AND i.tenant_uid=?
 JOIN mst_units u ON u.unit_id=i.unit_id
+LEFT JOIN mst_categories c ON c.category_id=i.category_id
+  AND c.tenant_uid=i.tenant_uid AND c.deleted_at_ms IS NULL
 WHERE $mvWhere
 ORDER BY m.movement_at_ms DESC, m.movement_id DESC LIMIT 200
 ''', mvArgs);
@@ -3726,10 +3729,13 @@ LIMIT 1
       '''
 SELECT m.movement_id, m.movement_uid, m.item_id, m.reason, m.qty_delta_milli,
        m.movement_at_ms, m.notes, m.sale_line_id, m.purchase_line_id,
-       m.return_line_id, i.item_name, i.item_code, u.unit_code
+       m.return_line_id, i.item_uid, i.item_name, i.item_code, u.unit_code,
+       c.name AS category_name
 FROM inv_stock_movements m
 JOIN mst_items i ON i.item_id=m.item_id AND i.tenant_uid=?
 JOIN mst_units u ON u.unit_id=i.unit_id
+LEFT JOIN mst_categories c ON c.category_id=i.category_id
+  AND c.tenant_uid=i.tenant_uid AND c.deleted_at_ms IS NULL
 WHERE $where
 ORDER BY m.movement_at_ms DESC, m.movement_id DESC
 LIMIT ? OFFSET ?

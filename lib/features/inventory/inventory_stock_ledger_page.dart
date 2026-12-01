@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../core/common/image_process/image_process_engine.dart';
 import 'inventory_service.dart';
 
 /// Stock Ledger covering all 9 canonical `inventory.stock_ledger.*` functions:
@@ -450,19 +451,41 @@ class _InventoryStockLedgerPageState extends State<InventoryStockLedgerPage> {
                         onTap: (canOpenSource && widget.service != null)
                             ? () => _openSourceDetail('${row['movement_uid']}')
                             : null,
-                        leading: Container(
-                          width: _compact ? 36 : 42,
-                          height: _compact ? 36 : 42,
-                          decoration: BoxDecoration(
-                            color: accent.withValues(alpha: 0.12),
-                            borderRadius: BorderRadius.circular(11),
-                          ),
-                          child: Icon(
-                            isPositive
-                                ? Icons.add_circle_outline
-                                : Icons.remove_circle_outline,
-                            color: accent,
-                            size: _compact ? 20 : 22,
+                        leading: SizedBox(
+                          width: _compact ? 40 : 48,
+                          height: _compact ? 40 : 48,
+                          child: Stack(
+                            clipBehavior: Clip.none,
+                            children: [
+                              EntityImageAvatar(
+                                entityKind: 'product',
+                                entityUid: '${row['item_uid'] ?? ''}',
+                                label:
+                                    '${row['item_name'] ?? ''} ${row['category_name'] ?? ''}',
+                                size: _compact ? 38 : 46,
+                              ),
+                              Positioned(
+                                right: -2,
+                                bottom: -2,
+                                child: Container(
+                                  width: 18,
+                                  height: 18,
+                                  decoration: BoxDecoration(
+                                    color: accent,
+                                    shape: BoxShape.circle,
+                                    border: Border.all(
+                                      color: colors.surface,
+                                      width: 1.5,
+                                    ),
+                                  ),
+                                  child: Icon(
+                                    isPositive ? Icons.add : Icons.remove,
+                                    size: 11,
+                                    color: Colors.white,
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
                         ),
                         title: Text(
@@ -474,10 +497,17 @@ class _InventoryStockLedgerPageState extends State<InventoryStockLedgerPage> {
                           ),
                         ),
                         subtitle: Text(
-                          _compact
-                              ? '${row['reason']} · $dateText'
-                              : '${row['reason']} · $dateText'
-                                    '${row['notes'] == null ? '' : '\n${row['notes']}'}',
+                          () {
+                            final cat =
+                                '${row['category_name'] ?? ''}'.trim();
+                            final catPrefix =
+                                cat.isEmpty ? '' : '$cat · ';
+                            if (_compact) {
+                              return '$catPrefix${row['reason']} · $dateText';
+                            }
+                            return '$catPrefix${row['reason']} · $dateText'
+                                '${row['notes'] == null ? '' : '\n${row['notes']}'}';
+                          }(),
                           maxLines: _compact ? 1 : 2,
                           overflow: TextOverflow.ellipsis,
                           style: theme.textTheme.bodySmall?.copyWith(

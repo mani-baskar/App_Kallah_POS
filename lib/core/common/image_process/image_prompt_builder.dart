@@ -25,6 +25,7 @@ abstract final class EntityImagePromptBuilder {
   static String kindLabel(String entityKind) => switch (entityKind.trim().toLowerCase()) {
     'product' => 'Product',
     'category' => 'Category',
+    'unit' => 'Unit of Measure',
     'customer' => 'Customer',
     'supplier' => 'Supplier',
     'asset' => 'Asset / Equipment',
@@ -40,6 +41,8 @@ abstract final class EntityImagePromptBuilder {
           'real, ultra-high-resolution 1:1 square commercial DSLR food/retail product photograph of the exact product listed above, designed for a POS billing screen thumbnail',
         'category' =>
           'real, ultra-high-resolution 1:1 square commercial studio tabletop photograph representing a neat, appetizing assortment for the product category listed above, designed for a POS category tile',
+        'unit' =>
+          'real, crisp, ultra-high-resolution 1:1 square commercial studio photograph clearly representing the retail measurement/packaging unit listed above (for example: neat kraft box for Box, brass/digital weighing scale weights for Kilogram/Gram, glass measuring jug for Liter/Milliliter, single neat retail pack for Piece/Pack), designed for a POS unit tile',
         'customer' =>
           'real, crisp, natural 1:1 square studio portrait/profile photograph suitable for a POS customer profile avatar',
         'supplier' =>
@@ -58,6 +61,8 @@ abstract final class EntityImagePromptBuilder {
       switch (entityKind.trim().toLowerCase()) {
         'product' || 'category' =>
           'a natural, realistic setting suited to the item (e.g., warm Indian cafe/juice bar/bakery wooden counter or clean retail shelf)',
+        'unit' =>
+          'a clean, brightly lit modern retail shop counter or neat commercial packaging/weighing tabletop',
         'customer' =>
           'a clean, soft-lit neutral modern studio or warm cafe environment',
         'supplier' =>

@@ -1,3 +1,4 @@
+import 'package:app_kallah_pos/core/common/image_process/image_prompt_builder.dart';
 import 'package:app_kallah_pos/core/database/app_database.dart';
 import 'package:app_kallah_pos/features/inventory/inventory_categories_units_page.dart';
 import 'package:app_kallah_pos/features/inventory/inventory_category_detail_page.dart';
@@ -497,4 +498,17 @@ void main() {
       );
     },
   );
+
+  test('EntityImagePromptBuilder generates dedicated Unit of Measure prompt', () {
+    final prompt = EntityImagePromptBuilder.build(
+      entityKind: 'unit',
+      subjectName: 'Kilogram',
+      blurredBackground: true,
+      text1: 'Kilogram',
+      text1Language: 'English',
+    );
+    expect(prompt, contains('Unit of Measure: Kilogram'));
+    expect(prompt, contains('measurement/packaging unit'));
+    expect(prompt, contains('Text 1 (Bottom-Right Overlay): Kilogram'));
+  });
 }

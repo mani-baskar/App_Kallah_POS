@@ -683,27 +683,12 @@ class _InventoryCategoriesUnitsPageState
               dense: true,
               visualDensity: VisualDensity.compact,
               onTap: () => _editUnit(unit),
-              leading: Container(
-                width: 40,
-                height: 40,
-                decoration: BoxDecoration(
-                  color: isActive
-                      ? colors.primaryContainer.withValues(alpha: 0.55)
-                      : colors.errorContainer.withValues(alpha: 0.55),
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Center(
-                  child: Text(
-                    '${unit['unit_code'] ?? ''}',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w900,
-                      color: isActive ? colors.primary : colors.error,
-                    ),
-                  ),
-                ),
+              leading: EntityImageAvatar(
+                entityKind: 'unit',
+                entityUid: '${unit['unit_uid'] ?? ''}',
+                label: '${unit['unit_name'] ?? ''}',
+                size: 40,
+                inactive: !isActive,
               ),
               title: Text(
                 '${unit['unit_name']}',
@@ -757,13 +742,14 @@ class _InventoryCategoriesUnitsPageState
           320.0,
         );
         final textScale = MediaQuery.textScalerOf(context).scale(14) / 14;
-        final heroHeight = (tileWidth * 0.72).clamp(108.0, 210.0);
+        // Exact 1:1 square image box matching Products & Categories HD cards.
+        final imageHeight = tileWidth;
         final footerHeight = (54.0 * textScale).clamp(52.0, 84.0);
         return GridView.builder(
           padding: const EdgeInsets.fromLTRB(12, 4, 12, 92),
           gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
             crossAxisCount: cols,
-            mainAxisExtent: heroHeight + footerHeight,
+            mainAxisExtent: imageHeight + footerHeight,
             crossAxisSpacing: 10,
             mainAxisSpacing: 10,
           ),
@@ -771,156 +757,11 @@ class _InventoryCategoriesUnitsPageState
           itemBuilder: (context, index) {
             final unit = units[index];
             final id = InventoryService.number(unit['unit_id']);
-            final isActive =
-                InventoryService.number(unit['is_active'] ?? 1) == 1;
-            final code = '${unit['unit_code'] ?? ''}';
-            final name = '${unit['unit_name'] ?? ''}';
-            final dec = InventoryService.number(unit['decimal_precision']);
-            final count = unitProductCounts[id] ?? 0;
-
-            return Card(
+            return _InventoryUnitGridCard(
               key: ValueKey('inventory-unit-card-$id'),
-              margin: EdgeInsets.zero,
-              clipBehavior: Clip.antiAlias,
-              elevation: 1,
-              color: colors.surface,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(14),
-                side: BorderSide(
-                  color: colors.outlineVariant.withValues(alpha: 0.85),
-                ),
-              ),
-              child: InkWell(
-                onTap: () => _editUnit(unit),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Expanded(
-                      child: Stack(
-                        fit: StackFit.expand,
-                        children: [
-                          Container(
-                            decoration: BoxDecoration(
-                              gradient: LinearGradient(
-                                begin: Alignment.topLeft,
-                                end: Alignment.bottomRight,
-                                colors: [
-                                  colors.surfaceContainerHighest.withValues(
-                                    alpha: 0.55,
-                                  ),
-                                  colors.primaryContainer.withValues(
-                                    alpha: 0.42,
-                                  ),
-                                ],
-                              ),
-                            ),
-                            child: Center(
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(
-                                    Icons.straighten_outlined,
-                                    size: 24,
-                                    color: isActive
-                                        ? colors.primary.withValues(alpha: 0.7)
-                                        : colors.outline,
-                                  ),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    code,
-                                    style: theme.textTheme.headlineSmall
-                                        ?.copyWith(
-                                          fontWeight: FontWeight.w900,
-                                          letterSpacing: 0.6,
-                                          color: isActive
-                                              ? colors.primary
-                                              : colors.outline,
-                                        ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                          Positioned(
-                            top: 6,
-                            left: 6,
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 7,
-                                vertical: 2.5,
-                              ),
-                              decoration: BoxDecoration(
-                                color: isActive
-                                    ? colors.surface.withValues(alpha: 0.92)
-                                    : colors.errorContainer,
-                                borderRadius: BorderRadius.circular(8),
-                              ),
-                              child: Text(
-                                isActive ? 'Active' : 'Inactive',
-                                style: TextStyle(
-                                  fontSize: 10.5,
-                                  fontWeight: FontWeight.w700,
-                                  color: isActive
-                                      ? colors.onSurface
-                                      : colors.onErrorContainer,
-                                ),
-                              ),
-                            ),
-                          ),
-                          Positioned(
-                            bottom: 6,
-                            left: 6,
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 7,
-                                vertical: 2.5,
-                              ),
-                              decoration: BoxDecoration(
-                                color: colors.surface.withValues(alpha: 0.94),
-                                borderRadius: BorderRadius.circular(8),
-                              ),
-                              child: Text(
-                                dec == 0 ? 'Whole' : '$dec dec',
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w800,
-                                  color: colors.primary,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(9, 7, 9, 8),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            name,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: theme.textTheme.titleSmall?.copyWith(
-                              fontWeight: FontWeight.w800,
-                            ),
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            '$code · $count ${count == 1 ? 'item' : 'items'}',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: colors.onSurfaceVariant,
-                              fontSize: 11.5,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
+              unit: unit,
+              productCount: unitProductCounts[id] ?? 0,
+              onTap: () => _editUnit(unit),
             );
           },
         );
@@ -1565,6 +1406,243 @@ class _InventoryCompactCategoryRow extends StatelessWidget {
   }
 }
 
+class _InventoryUnitGridCard extends StatefulWidget {
+  const _InventoryUnitGridCard({
+    super.key,
+    required this.unit,
+    required this.productCount,
+    required this.onTap,
+  });
+
+  final Map<String, Object?> unit;
+  final int productCount;
+  final VoidCallback onTap;
+
+  @override
+  State<_InventoryUnitGridCard> createState() => _InventoryUnitGridCardState();
+}
+
+class _InventoryUnitGridCardState extends State<_InventoryUnitGridCard> {
+  String? _resolvedPath;
+  int _req = 0;
+
+  String get _uid => '${widget.unit['unit_uid'] ?? ''}'.trim();
+
+  @override
+  void initState() {
+    super.initState();
+    _loadImage();
+  }
+
+  @override
+  void didUpdateWidget(covariant _InventoryUnitGridCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if ('${oldWidget.unit['unit_uid'] ?? ''}' != _uid) {
+      _loadImage();
+    }
+  }
+
+  void _loadImage() {
+    final req = ++_req;
+    if (_uid.isEmpty) {
+      _resolvedPath = null;
+      return;
+    }
+    final engine = ImageProcessEngine.instance;
+    if (engine.hasCached('unit', _uid)) {
+      _resolvedPath = engine.cachedPathSync('unit', _uid);
+      return;
+    }
+    engine.resolveExisting(entityKind: 'unit', entityUid: _uid).then((res) {
+      if (!mounted || req != _req) return;
+      final next = res?.preferredThumbPath;
+      if (next != _resolvedPath) setState(() => _resolvedPath = next);
+    }, onError: (_) {});
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final unit = widget.unit;
+    final isActive = InventoryService.number(unit['is_active'] ?? 1) == 1;
+    final code = '${unit['unit_code'] ?? ''}';
+    final name = '${unit['unit_name'] ?? ''}';
+    final dec = InventoryService.number(unit['decimal_precision']);
+    final count = widget.productCount;
+
+    return Card(
+      margin: EdgeInsets.zero,
+      clipBehavior: Clip.antiAlias,
+      elevation: 1,
+      color: colors.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: BorderSide(color: colors.outlineVariant.withValues(alpha: 0.85)),
+      ),
+      child: InkWell(
+        onTap: widget.onTap,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Expanded(
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  ValueListenableBuilder<int>(
+                    valueListenable: ImageProcessEngine.instance.version,
+                    builder: (_, ver, _) {
+                      final engine = ImageProcessEngine.instance;
+                      final raw =
+                          _uid.isNotEmpty && engine.hasCached('unit', _uid)
+                          ? engine.cachedPathSync('unit', _uid)
+                          : _resolvedPath;
+                      final resolved = ImageProcessEngine.resolvePlatformPath(
+                        raw,
+                      );
+                      if (resolved != null) {
+                        return Opacity(
+                          opacity: isActive ? 1.0 : 0.55,
+                          child: Image.file(
+                            File(resolved),
+                            key: ValueKey('$resolved::$ver'),
+                            fit: BoxFit.cover,
+                            cacheWidth: ImageProcessEngine.windowsThumbSize,
+                            filterQuality: FilterQuality.medium,
+                            gaplessPlayback: true,
+                            errorBuilder: (_, _, _) =>
+                                _monogramFallback(theme, colors, code, isActive),
+                          ),
+                        );
+                      }
+                      return _monogramFallback(theme, colors, code, isActive);
+                    },
+                  ),
+                  Positioned(
+                    top: 6,
+                    left: 6,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 7,
+                        vertical: 2.5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: isActive
+                            ? colors.surface.withValues(alpha: 0.92)
+                            : colors.errorContainer,
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text(
+                        isActive ? 'Active' : 'Inactive',
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w700,
+                          color: isActive
+                              ? colors.onSurface
+                              : colors.onErrorContainer,
+                        ),
+                      ),
+                    ),
+                  ),
+                  Positioned(
+                    bottom: 6,
+                    left: 6,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 7,
+                        vertical: 2.5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: colors.surface.withValues(alpha: 0.94),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text(
+                        dec == 0 ? 'Whole' : '$dec dec',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w800,
+                          color: colors.primary,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(9, 7, 9, 8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    '$code · $count ${count == 1 ? 'item' : 'items'}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: colors.onSurfaceVariant,
+                      fontSize: 11.5,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _monogramFallback(
+    ThemeData theme,
+    ColorScheme colors,
+    String code,
+    bool isActive,
+  ) => Container(
+    decoration: BoxDecoration(
+      gradient: LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: [
+          colors.surfaceContainerHighest.withValues(alpha: 0.55),
+          colors.primaryContainer.withValues(alpha: 0.42),
+        ],
+      ),
+    ),
+    child: Center(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            Icons.straighten_outlined,
+            size: 26,
+            color: isActive
+                ? colors.primary.withValues(alpha: 0.7)
+                : colors.outline,
+          ),
+          const SizedBox(height: 2),
+          Text(
+            code,
+            style: theme.textTheme.headlineSmall?.copyWith(
+              fontWeight: FontWeight.w900,
+              letterSpacing: 0.6,
+              color: isActive ? colors.primary : colors.outline,
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
 class _UnitDialog extends StatefulWidget {
   const _UnitDialog({required this.existing, required this.service});
 
@@ -1587,11 +1665,25 @@ class _UnitDialogState extends State<_UnitDialog> {
   );
   late bool _isActive =
       InventoryService.number(widget.existing?['is_active'] ?? 1) == 1;
+  late final String _imageUid =
+      '${widget.existing?['unit_uid'] ?? 'draft_unit_${DateTime.now().microsecondsSinceEpoch}'}';
+  bool _hasPickedImage = false;
   String? _error;
   bool _saving = false;
 
   @override
+  void initState() {
+    super.initState();
+    _nameField.addListener(_onNameChanged);
+  }
+
+  void _onNameChanged() {
+    if (mounted) setState(() {});
+  }
+
+  @override
   void dispose() {
+    _nameField.removeListener(_onNameChanged);
     _nameField.dispose();
     _codeField.dispose();
     super.dispose();
@@ -1603,7 +1695,7 @@ class _UnitDialogState extends State<_UnitDialog> {
       _error = null;
     });
     try {
-      await widget.service.saveUnit(
+      final savedId = await widget.service.saveUnit(
         unitId: widget.existing == null
             ? null
             : InventoryService.number(widget.existing!['unit_id']),
@@ -1612,6 +1704,27 @@ class _UnitDialogState extends State<_UnitDialog> {
         decimalPrecision: _precision,
         isActive: _isActive,
       );
+      if (_hasPickedImage && widget.existing == null) {
+        final db = await widget.service.database.open();
+        final rows = await db.query(
+          'mst_units',
+          columns: ['unit_uid'],
+          where: 'unit_id=?',
+          whereArgs: [savedId],
+          limit: 1,
+        );
+        if (rows.isNotEmpty) {
+          final realUid = '${rows.single['unit_uid'] ?? ''}';
+          if (realUid.isNotEmpty) {
+            await ImageProcessEngine.instance.promoteDraft(
+              entityKind: 'unit',
+              fromUid: _imageUid,
+              toUid: realUid,
+              entityName: _nameField.text.trim(),
+            );
+          }
+        }
+      }
       if (!mounted) return;
       Navigator.pop(context, true);
     } catch (e) {
@@ -1639,6 +1752,15 @@ class _UnitDialogState extends State<_UnitDialog> {
                 labelText: 'Unit name * (e.g. Kilogram)',
               ),
             ),
+            const SizedBox(height: 10),
+            EntityImagePickerField(
+              entityKind: 'unit',
+              entityUid: _imageUid,
+              label: _nameField.text,
+              labelController: _nameField,
+              onChanged: (img) => _hasPickedImage = img != null,
+            ),
+            const SizedBox(height: 8),
             TextField(
               controller: _codeField,
               readOnly: widget.existing != null,
