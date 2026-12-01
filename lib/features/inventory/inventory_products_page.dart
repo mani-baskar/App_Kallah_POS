@@ -32,6 +32,8 @@ class _InventoryProductsPageState extends State<InventoryProductsPage> {
   String _search = '';
   String _statusFilter = 'active'; // 'active' | 'inactive' | 'all'
   String _categoryFilter = ''; // '' = All categories, '__uncat__' = Uncategorized
+  bool _compact = false;
+  int? _userColumns;
   final _barcodeLookup = TextEditingController();
   String? _lookupMessage;
   int? _handledFocusId;
@@ -159,10 +161,15 @@ class _InventoryProductsPageState extends State<InventoryProductsPage> {
 
     // 1. Filter by Active / Inactive / All first so category pills dynamically
     // reflect only categories containing products in the selected status.
+    // Active = active AND available for billing; Inactive = deactivated OR Not available.
     final statusProducts = widget.snapshot.products.where((row) {
       final isActive = InventoryService.number(row['is_active'] ?? 1) == 1;
-      if (_statusFilter == 'active' && !isActive) return false;
-      if (_statusFilter == 'inactive' && isActive) return false;
+      final isAvailable = row['branch_item_id'] == null
+          ? true
+          : InventoryService.number(row['is_available'] ?? 1) == 1;
+      final isEffectivelyActive = isActive && isAvailable;
+      if (_statusFilter == 'active' && !isEffectivelyActive) return false;
+      if (_statusFilter == 'inactive' && isEffectivelyActive) return false;
       return true;
     }).toList();
 
@@ -407,43 +414,133 @@ class _InventoryProductsPageState extends State<InventoryProductsPage> {
                 ),
               ),
 
-              // Row 4: Sales-Style Horizontal Category Filter Buttons
-              if (categoryEntries.isNotEmpty || uncategorizedCount > 0) ...[
-                const SizedBox(height: 8),
-                SizedBox(
-                  height: 34,
-                  child: ListView(
-                    scrollDirection: Axis.horizontal,
-                    children: [
-                      _CategoryPillButton(
-                        key: const ValueKey('products-cat-all'),
-                        label: 'All (${statusProducts.length})',
-                        selected: effectiveCategory.isEmpty,
-                        onTap: () => setState(() => _categoryFilter = ''),
+              // Row 4: Sales-Style Horizontal Category Pills + Frozen Right-Side Grid/Compact Controls
+              const SizedBox(height: 8),
+              SizedBox(
+                height: 36,
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: ListView(
+                        scrollDirection: Axis.horizontal,
+                        children: [
+                          _CategoryPillButton(
+                            key: const ValueKey('products-cat-all'),
+                            label: 'All (${statusProducts.length})',
+                            selected: effectiveCategory.isEmpty,
+                            onTap: () => setState(() => _categoryFilter = ''),
+                          ),
+                          const SizedBox(width: 6),
+                          for (final entry in categoryEntries) ...[
+                            _CategoryPillButton(
+                              key: ValueKey('products-cat-${entry.key}'),
+                              label:
+                                  '${entry.value.label} (${entry.value.count})',
+                              selected: effectiveCategory == entry.key,
+                              onTap: () =>
+                                  setState(() => _categoryFilter = entry.key),
+                            ),
+                            const SizedBox(width: 6),
+                          ],
+                          if (uncategorizedCount > 0)
+                            _CategoryPillButton(
+                              key: const ValueKey('products-cat-uncat'),
+                              label: 'Uncategorized ($uncategorizedCount)',
+                              selected: effectiveCategory == '__uncat__',
+                              onTap: () => setState(
+                                () => _categoryFilter = '__uncat__',
+                              ),
+                            ),
+                        ],
                       ),
-                      const SizedBox(width: 6),
-                      for (final entry in categoryEntries) ...[
-                        _CategoryPillButton(
-                          key: ValueKey('products-cat-${entry.key}'),
-                          label: '${entry.value.label} (${entry.value.count})',
-                          selected: effectiveCategory == entry.key,
-                          onTap: () =>
-                              setState(() => _categoryFilter = entry.key),
-                        ),
-                        const SizedBox(width: 6),
-                      ],
-                      if (uncategorizedCount > 0)
-                        _CategoryPillButton(
-                          key: const ValueKey('products-cat-uncat'),
-                          label: 'Uncategorized ($uncategorizedCount)',
-                          selected: effectiveCategory == '__uncat__',
-                          onTap: () =>
-                              setState(() => _categoryFilter = '__uncat__'),
-                        ),
-                    ],
-                  ),
+                    ),
+                    // Frozen right-side controls matching Sales -> New Billing -> Products tab
+                    PopupMenuButton<int>(
+                      key: const ValueKey('products-grid-columns'),
+                      tooltip: 'Product grid columns',
+                      padding: const EdgeInsets.symmetric(horizontal: 6),
+                      onSelected: (cols) => setState(() {
+                        _compact = false;
+                        _userColumns = cols;
+                      }),
+                      icon: const Icon(Icons.grid_view_rounded, size: 20),
+                      itemBuilder: (context) {
+                        final width = MediaQuery.sizeOf(context).width;
+                        final allowedCols = width >= 820
+                            ? const [2, 3, 4, 5]
+                            : const [1, 2, 3, 4];
+                        final defaultCols = width >= 1100
+                            ? 5
+                            : width >= 820
+                            ? 4
+                            : width >= 560
+                            ? 3
+                            : 2;
+                        final activeCols = _userColumns ?? defaultCols;
+                        return [
+                          PopupMenuItem<int>(
+                            enabled: false,
+                            height: 30,
+                            child: Text(
+                              'Grid Columns',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                color: colors.primary,
+                              ),
+                            ),
+                          ),
+                          const PopupMenuDivider(height: 6),
+                          for (final col in allowedCols)
+                            PopupMenuItem<int>(
+                              key: ValueKey('products-grid-col-$col'),
+                              value: col,
+                              child: Row(
+                                children: [
+                                  Icon(
+                                    !_compact && activeCols == col
+                                        ? Icons.radio_button_checked
+                                        : Icons.radio_button_off,
+                                    size: 18,
+                                    color: !_compact && activeCols == col
+                                        ? colors.primary
+                                        : colors.onSurfaceVariant,
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Text(
+                                    col == 1 ? '1 Column' : '$col Columns',
+                                    style: TextStyle(
+                                      fontWeight: !_compact && activeCols == col
+                                          ? FontWeight.w700
+                                          : FontWeight.w400,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                        ];
+                      },
+                    ),
+                    IconButton(
+                      key: const ValueKey('products-result-density'),
+                      tooltip: _compact
+                          ? 'Expand product cards'
+                          : 'Compact product list',
+                      visualDensity: VisualDensity.compact,
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(
+                        minWidth: 34,
+                        minHeight: 34,
+                      ),
+                      onPressed: () => setState(() => _compact = !_compact),
+                      icon: Icon(
+                        _compact ? Icons.unfold_more : Icons.unfold_less,
+                        size: 21,
+                      ),
+                    ),
+                  ],
                 ),
-              ],
+              ),
             ],
           ),
         ),
@@ -486,22 +583,39 @@ class _InventoryProductsPageState extends State<InventoryProductsPage> {
                     ),
                   ),
                 )
+              : _compact
+              ? ListView.separated(
+                  padding: const EdgeInsets.fromLTRB(12, 4, 12, 92),
+                  itemCount: filteredProducts.length,
+                  separatorBuilder: (_, _) => const SizedBox(height: 6),
+                  itemBuilder: (context, index) {
+                    final row = filteredProducts[index];
+                    return _InventoryCompactProductRow(
+                      key: ValueKey('inventory-product-card-${row['item_id']}'),
+                      product: row,
+                      canSell: canSell,
+                      canViewOnHand: canViewOnHand,
+                      onTap: () => _openProductPage(row),
+                    );
+                  },
+                )
               : LayoutBuilder(
                   builder: (context, constraints) {
                     final width = constraints.maxWidth;
-                    final cols = width >= 1100
+                    final defaultCols = width >= 1100
                         ? 5
                         : width >= 820
                         ? 4
                         : width >= 560
                         ? 3
                         : 2;
+                    final cols = (_userColumns ?? defaultCols).clamp(1, 6);
                     final tileWidth =
                         ((width - 24 - (cols - 1) * 10) / cols).clamp(
-                          110.0,
-                          280.0,
+                          80.0,
+                          320.0,
                         );
-                    final imageHeight = (tileWidth * 0.78).clamp(96.0, 175.0);
+                    final imageHeight = (tileWidth * 0.78).clamp(80.0, 175.0);
                     final mainExtent = imageHeight + 70;
 
                     return GridView.builder(
@@ -833,4 +947,86 @@ class _InventoryProductGridCardState extends State<_InventoryProductGridCard> {
       ),
     ),
   );
+}
+
+class _InventoryCompactProductRow extends StatelessWidget {
+  const _InventoryCompactProductRow({
+    super.key,
+    required this.product,
+    required this.canSell,
+    required this.canViewOnHand,
+    required this.onTap,
+  });
+
+  final Map<String, Object?> product;
+  final bool canSell;
+  final bool canViewOnHand;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final isActive = InventoryService.number(product['is_active'] ?? 1) == 1;
+    final isAvailable = product['branch_item_id'] == null
+        ? true
+        : InventoryService.number(product['is_available'] ?? 1) == 1;
+    final isTracked =
+        (product['item_type']?.toString() ?? 'PRODUCT').toUpperCase() ==
+        'PRODUCT';
+    final sellPaise = InventoryService.number(product['selling_price_paise']);
+    final qtyMilli = InventoryService.number(product['qty_milli']);
+    final unitCode = '${product['unit_code'] ?? ''}';
+    final categoryName = '${product['category_name'] ?? 'Uncategorized'}';
+    final itemName = '${product['item_name'] ?? ''}';
+
+    return Card(
+      margin: EdgeInsets.zero,
+      elevation: 0,
+      color: colors.surfaceContainerLow,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: BorderSide(color: colors.outlineVariant.withValues(alpha: 0.85)),
+      ),
+      child: ListTile(
+        dense: true,
+        visualDensity: VisualDensity.compact,
+        onTap: onTap,
+        leading: EntityImageAvatar(
+          entityKind: 'product',
+          entityUid: '${product['item_uid'] ?? ''}',
+          label: '$itemName $categoryName',
+          size: 40,
+          inactive: !isActive || !isAvailable,
+        ),
+        title: Text(
+          itemName,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: theme.textTheme.titleSmall?.copyWith(
+            fontWeight: FontWeight.w800,
+          ),
+        ),
+        subtitle: Text(
+          '$categoryName · ${!isActive ? 'Inactive' : (!isAvailable ? 'Not available' : (isTracked && canViewOnHand ? '${InventoryService.quantity(qtyMilli)} $unitCode' : (isTracked ? unitCode : 'No Stock')))}',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: theme.textTheme.bodySmall?.copyWith(
+            color: !isActive || !isAvailable
+                ? colors.error
+                : colors.onSurfaceVariant,
+          ),
+        ),
+        trailing: canSell && product['branch_item_id'] != null
+            ? Text(
+                InventoryService.rupees(sellPaise),
+                style: TextStyle(
+                  fontWeight: FontWeight.w800,
+                  color: Colors.green.shade800,
+                ),
+              )
+            : const Icon(Icons.chevron_right, size: 18),
+      ),
+    );
+  }
 }

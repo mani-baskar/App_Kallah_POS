@@ -551,11 +551,26 @@ class _InventoryProductDetailPageState
             overflow: TextOverflow.ellipsis,
           ),
           actions: [
+            if (_editing && _canCreate)
+              IconButton(
+                key: const ValueKey('product-detail-camera-btn'),
+                tooltip: 'Camera',
+                icon: const Icon(Icons.photo_camera_outlined),
+                onPressed: _saving
+                    ? null
+                    : () {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text('Camera action ready to configure.'),
+                          ),
+                        );
+                      },
+              ),
             if (!_isNew && _canLifecycle) ...[
               IconButton(
                 key: const ValueKey('product-detail-instagram-btn'),
                 tooltip: 'Share to Instagram (with AI caption)',
-                icon: const Icon(Icons.camera_alt_outlined),
+                icon: const _InstagramLogoIcon(size: 22),
                 onPressed: _saving
                     ? null
                     : () => _openSocialShareSheet(
@@ -565,7 +580,7 @@ class _InventoryProductDetailPageState
               IconButton(
                 key: const ValueKey('product-detail-whatsapp-btn'),
                 tooltip: 'Share to WhatsApp',
-                icon: const Icon(Icons.chat_outlined),
+                icon: const _WhatsAppLogoIcon(size: 22),
                 onPressed: _saving
                     ? null
                     : () => _openSocialShareSheet(ShareDestination.whatsApp),
@@ -1278,12 +1293,9 @@ class _ProductSocialShareSheetState extends State<_ProductSocialShareSheet> {
           children: [
             Row(
               children: [
-                Icon(
-                  widget.platform == 'Instagram'
-                      ? Icons.camera_alt_outlined
-                      : Icons.chat_outlined,
-                  color: colors.primary,
-                ),
+                widget.platform == 'Instagram'
+                    ? const _InstagramLogoIcon(size: 22)
+                    : const _WhatsAppLogoIcon(size: 22),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
@@ -1458,4 +1470,113 @@ class _DetailRow extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Crisp vector Instagram brand glyph (gradient rounded square + lens + dot).
+class _InstagramLogoIcon extends StatelessWidget {
+  const _InstagramLogoIcon({this.size = 22});
+  final double size;
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+    width: size,
+    height: size,
+    child: CustomPaint(painter: _InstagramLogoPainter()),
+  );
+}
+
+class _InstagramLogoPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final rect = Offset.zero & size;
+    final rrect = RRect.fromRectAndRadius(
+      rect.deflate(size.width * 0.04),
+      Radius.circular(size.width * 0.28),
+    );
+    final bgPaint = Paint()
+      ..shader = const LinearGradient(
+        begin: Alignment.bottomLeft,
+        end: Alignment.topRight,
+        colors: [
+          Color(0xFFFEDA75),
+          Color(0xFFFA7E1E),
+          Color(0xFFD62976),
+          Color(0xFF962FBF),
+          Color(0xFF4F5BD5),
+        ],
+      ).createShader(rect);
+    canvas.drawRRect(rrect, bgPaint);
+
+    final stroke = Paint()
+      ..color = Colors.white
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = size.width * 0.09;
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        rect.deflate(size.width * 0.2),
+        Radius.circular(size.width * 0.17),
+      ),
+      stroke,
+    );
+    canvas.drawCircle(
+      Offset(size.width * 0.5, size.height * 0.5),
+      size.width * 0.16,
+      stroke,
+    );
+    canvas.drawCircle(
+      Offset(size.width * 0.7, size.height * 0.3),
+      size.width * 0.055,
+      Paint()..color = Colors.white,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
+/// Crisp vector WhatsApp brand glyph (green speech circle with tail + handset).
+class _WhatsAppLogoIcon extends StatelessWidget {
+  const _WhatsAppLogoIcon({this.size = 22});
+  final double size;
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+    width: size,
+    height: size,
+    child: CustomPaint(painter: _WhatsAppLogoPainter()),
+  );
+}
+
+class _WhatsAppLogoPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width;
+    final h = size.height;
+    final green = Paint()..color = const Color(0xFF25D366);
+    canvas.drawCircle(Offset(w * 0.52, h * 0.48), w * 0.44, green);
+
+    // Classic bottom-left speech bubble tail
+    final tail = Path()
+      ..moveTo(w * 0.22, h * 0.72)
+      ..lineTo(w * 0.08, h * 0.94)
+      ..lineTo(w * 0.35, h * 0.85)
+      ..close();
+    canvas.drawPath(tail, green);
+
+    // White telephone handset curve inside
+    final handset = Path()
+      ..moveTo(w * 0.37, h * 0.33)
+      ..quadraticBezierTo(w * 0.32, h * 0.38, w * 0.36, h * 0.48)
+      ..quadraticBezierTo(w * 0.44, h * 0.61, w * 0.58, h * 0.66)
+      ..quadraticBezierTo(w * 0.67, h * 0.68, w * 0.71, h * 0.61)
+      ..lineTo(w * 0.64, h * 0.55)
+      ..quadraticBezierTo(w * 0.61, h * 0.59, w * 0.54, h * 0.55)
+      ..quadraticBezierTo(w * 0.47, h * 0.50, w * 0.44, h * 0.43)
+      ..quadraticBezierTo(w * 0.46, h * 0.39, w * 0.42, h * 0.33)
+      ..close();
+    canvas.drawPath(handset, Paint()..color = Colors.white);
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }

@@ -132,6 +132,25 @@ InventorySnapshot _sampleSnapshot({InventoryPolicySnapshot? policy}) =>
           'is_available': 0,
           'qty_milli': 0,
         },
+        {
+          'item_id': 4,
+          'item_uid': 'item-unavail',
+          'item_code': 'PRD004',
+          'item_name': 'Cold Coffee',
+          'item_type': 'PRODUCT',
+          'is_active': 1,
+          'category_id': 1,
+          'category_code': 'SNACKS',
+          'category_name': 'Snacks',
+          'unit_id': 1,
+          'unit_code': 'PCS',
+          'branch_item_id': 13,
+          'selling_price_paise': 4500,
+          'cost_price_paise': 2000,
+          'reorder_level_milli': 2000,
+          'is_available': 0,
+          'qty_milli': 0,
+        },
       ],
       movements: const [],
     );
@@ -207,13 +226,22 @@ void main() {
       expect(find.text('Masala Tea'), findsOneWidget);
       expect(find.text('Butter Bun'), findsNothing);
 
-      // Switch to Inactive filter -> shows Old Cake & only Snacks category pill
+      // Switch to Inactive filter -> shows BOTH Old Cake (deactivated) AND Cold Coffee (Not available)
       await tester.tap(find.byKey(const ValueKey('products-status-inactive')));
       await tester.pump();
       expect(find.text('Old Cake'), findsOneWidget);
+      expect(find.text('Cold Coffee'), findsOneWidget);
       expect(find.text('Masala Tea'), findsNothing);
       expect(find.byKey(const ValueKey('products-cat-BEV')), findsNothing);
       expect(find.byKey(const ValueKey('products-cat-SNACKS')), findsOneWidget);
+
+      // Verify frozen right-side Grid Column selector & Compact toggle exist and work
+      expect(find.byKey(const ValueKey('products-grid-columns')), findsOneWidget);
+      expect(find.byKey(const ValueKey('products-result-density')), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('products-result-density')));
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('products-result-density')));
+      await tester.pump();
 
       // Switch back to Active and tap Masala Tea card -> opens Full Page detail
       await tester.tap(find.byKey(const ValueKey('products-status-active')));
@@ -221,8 +249,9 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('inventory-product-card-2')));
       await tester.pumpAndSettle();
 
-      // Verify top-left back button and top-right Instagram -> WhatsApp -> Edit order
+      // Verify top-left back button, Camera hidden in View mode, and Instagram -> WhatsApp -> Edit order
       expect(find.byKey(const ValueKey('product-detail-back-btn')), findsOneWidget);
+      expect(find.byKey(const ValueKey('product-detail-camera-btn')), findsNothing);
       final igX = tester
           .getCenter(find.byKey(const ValueKey('product-detail-instagram-btn')))
           .dx;
@@ -235,10 +264,17 @@ void main() {
       expect(igX, lessThan(waX));
       expect(waX, lessThan(editX));
 
-      // Switch to Edit mode -> verify Track Inventory toggle is OFF for Masala Tea (SERVICE),
-      // and turning it ON reveals the mandatory stock quantity field!
+      // Switch to Edit mode -> Camera icon now appears BEFORE Instagram!
       await tester.tap(find.byKey(const ValueKey('product-detail-edit-btn')));
       await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('product-detail-camera-btn')), findsOneWidget);
+      final camX = tester
+          .getCenter(find.byKey(const ValueKey('product-detail-camera-btn')))
+          .dx;
+      final igEditX = tester
+          .getCenter(find.byKey(const ValueKey('product-detail-instagram-btn')))
+          .dx;
+      expect(camX, lessThan(igEditX));
       expect(
         find.byKey(const ValueKey('mandatory-stock-qty-field')),
         findsNothing,

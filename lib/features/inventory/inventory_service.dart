@@ -1993,7 +1993,6 @@ ORDER BY ds.occurred_at_ms DESC
     final cleanUid = itemUid.trim();
     if (cleanUid.isEmpty) return;
     final db = await database.open();
-    final nowMs = DateTime.now().toUtc().millisecondsSinceEpoch;
     final valueJson = jsonEncode({'caption': caption.trim()});
     final existing = await db.query(
       'app_settings',
@@ -2009,13 +2008,12 @@ ORDER BY ds.occurred_at_ms DESC
         'scope_uid': 'item:$cleanUid',
         'setting_key': 'social_caption',
         'value_json': valueJson,
-        'created_at_ms': nowMs,
-        'modified_at_ms': nowMs,
+        'deleted_at_ms': null,
       });
     } else {
       await db.update(
         'app_settings',
-        {'value_json': valueJson, 'modified_at_ms': nowMs},
+        {'value_json': valueJson, 'deleted_at_ms': null},
         where: 'setting_id=?',
         whereArgs: [existing.single['setting_id']],
       );
