@@ -7,6 +7,8 @@
 [CmdletBinding()]
 param(
     [switch]$SkipFlutterBuild,
+    [switch]$PublishToR2,
+    [string]$R2WindowsDir = 'R:\app-updates\kallah-pos\windows',
     [string]$LeasePublicKeyHex = $env:KALLAH_LEASE_PUBLIC_KEY_HEX
 )
 
@@ -19,6 +21,9 @@ $previousLocation = (Get-Location).Path
 try {
     if ($env:OS -ne 'Windows_NT') {
         throw 'Windows desktop installer must be built on Windows with Visual Studio C++ tools and Inno Setup 6.'
+    }
+    if ($PublishToR2 -and -not (Test-Path -LiteralPath $R2WindowsDir -PathType Container)) {
+        throw "R2 mount folder not found: $R2WindowsDir. Mount the R: drive first and retry."
     }
     Set-Location -LiteralPath $repoRoot
 
@@ -224,17 +229,46 @@ try {
         $utf8NoBom
     )
 
-    Write-Host ''
-    Write-Host 'BUILD COMPLETE - MANUAL R2 UPLOAD FILES (WINDOWS)' -ForegroundColor Green
-    Write-Host 'Bucket:          kallah'
-    Write-Host "Installer local: $readyArtifact ($sizeMb MB)"
-    Write-Host "Installer R2:    $r2ObjectKey"
-    Write-Host "Manifest local:  $manifestPath"
-    Write-Host 'Manifest R2:     app-updates/kallah-pos/windows/latest.json'
-    Write-Host "Version:         $displayVersion  |  build: $buildNumber"
-    Write-Host "SHA-256:         $readyHash"
-    Write-Host 'Upload the versioned .exe into windows/releases/ FIRST, then upload windows/latest.json to R2.' -ForegroundColor Yellow
-    Write-Host 'Increase the +build number in pubspec.yaml before creating a future update.' -ForegroundColor Yellow
+    if ($PublishToR2) {
+        Write-Host ''
+        Write-Host "Publishing Windows release directly to R2 mount ($R2WindowsDir)..." -ForegroundColor Cyan
+        $r2ReleasesDir = Join-Path $R2WindowsDir 'releases'
+        if (-not (Test-Path -LiteralPath $r2ReleasesDir -PathType Container)) {
+            New-Item -ItemType Directory -Path $r2ReleasesDir -Force | Out-Null
+        }
+        $r2ExeDest = Join-Path $r2ReleasesDir $fileName
+        $r2ManifestDest = Join-Path $R2WindowsDir 'latest.json'
+
+        Write-Host "  1/2 Uploading installer -> $r2ExeDest ($sizeMb MB)" -ForegroundColor Yellow
+        Copy-Item -LiteralPath $readyArtifact -Destination $r2ExeDest -Force
+        $uploadedHash = (Get-FileHash -LiteralPath $r2ExeDest -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($uploadedHash -ne $readyHash) {
+            throw "SHA-256 mismatch on R2 installer ($uploadedHash != $readyHash). Aborting latest.json update."
+        }
+
+        Write-Host "  2/2 Uploading manifest -> $r2ManifestDest" -ForegroundColor Yellow
+        Copy-Item -LiteralPath $manifestPath -Destination $r2ManifestDest -Force
+
+        Write-Host ''
+        Write-Host 'PUBLISHED TO R2 BUCKET (WINDOWS)' -ForegroundColor Green
+        Write-Host "Installer uploaded: $r2ExeDest ($sizeMb MB)"
+        Write-Host "Manifest uploaded:  $r2ManifestDest"
+        Write-Host "Version:            $displayVersion  |  build: $buildNumber"
+        Write-Host "SHA-256 verified:   $uploadedHash"
+        Write-Host 'Increase the +build number in pubspec.yaml before creating a future update.' -ForegroundColor Yellow
+    } else {
+        Write-Host ''
+        Write-Host 'BUILD COMPLETE - MANUAL R2 UPLOAD FILES (WINDOWS)' -ForegroundColor Green
+        Write-Host 'Bucket:          kallah'
+        Write-Host "Installer local: $readyArtifact ($sizeMb MB)"
+        Write-Host "Installer R2:    $r2ObjectKey"
+        Write-Host "Manifest local:  $manifestPath"
+        Write-Host 'Manifest R2:     app-updates/kallah-pos/windows/latest.json'
+        Write-Host "Version:         $displayVersion  |  build: $buildNumber"
+        Write-Host "SHA-256:         $readyHash"
+        Write-Host 'Upload the versioned .exe into windows/releases/ FIRST, then upload windows/latest.json to R2. Use windows-publish.bat for direct R2 publish.' -ForegroundColor Yellow
+        Write-Host 'Increase the +build number in pubspec.yaml before creating a future update.' -ForegroundColor Yellow
+    }
 } finally {
     Set-Location -LiteralPath $previousLocation
 }

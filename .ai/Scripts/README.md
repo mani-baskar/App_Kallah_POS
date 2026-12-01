@@ -1,33 +1,43 @@
-# KALLAH POS — Build Scripts
+# KALLAH POS — Build & Direct R2 Publish Scripts
 
-Run these from the APP repository root on Windows, branch `v1.0.1`:
+Run from the APP repository root on Windows, branch `v1.0.1`:
 
 ```powershell
 git pull origin v1.0.1
 ```
 
-## Android — Android Studio SDK + Flutter
+## 1-Click Direct Publish to Mounted R2 Drive (`R:\`)
+
+Double-click directly in Windows Explorer (requires `R:` bucket mount):
+
+- **Android:** `.ai\Scripts\android-publish.bat`
+  - Builds signed ARM64 APK + `latest.json`
+  - Copies `.apk` to `R:\app-updates\kallah-pos\android\releases\` **first**, verifies SHA-256, then updates `R:\app-updates\kallah-pos\android\latest.json`
+- **Windows:** `.ai\Scripts\windows-publish.bat`
+  - Builds Windows Release (`KALLAH_POS.exe`), compiles single Inno Setup `.exe` + `latest.json`
+  - Copies `.exe` to `R:\app-updates\kallah-pos\windows\releases\` **first**, verifies SHA-256, then updates `R:\app-updates\kallah-pos\windows\latest.json`
+
+## Manual / Advanced CLI Usage
+
+### Android — Android Studio SDK + Flutter
 
 ```powershell
+# Interactive menu (Phone / Emulator / Combined / PlayStore), local output only:
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".ai\Scripts\Build_Android_R2.ps1"
+
+# Build Phone APK and publish directly to R:\app-updates\kallah-pos\android:
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".ai\Scripts\Build_Android_R2.ps1" -Target Phone -PublishToR2
+
+# Optional phone install over USB (-r preserves local data):
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".ai\Scripts\Build_Android_R2.ps1" -Target Phone -InstallOnPhone
 ```
 
-Optional phone install (same package ID and signing certificate):
+### Windows — Visual Studio Desktop C++ + Inno Setup 6 + Flutter
 
 ```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".ai\Scripts\Build_Android_R2.ps1" -InstallOnPhone
-```
-
-R2 bucket `kallah`: upload `build/R2_Upload/app-updates/kallah-pos/android/releases/kallah-pos-v1.0.0-b3.apk` first, then `android/latest.json` under `app-updates/kallah-pos/android/latest.json`.
-
-## Windows — Visual Studio Desktop C++ + Inno Setup 6 + Flutter
-
-```powershell
+# Local build only:
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".ai\Scripts\Build_Windows_R2.ps1"
+
+# Build and publish directly to R:\app-updates\kallah-pos\windows:
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".ai\Scripts\Build_Windows_R2.ps1" -PublishToR2
 ```
-
-Builds Windows Release (`KALLAH_POS.exe`), compiles the branded customer single installer via Inno Setup 6, and generates the Cloudflare R2 auto-update package at:
-- `build/R2_Upload/app-updates/kallah-pos/windows/releases/kallah-pos-setup-v1.0.0-b3.exe`
-- `build/R2_Upload/app-updates/kallah-pos/windows/latest.json`
-
-R2 bucket `kallah`: upload the versioned `.exe` under `app-updates/kallah-pos/windows/releases/` **first**, then upload `latest.json` under `app-updates/kallah-pos/windows/latest.json`. Installed Windows POS apps automatically detect higher `version_code` releases, download with SHA-256 verification, apply silent in-place upgrades without UAC prompts or losing SQLCipher DB / device activation, and relaunch automatically.

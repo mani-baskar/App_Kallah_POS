@@ -5,6 +5,10 @@
 
 [CmdletBinding()]
 param(
+    [ValidateSet('', 'Phone', 'Emulator', 'Combined', 'PlayStore')]
+    [string]$Target = '',
+    [switch]$PublishToR2,
+    [string]$R2AndroidDir = 'R:\app-updates\kallah-pos\android',
     [switch]$InstallOnPhone,
     [string]$LeasePublicKeyHex = $env:KALLAH_LEASE_PUBLIC_KEY_HEX
 )
@@ -34,8 +38,14 @@ try {
         }
     }
 
-    # Ask for the target on every normal run.
-    $buildTarget = $null
+    # Resolve target from -Target / -PublishToR2, or ask via menu on interactive run.
+    $buildTarget = if (-not [string]::IsNullOrWhiteSpace($Target)) {
+        $Target
+    } elseif ($PublishToR2) {
+        'Phone'
+    } else {
+        $null
+    }
     $cancelBuild = $false
     while (-not $buildTarget -and -not $cancelBuild) {
         Write-Host ''
@@ -67,6 +77,14 @@ try {
     }
     if ($InstallOnPhone -and $buildTarget -ne 'Phone') {
         throw '-InstallOnPhone is supported only with menu option 1 (Physical Android Mobile).'
+    }
+    if ($PublishToR2) {
+        if ($buildTarget -ne 'Phone') {
+            throw '-PublishToR2 is supported only with Phone (ARM64 APK) builds.'
+        }
+        if (-not (Test-Path -LiteralPath $R2AndroidDir -PathType Container)) {
+            throw "R2 mount folder not found: $R2AndroidDir. Mount the R: drive first and retry."
+        }
     }
 
     $flutterBuildCommand = 'apk'
@@ -347,17 +365,47 @@ try {
             $utf8NoBom
         )
 
-        Write-Host ''
-        Write-Host 'BUILD COMPLETE - MANUAL R2 UPLOAD FILES' -ForegroundColor Green
-        Write-Host 'Bucket:        kallah'
-        Write-Host "APK local:     $readyArtifact"
-        Write-Host "APK R2 key:    $r2ObjectKey"
-        Write-Host "Manifest:      $manifestPath"
-        Write-Host 'Manifest R2:   app-updates/kallah-pos/android/latest.json'
-        Write-Host "Version:       $displayVersion  |  build: $buildNumber"
-        Write-Host "SHA-256:       $readyHash"
-        Write-Host 'Upload the versioned APK FIRST, then latest.json to R2. This script does NOT upload automatically.' -ForegroundColor Yellow
-        Write-Host 'Increase the +build number in pubspec.yaml before creating a future update.' -ForegroundColor Yellow
+        if ($PublishToR2) {
+            Write-Host ''
+            Write-Host "Publishing Android release directly to R2 mount ($R2AndroidDir)..." -ForegroundColor Cyan
+            $r2ReleasesDir = Join-Path $R2AndroidDir 'releases'
+            if (-not (Test-Path -LiteralPath $r2ReleasesDir -PathType Container)) {
+                New-Item -ItemType Directory -Path $r2ReleasesDir -Force | Out-Null
+            }
+            $apkFileName = [System.IO.Path]::GetFileName($readyArtifact)
+            $r2ApkDest = Join-Path $r2ReleasesDir $apkFileName
+            $r2ManifestDest = Join-Path $R2AndroidDir 'latest.json'
+
+            Write-Host "  1/2 Uploading APK -> $r2ApkDest" -ForegroundColor Yellow
+            Copy-Item -LiteralPath $readyArtifact -Destination $r2ApkDest -Force
+            $uploadedHash = (Get-FileHash -LiteralPath $r2ApkDest -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($uploadedHash -ne $readyHash) {
+                throw "SHA-256 mismatch on R2 APK ($uploadedHash != $readyHash). Aborting latest.json update."
+            }
+
+            Write-Host "  2/2 Uploading manifest -> $r2ManifestDest" -ForegroundColor Yellow
+            Copy-Item -LiteralPath $manifestPath -Destination $r2ManifestDest -Force
+
+            Write-Host ''
+            Write-Host 'PUBLISHED TO R2 BUCKET (ANDROID)' -ForegroundColor Green
+            Write-Host "APK uploaded:      $r2ApkDest"
+            Write-Host "Manifest uploaded: $r2ManifestDest"
+            Write-Host "Version:           $displayVersion  |  build: $buildNumber"
+            Write-Host "SHA-256 verified:  $uploadedHash"
+            Write-Host 'Increase the +build number in pubspec.yaml before creating a future update.' -ForegroundColor Yellow
+        } else {
+            Write-Host ''
+            Write-Host 'BUILD COMPLETE - MANUAL R2 UPLOAD FILES' -ForegroundColor Green
+            Write-Host 'Bucket:        kallah'
+            Write-Host "APK local:     $readyArtifact"
+            Write-Host "APK R2 key:    $r2ObjectKey"
+            Write-Host "Manifest:      $manifestPath"
+            Write-Host 'Manifest R2:   app-updates/kallah-pos/android/latest.json'
+            Write-Host "Version:       $displayVersion  |  build: $buildNumber"
+            Write-Host "SHA-256:       $readyHash"
+            Write-Host 'Upload the versioned APK FIRST, then latest.json to R2. Use android-publish.bat for direct R2 publish.' -ForegroundColor Yellow
+            Write-Host 'Increase the +build number in pubspec.yaml before creating a future update.' -ForegroundColor Yellow
+        }
 
         if ($adbPath) {
             Write-Host ''
