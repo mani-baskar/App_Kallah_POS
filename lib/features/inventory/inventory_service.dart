@@ -550,7 +550,8 @@ class InventorySnapshot {
       .where(
         (item) =>
             item['branch_item_id'] != null &&
-            InventoryService.number(item['is_active'] ?? 1) == 1,
+            InventoryService.number(item['is_active'] ?? 1) == 1 &&
+            (item['item_type']?.toString() ?? 'PRODUCT') == 'PRODUCT',
       )
       .toList(growable: false);
 
@@ -1011,7 +1012,7 @@ LEFT JOIN mst_categories c ON c.category_id=i.category_id
 LEFT JOIN mst_branch_items bi ON bi.item_id=i.item_id
   AND bi.branch_id=? AND bi.deleted_at_ms IS NULL
 WHERE i.tenant_uid=? AND i.deleted_at_ms IS NULL
-  AND i.item_type='PRODUCT'
+  AND i.item_type IN ('PRODUCT','SERVICE')
 ORDER BY i.is_active DESC, i.item_name COLLATE NOCASE
 ''',
         [branchId, branchId, branchId, branchId, branchId, tenant],
@@ -1825,11 +1826,25 @@ ORDER BY ds.occurred_at_ms DESC
         'Permission denied for ${InventoryFunctionKeys.alertsEditThresholdHandoff}.',
       );
     }
+    if (isAvailable != null &&
+        sellingPricePaise == null &&
+        costPricePaise == null &&
+        reorderLevelMilli == null &&
+        !policy.can(InventoryFunctionKeys.productsLifecycle) &&
+        !policy.can(InventoryFunctionKeys.productsSellingPrice)) {
+      throw StateError(
+        'Permission denied for ${InventoryFunctionKeys.productsLifecycle}.',
+      );
+    }
     final canonicalKey = sellingPricePaise != null
         ? InventoryFunctionKeys.productsSellingPrice
         : costPricePaise != null
         ? InventoryFunctionKeys.productsCostPrice
-        : InventoryFunctionKeys.alertsEditThresholdHandoff;
+        : reorderLevelMilli != null
+        ? InventoryFunctionKeys.alertsEditThresholdHandoff
+        : policy.can(InventoryFunctionKeys.productsLifecycle)
+        ? InventoryFunctionKeys.productsLifecycle
+        : InventoryFunctionKeys.productsSellingPrice;
 
     final tenant = database.tenantUid!;
     final db = await database.open();
@@ -1940,6 +1955,69 @@ ORDER BY ds.occurred_at_ms DESC
         qtyDeltaMilli: openingQtyMilli,
         notes: 'Opening stock balance',
         unitCostPaise: finalCost,
+      );
+    }
+  }
+
+  /// Loads a product's saved social share caption (WhatsApp / Instagram) from
+  /// local `app_settings` (`scope_type='APP'`, `scope_uid='item:<uid>'`).
+  Future<String> loadProductSocialCaption(String itemUid) async {
+    final cleanUid = itemUid.trim();
+    if (cleanUid.isEmpty) return '';
+    try {
+      final db = await database.open();
+      final rows = await db.query(
+        'app_settings',
+        columns: ['value_json'],
+        where: 'scope_type=? AND scope_uid=? AND setting_key=?',
+        whereArgs: ['APP', 'item:$cleanUid', 'social_caption'],
+        limit: 1,
+      );
+      if (rows.isEmpty) return '';
+      final decoded = jsonDecode(rows.single['value_json'].toString());
+      if (decoded is Map && decoded['caption'] is String) {
+        return (decoded['caption'] as String).trim();
+      }
+      return '';
+    } catch (_) {
+      return '';
+    }
+  }
+
+  /// Saves a product's social share caption (e.g., pasted from AI caption prompt)
+  /// locally in `app_settings` for offline reuse.
+  Future<void> saveProductSocialCaption({
+    required String itemUid,
+    required String caption,
+  }) async {
+    final cleanUid = itemUid.trim();
+    if (cleanUid.isEmpty) return;
+    final db = await database.open();
+    final nowMs = DateTime.now().toUtc().millisecondsSinceEpoch;
+    final valueJson = jsonEncode({'caption': caption.trim()});
+    final existing = await db.query(
+      'app_settings',
+      columns: ['setting_id'],
+      where: 'scope_type=? AND scope_uid=? AND setting_key=?',
+      whereArgs: ['APP', 'item:$cleanUid', 'social_caption'],
+      limit: 1,
+    );
+    if (existing.isEmpty) {
+      await db.insert('app_settings', {
+        'setting_uid': 'set-caption-$cleanUid',
+        'scope_type': 'APP',
+        'scope_uid': 'item:$cleanUid',
+        'setting_key': 'social_caption',
+        'value_json': valueJson,
+        'created_at_ms': nowMs,
+        'modified_at_ms': nowMs,
+      });
+    } else {
+      await db.update(
+        'app_settings',
+        {'value_json': valueJson, 'modified_at_ms': nowMs},
+        where: 'setting_id=?',
+        whereArgs: [existing.single['setting_id']],
       );
     }
   }

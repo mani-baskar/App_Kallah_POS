@@ -2,12 +2,10 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 
-import '../../core/common/dropdown_suggestion/dropdown_suggestion_engine.dart';
 import '../../core/common/image_process/image_process_engine.dart';
-import 'inventory_service.dart';
-import '../../core/common/barcode/barcode_engine.dart';
 import '../../core/common/scan/scan_engine.dart';
-import '../../core/common/document_share/document_share_engine.dart';
+import 'inventory_product_detail_page.dart';
+import 'inventory_service.dart';
 
 /// Inventory Products covering all 6 canonical `inventory.products.*` functions:
 /// list_products, product_lookup, create_product, selling_price, cost_price,
@@ -32,8 +30,8 @@ class InventoryProductsPage extends StatefulWidget {
 
 class _InventoryProductsPageState extends State<InventoryProductsPage> {
   String _search = '';
-  String _statusFilter = 'active';
-  String _categoryFilter = '';
+  String _statusFilter = 'active'; // 'active' | 'inactive' | 'all'
+  String _categoryFilter = ''; // '' = All categories, '__uncat__' = Uncategorized
   final _barcodeLookup = TextEditingController();
   String? _lookupMessage;
   int? _handledFocusId;
@@ -47,18 +45,18 @@ class _InventoryProductsPageState extends State<InventoryProductsPage> {
   @override
   void didUpdateWidget(covariant InventoryProductsPage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    _maybeOpenFocusedPrice();
+    _maybeOpenFocusedProduct();
   }
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback(
-      (_) => _maybeOpenFocusedPrice(),
+      (_) => _maybeOpenFocusedProduct(),
     );
   }
 
-  void _maybeOpenFocusedPrice() {
+  void _maybeOpenFocusedProduct() {
     final targetId = widget.focusItemId;
     if (targetId == null || targetId == _handledFocusId) return;
     final match = widget.snapshot.products
@@ -66,8 +64,13 @@ class _InventoryProductsPageState extends State<InventoryProductsPage> {
         .firstOrNull;
     if (match != null && mounted) {
       _handledFocusId = targetId;
-      _editPrice(match);
+      _openProductPage(match, initialEditMode: true);
     }
+  }
+
+  Future<void> _authorize(String key) async {
+    final policy = await widget.service.loadPolicy();
+    if (!policy.can(key)) throw StateError('Permission denied for $key');
   }
 
   Future<void> _runBarcodeLookup() async {
@@ -97,88 +100,13 @@ class _InventoryProductsPageState extends State<InventoryProductsPage> {
         setState(() {
           _lookupMessage =
               'Found: ${top['item_name']} (${top['item_code']}) · '
-              'Sell ${InventoryService.rupees(InventoryService.number(top['selling_price_paise']))} · '
-              'On-hand ${InventoryService.quantity(InventoryService.number(top['qty_milli']))} ${top['unit_code']}';
+              'Sell ${InventoryService.rupees(InventoryService.number(top['selling_price_paise']))}';
           _search = code;
         });
       }
     } catch (e) {
       if (mounted) setState(() => _lookupMessage = 'Lookup error: $e');
     }
-  }
-
-  Future<void> _editProduct([Map<String, Object?>? product]) async {
-    final saved = await showDialog<bool>(
-      context: context,
-      builder: (_) => _ProductDialog(
-        product: product,
-        units: widget.snapshot.units,
-        categories: widget.snapshot.categories,
-        service: widget.service,
-      ),
-    );
-    if (saved == true && mounted) {
-      widget.onSaved();
-    }
-  }
-
-  Future<void> _editPrice(Map<String, Object?> product) async {
-    final policy = widget.snapshot.policy;
-    final canSell = policy.can(InventoryFunctionKeys.productsSellingPrice);
-    final canCost = policy.can(InventoryFunctionKeys.productsCostPrice);
-    final canThreshold =
-        policy.can(InventoryFunctionKeys.alertsEditThresholdHandoff) || canSell;
-    if (!canSell && !canCost && !canThreshold) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('No pricing or reorder threshold permission granted.'),
-        ),
-      );
-      return;
-    }
-    final saved = await showDialog<bool>(
-      context: context,
-      builder: (_) => _BranchPricingDialog(
-        product: product,
-        policy: policy,
-        canSell: canSell,
-        canCost: canCost,
-        canThreshold: canThreshold,
-        service: widget.service,
-      ),
-    );
-    if (saved == true && mounted) {
-      widget.onSaved();
-    }
-  }
-
-  Future<void> _toggleLifecycle(Map<String, Object?> product) async {
-    final currentlyActive =
-        InventoryService.number(product['is_active'] ?? 1) == 1;
-    try {
-      await widget.service.setProductActive(
-        itemId: InventoryService.number(product['item_id']),
-        isActive: !currentlyActive,
-      );
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            '${product['item_name']} ${currentlyActive ? 'deactivated' : 'reactivated'}.',
-          ),
-        ),
-      );
-      widget.onSaved();
-    } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text('Lifecycle update failed: $e')));
-    }
-  }
-
-  Future<void> _authorize(String key) async {
-    final policy = await widget.service.loadPolicy();
-    if (!policy.can(key)) throw StateError('Permission denied for $key');
   }
 
   Future<void> _scan() async {
@@ -192,66 +120,29 @@ class _InventoryProductsPageState extends State<InventoryProductsPage> {
       await _runBarcodeLookup();
     } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('$error')));
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('$error')));
       }
     }
   }
 
-  Future<void> _shareProductImage(
-    Map<String, Object?> product,
-    ShareDestination destination,
-  ) async {
-    try {
-      await _authorize(InventoryFunctionKeys.productsLifecycle);
-      final image = await ImageProcessEngine.instance.resolveExisting(
-        entityKind: 'product',
-        entityUid: product['item_uid'].toString(),
-      );
-      if (image == null) throw StateError('Upload a product image first');
-      final bytes = await File(image.preferredThumbPath).readAsBytes();
-      await DocumentShareEngine.share(
-        bytes: bytes,
-        name: 'Product_${product['item_id']}',
-        mimeType: 'image/png',
-        destination: destination,
-        caption: product['item_name'].toString(),
-        authorize: () => _authorize(InventoryFunctionKeys.productsLifecycle),
-      );
-    } catch (error) {
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('$error')));
-      }
-    }
-  }
-
-  Future<void> _showBarcodeLabel(Map<String, Object?> product) async {
-    try {
-      await _authorize(InventoryFunctionKeys.productsLifecycle);
-      final preview = widget.service.buildBarcodeLabelPreview(
-        product,
-        widget.snapshot.policy,
-      );
-      if (!mounted) return;
-      await BarcodeEngine.previewLabel(
-        context: context,
-        value: preview['barcode'].toString(),
-        title: preview['item_name'].toString(),
-        businessName: preview['branch_name'].toString(),
-        price:
-            widget.snapshot.policy.can(
-              InventoryFunctionKeys.productsSellingPrice,
-            )
-            ? preview['selling_price'].toString().replaceAll('₹', 'INR ')
-            : null,
-        authorize: () => _authorize(InventoryFunctionKeys.productsLifecycle),
-      );
-    } catch (error) {
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('$error')));
-      }
+  Future<void> _openProductPage(
+    Map<String, Object?>? product, {
+    bool initialEditMode = false,
+  }) async {
+    final changed = await Navigator.of(context).push<bool>(
+      MaterialPageRoute<bool>(
+        builder: (_) => InventoryProductDetailPage(
+          snapshot: widget.snapshot,
+          service: widget.service,
+          product: product,
+          initialEditMode: initialEditMode,
+        ),
+      ),
+    );
+    if (changed == true && mounted) {
+      widget.onSaved();
     }
   }
 
@@ -260,22 +151,58 @@ class _InventoryProductsPageState extends State<InventoryProductsPage> {
     final policy = widget.snapshot.policy;
     final canCreate = policy.can(InventoryFunctionKeys.productsCreate);
     final canSell = policy.can(InventoryFunctionKeys.productsSellingPrice);
-    final canCost = policy.can(InventoryFunctionKeys.productsCostPrice);
-    final canLifecycle = policy.can(InventoryFunctionKeys.productsLifecycle);
     final canLookup = policy.can(InventoryFunctionKeys.productsLookup);
+    final canViewOnHand = policy.can(InventoryFunctionKeys.balanceOnHand);
     final productLimit = policy.planLimits['products'];
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
 
-    final products = widget.snapshot.products.where((row) {
+    // 1. Filter by Active / Inactive / All first so category pills dynamically
+    // reflect only categories containing products in the selected status.
+    final statusProducts = widget.snapshot.products.where((row) {
       final isActive = InventoryService.number(row['is_active'] ?? 1) == 1;
       if (_statusFilter == 'active' && !isActive) return false;
       if (_statusFilter == 'inactive' && isActive) return false;
-      if (_categoryFilter.isNotEmpty &&
-          '${row['category_code'] ?? ''}' != _categoryFilter) {
+      return true;
+    }).toList();
+
+    // Build dynamic category pills matching the selected status filter.
+    final categoryBuckets = <String, ({String label, int count})>{};
+    var uncategorizedCount = 0;
+    for (final row in statusProducts) {
+      final code = '${row['category_code'] ?? ''}'.trim();
+      final name = '${row['category_name'] ?? ''}'.trim();
+      if (code.isEmpty) {
+        uncategorizedCount++;
+      } else {
+        final existing = categoryBuckets[code];
+        categoryBuckets[code] = (
+          label: name.isEmpty ? code : name,
+          count: (existing?.count ?? 0) + 1,
+        );
+      }
+    }
+    final categoryEntries = categoryBuckets.entries.toList()
+      ..sort((a, b) => a.value.label.compareTo(b.value.label));
+
+    // Reset stale category filter if no longer present in this status tab.
+    final effectiveCategory =
+        _categoryFilter.isEmpty ||
+            (_categoryFilter == '__uncat__' && uncategorizedCount > 0) ||
+            categoryBuckets.containsKey(_categoryFilter)
+        ? _categoryFilter
+        : '';
+
+    final query = _search.trim().toLowerCase();
+    final filteredProducts = statusProducts.where((row) {
+      final code = '${row['category_code'] ?? ''}'.trim();
+      if (effectiveCategory == '__uncat__' && code.isNotEmpty) return false;
+      if (effectiveCategory.isNotEmpty &&
+          effectiveCategory != '__uncat__' &&
+          code != effectiveCategory) {
         return false;
       }
-      final query = _search.toLowerCase();
+      if (query.isEmpty) return true;
       return '${row['item_name']} ${row['item_code']} ${row['barcode'] ?? ''} ${row['category_name'] ?? ''}'
           .toLowerCase()
           .contains(query);
@@ -284,104 +211,144 @@ class _InventoryProductsPageState extends State<InventoryProductsPage> {
     return Column(
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(14, 16, 14, 10),
+          padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                'Products',
-                style: theme.textTheme.headlineSmall?.copyWith(
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: -0.5,
-                ),
-              ),
-              const SizedBox(height: 14),
+              // Row 1: Compact Search + Add (equal compact height: 40px)
               Row(
                 children: [
                   Expanded(
-                    child: TextField(
-                      onChanged: (text) => setState(() => _search = text),
-                      decoration: InputDecoration(
-                        prefixIcon: Icon(Icons.search, color: colors.primary),
-                        hintText: 'Filter products by name / code / barcode',
-                        isDense: true,
-                        filled: true,
-                        fillColor: colors.surfaceContainerLow,
-                        contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 15,
-                        ),
-                        enabledBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(18),
-                          borderSide: BorderSide(color: colors.outlineVariant),
-                        ),
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(18),
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  if (canCreate)
-                    FilledButton.icon(
-                      onPressed: widget.snapshot.units.isEmpty
-                          ? null
-                          : () => _editProduct(),
-                      icon: const Icon(Icons.add),
-                      label: const Text('Add'),
-                      style: FilledButton.styleFrom(
-                        minimumSize: const Size(78, 50),
-                        padding: const EdgeInsets.symmetric(horizontal: 17),
-                        shape: const StadiumBorder(),
-                      ),
-                    ),
-                ],
-              ),
-              if (canLookup) ...[
-                const SizedBox(height: 6),
-                Row(
-                  children: [
-                    Expanded(
+                    child: SizedBox(
+                      height: 40,
                       child: TextField(
-                        controller: _barcodeLookup,
-                        onSubmitted: (_) => _runBarcodeLookup(),
+                        key: const ValueKey('products-search-field'),
+                        onChanged: (text) => setState(() => _search = text),
+                        style: theme.textTheme.bodyMedium,
                         decoration: InputDecoration(
                           prefixIcon: Icon(
-                            Icons.qr_code_scanner_outlined,
+                            Icons.search,
+                            size: 19,
                             color: colors.primary,
                           ),
-                          suffixIcon: IconButton(
-                            tooltip: 'Scan barcode / QR',
-                            onPressed: _scan,
-                            icon: const Icon(Icons.camera_alt_outlined),
+                          prefixIconConstraints: const BoxConstraints(
+                            minWidth: 36,
                           ),
-                          hintText: 'Canonical product / barcode lookup',
+                          hintText: 'Search name / code / barcode',
                           isDense: true,
                           filled: true,
                           fillColor: colors.surfaceContainerLow,
                           contentPadding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 15,
+                            horizontal: 10,
+                            vertical: 10,
                           ),
                           enabledBorder: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(18),
+                            borderRadius: BorderRadius.circular(14),
                             borderSide: BorderSide(
                               color: colors.outlineVariant,
                             ),
                           ),
                           border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(18),
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  if (canCreate) ...[
+                    const SizedBox(width: 8),
+                    SizedBox(
+                      width: 86,
+                      height: 40,
+                      child: FilledButton.icon(
+                        key: const ValueKey('products-add-btn'),
+                        onPressed: widget.snapshot.units.isEmpty
+                            ? null
+                            : () => _openProductPage(
+                                null,
+                                initialEditMode: true,
+                              ),
+                        icon: const Icon(Icons.add, size: 17),
+                        label: const Text('Add'),
+                        style: FilledButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(horizontal: 10),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+
+              // Row 2: Compact Barcode Scan + Lookup (exact same 40px height & 86px button width)
+              if (canLookup) ...[
+                const SizedBox(height: 6),
+                Row(
+                  children: [
+                    Expanded(
+                      child: SizedBox(
+                        height: 40,
+                        child: TextField(
+                          key: const ValueKey('products-barcode-field'),
+                          controller: _barcodeLookup,
+                          onSubmitted: (_) => _runBarcodeLookup(),
+                          style: theme.textTheme.bodyMedium,
+                          decoration: InputDecoration(
+                            prefixIcon: Icon(
+                              Icons.qr_code_scanner_outlined,
+                              size: 19,
+                              color: colors.primary,
+                            ),
+                            prefixIconConstraints: const BoxConstraints(
+                              minWidth: 36,
+                            ),
+                            suffixIcon: IconButton(
+                              tooltip: 'Scan barcode / QR',
+                              padding: EdgeInsets.zero,
+                              visualDensity: VisualDensity.compact,
+                              onPressed: _scan,
+                              icon: const Icon(
+                                Icons.camera_alt_outlined,
+                                size: 19,
+                              ),
+                            ),
+                            hintText: 'Scan or enter barcode',
+                            isDense: true,
+                            filled: true,
+                            fillColor: colors.surfaceContainerLow,
+                            contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 10,
+                            ),
+                            enabledBorder: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(14),
+                              borderSide: BorderSide(
+                                color: colors.outlineVariant,
+                              ),
+                            ),
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(14),
+                            ),
                           ),
                         ),
                       ),
                     ),
                     const SizedBox(width: 8),
-                    OutlinedButton(
-                      onPressed: _runBarcodeLookup,
-                      child: const Text('Lookup'),
-                      style: OutlinedButton.styleFrom(
-                        minimumSize: const Size(88, 50),
-                        shape: const StadiumBorder(),
+                    SizedBox(
+                      width: 86,
+                      height: 40,
+                      child: OutlinedButton(
+                        key: const ValueKey('products-lookup-btn'),
+                        onPressed: _runBarcodeLookup,
+                        style: OutlinedButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(horizontal: 10),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                        ),
+                        child: const Text('Lookup'),
                       ),
                     ),
                   ],
@@ -389,16 +356,15 @@ class _InventoryProductsPageState extends State<InventoryProductsPage> {
                 if (_lookupMessage != null)
                   Padding(
                     padding: const EdgeInsets.only(top: 4),
-                    child: Align(
-                      alignment: Alignment.centerLeft,
-                      child: Text(
-                        _lookupMessage!,
-                        style: Theme.of(context).textTheme.bodySmall,
-                      ),
+                    child: Text(
+                      _lookupMessage!,
+                      style: theme.textTheme.bodySmall,
                     ),
                   ),
               ],
-              const SizedBox(height: 6),
+
+              // Row 3: Active / Inactive / All ONLY
+              const SizedBox(height: 8),
               SingleChildScrollView(
                 scrollDirection: Axis.horizontal,
                 child: Row(
@@ -409,61 +375,90 @@ class _InventoryProductsPageState extends State<InventoryProductsPage> {
                       ('all', 'All'),
                     ]) ...[
                       ChoiceChip(
+                        key: ValueKey('products-status-${opt.$1}'),
                         visualDensity: VisualDensity.compact,
+                        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
                         label: Text(opt.$2),
                         selected: _statusFilter == opt.$1,
                         labelStyle: theme.textTheme.labelMedium?.copyWith(
-                          fontWeight: FontWeight.w800,
+                          fontWeight: FontWeight.w700,
                         ),
                         shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(14),
+                          borderRadius: BorderRadius.circular(12),
                         ),
                         side: BorderSide(color: colors.outlineVariant),
-                        onSelected: (_) =>
-                            setState(() => _statusFilter = opt.$1),
+                        onSelected: (_) => setState(() {
+                          _statusFilter = opt.$1;
+                          _categoryFilter = '';
+                        }),
                       ),
                       const SizedBox(width: 6),
                     ],
-                    if (widget.snapshot.categories.isNotEmpty)
-                      DropdownButton<String>(
-                        value: _categoryFilter,
-                        isDense: true,
-                        items: [
-                          const DropdownMenuItem(
-                            value: '',
-                            child: Text('All categories'),
-                          ),
-                          for (final c in widget.snapshot.categories)
-                            DropdownMenuItem(
-                              value: '${c['category_code']}',
-                              child: Text('${c['name']}'),
-                            ),
-                        ],
-                        onChanged: (v) =>
-                            setState(() => _categoryFilter = v ?? ''),
-                      ),
                     if (productLimit != null) ...[
-                      const SizedBox(width: 10),
+                      const SizedBox(width: 6),
                       Text(
-                        'Quota: ${widget.snapshot.products.length}/$productLimit',
-                        style: Theme.of(context).textTheme.bodySmall,
+                        '${widget.snapshot.products.length}/$productLimit',
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: colors.onSurfaceVariant,
+                        ),
                       ),
                     ],
                   ],
                 ),
               ),
+
+              // Row 4: Sales-Style Horizontal Category Filter Buttons
+              if (categoryEntries.isNotEmpty || uncategorizedCount > 0) ...[
+                const SizedBox(height: 8),
+                SizedBox(
+                  height: 34,
+                  child: ListView(
+                    scrollDirection: Axis.horizontal,
+                    children: [
+                      _CategoryPillButton(
+                        key: const ValueKey('products-cat-all'),
+                        label: 'All (${statusProducts.length})',
+                        selected: effectiveCategory.isEmpty,
+                        onTap: () => setState(() => _categoryFilter = ''),
+                      ),
+                      const SizedBox(width: 6),
+                      for (final entry in categoryEntries) ...[
+                        _CategoryPillButton(
+                          key: ValueKey('products-cat-${entry.key}'),
+                          label: '${entry.value.label} (${entry.value.count})',
+                          selected: effectiveCategory == entry.key,
+                          onTap: () =>
+                              setState(() => _categoryFilter = entry.key),
+                        ),
+                        const SizedBox(width: 6),
+                      ],
+                      if (uncategorizedCount > 0)
+                        _CategoryPillButton(
+                          key: const ValueKey('products-cat-uncat'),
+                          label: 'Uncategorized ($uncategorizedCount)',
+                          selected: effectiveCategory == '__uncat__',
+                          onTap: () =>
+                              setState(() => _categoryFilter = '__uncat__'),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
             ],
           ),
         ),
+
         if (widget.snapshot.units.isEmpty)
           const Padding(
-            padding: EdgeInsets.all(8),
+            padding: EdgeInsets.symmetric(horizontal: 12, vertical: 6),
             child: Text(
               'Create a Unit in Categories & Units before adding products.',
             ),
           ),
+
+        // Sales-Style Visual HD Product Grid
         Expanded(
-          child: products.isEmpty
+          child: filteredProducts.isEmpty
               ? Center(
                   child: Container(
                     margin: const EdgeInsets.all(14),
@@ -473,134 +468,61 @@ class _InventoryProductsPageState extends State<InventoryProductsPage> {
                     ),
                     width: double.infinity,
                     decoration: BoxDecoration(
-                      color: colors.primaryContainer.withValues(alpha: 0.24),
+                      color: colors.primaryContainer.withValues(alpha: 0.22),
                       border: Border.all(color: colors.outlineVariant),
-                      borderRadius: BorderRadius.circular(21),
+                      borderRadius: BorderRadius.circular(18),
                     ),
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Icon(
                           Icons.inventory_2_outlined,
-                          size: 45,
+                          size: 42,
                           color: colors.primary,
                         ),
-                        const SizedBox(height: 12),
-                        const Text('No matching products in this tenant.'),
+                        const SizedBox(height: 10),
+                        const Text('No matching products found.'),
                       ],
                     ),
                   ),
                 )
-              : ListView.builder(
-                  itemCount: products.length,
-                  itemBuilder: (context, index) {
-                    final row = products[index];
-                    final isActive =
-                        InventoryService.number(row['is_active'] ?? 1) == 1;
-                    final price = row['branch_item_id'] == null
-                        ? 'Branch price not set'
-                        : '${canSell ? 'Sell ${InventoryService.rupees(InventoryService.number(row['selling_price_paise']))}' : 'Sell hidden'}'
-                              ' · ${canCost ? 'Cost ${InventoryService.rupees(InventoryService.number(row['cost_price_paise']))}' : 'Cost hidden'}';
-                    return Card(
-                      margin: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 6,
+              : LayoutBuilder(
+                  builder: (context, constraints) {
+                    final width = constraints.maxWidth;
+                    final cols = width >= 1100
+                        ? 5
+                        : width >= 820
+                        ? 4
+                        : width >= 560
+                        ? 3
+                        : 2;
+                    final tileWidth =
+                        ((width - 24 - (cols - 1) * 10) / cols).clamp(
+                          110.0,
+                          280.0,
+                        );
+                    final imageHeight = (tileWidth * 0.78).clamp(96.0, 175.0);
+                    final mainExtent = imageHeight + 70;
+
+                    return GridView.builder(
+                      padding: const EdgeInsets.fromLTRB(12, 4, 12, 92),
+                      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                        crossAxisCount: cols,
+                        mainAxisExtent: mainExtent,
+                        crossAxisSpacing: 10,
+                        mainAxisSpacing: 10,
                       ),
-                      elevation: 1.5,
-                      shadowColor: colors.primary.withValues(alpha: 0.12),
-                      color: index.isEven
-                          ? colors.primaryContainer.withValues(alpha: 0.26)
-                          : colors.tertiaryContainer.withValues(alpha: 0.22),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(21),
-                        side: BorderSide(
-                          color: colors.outlineVariant.withValues(alpha: 0.8),
-                        ),
-                      ),
-                      child: ListTile(
-                        contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 14,
-                          vertical: 10,
-                        ),
-                        leading: EntityImageAvatar(
-                          entityKind: 'product',
-                          entityUid: '${row['item_uid'] ?? ''}',
-                          label:
-                              '${row['item_name'] ?? ''} ${row['category_name'] ?? ''}',
-                          size: 48,
-                          inactive: !isActive,
-                        ),
-                        title: Text(
-                          '${row['item_name']}${isActive ? '' : ' (Inactive)'}',
-                          style: theme.textTheme.titleMedium?.copyWith(
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
-                        subtitle: Text(
-                          '${row['item_code']} · ${row['category_name'] ?? 'Uncategorized'}'
-                          ' · ${row['unit_code']}\n$price'
-                          '${row['barcode'] == null ? '' : '\nBarcode: ${row['barcode']}'}',
-                        ),
-                        isThreeLine: true,
-                        trailing: PopupMenuButton<String>(
-                          tooltip: 'Manage product',
-                          onSelected: (choice) {
-                            if (choice == 'details') _editProduct(row);
-                            if (choice == 'price') _editPrice(row);
-                            if (choice == 'lifecycle') _toggleLifecycle(row);
-                            if (choice == 'label') _showBarcodeLabel(row);
-                            if (choice == 'whatsapp') {
-                              _shareProductImage(
-                                row,
-                                ShareDestination.whatsApp,
-                              );
-                            }
-                            if (choice == 'instagram') {
-                              _shareProductImage(
-                                row,
-                                ShareDestination.instagramPost,
-                              );
-                            }
-                          },
-                          itemBuilder: (_) => [
-                            if (canCreate)
-                              const PopupMenuItem(
-                                value: 'details',
-                                child: Text('Edit product'),
-                              ),
-                            if (canSell || canCost)
-                              const PopupMenuItem(
-                                value: 'price',
-                                child: Text('Price / reorder level'),
-                              ),
-                            if (canLifecycle)
-                              const PopupMenuItem(
-                                value: 'label',
-                                child: Text('Barcode label preview'),
-                              ),
-                            if (canLifecycle) ...[
-                              const PopupMenuItem(
-                                value: 'whatsapp',
-                                child: Text('WhatsApp product image'),
-                              ),
-                              if (Platform.isAndroid)
-                                const PopupMenuItem(
-                                  value: 'instagram',
-                                  child: Text('Instagram product image'),
-                                ),
-                            ],
-                            if (canLifecycle)
-                              PopupMenuItem(
-                                value: 'lifecycle',
-                                child: Text(
-                                  isActive
-                                      ? 'Deactivate product'
-                                      : 'Reactivate product',
-                                ),
-                              ),
-                          ],
-                        ),
-                      ),
+                      itemCount: filteredProducts.length,
+                      itemBuilder: (context, index) {
+                        final row = filteredProducts[index];
+                        return _InventoryProductGridCard(
+                          key: ValueKey('inventory-product-card-${row['item_id']}'),
+                          product: row,
+                          canSell: canSell,
+                          canViewOnHand: canViewOnHand,
+                          onTap: () => _openProductPage(row),
+                        );
+                      },
                     );
                   },
                 ),
@@ -610,384 +532,305 @@ class _InventoryProductsPageState extends State<InventoryProductsPage> {
   }
 }
 
-class _ProductDialog extends StatefulWidget {
-  const _ProductDialog({
-    required this.product,
-    required this.units,
-    required this.categories,
-    required this.service,
+class _CategoryPillButton extends StatelessWidget {
+  const _CategoryPillButton({
+    super.key,
+    required this.label,
+    required this.selected,
+    required this.onTap,
   });
 
-  final Map<String, Object?>? product;
-  final List<Map<String, Object?>> units;
-  final List<Map<String, Object?>> categories;
-  final InventoryService service;
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
 
   @override
-  State<_ProductDialog> createState() => _ProductDialogState();
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return Material(
+      color: selected ? colors.primary : colors.surfaceContainerLow,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(18),
+        side: BorderSide(
+          color: selected ? colors.primary : colors.outlineVariant,
+        ),
+      ),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(18),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 7),
+          child: Center(
+            child: Text(
+              label,
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w700,
+                color: selected ? colors.onPrimary : colors.onSurface,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
-class _ProductDialogState extends State<_ProductDialog> {
-  late final TextEditingController _name = TextEditingController(
-    text: '${widget.product?['item_name'] ?? ''}',
-  );
-  late final TextEditingController _barcode = TextEditingController(
-    text: '${widget.product?['barcode'] ?? ''}',
-  );
-  late final TextEditingController _description = TextEditingController(
-    text: '${widget.product?['description'] ?? ''}',
-  );
-  late final List<Map<String, Object?>> _activeUnits = widget.units
-      .where((u) => InventoryService.number(u['is_active'] ?? 1) == 1)
-      .toList();
-  late String _unit;
-  late String _category;
-  late final String _imageUid =
-      '${widget.product?['item_uid'] ?? 'draft_prd_${DateTime.now().microsecondsSinceEpoch}'}';
-  bool _hasPickedImage = false;
-  String? _error;
-  bool _saving = false;
+class _InventoryProductGridCard extends StatefulWidget {
+  const _InventoryProductGridCard({
+    super.key,
+    required this.product,
+    required this.canSell,
+    required this.canViewOnHand,
+    required this.onTap,
+  });
+
+  final Map<String, Object?> product;
+  final bool canSell;
+  final bool canViewOnHand;
+  final VoidCallback onTap;
+
+  @override
+  State<_InventoryProductGridCard> createState() =>
+      _InventoryProductGridCardState();
+}
+
+class _InventoryProductGridCardState extends State<_InventoryProductGridCard> {
+  String? _resolvedPath;
+  int _req = 0;
+
+  String get _uid => '${widget.product['item_uid'] ?? ''}'.trim();
 
   @override
   void initState() {
     super.initState();
-    _name.addListener(_onNameChanged);
-    final savedUnit = '${widget.product?['unit_code'] ?? ''}';
-    final savedCategory = '${widget.product?['category_code'] ?? ''}';
-    _unit = _activeUnits.any((row) => row['unit_code'] == savedUnit)
-        ? savedUnit
-        : (_activeUnits.isNotEmpty ? '${_activeUnits.first['unit_code']}' : '');
-    _category =
-        widget.categories.any((row) => row['category_code'] == savedCategory)
-        ? savedCategory
-        : '';
-  }
-
-  void _onNameChanged() {
-    if (mounted) setState(() {});
+    _loadImage();
   }
 
   @override
-  void dispose() {
-    _name.removeListener(_onNameChanged);
-    _name.dispose();
-    _barcode.dispose();
-    _description.dispose();
-    super.dispose();
-  }
-
-  Future<void> _save() async {
-    setState(() {
-      _saving = true;
-      _error = null;
-    });
-    try {
-      final savedId = await widget.service.saveProduct(
-        itemId: widget.product == null
-            ? null
-            : InventoryService.number(widget.product!['item_id']),
-        itemName: _name.text.trim(),
-        unitCode: _unit,
-        categoryCode: _category,
-        barcode: _barcode.text.trim(),
-        description: _description.text.trim(),
-      );
-      if (_hasPickedImage && widget.product == null) {
-        final db = await widget.service.database.open();
-        final rows = await db.query(
-          'mst_items',
-          columns: ['item_uid'],
-          where: 'item_id=?',
-          whereArgs: [savedId],
-          limit: 1,
-        );
-        if (rows.isNotEmpty) {
-          final realUid = '${rows.single['item_uid'] ?? ''}';
-          if (realUid.isNotEmpty) {
-            await ImageProcessEngine.instance.promoteDraft(
-              entityKind: 'product',
-              fromUid: _imageUid,
-              toUid: realUid,
-              entityName: _name.text.trim(),
-            );
-          }
-        }
-      }
-      if (!mounted) return;
-      Navigator.pop(context, true);
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _error = e.toString();
-        _saving = false;
-      });
+  void didUpdateWidget(covariant _InventoryProductGridCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if ('${oldWidget.product['item_uid'] ?? ''}' != _uid) {
+      _loadImage();
     }
   }
 
+  void _loadImage() {
+    final req = ++_req;
+    if (_uid.isEmpty) {
+      _resolvedPath = null;
+      return;
+    }
+    final engine = ImageProcessEngine.instance;
+    if (engine.hasCached('product', _uid)) {
+      _resolvedPath = engine.cachedPathSync('product', _uid);
+      return;
+    }
+    engine.resolveExisting(entityKind: 'product', entityUid: _uid).then((res) {
+      if (!mounted || req != _req) return;
+      final next = res?.preferredThumbPath;
+      if (next != _resolvedPath) setState(() => _resolvedPath = next);
+    }, onError: (_) {});
+  }
+
   @override
-  Widget build(BuildContext context) => AlertDialog(
-    title: Text(widget.product == null ? 'Add product' : 'Edit product'),
-    content: SingleChildScrollView(
-      child: SizedBox(
-        width: 440,
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final row = widget.product;
+    final isActive = InventoryService.number(row['is_active'] ?? 1) == 1;
+    final isAvailable = row['branch_item_id'] == null
+        ? true
+        : InventoryService.number(row['is_available'] ?? 1) == 1;
+    final isTracked =
+        (row['item_type']?.toString() ?? 'PRODUCT').toUpperCase() == 'PRODUCT';
+    final sellPaise = InventoryService.number(row['selling_price_paise']);
+    final qtyMilli = InventoryService.number(row['qty_milli']);
+    final unitCode = '${row['unit_code'] ?? ''}';
+    final categoryName = '${row['category_name'] ?? 'Uncategorized'}';
+    final itemName = '${row['item_name'] ?? ''}';
+
+    final statusLabel = !isActive
+        ? 'Inactive'
+        : (isAvailable ? 'Available' : 'Not available');
+    final statusBg = !isActive
+        ? colors.errorContainer
+        : (isAvailable
+              ? colors.surface.withValues(alpha: 0.92)
+              : colors.errorContainer.withValues(alpha: 0.92));
+    final statusFg = !isActive || !isAvailable
+        ? colors.onErrorContainer
+        : colors.onSurface;
+
+    return Card(
+      margin: EdgeInsets.zero,
+      clipBehavior: Clip.antiAlias,
+      elevation: 1,
+      color: colors.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: BorderSide(color: colors.outlineVariant.withValues(alpha: 0.85)),
+      ),
+      child: InkWell(
+        onTap: widget.onTap,
         child: Column(
-          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            SmartSuggestionField(
-              controller: _name,
-              database: widget.service.database,
-              kind: 'product',
-              labelText: 'Product name *',
-              autofocus: true,
-            ),
-            const SizedBox(height: 10),
-            EntityImagePickerField(
-              entityKind: 'product',
-              entityUid: _imageUid,
-              label: _name.text,
-              labelController: _name,
-              onChanged: (img) => _hasPickedImage = img != null,
-            ),
-            const SizedBox(height: 10),
-            DropdownButtonFormField<String>(
-              initialValue: _unit.isEmpty ? null : _unit,
-              isExpanded: true,
-              decoration: const InputDecoration(labelText: 'Unit *'),
-              items: [
-                for (final row in _activeUnits)
-                  DropdownMenuItem(
-                    value: '${row['unit_code']}',
-                    child: Text(
-                      '${row['unit_name']} (${row['unit_code']}, ${row['decimal_precision']} dec)',
-                    ),
+            Expanded(
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  ValueListenableBuilder<int>(
+                    valueListenable: ImageProcessEngine.instance.version,
+                    builder: (_, ver, _) {
+                      final engine = ImageProcessEngine.instance;
+                      final raw =
+                          _uid.isNotEmpty && engine.hasCached('product', _uid)
+                          ? engine.cachedPathSync('product', _uid)
+                          : _resolvedPath;
+                      final resolved = ImageProcessEngine.resolvePlatformPath(
+                        raw,
+                      );
+                      if (resolved != null) {
+                        return Opacity(
+                          opacity: isActive ? 1.0 : 0.55,
+                          child: Image.file(
+                            File(resolved),
+                            key: ValueKey('$resolved::$ver'),
+                            fit: BoxFit.cover,
+                            cacheWidth: ImageProcessEngine.windowsThumbSize,
+                            filterQuality: FilterQuality.medium,
+                            gaplessPlayback: true,
+                            errorBuilder: (_, _, _) => _fallback(colors, itemName, categoryName, isActive),
+                          ),
+                        );
+                      }
+                      return _fallback(colors, itemName, categoryName, isActive);
+                    },
                   ),
-              ],
-              onChanged: (value) => setState(() => _unit = value ?? ''),
-            ),
-            const SizedBox(height: 10),
-            DropdownButtonFormField<String>(
-              initialValue: _category,
-              isExpanded: true,
-              decoration: const InputDecoration(labelText: 'Category'),
-              items: [
-                const DropdownMenuItem(value: '', child: Text('Uncategorized')),
-                for (final row in widget.categories)
-                  if (InventoryService.number(row['is_active'] ?? 1) == 1)
-                    DropdownMenuItem(
-                      value: '${row['category_code']}',
+                  // Top-left Availability / Active pill (matching Sales Billing card style)
+                  Positioned(
+                    top: 6,
+                    left: 6,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 7,
+                        vertical: 2.5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: statusBg,
+                        borderRadius: BorderRadius.circular(8),
+                      ),
                       child: Text(
-                        row['parent_name'] != null
-                            ? '${row['parent_name']} / ${row['name']}'
-                            : '${row['name']}',
+                        statusLabel,
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w700,
+                          color: statusFg,
+                        ),
                       ),
                     ),
-              ],
-              onChanged: (value) => setState(() => _category = value ?? ''),
-            ),
-            TextField(
-              controller: _barcode,
-              decoration: const InputDecoration(
-                labelText: 'Barcode / QR text (optional)',
+                  ),
+                  if (!isTracked)
+                    Positioned(
+                      top: 6,
+                      right: 6,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Colors.teal.shade700.withValues(alpha: 0.9),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: const Text(
+                          'No Stock',
+                          style: TextStyle(
+                            fontSize: 9.5,
+                            fontWeight: FontWeight.w700,
+                            color: Colors.white,
+                          ),
+                        ),
+                      ),
+                    ),
+                  // Bottom-left Selling Price pill (only if feature key allows)
+                  if (widget.canSell && row['branch_item_id'] != null)
+                    Positioned(
+                      bottom: 6,
+                      left: 6,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 7,
+                          vertical: 2.5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: colors.surface.withValues(alpha: 0.94),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Text(
+                          InventoryService.rupees(sellPaise),
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w800,
+                            color: Colors.green.shade800,
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
               ),
             ),
-            TextField(
-              controller: _description,
-              maxLines: 2,
-              decoration: const InputDecoration(
-                labelText: 'Description (optional)',
+            Padding(
+              padding: const EdgeInsets.fromLTRB(9, 7, 9, 8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    itemName,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    isTracked && widget.canViewOnHand
+                        ? '$categoryName · ${InventoryService.quantity(qtyMilli)} $unitCode'
+                        : '$categoryName · $unitCode',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: colors.onSurfaceVariant,
+                      fontSize: 11.5,
+                    ),
+                  ),
+                ],
               ),
             ),
-            if (_error != null)
-              Padding(
-                padding: const EdgeInsets.only(top: 10),
-                child: Text(
-                  _error!,
-                  style: TextStyle(color: Theme.of(context).colorScheme.error),
-                ),
-              ),
           ],
         ),
       ),
-    ),
-    actions: [
-      TextButton(
-        onPressed: _saving ? null : () => Navigator.pop(context, false),
-        child: const Text('Cancel'),
-      ),
-      FilledButton(
-        onPressed: _saving ? null : _save,
-        child: Text(_saving ? 'Saving...' : 'Save product'),
-      ),
-    ],
-  );
-}
-
-class _BranchPricingDialog extends StatefulWidget {
-  const _BranchPricingDialog({
-    required this.product,
-    required this.policy,
-    required this.canSell,
-    required this.canCost,
-    required this.canThreshold,
-    required this.service,
-  });
-
-  final Map<String, Object?> product;
-  final InventoryPolicySnapshot policy;
-  final bool canSell;
-  final bool canCost;
-  final bool canThreshold;
-  final InventoryService service;
-
-  @override
-  State<_BranchPricingDialog> createState() => _BranchPricingDialogState();
-}
-
-class _BranchPricingDialogState extends State<_BranchPricingDialog> {
-  static String _money(Object? value) =>
-      (InventoryService.number(value) / 100).toStringAsFixed(2);
-
-  late final TextEditingController _sale = TextEditingController(
-    text: _money(widget.product['selling_price_paise']),
-  );
-  late final TextEditingController _cost = TextEditingController(
-    text: _money(widget.product['cost_price_paise']),
-  );
-  late final TextEditingController _reorder = TextEditingController(
-    text: InventoryService.quantity(
-      InventoryService.number(widget.product['reorder_level_milli']),
-    ),
-  );
-  final TextEditingController _opening = TextEditingController();
-  late bool _available =
-      InventoryService.number(widget.product['is_available'] ?? 1) == 1;
-  bool _saving = false;
-  String? _error;
-
-  bool get _newBranchItem => widget.product['branch_item_id'] == null;
-
-  @override
-  void dispose() {
-    _sale.dispose();
-    _cost.dispose();
-    _reorder.dispose();
-    _opening.dispose();
-    super.dispose();
+    );
   }
 
-  Future<void> _save() async {
-    setState(() {
-      _saving = true;
-      _error = null;
-    });
-    try {
-      final openText = _opening.text.trim();
-      await widget.service.saveBranchPricing(
-        itemId: InventoryService.number(widget.product['item_id']),
-        sellingPricePaise: widget.canSell
-            ? InventoryService.parsePaise(_sale.text)
-            : null,
-        costPricePaise: widget.canCost
-            ? InventoryService.parsePaise(_cost.text)
-            : null,
-        reorderLevelMilli: widget.canThreshold
-            ? InventoryService.parseMilli(_reorder.text)
-            : null,
-        isAvailable: widget.canSell ? _available : null,
-        openingQtyMilli: (_newBranchItem && openText.isNotEmpty)
-            ? InventoryService.parseMilli(openText)
-            : null,
-      );
-      if (!mounted) return;
-      Navigator.pop(context, true);
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _error = e.toString();
-        _saving = false;
-      });
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) => AlertDialog(
-    title: Text('Branch pricing · ${widget.product['item_name']}'),
-    content: SingleChildScrollView(
-      child: SizedBox(
-        width: 420,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: _sale,
-              enabled: widget.canSell,
-              keyboardType: const TextInputType.numberWithOptions(
-                decimal: true,
-              ),
-              decoration: InputDecoration(
-                labelText: 'Selling price ₹ *',
-                helperText: widget.canSell ? null : 'Permission denied',
-              ),
-            ),
-            TextField(
-              controller: _cost,
-              enabled: widget.canCost,
-              keyboardType: const TextInputType.numberWithOptions(
-                decimal: true,
-              ),
-              decoration: InputDecoration(
-                labelText: 'Cost price ₹ *',
-                helperText: widget.canCost ? null : 'Permission denied',
-              ),
-            ),
-            TextField(
-              controller: _reorder,
-              enabled: widget.canThreshold,
-              keyboardType: const TextInputType.numberWithOptions(
-                decimal: true,
-              ),
-              decoration: const InputDecoration(labelText: 'Reorder level *'),
-            ),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: const Text('Available for sale in branch'),
-              value: _available,
-              onChanged: widget.canSell
-                  ? (v) => setState(() => _available = v)
-                  : null,
-            ),
-            if (_newBranchItem &&
-                widget.policy.can(InventoryFunctionKeys.countPostAdjustment))
-              TextField(
-                controller: _opening,
-                keyboardType: const TextInputType.numberWithOptions(
-                  decimal: true,
-                ),
-                decoration: const InputDecoration(
-                  labelText: 'Opening quantity (optional, once)',
-                ),
-              ),
-            if (_error != null)
-              Padding(
-                padding: const EdgeInsets.only(top: 10),
-                child: Text(
-                  _error!,
-                  style: TextStyle(color: Theme.of(context).colorScheme.error),
-                ),
-              ),
-          ],
+  Widget _fallback(
+    ColorScheme colors,
+    String name,
+    String category,
+    bool isActive,
+  ) => Container(
+    color: colors.surfaceContainerHighest.withValues(alpha: 0.65),
+    child: Center(
+      child: Icon(
+        ImageProcessEngine.defaultIconFor(
+          entityKind: 'product',
+          label: '$name $category',
         ),
+        size: 38,
+        color: isActive ? colors.primary : colors.outline,
       ),
     ),
-    actions: [
-      TextButton(
-        onPressed: _saving ? null : () => Navigator.pop(context, false),
-        child: const Text('Cancel'),
-      ),
-      FilledButton(
-        onPressed: _saving ? null : _save,
-        child: Text(_saving ? 'Saving...' : 'Save price'),
-      ),
-    ],
   );
 }
