@@ -32,6 +32,7 @@ class _InventoryCategoriesUnitsPageState
   String _lookupQuery = '';
   String _statusFilter = 'active'; // 'active' | 'inactive' | 'all'
   String _hierarchyFilter = 'all'; // 'all' | 'top' | 'sub'
+  String _unitPrecisionFilter = 'all'; // 'all' | 'whole' | 'decimal'
   bool _compact = false;
   int? _userColumns;
 
@@ -119,6 +120,17 @@ class _InventoryCategoriesUnitsPageState
     return counts;
   }
 
+  Map<int, int> _buildUnitProductCounts() {
+    final counts = <int, int>{};
+    for (final p in widget.snapshot.products) {
+      final rawId = p['unit_id'];
+      if (rawId == null) continue;
+      final id = InventoryService.number(rawId);
+      counts[id] = (counts[id] ?? 0) + 1;
+    }
+    return counts;
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -154,6 +166,7 @@ class _InventoryCategoriesUnitsPageState
 
     final q = _lookupQuery.trim().toLowerCase();
     final productCounts = _buildCategoryProductCounts();
+    final unitProductCounts = _buildUnitProductCounts();
 
     // Filter Categories by status -> hierarchy -> search
     final statusCategories = widget.snapshot.categories.where((c) {
@@ -178,11 +191,22 @@ class _InventoryCategoriesUnitsPageState
           .contains(q);
     }).toList();
 
-    // Filter Units by status -> search
-    final filteredUnits = widget.snapshot.units.where((u) {
+    // Filter Units by status -> precision -> search
+    final statusUnits = widget.snapshot.units.where((u) {
       final isActive = InventoryService.number(u['is_active'] ?? 1) == 1;
       if (_statusFilter == 'active' && !isActive) return false;
       if (_statusFilter == 'inactive' && isActive) return false;
+      return true;
+    }).toList();
+    final wholeUnitsCount = statusUnits
+        .where((u) => InventoryService.number(u['decimal_precision']) == 0)
+        .length;
+    final decimalUnitsCount = statusUnits.length - wholeUnitsCount;
+
+    final filteredUnits = statusUnits.where((u) {
+      final dec = InventoryService.number(u['decimal_precision']);
+      if (_unitPrecisionFilter == 'whole' && dec != 0) return false;
+      if (_unitPrecisionFilter == 'decimal' && dec == 0) return false;
       if (q.isEmpty) return true;
       return '${u['unit_name']} ${u['unit_code']}'.toLowerCase().contains(q);
     }).toList();
@@ -363,17 +387,17 @@ class _InventoryCategoriesUnitsPageState
                 ),
               ],
 
-              // Row 4 (Categories): Hierarchy Pills + Frozen Right-Side Grid Columns & Compact Toggle
-              if (activeSection == 'categories') ...[
-                const SizedBox(height: 8),
-                SizedBox(
-                  height: 36,
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: ListView(
-                          scrollDirection: Axis.horizontal,
-                          children: [
+              // Row 4 (ALL sections): Sub-filter Pills + Frozen Right-Side Grid Columns & Compact Toggle
+              const SizedBox(height: 8),
+              SizedBox(
+                height: 36,
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: ListView(
+                        scrollDirection: Axis.horizontal,
+                        children: [
+                          if (activeSection == 'categories') ...[
                             _MasterPillButton(
                               key: const ValueKey('categories-hier-all'),
                               label: 'All (${statusCategories.length})',
@@ -399,98 +423,128 @@ class _InventoryCategoriesUnitsPageState
                                     setState(() => _hierarchyFilter = 'sub'),
                               ),
                             ],
-                          ],
-                        ),
-                      ),
-                      // Frozen right-side controls matching Products & Sales Billing
-                      PopupMenuButton<int>(
-                        key: const ValueKey('categories-grid-columns'),
-                        tooltip: 'Category grid columns',
-                        padding: const EdgeInsets.symmetric(horizontal: 6),
-                        onSelected: (cols) => setState(() {
-                          _compact = false;
-                          _userColumns = cols;
-                        }),
-                        icon: const Icon(Icons.grid_view_rounded, size: 20),
-                        itemBuilder: (context) {
-                          final width = MediaQuery.sizeOf(context).width;
-                          final allowedCols = width >= 820
-                              ? const [2, 3, 4, 5]
-                              : const [1, 2, 3, 4];
-                          final defaultCols = width >= 1100
-                              ? 5
-                              : width >= 820
-                              ? 4
-                              : width >= 560
-                              ? 3
-                              : 2;
-                          final activeCols = _userColumns ?? defaultCols;
-                          return [
-                            PopupMenuItem<int>(
-                              enabled: false,
-                              height: 30,
-                              child: Text(
-                                'Grid Columns',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w700,
-                                  color: colors.primary,
-                                ),
+                          ] else if (activeSection == 'units') ...[
+                            _MasterPillButton(
+                              key: const ValueKey('units-prec-all'),
+                              label: 'All (${statusUnits.length})',
+                              selected: _unitPrecisionFilter == 'all',
+                              onTap: () =>
+                                  setState(() => _unitPrecisionFilter = 'all'),
+                            ),
+                            const SizedBox(width: 6),
+                            _MasterPillButton(
+                              key: const ValueKey('units-prec-whole'),
+                              label: 'Whole ($wholeUnitsCount)',
+                              selected: _unitPrecisionFilter == 'whole',
+                              onTap: () => setState(
+                                () => _unitPrecisionFilter = 'whole',
                               ),
                             ),
-                            const PopupMenuDivider(height: 6),
-                            for (final col in allowedCols)
-                              PopupMenuItem<int>(
-                                key: ValueKey('categories-grid-col-$col'),
-                                value: col,
-                                child: Row(
-                                  children: [
-                                    Icon(
-                                      !_compact && activeCols == col
-                                          ? Icons.radio_button_checked
-                                          : Icons.radio_button_off,
-                                      size: 18,
-                                      color: !_compact && activeCols == col
-                                          ? colors.primary
-                                          : colors.onSurfaceVariant,
-                                    ),
-                                    const SizedBox(width: 10),
-                                    Text(
-                                      col == 1 ? '1 Column' : '$col Columns',
-                                      style: TextStyle(
-                                        fontWeight:
-                                            !_compact && activeCols == col
-                                            ? FontWeight.w700
-                                            : FontWeight.w400,
-                                      ),
-                                    ),
-                                  ],
-                                ),
+                            const SizedBox(width: 6),
+                            _MasterPillButton(
+                              key: const ValueKey('units-prec-decimal'),
+                              label: 'Decimal ($decimalUnitsCount)',
+                              selected: _unitPrecisionFilter == 'decimal',
+                              onTap: () => setState(
+                                () => _unitPrecisionFilter = 'decimal',
                               ),
-                          ];
-                        },
+                            ),
+                          ] else ...[
+                            _MasterPillButton(
+                              key: const ValueKey('conv-rules-all'),
+                              label: 'All Rules (${filteredConversions.length})',
+                              selected: true,
+                              onTap: () {},
+                            ),
+                          ],
+                        ],
                       ),
-                      IconButton(
-                        key: const ValueKey('categories-result-density'),
-                        tooltip: _compact
-                            ? 'Expand category cards'
-                            : 'Compact category list',
-                        visualDensity: VisualDensity.compact,
-                        padding: EdgeInsets.zero,
-                        constraints: const BoxConstraints(
-                          minWidth: 34,
-                          minHeight: 34,
-                        ),
-                        onPressed: () => setState(() => _compact = !_compact),
-                        icon: Icon(
-                          _compact ? Icons.unfold_more : Icons.unfold_less,
-                          size: 21,
-                        ),
+                    ),
+                    // Frozen right-side controls matching Products & Sales Billing
+                    PopupMenuButton<int>(
+                      key: const ValueKey('categories-grid-columns'),
+                      tooltip: 'Grid columns',
+                      padding: const EdgeInsets.symmetric(horizontal: 6),
+                      onSelected: (cols) => setState(() {
+                        _compact = false;
+                        _userColumns = cols;
+                      }),
+                      icon: const Icon(Icons.grid_view_rounded, size: 20),
+                      itemBuilder: (context) {
+                        final width = MediaQuery.sizeOf(context).width;
+                        final allowedCols = width >= 820
+                            ? const [2, 3, 4, 5]
+                            : const [1, 2, 3, 4];
+                        final defaultCols = width >= 1100
+                            ? 5
+                            : width >= 820
+                            ? 4
+                            : width >= 560
+                            ? 3
+                            : 2;
+                        final activeCols = _userColumns ?? defaultCols;
+                        return [
+                          PopupMenuItem<int>(
+                            enabled: false,
+                            height: 30,
+                            child: Text(
+                              'Grid Columns',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                color: colors.primary,
+                              ),
+                            ),
+                          ),
+                          const PopupMenuDivider(height: 6),
+                          for (final col in allowedCols)
+                            PopupMenuItem<int>(
+                              key: ValueKey('categories-grid-col-$col'),
+                              value: col,
+                              child: Row(
+                                children: [
+                                  Icon(
+                                    !_compact && activeCols == col
+                                        ? Icons.radio_button_checked
+                                        : Icons.radio_button_off,
+                                    size: 18,
+                                    color: !_compact && activeCols == col
+                                        ? colors.primary
+                                        : colors.onSurfaceVariant,
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Text(
+                                    col == 1 ? '1 Column' : '$col Columns',
+                                    style: TextStyle(
+                                      fontWeight: !_compact && activeCols == col
+                                          ? FontWeight.w700
+                                          : FontWeight.w400,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                        ];
+                      },
+                    ),
+                    IconButton(
+                      key: const ValueKey('categories-result-density'),
+                      tooltip: _compact ? 'Expand grid cards' : 'Compact list',
+                      visualDensity: VisualDensity.compact,
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(
+                        minWidth: 34,
+                        minHeight: 34,
                       ),
-                    ],
-                  ),
+                      onPressed: () => setState(() => _compact = !_compact),
+                      icon: Icon(
+                        _compact ? Icons.unfold_more : Icons.unfold_less,
+                        size: 21,
+                      ),
+                    ),
+                  ],
                 ),
-              ],
+              ),
             ],
           ),
         ),
@@ -504,7 +558,12 @@ class _InventoryCategoriesUnitsPageState
                   productCounts: productCounts,
                 )
               : activeSection == 'units'
-              ? _buildUnitsBody(theme: theme, colors: colors, units: filteredUnits)
+              ? _buildUnitsBody(
+                  theme: theme,
+                  colors: colors,
+                  units: filteredUnits,
+                  unitProductCounts: unitProductCounts,
+                )
               : _buildConversionsBody(
                   theme: theme,
                   colors: colors,
@@ -592,6 +651,7 @@ class _InventoryCategoriesUnitsPageState
     required ThemeData theme,
     required ColorScheme colors,
     required List<Map<String, Object?>> units,
+    required Map<int, int> unitProductCounts,
   }) {
     if (units.isEmpty) {
       return const _EmptyMasterBox(
@@ -599,55 +659,270 @@ class _InventoryCategoriesUnitsPageState
         message: 'No matching units found.',
       );
     }
-    return ListView.separated(
-      padding: const EdgeInsets.fromLTRB(12, 4, 12, 92),
-      itemCount: units.length,
-      separatorBuilder: (_, _) => const SizedBox(height: 8),
-      itemBuilder: (context, index) {
-        final unit = units[index];
-        final isActive = InventoryService.number(unit['is_active'] ?? 1) == 1;
-        return Card(
-          margin: EdgeInsets.zero,
-          elevation: 0,
-          color: colors.surfaceContainerLow,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(14),
-            side: BorderSide(color: colors.outlineVariant.withValues(alpha: 0.85)),
+    if (_compact) {
+      return ListView.separated(
+        padding: const EdgeInsets.fromLTRB(12, 4, 12, 92),
+        itemCount: units.length,
+        separatorBuilder: (_, _) => const SizedBox(height: 6),
+        itemBuilder: (context, index) {
+          final unit = units[index];
+          final id = InventoryService.number(unit['unit_id']);
+          final isActive = InventoryService.number(unit['is_active'] ?? 1) == 1;
+          final count = unitProductCounts[id] ?? 0;
+          return Card(
+            margin: EdgeInsets.zero,
+            elevation: 0,
+            color: colors.surfaceContainerLow,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+              side: BorderSide(
+                color: colors.outlineVariant.withValues(alpha: 0.85),
+              ),
+            ),
+            child: ListTile(
+              dense: true,
+              visualDensity: VisualDensity.compact,
+              onTap: () => _editUnit(unit),
+              leading: Container(
+                width: 40,
+                height: 40,
+                decoration: BoxDecoration(
+                  color: isActive
+                      ? colors.primaryContainer.withValues(alpha: 0.55)
+                      : colors.errorContainer.withValues(alpha: 0.55),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Center(
+                  child: Text(
+                    '${unit['unit_code'] ?? ''}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w900,
+                      color: isActive ? colors.primary : colors.error,
+                    ),
+                  ),
+                ),
+              ),
+              title: Text(
+                '${unit['unit_name']}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.titleSmall?.copyWith(
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              subtitle: Text(
+                '${unit['unit_code']} · ${unit['decimal_precision']} dec${isActive ? '' : ' · Inactive'}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: isActive ? colors.onSurfaceVariant : colors.error,
+                ),
+              ),
+              trailing: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    '$count ${count == 1 ? 'item' : 'items'}',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w800,
+                      fontSize: 12,
+                      color: colors.primary,
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                  const Icon(Icons.chevron_right, size: 18),
+                ],
+              ),
+            ),
+          );
+        },
+      );
+    }
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = constraints.maxWidth;
+        final defaultCols = width >= 1100
+            ? 5
+            : width >= 820
+            ? 4
+            : width >= 560
+            ? 3
+            : 2;
+        final cols = (_userColumns ?? defaultCols).clamp(1, 6);
+        final tileWidth = ((width - 24 - (cols - 1) * 10) / cols).clamp(
+          80.0,
+          320.0,
+        );
+        final textScale = MediaQuery.textScalerOf(context).scale(14) / 14;
+        final heroHeight = (tileWidth * 0.72).clamp(108.0, 210.0);
+        final footerHeight = (54.0 * textScale).clamp(52.0, 84.0);
+        return GridView.builder(
+          padding: const EdgeInsets.fromLTRB(12, 4, 12, 92),
+          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: cols,
+            mainAxisExtent: heroHeight + footerHeight,
+            crossAxisSpacing: 10,
+            mainAxisSpacing: 10,
           ),
-          child: ListTile(
-            contentPadding: const EdgeInsets.symmetric(
-              horizontal: 12,
-              vertical: 4,
-            ),
-            onTap: () => _editUnit(unit),
-            leading: Container(
-              width: 42,
-              height: 42,
-              decoration: BoxDecoration(
-                color: isActive
-                    ? colors.tertiaryContainer
-                    : colors.errorContainer.withValues(alpha: 0.5),
-                borderRadius: BorderRadius.circular(12),
+          itemCount: units.length,
+          itemBuilder: (context, index) {
+            final unit = units[index];
+            final id = InventoryService.number(unit['unit_id']);
+            final isActive =
+                InventoryService.number(unit['is_active'] ?? 1) == 1;
+            final code = '${unit['unit_code'] ?? ''}';
+            final name = '${unit['unit_name'] ?? ''}';
+            final dec = InventoryService.number(unit['decimal_precision']);
+            final count = unitProductCounts[id] ?? 0;
+
+            return Card(
+              key: ValueKey('inventory-unit-card-$id'),
+              margin: EdgeInsets.zero,
+              clipBehavior: Clip.antiAlias,
+              elevation: 1,
+              color: colors.surface,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
+                side: BorderSide(
+                  color: colors.outlineVariant.withValues(alpha: 0.85),
+                ),
               ),
-              child: Icon(
-                Icons.straighten_outlined,
-                color: isActive ? colors.tertiary : colors.error,
+              child: InkWell(
+                onTap: () => _editUnit(unit),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Expanded(
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          Container(
+                            decoration: BoxDecoration(
+                              gradient: LinearGradient(
+                                begin: Alignment.topLeft,
+                                end: Alignment.bottomRight,
+                                colors: [
+                                  colors.surfaceContainerHighest.withValues(
+                                    alpha: 0.55,
+                                  ),
+                                  colors.primaryContainer.withValues(
+                                    alpha: 0.42,
+                                  ),
+                                ],
+                              ),
+                            ),
+                            child: Center(
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    Icons.straighten_outlined,
+                                    size: 24,
+                                    color: isActive
+                                        ? colors.primary.withValues(alpha: 0.7)
+                                        : colors.outline,
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    code,
+                                    style: theme.textTheme.headlineSmall
+                                        ?.copyWith(
+                                          fontWeight: FontWeight.w900,
+                                          letterSpacing: 0.6,
+                                          color: isActive
+                                              ? colors.primary
+                                              : colors.outline,
+                                        ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                          Positioned(
+                            top: 6,
+                            left: 6,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 7,
+                                vertical: 2.5,
+                              ),
+                              decoration: BoxDecoration(
+                                color: isActive
+                                    ? colors.surface.withValues(alpha: 0.92)
+                                    : colors.errorContainer,
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: Text(
+                                isActive ? 'Active' : 'Inactive',
+                                style: TextStyle(
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: isActive
+                                      ? colors.onSurface
+                                      : colors.onErrorContainer,
+                                ),
+                              ),
+                            ),
+                          ),
+                          Positioned(
+                            bottom: 6,
+                            left: 6,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 7,
+                                vertical: 2.5,
+                              ),
+                              decoration: BoxDecoration(
+                                color: colors.surface.withValues(alpha: 0.94),
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: Text(
+                                dec == 0 ? 'Whole' : '$dec dec',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w800,
+                                  color: colors.primary,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(9, 7, 9, 8),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.titleSmall?.copyWith(
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            '$code · $count ${count == 1 ? 'item' : 'items'}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: colors.onSurfaceVariant,
+                              fontSize: 11.5,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
               ),
-            ),
-            title: Text(
-              '${unit['unit_name']}${isActive ? '' : ' (Inactive)'}',
-              style: theme.textTheme.titleSmall?.copyWith(
-                fontWeight: FontWeight.w800,
-              ),
-            ),
-            subtitle: Text(
-              '${unit['unit_code']} · up to ${unit['decimal_precision']} decimals',
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: colors.onSurfaceVariant,
-              ),
-            ),
-            trailing: const Icon(Icons.edit_outlined, size: 19),
-          ),
+            );
+          },
         );
       },
     );
@@ -664,57 +939,247 @@ class _InventoryCategoriesUnitsPageState
         message: 'No unit conversion rules configured yet.',
       );
     }
-    return ListView.separated(
-      padding: const EdgeInsets.fromLTRB(12, 4, 12, 92),
-      itemCount: conversions.length,
-      separatorBuilder: (_, _) => const SizedBox(height: 8),
-      itemBuilder: (context, index) {
-        final conv = conversions[index];
-        return Card(
-          margin: EdgeInsets.zero,
-          elevation: 0,
-          color: colors.surfaceContainerLow,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(14),
-            side: BorderSide(color: colors.outlineVariant.withValues(alpha: 0.85)),
+    if (_compact) {
+      return ListView.separated(
+        padding: const EdgeInsets.fromLTRB(12, 4, 12, 92),
+        itemCount: conversions.length,
+        separatorBuilder: (_, _) => const SizedBox(height: 6),
+        itemBuilder: (context, index) {
+          final conv = conversions[index];
+          return Card(
+            margin: EdgeInsets.zero,
+            elevation: 0,
+            color: colors.surfaceContainerLow,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+              side: BorderSide(
+                color: colors.outlineVariant.withValues(alpha: 0.85),
+              ),
+            ),
+            child: ListTile(
+              dense: true,
+              visualDensity: VisualDensity.compact,
+              leading: Container(
+                width: 40,
+                height: 40,
+                decoration: BoxDecoration(
+                  color: colors.secondaryContainer,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Icon(
+                  Icons.compare_arrows_outlined,
+                  color: colors.secondary,
+                  size: 20,
+                ),
+              ),
+              title: Text(
+                '${conv['item_name']} (${conv['item_code']})',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.titleSmall?.copyWith(
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              subtitle: Text(
+                '1 ${conv['from_unit_code']} = ${conv['numerator']}/${conv['denominator']} ${conv['to_unit_code']}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: colors.onSurfaceVariant,
+                ),
+              ),
+              trailing: IconButton(
+                tooltip: 'Archive conversion rule',
+                icon: Icon(Icons.delete_outline, color: colors.error, size: 19),
+                onPressed: () => _archiveConversion(conv),
+              ),
+            ),
+          );
+        },
+      );
+    }
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = constraints.maxWidth;
+        final defaultCols = width >= 1100
+            ? 5
+            : width >= 820
+            ? 4
+            : width >= 560
+            ? 3
+            : 2;
+        final cols = (_userColumns ?? defaultCols).clamp(1, 6);
+        final tileWidth = ((width - 24 - (cols - 1) * 10) / cols).clamp(
+          80.0,
+          320.0,
+        );
+        final textScale = MediaQuery.textScalerOf(context).scale(14) / 14;
+        final heroHeight = (tileWidth * 0.72).clamp(108.0, 210.0);
+        final footerHeight = (56.0 * textScale).clamp(54.0, 86.0);
+        return GridView.builder(
+          padding: const EdgeInsets.fromLTRB(12, 4, 12, 92),
+          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: cols,
+            mainAxisExtent: heroHeight + footerHeight,
+            crossAxisSpacing: 10,
+            mainAxisSpacing: 10,
           ),
-          child: ListTile(
-            contentPadding: const EdgeInsets.symmetric(
-              horizontal: 12,
-              vertical: 4,
-            ),
-            leading: Container(
-              width: 42,
-              height: 42,
-              decoration: BoxDecoration(
-                color: colors.secondaryContainer,
-                borderRadius: BorderRadius.circular(12),
+          itemCount: conversions.length,
+          itemBuilder: (context, index) {
+            final conv = conversions[index];
+            final converted = InventoryService.quantity(
+              InventoryService.convertQuantityMilli(
+                qtyMilli: 1000,
+                numerator: InventoryService.number(conv['numerator']),
+                denominator: InventoryService.number(conv['denominator']),
               ),
-              child: Icon(
-                Icons.compare_arrows_outlined,
-                color: colors.secondary,
+            );
+            return Card(
+              margin: EdgeInsets.zero,
+              clipBehavior: Clip.antiAlias,
+              elevation: 1,
+              color: colors.surface,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
+                side: BorderSide(
+                  color: colors.outlineVariant.withValues(alpha: 0.85),
+                ),
               ),
-            ),
-            title: Text(
-              '${conv['item_name']} (${conv['item_code']})',
-              style: theme.textTheme.titleSmall?.copyWith(
-                fontWeight: FontWeight.w800,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Expanded(
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        Container(
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
+                              colors: [
+                                colors.surfaceContainerHighest.withValues(
+                                  alpha: 0.5,
+                                ),
+                                colors.secondaryContainer.withValues(
+                                  alpha: 0.55,
+                                ),
+                              ],
+                            ),
+                          ),
+                          child: Center(
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                              ),
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    '1 ${conv['from_unit_code']}',
+                                    style: theme.textTheme.titleMedium
+                                        ?.copyWith(
+                                          fontWeight: FontWeight.w900,
+                                          color: colors.primary,
+                                        ),
+                                  ),
+                                  Icon(
+                                    Icons.swap_vert_rounded,
+                                    size: 18,
+                                    color: colors.secondary,
+                                  ),
+                                  Text(
+                                    '$converted ${conv['to_unit_code']}',
+                                    style: theme.textTheme.titleMedium
+                                        ?.copyWith(
+                                          fontWeight: FontWeight.w900,
+                                          color: colors.secondary,
+                                        ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                        Positioned(
+                          top: 4,
+                          right: 4,
+                          child: IconButton(
+                            tooltip: 'Archive conversion rule',
+                            visualDensity: VisualDensity.compact,
+                            padding: EdgeInsets.zero,
+                            constraints: const BoxConstraints(
+                              minWidth: 30,
+                              minHeight: 30,
+                            ),
+                            style: IconButton.styleFrom(
+                              backgroundColor: colors.surface.withValues(
+                                alpha: 0.9,
+                              ),
+                            ),
+                            icon: Icon(
+                              Icons.delete_outline,
+                              color: colors.error,
+                              size: 17,
+                            ),
+                            onPressed: () => _archiveConversion(conv),
+                          ),
+                        ),
+                        Positioned(
+                          bottom: 6,
+                          left: 6,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 7,
+                              vertical: 2.5,
+                            ),
+                            decoration: BoxDecoration(
+                              color: colors.surface.withValues(alpha: 0.94),
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: Text(
+                              '${conv['numerator']}/${conv['denominator']}',
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w800,
+                                color: colors.secondary,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(9, 7, 9, 8),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '${conv['item_name']}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.titleSmall?.copyWith(
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          '${conv['item_code']} · ${conv['from_unit_code']} → ${conv['to_unit_code']}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: colors.onSurfaceVariant,
+                            fontSize: 11.5,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
               ),
-            ),
-            subtitle: Text(
-              '1 ${conv['from_unit_code']} = '
-              '${conv['numerator']}/${conv['denominator']} ${conv['to_unit_code']} '
-              '(1000 milli → ${InventoryService.quantity(InventoryService.convertQuantityMilli(qtyMilli: 1000, numerator: InventoryService.number(conv['numerator']), denominator: InventoryService.number(conv['denominator'])))} ${conv['to_unit_code']})',
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: colors.onSurfaceVariant,
-              ),
-            ),
-            trailing: IconButton(
-              tooltip: 'Archive conversion rule',
-              icon: Icon(Icons.delete_outline, color: colors.error, size: 20),
-              onPressed: () => _archiveConversion(conv),
-            ),
-          ),
+            );
+          },
         );
       },
     );

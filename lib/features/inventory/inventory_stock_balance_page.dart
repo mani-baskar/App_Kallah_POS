@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../core/common/image_process/image_process_engine.dart';
 import 'inventory_service.dart';
 
 /// Stock Balance covering all 6 canonical `inventory.stock_balance.*` functions:
@@ -27,6 +28,7 @@ class InventoryStockBalancePage extends StatefulWidget {
 class _InventoryStockBalancePageState extends State<InventoryStockBalancePage> {
   String _search = '';
   String _filter = 'all';
+  bool _compact = false;
 
   Future<void> _showAvailabilityCheck({required bool forTransfer}) async {
     final svc = widget.service;
@@ -109,277 +111,580 @@ class _InventoryStockBalancePageState extends State<InventoryStockBalancePage> {
 
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(15, 17, 15, 28),
+    final canSell = policy.can(InventoryFunctionKeys.productsSellingPrice);
+
+    return Column(
       children: [
-        TextField(
-          onChanged: (v) => setState(() => _search = v),
-          decoration: InputDecoration(
-             prefixIcon: Icon(Icons.search, color: colors.primary),
-             hintText: 'Search stock balance / barcode',
-             isDense: true,
-             filled: true,
-             fillColor: colors.surfaceContainerLow,
-             contentPadding: const EdgeInsets.symmetric(
-               horizontal: 15, vertical: 17,
-             ),
-             enabledBorder: OutlineInputBorder(
-               borderRadius: BorderRadius.circular(19),
-               borderSide: BorderSide(color: colors.outlineVariant),
-             ),
-             border: OutlineInputBorder(
-               borderRadius: BorderRadius.circular(19),
-             ),
-           ),
-        ),
-        const SizedBox(height: 8),
-        Wrap(
-          spacing: 6,
-          runSpacing: 6,
-          children: [
-            for (final option in [
-              ('all', 'All'),
-              ('available', 'In stock'),
-              ('low', 'Low'),
-              ('out', 'Out'),
-              if (canNegative) ('negative', 'Negative (${negativeItems.length})'),
-            ])
-              ChoiceChip(
-                visualDensity: VisualDensity.comfortable,
-                 label: Text(option.$2),
-                 labelStyle: theme.textTheme.labelMedium?.copyWith(
-                   fontWeight: FontWeight.w800,
-                 ),
-                 shape: RoundedRectangleBorder(
-                   borderRadius: BorderRadius.circular(14),
-                 ),
-                 side: BorderSide(color: colors.outlineVariant),
-                 selected: _filter == option.$1,
-                onSelected: (_) => setState(() => _filter = option.$1),
-              ),
-          ],
-        ),
-        if (widget.service != null &&
-            (canSaleCheck || canTransferCheck || canReserve)) ...[
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 8,
-            runSpacing: 6,
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              if (canSaleCheck)
-                OutlinedButton.icon(
-                  onPressed: () => _showAvailabilityCheck(forTransfer: false),
-                  icon: const Icon(Icons.point_of_sale_outlined, size: 18),
-                  label: const Text('Sale Availability'),
-                   style: OutlinedButton.styleFrom(
-                     minimumSize: const Size(0, 49),
-                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(17)),
-                   ),
-                ),
-              if (canTransferCheck)
-                OutlinedButton.icon(
-                  onPressed: () => _showAvailabilityCheck(forTransfer: true),
-                  icon: const Icon(Icons.local_shipping_outlined, size: 18),
-                  label: const Text('Transfer Check'),
-                   style: OutlinedButton.styleFrom(
-                     minimumSize: const Size(0, 49),
-                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(17)),
-                   ),
-                ),
-              if (canReserve)
-                FilledButton.tonalIcon(
-                  onPressed: _createReservation,
-                  icon: const Icon(Icons.lock_clock_outlined, size: 18),
-                  label: const Text('Reserve Stock'),
-                   style: FilledButton.styleFrom(
-                     minimumSize: const Size(0, 49),
-                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(17)),
-                   ),
-                ),
-            ],
-          ),
-        ],
-        if (canNegative && negativeItems.isNotEmpty) ...[
-          const SizedBox(height: 8),
-          Card(
-            color: theme.colorScheme.errorContainer,
-            child: ListTile(
-              dense: true,
-              leading: Icon(
-                Icons.report_problem_outlined,
-                color: theme.colorScheme.onErrorContainer,
-              ),
-              title: Text(
-                '${negativeItems.length} item(s) have negative stock balance',
-                style: TextStyle(color: theme.colorScheme.onErrorContainer),
-              ),
-              subtitle: Text(
-                'Reconcile via physical count or missing purchase receipts.',
-                style: TextStyle(color: theme.colorScheme.onErrorContainer),
-              ),
-              trailing: TextButton(
-                onPressed: () => setState(() => _filter = 'negative'),
-                child: const Text('View'),
-              ),
-            ),
-          ),
-        ],
-        const SizedBox(height: 8),
-        if (products.isEmpty)
-          Container(
-            constraints: const BoxConstraints(minHeight: 265),
-            margin: const EdgeInsets.only(top: 12),
-            padding: const EdgeInsets.all(22),
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [
-                  colors.surfaceContainerLow,
-                  colors.primaryContainer.withValues(alpha: 0.44),
+              // Row 1: Compact 40px Search + Reserve button (matching Products & Categories)
+              Row(
+                children: [
+                  Expanded(
+                    child: SizedBox(
+                      height: 40,
+                      child: TextField(
+                        onChanged: (v) => setState(() => _search = v),
+                        style: theme.textTheme.bodyMedium,
+                        decoration: InputDecoration(
+                          prefixIcon: Icon(
+                            Icons.search,
+                            size: 19,
+                            color: colors.primary,
+                          ),
+                          prefixIconConstraints: const BoxConstraints(
+                            minWidth: 36,
+                          ),
+                          hintText: 'Search stock balance / barcode',
+                          isDense: true,
+                          filled: true,
+                          fillColor: colors.surfaceContainerLow,
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 10,
+                          ),
+                          enabledBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(14),
+                            borderSide: BorderSide(
+                              color: colors.outlineVariant,
+                            ),
+                          ),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  if (widget.service != null && canReserve) ...[
+                    const SizedBox(width: 8),
+                    SizedBox(
+                      height: 40,
+                      child: FilledButton.icon(
+                        onPressed: _createReservation,
+                        icon: const Icon(Icons.lock_clock_outlined, size: 17),
+                        label: const Text('Reserve'),
+                        style: FilledButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(horizontal: 12),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
                 ],
               ),
-              borderRadius: BorderRadius.circular(24),
-              border: Border.all(color: colors.outlineVariant),
-            ),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(Icons.inventory_2_outlined,
-                    size: 56, color: colors.primary),
-                const SizedBox(height: 17),
-                Text(
-                  'No matching stock in this branch.',
-                  textAlign: TextAlign.center,
-                  style: theme.textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w800,
+
+              // Row 2: Compact Filter Chips (All / In stock / Low / Out / Negative)
+              const SizedBox(height: 8),
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    for (final option in [
+                      ('all', 'All'),
+                      ('available', 'In stock'),
+                      ('low', 'Low'),
+                      ('out', 'Out'),
+                      if (canNegative)
+                        ('negative', 'Negative (${negativeItems.length})'),
+                    ]) ...[
+                      ChoiceChip(
+                        visualDensity: VisualDensity.compact,
+                        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        label: Text(option.$2),
+                        labelStyle: theme.textTheme.labelMedium?.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        side: BorderSide(color: colors.outlineVariant),
+                        selected: _filter == option.$1,
+                        onSelected: (_) => setState(() => _filter = option.$1),
+                      ),
+                      const SizedBox(width: 6),
+                    ],
+                  ],
+                ),
+              ),
+
+              // Row 3: Quick Check Pills + Frozen Right-Side Compact/Expand Toggle
+              const SizedBox(height: 8),
+              SizedBox(
+                height: 36,
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: ListView(
+                        scrollDirection: Axis.horizontal,
+                        children: [
+                          if (widget.service != null && canSaleCheck) ...[
+                            _BalanceActionPill(
+                              icon: Icons.point_of_sale_outlined,
+                              label: 'Sale Availability',
+                              onTap: () =>
+                                  _showAvailabilityCheck(forTransfer: false),
+                            ),
+                            const SizedBox(width: 6),
+                          ],
+                          if (widget.service != null && canTransferCheck) ...[
+                            _BalanceActionPill(
+                              icon: Icons.local_shipping_outlined,
+                              label: 'Transfer Check',
+                              onTap: () =>
+                                  _showAvailabilityCheck(forTransfer: true),
+                            ),
+                            const SizedBox(width: 6),
+                          ],
+                          if (canReserve && activeReservations.isNotEmpty)
+                            _BalanceActionPill(
+                              icon: Icons.lock_outline,
+                              label: 'Holds (${activeReservations.length})',
+                              highlighted: true,
+                              onTap: _createReservation,
+                            ),
+                        ],
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: _compact ? 'Expand cards' : 'Compact list',
+                      visualDensity: VisualDensity.compact,
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(
+                        minWidth: 34,
+                        minHeight: 34,
+                      ),
+                      onPressed: () => setState(() => _compact = !_compact),
+                      icon: Icon(
+                        _compact ? Icons.unfold_more : Icons.unfold_less,
+                        size: 21,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(12, 4, 12, 92),
+            children: [
+              if (canNegative && negativeItems.isNotEmpty) ...[
+                Card(
+                  margin: const EdgeInsets.only(bottom: 8),
+                  elevation: 0,
+                  color: colors.errorContainer,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: ListTile(
+                    dense: true,
+                    leading: Icon(
+                      Icons.report_problem_outlined,
+                      color: colors.onErrorContainer,
+                    ),
+                    title: Text(
+                      '${negativeItems.length} item(s) have negative stock balance',
+                      style: TextStyle(
+                        color: colors.onErrorContainer,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    subtitle: Text(
+                      'Reconcile via physical count or missing purchase receipts.',
+                      style: TextStyle(color: colors.onErrorContainer),
+                    ),
+                    trailing: TextButton(
+                      onPressed: () => setState(() => _filter = 'negative'),
+                      child: const Text('View'),
+                    ),
                   ),
                 ),
               ],
-            ),
-          )
-        else
-          for (final row in products)
-            () {
-              final qty = InventoryService.number(row['qty_milli']);
-              final reserved = InventoryService.number(row['reserved_milli']);
-              final sellable = qty - reserved;
-              final reorder = InventoryService.number(
-                row['reorder_level_milli'],
-              );
-              final alert = qty <= 0 || (reorder > 0 && qty <= reorder);
-              return Card(
-                 margin: const EdgeInsets.symmetric(vertical: 6),
-                 elevation: 1.2,
-                 shadowColor: colors.primary.withValues(alpha: 0.1),
-                 color: alert
-                     ? colors.errorContainer.withValues(alpha: 0.2)
-                     : colors.primaryContainer.withValues(alpha: 0.22),
-                 shape: RoundedRectangleBorder(
-                   borderRadius: BorderRadius.circular(21),
-                   side: BorderSide(color: colors.outlineVariant),
-                 ),
-                 child: ListTile(
-                   contentPadding: const EdgeInsets.symmetric(
-                     horizontal: 15, vertical: 9,
-                   ),
-                  leading: Icon(
-                    qty < 0
-                        ? Icons.error_outline
-                        : alert
-                        ? Icons.warning_amber_outlined
-                        : Icons.inventory_outlined,
-                    color: alert
-                        ? theme.colorScheme.error
-                        : theme.colorScheme.primary,
+              if (products.isEmpty)
+                Container(
+                  margin: const EdgeInsets.only(top: 10),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 22,
+                    vertical: 28,
                   ),
-                  title: Text('${row['item_name']}'),
-                  subtitle: Text(
-                    '${row['item_code']} · ${row['unit_code']} · Min ${InventoryService.quantity(reorder)}'
-                    '\nOn-hand ${InventoryService.quantity(qty)}'
-                    ' · Reserved ${InventoryService.quantity(reserved)}'
-                    ' · Sellable ${InventoryService.quantity(sellable)}'
-                    '\nSell ${InventoryService.rupees(InventoryService.number(row['selling_price_paise']))}',
+                  decoration: BoxDecoration(
+                    color: colors.primaryContainer.withValues(alpha: 0.22),
+                    borderRadius: BorderRadius.circular(18),
+                    border: Border.all(color: colors.outlineVariant),
                   ),
-                  isThreeLine: true,
-                  trailing: Column(
+                  child: Column(
                     mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.end,
                     children: [
-                      Text(
-                        InventoryService.quantity(sellable),
-                        style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800),
-                       ),
-                       Text(
-                         qty < 0
-                            ? 'Negative'
-                            : qty == 0
-                            ? 'Out'
-                            : alert
-                            ? 'Low'
-                            : 'Sellable',
-                        style: theme.textTheme.labelSmall,
+                      Icon(
+                        Icons.inventory_2_outlined,
+                        size: 42,
+                        color: colors.primary,
                       ),
-                      if (qty < 0 && widget.onNavigateTab != null)
-                        InkWell(
-                          onTap: () => widget.onNavigateTab!(
-                            'count',
-                            itemId: InventoryService.number(row['item_id']),
-                          ),
-                          child: Text(
-                            'Recount',
-                            style: TextStyle(
-                              fontSize: 11,
-                              color: theme.colorScheme.primary,
-                              fontWeight: FontWeight.bold,
+                      const SizedBox(height: 10),
+                      const Text('No matching stock in this branch.'),
+                    ],
+                  ),
+                )
+              else
+                for (final row in products)
+                  () {
+                    final qty = InventoryService.number(row['qty_milli']);
+                    final reserved = InventoryService.number(
+                      row['reserved_milli'],
+                    );
+                    final sellable = qty - reserved;
+                    final reorder = InventoryService.number(
+                      row['reorder_level_milli'],
+                    );
+                    final alert = qty <= 0 || (reorder > 0 && qty <= reorder);
+                    final statusLabel = qty < 0
+                        ? 'Negative'
+                        : qty == 0
+                        ? 'Out'
+                        : alert
+                        ? 'Low'
+                        : 'Sellable';
+                    final statusColor = qty <= 0
+                        ? colors.error
+                        : alert
+                        ? Colors.orange.shade800
+                        : const Color(0xFF2E7D32);
+
+                    if (_compact) {
+                      return Card(
+                        margin: const EdgeInsets.only(bottom: 6),
+                        elevation: 0,
+                        color: colors.surfaceContainerLow,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                          side: BorderSide(
+                            color: colors.outlineVariant.withValues(
+                              alpha: 0.85,
                             ),
                           ),
                         ),
-                    ],
+                        child: ListTile(
+                          dense: true,
+                          visualDensity: VisualDensity.compact,
+                          leading: EntityImageAvatar(
+                            entityKind: 'product',
+                            entityUid: '${row['item_uid'] ?? ''}',
+                            label: '${row['item_name'] ?? ''}',
+                            size: 38,
+                            inactive: qty <= 0,
+                          ),
+                          title: Text(
+                            '${row['item_name']}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.titleSmall?.copyWith(
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                          subtitle: Text(
+                            'On-hand ${InventoryService.quantity(qty)} · Res ${InventoryService.quantity(reserved)} · Min ${InventoryService.quantity(reorder)} ${row['unit_code']}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: colors.onSurfaceVariant,
+                            ),
+                          ),
+                          trailing: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.end,
+                            children: [
+                              Text(
+                                InventoryService.quantity(sellable),
+                                style: theme.textTheme.titleSmall?.copyWith(
+                                  fontWeight: FontWeight.w900,
+                                  color: statusColor,
+                                ),
+                              ),
+                              Text(
+                                statusLabel,
+                                style: TextStyle(
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: statusColor,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    }
+
+                    return Card(
+                      margin: const EdgeInsets.only(bottom: 8),
+                      elevation: 0.8,
+                      color: colors.surface,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                        side: BorderSide(
+                          color: alert
+                              ? statusColor.withValues(alpha: 0.35)
+                              : colors.outlineVariant.withValues(alpha: 0.85),
+                        ),
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.all(11),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.center,
+                          children: [
+                            EntityImageAvatar(
+                              entityKind: 'product',
+                              entityUid: '${row['item_uid'] ?? ''}',
+                              label: '${row['item_name'] ?? ''}',
+                              size: 52,
+                              inactive: qty <= 0,
+                            ),
+                            const SizedBox(width: 11),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    '${row['item_name']}',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: theme.textTheme.titleSmall?.copyWith(
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    '${row['item_code']} · ${row['unit_code']} · Min ${InventoryService.quantity(reorder)}'
+                                    '${canSell ? ' · ${InventoryService.rupees(InventoryService.number(row['selling_price_paise']))}' : ''}',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: theme.textTheme.bodySmall?.copyWith(
+                                      color: colors.onSurfaceVariant,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 5),
+                                  Wrap(
+                                    spacing: 6,
+                                    runSpacing: 4,
+                                    children: [
+                                      _MetricChip(
+                                        label:
+                                            'On-hand ${InventoryService.quantity(qty)}',
+                                      ),
+                                      if (reserved > 0)
+                                        _MetricChip(
+                                          label:
+                                              'Reserved ${InventoryService.quantity(reserved)}',
+                                          accent: colors.primary,
+                                        ),
+                                      _MetricChip(
+                                        label:
+                                            'Sellable ${InventoryService.quantity(sellable)}',
+                                        accent: statusColor,
+                                      ),
+                                    ],
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Column(
+                              mainAxisSize: MainAxisSize.min,
+                              crossAxisAlignment: CrossAxisAlignment.end,
+                              children: [
+                                Text(
+                                  InventoryService.quantity(sellable),
+                                  style: theme.textTheme.titleMedium?.copyWith(
+                                    fontWeight: FontWeight.w900,
+                                    color: statusColor,
+                                  ),
+                                ),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 7,
+                                    vertical: 2,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: statusColor.withValues(alpha: 0.12),
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
+                                  child: Text(
+                                    statusLabel,
+                                    style: TextStyle(
+                                      fontSize: 10.5,
+                                      fontWeight: FontWeight.w800,
+                                      color: statusColor,
+                                    ),
+                                  ),
+                                ),
+                                if (qty < 0 && widget.onNavigateTab != null) ...[
+                                  const SizedBox(height: 4),
+                                  InkWell(
+                                    onTap: () => widget.onNavigateTab!(
+                                      'count',
+                                      itemId: InventoryService.number(
+                                        row['item_id'],
+                                      ),
+                                    ),
+                                    child: Text(
+                                      'Recount',
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        color: colors.primary,
+                                        fontWeight: FontWeight.bold,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  }(),
+              if (canReserve && activeReservations.isNotEmpty) ...[
+                const SizedBox(height: 14),
+                Text(
+                  'Active Reservations & Holds (${activeReservations.length})',
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w800,
                   ),
                 ),
-              );
-            }(),
-        if (canReserve && activeReservations.isNotEmpty) ...[
-          const SizedBox(height: 14),
-          Text(
-            'Active Reservations & Holds (${activeReservations.length})',
-            style: theme.textTheme.titleMedium,
-          ),
-          for (final r in activeReservations)
-            Card(
-              child: ListTile(
-                dense: true,
-                leading: const Icon(Icons.lock_outline),
-                title: Text(
-                  '${r['item_name']} · ${InventoryService.quantity(InventoryService.number(r['qty_milli']))} ${r['unit_code']}',
-                ),
-                subtitle: Text('${r['bucket']} · Ref: ${r['source_line_uid']}'),
-                trailing: widget.service == null
-                    ? null
-                    : Wrap(
-                        spacing: 4,
-                        children: [
-                          TextButton(
-                            onPressed: () => _updateReservation(
-                              '${r['record_uid']}',
-                              'RELEASED',
-                            ),
-                            child: const Text('Release'),
-                          ),
-                          TextButton(
-                            onPressed: () => _updateReservation(
-                              '${r['record_uid']}',
-                              'CONSUMED',
-                            ),
-                            child: const Text('Consume'),
-                          ),
-                        ],
+                const SizedBox(height: 6),
+                for (final r in activeReservations)
+                  Card(
+                    margin: const EdgeInsets.only(bottom: 6),
+                    elevation: 0,
+                    color: colors.surfaceContainerLow,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                      side: BorderSide(color: colors.outlineVariant),
+                    ),
+                    child: ListTile(
+                      dense: true,
+                      leading: Icon(Icons.lock_outline, color: colors.primary),
+                      title: Text(
+                        '${r['item_name']} · ${InventoryService.quantity(InventoryService.number(r['qty_milli']))} ${r['unit_code']}',
+                        style: const TextStyle(fontWeight: FontWeight.w700),
                       ),
-              ),
-            ),
-        ],
+                      subtitle: Text(
+                        '${r['bucket']} · Ref: ${r['source_line_uid']}',
+                      ),
+                      trailing: widget.service == null
+                          ? null
+                          : Wrap(
+                              spacing: 4,
+                              children: [
+                                TextButton(
+                                  onPressed: () => _updateReservation(
+                                    '${r['record_uid']}',
+                                    'RELEASED',
+                                  ),
+                                  child: const Text('Release'),
+                                ),
+                                TextButton(
+                                  onPressed: () => _updateReservation(
+                                    '${r['record_uid']}',
+                                    'CONSUMED',
+                                  ),
+                                  child: const Text('Consume'),
+                                ),
+                              ],
+                            ),
+                    ),
+                  ),
+              ],
+            ],
+          ),
+        ),
       ],
+    );
+  }
+}
+
+class _BalanceActionPill extends StatelessWidget {
+  const _BalanceActionPill({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+    this.highlighted = false,
+  });
+
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+  final bool highlighted;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return Material(
+      color: highlighted
+          ? colors.primaryContainer.withValues(alpha: 0.65)
+          : colors.surfaceContainerLow,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(18),
+        side: BorderSide(
+          color: highlighted ? colors.primary : colors.outlineVariant,
+        ),
+      ),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(18),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 15, color: colors.primary),
+              const SizedBox(width: 5),
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w700,
+                  color: colors.onSurface,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _MetricChip extends StatelessWidget {
+  const _MetricChip({required this.label, this.accent});
+
+  final String label;
+  final Color? accent;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final fg = accent ?? colors.onSurfaceVariant;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+      decoration: BoxDecoration(
+        color: fg.withValues(alpha: 0.1),
+        borderRadius: BorderRadius.circular(7),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          fontSize: 11,
+          fontWeight: FontWeight.w700,
+          color: fg,
+        ),
+      ),
     );
   }
 }

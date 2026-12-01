@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 
+import '../../core/common/image_process/image_process_engine.dart';
 import 'inventory_service.dart';
 
 /// Physical Count & Adjustment covering both canonical `inventory.count_adjust.*`
@@ -164,75 +165,90 @@ class _InventoryCountAdjustmentPageState
         .toList();
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 18, 16, 30),
+      padding: const EdgeInsets.fromLTRB(12, 12, 12, 92),
       children: [
         Row(
           children: [
             Expanded(
-              child: Text(
-                'Physical Stock Count & Adjust',
-                 style: theme.textTheme.headlineSmall?.copyWith(
-                   fontWeight: FontWeight.w800,
-                 ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Physical Count & Adjust',
+                    style: theme.textTheme.titleLarge?.copyWith(
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  Text(
+                    'Stale-count concurrency lock verifies balance before posting',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: colors.onSurfaceVariant,
+                    ),
+                  ),
+                ],
               ),
             ),
-            if (canReview && policy.isSupervisor)
-              OutlinedButton.icon(
-                onPressed: _editStockPolicy,
-                icon: const Icon(Icons.tune, size: 18),
-                label: const Text('Stock Policy'),
-                 style: OutlinedButton.styleFrom(
-                   minimumSize: const Size(0, 46),
-                   shape: const StadiumBorder(),
-                 ),
+            if (canReview && policy.isSupervisor) ...[
+              const SizedBox(width: 8),
+              SizedBox(
+                height: 38,
+                child: OutlinedButton.icon(
+                  onPressed: _editStockPolicy,
+                  icon: const Icon(Icons.tune, size: 17),
+                  label: const Text('Policy'),
+                  style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                  ),
+                ),
               ),
+            ],
           ],
         ),
-        const SizedBox(height: 6),
-        const Text(
-          'Enter the physically counted total. Stale-count concurrency protection '
-          'checks expected balance before posting only the difference.',
-        ),
-        const SizedBox(height: 14),
+        const SizedBox(height: 12),
         if (!canPost)
-          const Card(
-            child: Padding(
+          Card(
+            elevation: 0,
+            color: colors.surfaceContainerLow,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(16),
+              side: BorderSide(color: colors.outlineVariant),
+            ),
+            child: const Padding(
               padding: EdgeInsets.all(16),
               child: Text('Permission denied for posting stock adjustments.'),
             ),
           )
         else if (products.isEmpty)
           Container(
-            constraints: const BoxConstraints(minHeight: 252),
-            padding: const EdgeInsets.all(24),
+            padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 28),
             decoration: BoxDecoration(
-              gradient: LinearGradient(
-                colors: [
-                  colors.surfaceContainerLow,
-                  colors.primaryContainer.withValues(alpha: 0.45),
-                ],
-              ),
-              borderRadius: BorderRadius.circular(24),
+              color: colors.primaryContainer.withValues(alpha: 0.22),
+              borderRadius: BorderRadius.circular(18),
               border: Border.all(color: colors.outlineVariant),
             ),
             child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
+              mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(Icons.inventory_2_outlined,
-                    size: 56, color: colors.primary),
-                const SizedBox(height: 17),
+                Icon(
+                  Icons.inventory_2_outlined,
+                  size: 42,
+                  color: colors.primary,
+                ),
+                const SizedBox(height: 10),
                 Text(
-                  'No branch products are priced yet.',
-                  textAlign: TextAlign.center,
-                  style: theme.textTheme.titleLarge?.copyWith(
+                  'No tracked branch products yet.',
+                  style: theme.textTheme.titleMedium?.copyWith(
                     fontWeight: FontWeight.w800,
                   ),
                 ),
-                const SizedBox(height: 8),
+                const SizedBox(height: 4),
                 Text(
-                  'First open Products → Price / reorder level.',
+                  'Open Products to set pricing and enable inventory tracking.',
                   textAlign: TextAlign.center,
-                  style: theme.textTheme.bodyMedium?.copyWith(
+                  style: theme.textTheme.bodySmall?.copyWith(
                     color: colors.onSurfaceVariant,
                   ),
                 ),
@@ -240,93 +256,145 @@ class _InventoryCountAdjustmentPageState
             ),
           )
         else ...[
-          DropdownButtonFormField<int>(
-            key: const ValueKey('inventory-count-product'),
-            initialValue: selectedId,
-            isExpanded: true,
-            decoration: const InputDecoration(
-              labelText: 'Select product *',
-              border: OutlineInputBorder(borderRadius: BorderRadius.all(Radius.circular(17))),
+          Card(
+            elevation: 0,
+            color: colors.surfaceContainerLow,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(16),
+              side: BorderSide(color: colors.outlineVariant),
             ),
-            items: [
-              for (final item in products)
-                DropdownMenuItem(
-                  value: InventoryService.number(item['item_id']),
-                  child: Text('${item['item_name']} · ${item['item_code']}'),
-                ),
-            ],
-            onChanged: _saving
-                ? null
-                : (id) => setState(() => _selectedId = id),
-          ),
-          const SizedBox(height: 12),
-          if (selected != null)
-            Card(
-               elevation: 0,
-               color: colors.primaryContainer.withValues(alpha: 0.32),
-               shape: RoundedRectangleBorder(
-                 borderRadius: BorderRadius.circular(20),
-                 side: BorderSide(color: colors.outlineVariant),
-               ),
-               child: Padding(
-                 padding: const EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Current ledger balance: '
-                      '${InventoryService.quantity(InventoryService.number(selected['qty_milli']))} '
-                      '${selected['unit_code']}',
-                      style: Theme.of(context).textTheme.titleMedium,
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Count Details',
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.w700,
                     ),
-                    Text(
-                      'Unit precision: up to ${selected['decimal_precision']} decimals · '
-                      'Expected balance lock active',
-                      style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                  const SizedBox(height: 10),
+                  DropdownButtonFormField<int>(
+                    key: const ValueKey('inventory-count-product'),
+                    initialValue: selectedId,
+                    isExpanded: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Select product *',
+                      isDense: true,
+                    ),
+                    items: [
+                      for (final item in products)
+                        DropdownMenuItem(
+                          value: InventoryService.number(item['item_id']),
+                          child: Text(
+                            '${item['item_name']} · ${item['item_code']}',
+                          ),
+                        ),
+                    ],
+                    onChanged: _saving
+                        ? null
+                        : (id) => setState(() => _selectedId = id),
+                  ),
+                  if (selected != null) ...[
+                    const SizedBox(height: 12),
+                    Container(
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: colors.primaryContainer.withValues(alpha: 0.35),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: colors.primary.withValues(alpha: 0.25),
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          EntityImageAvatar(
+                            entityKind: 'product',
+                            entityUid: '${selected['item_uid'] ?? ''}',
+                            label: '${selected['item_name'] ?? ''}',
+                            size: 42,
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'Current balance: '
+                                  '${InventoryService.quantity(InventoryService.number(selected['qty_milli']))} '
+                                  '${selected['unit_code']}',
+                                  style: theme.textTheme.titleSmall?.copyWith(
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                                Text(
+                                  'Up to ${selected['decimal_precision']} decimals · Concurrency lock active',
+                                  style: theme.textTheme.bodySmall?.copyWith(
+                                    color: colors.onSurfaceVariant,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ],
-                ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: _count,
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                    ),
+                    decoration: const InputDecoration(
+                      labelText: 'Physically counted quantity *',
+                      helperText: 'Example: 12 or 12.500',
+                      isDense: true,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: _reason,
+                    minLines: 2,
+                    maxLines: 3,
+                    decoration: const InputDecoration(
+                      labelText: 'Reason / notes *',
+                      hintText: 'Physical count, damaged stock, wastage...',
+                      isDense: true,
+                    ),
+                  ),
+                  if (canReview) ...[
+                    const SizedBox(height: 6),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Stage for supervisor review'),
+                      subtitle: const Text(
+                        'Queue adjustment in ops_work_items for approval',
+                        style: TextStyle(fontSize: 12),
+                      ),
+                      value: _stageForReview,
+                      onChanged: _saving
+                          ? null
+                          : (v) => setState(() => _stageForReview = v),
+                    ),
+                  ],
+                ],
               ),
             ),
-          TextField(
-            controller: _count,
-            keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            decoration: const InputDecoration(
-              labelText: 'Physically counted quantity *',
-              helperText: 'Example: 12 or 12.500',
-              border: OutlineInputBorder(borderRadius: BorderRadius.all(Radius.circular(17))),
-            ),
           ),
-          const SizedBox(height: 12),
-          TextField(
-            controller: _reason,
-            minLines: 2,
-            maxLines: 3,
-            decoration: const InputDecoration(
-              labelText: 'Reason / notes *',
-              hintText: 'Physical count, damaged stock, wastage...',
-              border: OutlineInputBorder(borderRadius: BorderRadius.all(Radius.circular(17))),
-            ),
-          ),
-          if (canReview)
-            CheckboxListTile(
-              contentPadding: EdgeInsets.zero,
-              title: const Text('Stage for supervisor review (ops_work_items)'),
-              value: _stageForReview,
-              onChanged: _saving
-                  ? null
-                  : (v) => setState(() => _stageForReview = v ?? false),
-            ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 14),
           FilledButton.icon(
             onPressed: _saving || selected == null
                 ? null
                 : () => _submit(selected),
             style: FilledButton.styleFrom(
-               minimumSize: const Size.fromHeight(50),
-               shape: const StadiumBorder(),
-             ),
-             icon: const Icon(Icons.check_circle_outline),
+              minimumSize: const Size(double.infinity, 48),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
+              ),
+            ),
+            icon: const Icon(Icons.check_circle_outline),
             label: Text(
               _saving
                   ? 'Posting...'
@@ -336,11 +404,23 @@ class _InventoryCountAdjustmentPageState
             ),
           ),
         ],
-        if (_message != null)
-          Padding(
-            padding: const EdgeInsets.only(top: 12),
-            child: Text(_message!, style: TextStyle(color: colors.primary)),
+        if (_message != null) ...[
+          const SizedBox(height: 12),
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: colors.primaryContainer.withValues(alpha: 0.45),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Text(
+              _message!,
+              style: TextStyle(
+                color: colors.onPrimaryContainer,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
           ),
+        ],
         if (canReview && pendingReviews.isNotEmpty) ...[
           const SizedBox(height: 20),
           Text(

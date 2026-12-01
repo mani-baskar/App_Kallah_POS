@@ -27,6 +27,7 @@ class InventoryStockLedgerPage extends StatefulWidget {
 class _InventoryStockLedgerPageState extends State<InventoryStockLedgerPage> {
   String _reason = 'ALL';
   int? _itemIdFilter;
+  bool _compact = false;
   int _offset = 0;
   static const _pageSize = 50;
   LedgerPageResult? _paged;
@@ -205,96 +206,170 @@ class _InventoryStockLedgerPageState extends State<InventoryStockLedgerPage> {
     return Column(
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(15, 17, 15, 11),
-          child: Wrap(
-            spacing: 11,
-            runSpacing: 11,
-            crossAxisAlignment: WrapCrossAlignment.center,
+          padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                'Stock Ledger ($totalCount)',
-                 style: theme.textTheme.headlineSmall?.copyWith(
-                   fontWeight: FontWeight.w800,
-                 ),
-              ),
-              DropdownButton<String>(
-                value: _reason,
-                 borderRadius: BorderRadius.circular(18),
-                 icon: const Icon(Icons.keyboard_arrow_down_rounded),
-                isDense: true,
-                items: const [
-                  DropdownMenuItem(value: 'ALL', child: Text('All types')),
-                  DropdownMenuItem(value: 'OPENING', child: Text('Opening')),
-                  DropdownMenuItem(value: 'PURCHASE', child: Text('Purchase')),
-                  DropdownMenuItem(value: 'SALE', child: Text('Sale')),
-                  DropdownMenuItem(
-                    value: 'SALE_RETURN',
-                    child: Text('Sale return'),
-                  ),
-                  DropdownMenuItem(
-                    value: 'PURCHASE_RETURN',
-                    child: Text('Purchase return'),
-                  ),
-                  DropdownMenuItem(
-                    value: 'TRANSFER_OUT',
-                    child: Text('Transfer out'),
-                  ),
-                  DropdownMenuItem(
-                    value: 'TRANSFER_IN',
-                    child: Text('Transfer in'),
-                  ),
-                  DropdownMenuItem(
-                    value: 'ADJUSTMENT',
-                    child: Text('Adjustment'),
-                  ),
-                ],
-                onChanged: (reason) {
-                  if (reason != null) {
-                    setState(() {
-                      _reason = reason;
-                      _offset = 0;
-                    });
-                    if (widget.service != null) _fetchPage(offset: 0);
-                  }
-                },
-              ),
-              if (widget.snapshot.stocked.isNotEmpty)
-                DropdownButton<int?>(
-                  value: _itemIdFilter,
-                   borderRadius: BorderRadius.circular(18),
-                   icon: const Icon(Icons.keyboard_arrow_down_rounded),
-                  isDense: true,
-                  items: [
-                    const DropdownMenuItem<int?>(
-                      value: null,
-                      child: Text('All products'),
-                    ),
-                    for (final p in widget.snapshot.stocked)
-                      DropdownMenuItem<int?>(
-                        value: InventoryService.number(p['item_id']),
-                        child: Text('${p['item_code']}'),
+              // Row 1: Compact Product Filter + Post Movement button (40px height)
+              Row(
+                children: [
+                  Expanded(
+                    child: Container(
+                      height: 40,
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      decoration: BoxDecoration(
+                        color: colors.surfaceContainerLow,
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(color: colors.outlineVariant),
                       ),
+                      child: DropdownButtonHideUnderline(
+                        child: DropdownButton<int?>(
+                          value: _itemIdFilter,
+                          isExpanded: true,
+                          isDense: true,
+                          icon: const Icon(
+                            Icons.keyboard_arrow_down_rounded,
+                            size: 20,
+                          ),
+                          items: [
+                            DropdownMenuItem<int?>(
+                              value: null,
+                              child: Text(
+                                'All products ($totalCount entries)',
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.bodyMedium?.copyWith(
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                            for (final p in widget.snapshot.stocked)
+                              DropdownMenuItem<int?>(
+                                value: InventoryService.number(p['item_id']),
+                                child: Text(
+                                  '${p['item_name']} (${p['item_code']})',
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                          ],
+                          onChanged: (id) {
+                            setState(() {
+                              _itemIdFilter = id;
+                              _offset = 0;
+                            });
+                            if (widget.service != null) _fetchPage(offset: 0);
+                          },
+                        ),
+                      ),
+                    ),
+                  ),
+                  if (widget.service != null && canPostAny) ...[
+                    const SizedBox(width: 8),
+                    SizedBox(
+                      height: 40,
+                      child: FilledButton.icon(
+                        onPressed: widget.snapshot.stocked.isEmpty
+                            ? null
+                            : _showPostMovementDialog,
+                        icon: const Icon(Icons.add, size: 17),
+                        label: const Text('Post'),
+                        style: FilledButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(horizontal: 14),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                        ),
+                      ),
+                    ),
                   ],
-                  onChanged: (id) {
-                    setState(() {
-                      _itemIdFilter = id;
-                      _offset = 0;
-                    });
-                    if (widget.service != null) _fetchPage(offset: 0);
-                  },
+                ],
+              ),
+
+              // Row 2: Movement Type Pills + Frozen Right-Side Compact/Expand Toggle
+              const SizedBox(height: 8),
+              SizedBox(
+                height: 36,
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: ListView(
+                        scrollDirection: Axis.horizontal,
+                        children: [
+                          for (final opt in const [
+                            ('ALL', 'All'),
+                            ('OPENING', 'Opening'),
+                            ('PURCHASE', 'Purchase'),
+                            ('SALE', 'Sale'),
+                            ('ADJUSTMENT', 'Adjustment'),
+                            ('SALE_RETURN', 'Sale Return'),
+                            ('PURCHASE_RETURN', 'Purchase Return'),
+                            ('TRANSFER_OUT', 'Transfer Out'),
+                            ('TRANSFER_IN', 'Transfer In'),
+                          ]) ...[
+                            Material(
+                              color: _reason == opt.$1
+                                  ? colors.primary
+                                  : colors.surfaceContainerLow,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(18),
+                                side: BorderSide(
+                                  color: _reason == opt.$1
+                                      ? colors.primary
+                                      : colors.outlineVariant,
+                                ),
+                              ),
+                              child: InkWell(
+                                borderRadius: BorderRadius.circular(18),
+                                onTap: () {
+                                  setState(() {
+                                    _reason = opt.$1;
+                                    _offset = 0;
+                                  });
+                                  if (widget.service != null) {
+                                    _fetchPage(offset: 0);
+                                  }
+                                },
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                    vertical: 7,
+                                  ),
+                                  child: Center(
+                                    child: Text(
+                                      opt.$2,
+                                      style: TextStyle(
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: _reason == opt.$1
+                                            ? colors.onPrimary
+                                            : colors.onSurface,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                          ],
+                        ],
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: _compact ? 'Expand entries' : 'Compact list',
+                      visualDensity: VisualDensity.compact,
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(
+                        minWidth: 34,
+                        minHeight: 34,
+                      ),
+                      onPressed: () => setState(() => _compact = !_compact),
+                      icon: Icon(
+                        _compact ? Icons.unfold_more : Icons.unfold_less,
+                        size: 21,
+                      ),
+                    ),
+                  ],
                 ),
-              if (widget.service != null && canPostAny)
-                FilledButton.tonalIcon(
-                  onPressed: widget.snapshot.stocked.isEmpty
-                      ? null
-                      : _showPostMovementDialog,
-                  icon: const Icon(Icons.add, size: 18),
-                  label: const Text('Post Movement'),
-                   style: FilledButton.styleFrom(
-                     minimumSize: const Size(0, 49),
-                     shape: const StadiumBorder(),
-                   ),
-                ),
+              ),
             ],
           ),
         ),
@@ -302,49 +377,46 @@ class _InventoryStockLedgerPageState extends State<InventoryStockLedgerPage> {
         Expanded(
           child: records.isEmpty
               ? Center(
-                   child: Container(
-                     constraints: const BoxConstraints(
-                       maxWidth: 560,
-                       minHeight: 280,
-                     ),
-                     width: double.infinity,
-                     margin: const EdgeInsets.all(15),
-                     padding: const EdgeInsets.all(22),
-                     decoration: BoxDecoration(
-                       gradient: LinearGradient(
-                         colors: [
-                           colors.surfaceContainerLow,
-                           colors.primaryContainer.withValues(alpha: 0.42),
-                         ],
-                       ),
-                       border: Border.all(color: colors.outlineVariant),
-                       borderRadius: BorderRadius.circular(24),
-                     ),
-                     child: Column(
-                       mainAxisSize: MainAxisSize.min,
-                       mainAxisAlignment: MainAxisAlignment.center,
-                       children: [
-                         Icon(Icons.inventory_2_outlined,
-                             size: 60, color: colors.primary),
-                         const SizedBox(height: 20),
-                         Text(
-                           'No stock movements for this filter.',
-                           textAlign: TextAlign.center,
-                           style: theme.textTheme.titleMedium?.copyWith(
-                             fontWeight: FontWeight.w800,
-                           ),
-                         ),
-                       ],
-                     ),
-                   ),
-                 )
-              : ListView.builder(
+                  child: Container(
+                    width: double.infinity,
+                    margin: const EdgeInsets.all(14),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 22,
+                      vertical: 28,
+                    ),
+                    decoration: BoxDecoration(
+                      color: colors.primaryContainer.withValues(alpha: 0.22),
+                      border: Border.all(color: colors.outlineVariant),
+                      borderRadius: BorderRadius.circular(18),
+                    ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.history_outlined,
+                          size: 42,
+                          color: colors.primary,
+                        ),
+                        const SizedBox(height: 10),
+                        const Text('No stock movements for this filter.'),
+                      ],
+                    ),
+                  ),
+                )
+              : ListView.separated(
+                  padding: const EdgeInsets.fromLTRB(12, 4, 12, 92),
                   itemCount: records.length,
+                  separatorBuilder: (_, _) =>
+                      SizedBox(height: _compact ? 6 : 8),
                   itemBuilder: (context, index) {
                     final row = records[index];
                     final delta = InventoryService.number(
                       row['qty_delta_milli'],
                     );
+                    final isPositive = delta >= 0;
+                    final accent = isPositive
+                        ? const Color(0xFF2E7D32)
+                        : colors.error;
                     final date = DateTime.fromMillisecondsSinceEpoch(
                       InventoryService.number(row['movement_at_ms']),
                     );
@@ -353,62 +425,83 @@ class _InventoryStockLedgerPageState extends State<InventoryStockLedgerPage> {
                         '${two(date.day)}/${two(date.month)}/${date.year}'
                         ' ${two(date.hour)}:${two(date.minute)}';
                     return Card(
-                       margin: const EdgeInsets.symmetric(
-                         horizontal: 14, vertical: 6,
-                       ),
-                       elevation: 1.2,
-                       shadowColor: colors.primary.withValues(alpha: 0.1),
-                       color: delta >= 0
-                           ? colors.primaryContainer.withValues(alpha: 0.24)
-                           : colors.errorContainer.withValues(alpha: 0.2),
-                       shape: RoundedRectangleBorder(
-                         borderRadius: BorderRadius.circular(20),
-                         side: BorderSide(color: colors.outlineVariant),
-                       ),
-                       child: ListTile(
-                         contentPadding: const EdgeInsets.symmetric(
-                           horizontal: 15, vertical: 9,
-                         ),
+                      margin: EdgeInsets.zero,
+                      elevation: _compact ? 0 : 0.8,
+                      color: _compact
+                          ? colors.surfaceContainerLow
+                          : colors.surface,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(
+                          _compact ? 12 : 14,
+                        ),
+                        side: BorderSide(
+                          color: colors.outlineVariant.withValues(alpha: 0.85),
+                        ),
+                      ),
+                      child: ListTile(
+                        dense: _compact,
+                        visualDensity: _compact
+                            ? VisualDensity.compact
+                            : VisualDensity.standard,
+                        contentPadding: EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: _compact ? 2 : 6,
+                        ),
                         onTap: (canOpenSource && widget.service != null)
                             ? () => _openSourceDetail('${row['movement_uid']}')
                             : null,
                         leading: Container(
-                           width: 45,
-                           height: 45,
-                           decoration: BoxDecoration(
-                             color: delta >= 0
-                                 ? colors.primaryContainer
-                                 : colors.errorContainer,
-                             borderRadius: BorderRadius.circular(14),
-                           ),
-                           child: Icon(
-                             delta > 0
-                                 ? Icons.add_circle_outline
-                                 : Icons.remove_circle_outline,
-                             color: delta > 0
-                                 ? colors.primary
-                                 : colors.error,
-                           ),
-                         ),
-                        title: Text('${row['item_name']}'),
-                        subtitle: Text(
-                          '${row['reason']} · $dateText'
-                          '${row['notes'] == null ? '' : '\n${row['notes']}'}',
+                          width: _compact ? 36 : 42,
+                          height: _compact ? 36 : 42,
+                          decoration: BoxDecoration(
+                            color: accent.withValues(alpha: 0.12),
+                            borderRadius: BorderRadius.circular(11),
+                          ),
+                          child: Icon(
+                            isPositive
+                                ? Icons.add_circle_outline
+                                : Icons.remove_circle_outline,
+                            color: accent,
+                            size: _compact ? 20 : 22,
+                          ),
                         ),
-                        isThreeLine: row['notes'] != null,
+                        title: Text(
+                          '${row['item_name']}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.titleSmall?.copyWith(
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                        subtitle: Text(
+                          _compact
+                              ? '${row['reason']} · $dateText'
+                              : '${row['reason']} · $dateText'
+                                    '${row['notes'] == null ? '' : '\n${row['notes']}'}',
+                          maxLines: _compact ? 1 : 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: colors.onSurfaceVariant,
+                          ),
+                        ),
                         trailing: Column(
                           mainAxisSize: MainAxisSize.min,
                           crossAxisAlignment: CrossAxisAlignment.end,
                           children: [
                             Text(
-                              '${delta > 0 ? '+' : ''}${InventoryService.quantity(delta)}'
-                              ' ${row['unit_code']}',
-                              style: Theme.of(context).textTheme.labelLarge,
+                              '${delta > 0 ? '+' : ''}${InventoryService.quantity(delta)} ${row['unit_code']}',
+                              style: theme.textTheme.titleSmall?.copyWith(
+                                fontWeight: FontWeight.w900,
+                                color: accent,
+                              ),
                             ),
                             if (canOpenSource && widget.service != null)
                               Text(
                                 'Source →',
-                                style: Theme.of(context).textTheme.bodySmall,
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  color: colors.primary,
+                                  fontWeight: FontWeight.w700,
+                                ),
                               ),
                           ],
                         ),
