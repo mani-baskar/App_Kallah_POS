@@ -478,51 +478,9 @@ class _InventoryOverviewPageState extends State<InventoryOverviewPage> {
     int delta,
     ColorScheme colors,
   ) {
-    if (notes.startsWith('[TRANSFER_IN]')) {
-      return (icon: Icons.move_down_rounded, color: const Color(0xFF00796B));
-    }
-    if (notes.startsWith('[TRANSFER_OUT]')) {
-      return (icon: Icons.move_up_rounded, color: const Color(0xFF1565C0));
-    }
-    return switch (reason) {
-      'SALE' => (
-        icon: Icons.point_of_sale_rounded,
-        color: const Color(0xFFD84315),
-      ),
-      'PURCHASE' => (
-        icon: Icons.local_shipping_outlined,
-        color: const Color(0xFF2E7D32),
-      ),
-      'OPENING' => (
-        icon: Icons.inventory_2_outlined,
-        color: const Color(0xFF283593),
-      ),
-      'ADJUSTMENT' => (
-        icon: Icons.fact_check_outlined,
-        color: const Color(0xFF6A1B9A),
-      ),
-      'SALE_RETURN' => (
-        icon: Icons.assignment_return_outlined,
-        color: const Color(0xFF00838F),
-      ),
-      'PURCHASE_RETURN' => (
-        icon: Icons.keyboard_return_rounded,
-        color: const Color(0xFFE65100),
-      ),
-      'TRANSFER_IN' => (
-        icon: Icons.move_down_rounded,
-        color: const Color(0xFF00796B),
-      ),
-      'TRANSFER_OUT' => (
-        icon: Icons.move_up_rounded,
-        color: const Color(0xFF1565C0),
-      ),
-      _ => (
-        icon: delta >= 0
-            ? Icons.arrow_downward_rounded
-            : Icons.arrow_upward_rounded,
-        color: colors.primary,
-      ),
-    };
+    final isStockIn = delta >= 0;
+    return isStockIn
+        ? (icon: Icons.south_west_rounded, color: const Color(0xFF2E7D32))
+        : (icon: Icons.north_east_rounded, color: colors.error);
   }
 }
