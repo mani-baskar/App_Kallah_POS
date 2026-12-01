@@ -1,12 +1,13 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:app_kallah_pos/activation/secure_device_store.dart';
 import 'package:app_kallah_pos/core/common/image_process/image_process_engine.dart';
+import 'package:app_kallah_pos/core/common/image_process/image_prompt_builder.dart';
 import 'package:app_kallah_pos/core/common/image_process/media_backup_bundle.dart';
 import 'package:app_kallah_pos/core/common/image_process/media_sync_service.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -631,6 +632,111 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('fetch-online-photos-btn')));
       await tester.pump();
       expect(searchCalled, isTrue);
+    },
+  );
+
+  test(
+    'EntityImagePromptBuilder adapts per entityKind, background, language, and conditional overlays',
+    () {
+      final pureProduct = EntityImagePromptBuilder.build(
+        entityKind: 'product',
+        subjectName: 'Watermelon Juice',
+        blurredBackground: false,
+        relatedIngredients: true,
+      );
+      expect(pureProduct, contains('Product: Watermelon Juice'));
+      expect(pureProduct, contains('Background: NO'));
+      expect(pureProduct, contains('Related Ingredients: AUTO'));
+      expect(pureProduct, contains('Text 1 (Bottom Overlay): NONE'));
+      expect(pureProduct, contains('Text 2 (Top-Right Ribbon): NONE'));
+      expect(pureProduct, contains('#FFFFFF solid white'));
+      expect(pureProduct, contains('Do NOT add ANY text'));
+
+      final overlaidProduct = EntityImagePromptBuilder.build(
+        entityKind: 'product',
+        subjectName: 'Watermelon Juice',
+        blurredBackground: true,
+        relatedIngredients: true,
+        text1: 'தர்பூசணி ஜூஸ்',
+        text1Language: 'Tamil',
+        text2: 'PARCEL',
+      );
+      expect(overlaidProduct, contains('Background: YES'));
+      expect(overlaidProduct, contains('Text 1 Language: Tamil'));
+      expect(overlaidProduct, contains('"தர்பூசணி ஜூஸ்" in Tamil script'));
+      expect(overlaidProduct, contains('45-degree diagonal corner ribbon'));
+      expect(overlaidProduct, contains('"PARCEL"'));
+
+      final supplierPrompt = EntityImagePromptBuilder.build(
+        entityKind: 'supplier',
+        subjectName: 'Aavin Dairy',
+        blurredBackground: true,
+      );
+      expect(supplierPrompt, contains('Supplier: Aavin Dairy'));
+      expect(supplierPrompt, isNot(contains('Related Ingredients:')));
+      expect(supplierPrompt, contains('wholesale supply'));
+    },
+  );
+
+  testWidgets(
+    'EntityImagePickerField Prompt button opens popup, builds prompt live, and copies to clipboard',
+    (tester) async {
+      String? copiedText;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(SystemChannels.platform, (call) async {
+            if (call.method == 'Clipboard.setData') {
+              copiedText = (call.arguments as Map)['text']?.toString();
+            }
+            return null;
+          });
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(SystemChannels.platform, null);
+      });
+
+      final controller = TextEditingController(text: 'Lemon Tea');
+      addTearDown(controller.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Padding(
+              padding: const EdgeInsets.all(16),
+              child: EntityImagePickerField(
+                entityKind: 'product',
+                entityUid: 'draft_prompt_ui',
+                label: 'Lemon Tea',
+                labelController: controller,
+                onChanged: (_) {},
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.byKey(const ValueKey('ai-image-prompt-btn')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('AI Image Prompt · Product'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('prompt-bg-no')));
+      await tester.enterText(
+        find.byKey(const ValueKey('prompt-text1-field')),
+        'லெமன் டீ',
+      );
+      await tester.ensureVisible(find.text('PARCEL'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('PARCEL'));
+      await tester.pump();
+
+      await tester.tap(find.byKey(const ValueKey('copy-ai-prompt-btn')));
+      await tester.pumpAndSettle();
+
+      expect(copiedText, isNotNull);
+      expect(copiedText, contains('Product: Lemon Tea'));
+      expect(copiedText, contains('Background: NO'));
+      expect(copiedText, contains('லெமன் டீ'));
+      expect(copiedText, contains('PARCEL'));
     },
   );
 }

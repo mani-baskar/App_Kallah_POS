@@ -7,10 +7,12 @@ import 'dart:ui' as ui;
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import '../sync/sync_policy.dart';
+import 'image_prompt_builder.dart';
 
 /// One curated photo returned from the server's R2 catalog (`catalog/products/`
 /// or `catalog/categories/`). Always stores the original file in R2; once
@@ -1683,6 +1685,26 @@ class _EntityImagePickerFieldState extends State<EntityImagePickerField> {
     }
   }
 
+  Future<void> _openPromptBuilderDialog() async {
+    if (!_ensureValidNameOrWarn()) return;
+    final copied = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => _EntityImagePromptDialog(
+        entityKind: widget.entityKind,
+        initialSubject: _effectiveLabel,
+      ),
+    );
+    if (copied == true && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'AI image prompt copied! Paste it into Gemini or ChatGPT, then upload the generated image here.',
+          ),
+        ),
+      );
+    }
+  }
+
   Future<void> _clear() async {
     if (_busy) return;
     setState(() => _busy = true);
@@ -1761,6 +1783,12 @@ class _EntityImagePickerFieldState extends State<EntityImagePickerField> {
                           ),
                           label: const Text('Fetch Online Photos'),
                         ),
+                      OutlinedButton.icon(
+                        key: const ValueKey('ai-image-prompt-btn'),
+                        onPressed: _busy ? null : _openPromptBuilderDialog,
+                        icon: const Icon(Icons.auto_awesome_outlined, size: 16),
+                        label: const Text('Prompt'),
+                      ),
                       if (_currentPath != null)
                         TextButton(
                           onPressed: _busy ? null : _clear,
@@ -2044,6 +2072,286 @@ class _OnlineCatalogPhotoDialogState extends State<_OnlineCatalogPhotoDialog> {
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
           child: const Text('Close'),
+        ),
+      ],
+    );
+  }
+}
+
+class _EntityImagePromptDialog extends StatefulWidget {
+  const _EntityImagePromptDialog({
+    required this.entityKind,
+    required this.initialSubject,
+  });
+
+  final String entityKind;
+  final String initialSubject;
+
+  @override
+  State<_EntityImagePromptDialog> createState() =>
+      _EntityImagePromptDialogState();
+}
+
+class _EntityImagePromptDialogState extends State<_EntityImagePromptDialog> {
+  late final TextEditingController _subjectController;
+  late final TextEditingController _text1Controller;
+  late final TextEditingController _text2Controller;
+  bool _blurredBackground = true;
+  bool _relatedIngredients = true;
+  String _text1Language = 'English';
+
+  bool get _showIngredients =>
+      EntityImagePromptBuilder.supportsRelatedIngredients(widget.entityKind);
+
+  @override
+  void initState() {
+    super.initState();
+    _subjectController = TextEditingController(text: widget.initialSubject);
+    _text1Controller = TextEditingController();
+    _text2Controller = TextEditingController();
+  }
+
+  @override
+  void dispose() {
+    _subjectController.dispose();
+    _text1Controller.dispose();
+    _text2Controller.dispose();
+    super.dispose();
+  }
+
+  String get _generatedPrompt => EntityImagePromptBuilder.build(
+    entityKind: widget.entityKind,
+    subjectName: _subjectController.text,
+    blurredBackground: _blurredBackground,
+    relatedIngredients: _relatedIngredients,
+    text1: _text1Controller.text,
+    text1Language: _text1Language,
+    text2: _text2Controller.text,
+  );
+
+  Future<void> _copyPrompt() async {
+    final subject = _subjectController.text.trim();
+    if (!ImageProcessEngine.isValidEntityName(subject)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Enter a valid ${EntityImagePromptBuilder.kindLabel(widget.entityKind).toLowerCase()} name first.',
+          ),
+        ),
+      );
+      return;
+    }
+    await Clipboard.setData(ClipboardData(text: _generatedPrompt));
+    if (mounted) Navigator.of(context).pop(true);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final kindTitle = EntityImagePromptBuilder.kindLabel(widget.entityKind);
+    final prompt = _generatedPrompt;
+
+    return AlertDialog(
+      title: Row(
+        children: [
+          Icon(Icons.auto_awesome_outlined, color: colors.primary, size: 22),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              'AI Image Prompt · $kindTitle',
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+        ],
+      ),
+      content: SizedBox(
+        width: 540,
+        child: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                key: const ValueKey('prompt-subject-field'),
+                controller: _subjectController,
+                onChanged: (_) => setState(() {}),
+                decoration: InputDecoration(
+                  labelText: '$kindTitle Name *',
+                  hintText: 'e.g. Fresh Watermelon Juice in a tall clear glass',
+                  isDense: true,
+                ),
+              ),
+              const SizedBox(height: 12),
+              Text(
+                'Background',
+                style: theme.textTheme.labelMedium?.copyWith(
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  ChoiceChip(
+                    key: const ValueKey('prompt-bg-yes'),
+                    label: const Text('YES · Blurred Bokeh'),
+                    selected: _blurredBackground,
+                    onSelected: (_) => setState(() => _blurredBackground = true),
+                  ),
+                  ChoiceChip(
+                    key: const ValueKey('prompt-bg-no'),
+                    label: const Text('NO · Transparent PNG / White'),
+                    selected: !_blurredBackground,
+                    onSelected: (_) =>
+                        setState(() => _blurredBackground = false),
+                  ),
+                ],
+              ),
+              if (_showIngredients) ...[
+                const SizedBox(height: 8),
+                SwitchListTile(
+                  key: const ValueKey('prompt-ingredients-switch'),
+                  contentPadding: EdgeInsets.zero,
+                  dense: true,
+                  title: const Text('Include Related Ingredients / Fruits'),
+                  subtitle: const Text(
+                    'Auto-places matching fresh fruits/herbs beside juices & drinks',
+                    style: TextStyle(fontSize: 11.5),
+                  ),
+                  value: _relatedIngredients,
+                  onChanged: (v) => setState(() => _relatedIngredients = v),
+                ),
+              ],
+              const Divider(height: 20),
+              Text(
+                'Optional Text Overlays (Leave blank for pure photo)',
+                style: theme.textTheme.labelMedium?.copyWith(
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    flex: 3,
+                    child: TextField(
+                      key: const ValueKey('prompt-text1-field'),
+                      controller: _text1Controller,
+                      onChanged: (_) => setState(() {}),
+                      decoration: InputDecoration(
+                        labelText: 'Text 1 (Bottom Overlay)',
+                        hintText: 'Leave empty for NONE',
+                        isDense: true,
+                        suffixIcon: IconButton(
+                          tooltip: 'Use $kindTitle Name',
+                          icon: const Icon(Icons.copy_all_outlined, size: 18),
+                          onPressed: () => setState(
+                            () => _text1Controller.text =
+                                _subjectController.text.trim(),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    flex: 2,
+                    child: DropdownButtonFormField<String>(
+                      key: const ValueKey('prompt-lang-dropdown'),
+                      initialValue: _text1Language,
+                      isExpanded: true,
+                      decoration: const InputDecoration(
+                        labelText: 'Language',
+                        isDense: true,
+                      ),
+                      items: [
+                        for (final lang
+                            in EntityImagePromptBuilder.supportedLanguages)
+                          DropdownMenuItem(value: lang, child: Text(lang)),
+                      ],
+                      onChanged: (v) {
+                        if (v != null) setState(() => _text1Language = v);
+                      },
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                key: const ValueKey('prompt-text2-field'),
+                controller: _text2Controller,
+                onChanged: (_) => setState(() {}),
+                decoration: const InputDecoration(
+                  labelText: 'Text 2 (Top-Right Diagonal Ribbon)',
+                  hintText: 'Leave empty for NONE (e.g. PARCEL)',
+                  isDense: true,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 6,
+                runSpacing: 4,
+                children: [
+                  for (final tag in EntityImagePromptBuilder.quickRibbonTags)
+                    ActionChip(
+                      label: Text(tag, style: const TextStyle(fontSize: 11)),
+                      visualDensity: VisualDensity.compact,
+                      onPressed: () => setState(() {
+                        _text2Controller.text =
+                            _text2Controller.text.trim().toUpperCase() == tag
+                            ? ''
+                            : tag;
+                      }),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Text(
+                'Generated Prompt Preview',
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: colors.onSurfaceVariant,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Container(
+                width: double.infinity,
+                constraints: const BoxConstraints(maxHeight: 165),
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: colors.surfaceContainerHighest.withValues(alpha: 0.55),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: colors.outlineVariant),
+                ),
+                child: SingleChildScrollView(
+                  child: SelectableText(
+                    prompt,
+                    key: const ValueKey('prompt-preview-text'),
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      fontFamily: 'monospace',
+                      fontSize: 11.5,
+                      height: 1.35,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(false),
+          child: const Text('Close'),
+        ),
+        FilledButton.icon(
+          key: const ValueKey('copy-ai-prompt-btn'),
+          onPressed: _copyPrompt,
+          icon: const Icon(Icons.copy_outlined, size: 17),
+          label: const Text('Copy Prompt'),
         ),
       ],
     );
