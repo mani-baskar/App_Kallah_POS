@@ -101,6 +101,24 @@ class OrdersService {
   static String money(int paise) => SalesService.money(paise);
   static String quantity(int milli) => SalesService.qty(milli);
 
+  /// Formats a memorable max-5-character display code for an order (e.g.
+  /// `O0001`) while keeping the full unique `sale_no` / `sale_uid` in DB/sync.
+  static String shortOrderCode(Map<String, Object?> row) {
+    final saleId = number(row['sale_id']);
+    if (saleId > 0) {
+      if (saleId <= 9999) {
+        return 'O${saleId.toString().padLeft(4, '0')}';
+      }
+      final s = saleId.toString();
+      return s.length <= 5 ? s : s.substring(s.length - 5);
+    }
+    final raw = (row['sale_no']?.toString() ?? '').trim().toUpperCase();
+    final alnum = raw.replaceAll(RegExp(r'[^A-Z0-9]'), '');
+    if (alnum.isEmpty) return 'O0000';
+    final tail = alnum.length <= 4 ? alnum.padLeft(4, '0') : alnum.substring(alnum.length - 4);
+    return 'O$tail';
+  }
+
   String _uid() => List<int>.generate(
     16,
     (_) => _random.nextInt(256),

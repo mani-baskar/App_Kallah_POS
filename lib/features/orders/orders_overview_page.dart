@@ -1,74 +1,391 @@
 import 'package:flutter/material.dart';
+
 import 'orders_service.dart';
 
 class OrdersOverviewPage extends StatelessWidget {
   const OrdersOverviewPage({
-    super.key, required this.snapshot, required this.onOpen,
+    super.key,
+    required this.snapshot,
+    required this.onOpen,
   });
+
   final OrdersSnapshot snapshot;
   final ValueChanged<String> onOpen;
 
+  Color _stageColor(ColorScheme colors, String stage) => switch (stage) {
+    'PREPARING' => const Color(0xFFD97706),
+    'READY' => const Color(0xFF15803D),
+    'SERVED' => colors.outline,
+    _ => colors.primary,
+  };
+
   @override
   Widget build(BuildContext context) {
-    final total = snapshot.open.fold<int>(0,
-        (sum, row) => sum + OrdersService.number(row['total_paise']));
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final total = snapshot.open.fold<int>(
+      0,
+      (sum, row) => sum + OrdersService.number(row['total_paise']),
+    );
     final occupied = snapshot.occupiedTables;
-    final available = snapshot.activeTables - occupied;
-    final tiles = <(String, String, IconData, String)>[
-      ('Running orders', snapshot.open.length.toString(),
-          Icons.receipt_long_outlined, 'live'),
-      ('Occupied tables', occupied.toString(),
-          Icons.table_restaurant_outlined, 'tables'),
-      ('Free tables', available.clamp(0, 999999).toString(),
-          Icons.event_seat_outlined, 'tables'),
-      ('Open value', OrdersService.money(total),
-          Icons.currency_rupee_outlined, 'live'),
+    final available = (snapshot.activeTables - occupied).clamp(0, 999999);
+
+    final tiles = <(String, String, String, IconData, Color, String)>[
+      (
+        'Running orders',
+        snapshot.open.length.toString(),
+        'Active tickets',
+        Icons.receipt_long_rounded,
+        colors.primary,
+        'live',
+      ),
+      (
+        'Occupied tables',
+        occupied.toString(),
+        'Currently dining',
+        Icons.table_restaurant_rounded,
+        const Color(0xFFDC2626),
+        'tables',
+      ),
+      (
+        'Free tables',
+        available.toString(),
+        'Ready to seat',
+        Icons.event_seat_rounded,
+        const Color(0xFF15803D),
+        'tables',
+      ),
+      (
+        'Open value',
+        OrdersService.money(total),
+        'Unbilled total',
+        Icons.currency_rupee_rounded,
+        const Color(0xFFD97706),
+        'live',
+      ),
     ];
-    return ListView(padding: const EdgeInsets.all(16), children: [
-      Text('Orders & Tables', style: Theme.of(context).textTheme.titleLarge),
-      const SizedBox(height: 6),
-      const Text('Branch-local running orders and seating. Payment is handled in Sales & Billing.'),
-      const SizedBox(height: 18),
-      LayoutBuilder(builder: (context, constraints) {
-        final itemWidth = constraints.maxWidth < 500
-            ? (constraints.maxWidth - 12) / 2
-            : (constraints.maxWidth - 36) / 4;
-        return Wrap(spacing: 12, runSpacing: 12, children: [
-          for (final tile in tiles)
-            SizedBox(width: itemWidth, child: Card(
-              clipBehavior: Clip.antiAlias,
-              child: InkWell(onTap: () => onOpen(tile.$4),
-                child: Padding(padding: const EdgeInsets.all(14),
-                  child: Column(crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(tile.$1, maxLines: 2),
-                      const SizedBox(height: 12),
-                      Row(children: [
-                        Icon(tile.$3, size: 27,
-                          color: Theme.of(context).colorScheme.primary),
-                        const SizedBox(width: 8),
-                        Expanded(child: Text(tile.$2,
-                          style: Theme.of(context).textTheme.titleMedium)),
-                      ]),
-                    ]))),
-            )),
-        ]);
-      }),
-      const SizedBox(height: 18),
-      Text('Recent running orders',
-        style: Theme.of(context).textTheme.titleMedium),
-      if (snapshot.open.isEmpty)
-        const Padding(padding: EdgeInsets.all(16),
-          child: Text('No active orders. Start one from New Order.')),
-      for (final order in snapshot.open.take(6))
-        ListTile(
-          leading: const Icon(Icons.room_service_outlined),
-          title: Text(order['sale_no'].toString()),
-          subtitle: Text(order['table_name']?.toString() ?? 'Parcel / takeaway'),
-          trailing: Text(OrdersService.money(
-            OrdersService.number(order['total_paise']))),
-          onTap: () => onOpen('live'),
+
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+      children: [
+        // Quick action strip
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: [
+              FilledButton.icon(
+                onPressed: () => onOpen('new'),
+                icon: const Icon(Icons.add_shopping_cart_rounded, size: 18),
+                label: const Text('New Order'),
+                style: FilledButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 10,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              OutlinedButton.icon(
+                onPressed: () => onOpen('kitchen'),
+                icon: const Icon(Icons.soup_kitchen_outlined, size: 18),
+                label: const Text('Kitchen / KOT'),
+                style: OutlinedButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 10,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              OutlinedButton.icon(
+                onPressed: () => onOpen('tables'),
+                icon: const Icon(Icons.table_restaurant_outlined, size: 18),
+                label: const Text('Tables'),
+                style: OutlinedButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 10,
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
-    ]);
+        const SizedBox(height: 14),
+
+        // KPI Grid
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final itemWidth = constraints.maxWidth < 500
+                ? (constraints.maxWidth - 10) / 2
+                : (constraints.maxWidth - 30) / 4;
+            return Wrap(
+              spacing: 10,
+              runSpacing: 10,
+              children: [
+                for (final tile in tiles)
+                  SizedBox(
+                    width: itemWidth,
+                    child: Material(
+                      color: colors.surfaceContainerLowest,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(16),
+                        side: BorderSide(
+                          color: colors.outlineVariant.withValues(alpha: 0.6),
+                        ),
+                      ),
+                      clipBehavior: Clip.antiAlias,
+                      child: InkWell(
+                        onTap: () => onOpen(tile.$6),
+                        child: Padding(
+                          padding: const EdgeInsets.all(14),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Container(
+                                    width: 34,
+                                    height: 34,
+                                    decoration: BoxDecoration(
+                                      color: tile.$5.withValues(alpha: 0.12),
+                                      borderRadius: BorderRadius.circular(10),
+                                    ),
+                                    child: Icon(
+                                      tile.$4,
+                                      size: 19,
+                                      color: tile.$5,
+                                    ),
+                                  ),
+                                  const Spacer(),
+                                  Icon(
+                                    Icons.chevron_right_rounded,
+                                    size: 18,
+                                    color: colors.onSurfaceVariant,
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 10),
+                              Text(
+                                tile.$2,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.titleLarge?.copyWith(
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                tile.$1,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.labelMedium?.copyWith(
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              Text(
+                                tile.$3,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  color: colors.onSurfaceVariant,
+                                  fontSize: 11,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            );
+          },
+        ),
+        const SizedBox(height: 20),
+
+        // Recent running orders header
+        Row(
+          children: [
+            Icon(Icons.room_service_rounded, size: 19, color: colors.primary),
+            const SizedBox(width: 8),
+            Text(
+              'Recent running orders',
+              style: theme.textTheme.titleMedium?.copyWith(
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const Spacer(),
+            if (snapshot.open.isNotEmpty)
+              TextButton(
+                onPressed: () => onOpen('live'),
+                child: const Text('View all'),
+              ),
+          ],
+        ),
+        const SizedBox(height: 6),
+
+        if (snapshot.open.isEmpty)
+          Container(
+            padding: const EdgeInsets.all(20),
+            decoration: BoxDecoration(
+              color: colors.surfaceContainerLowest,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(
+                color: colors.outlineVariant.withValues(alpha: 0.6),
+              ),
+            ),
+            child: Row(
+              children: [
+                Container(
+                  width: 42,
+                  height: 42,
+                  decoration: BoxDecoration(
+                    color: colors.primary.withValues(alpha: 0.1),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Icon(
+                    Icons.room_service_outlined,
+                    color: colors.primary,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'No active orders right now',
+                        style: theme.textTheme.titleSmall?.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      Text(
+                        'Start a dine-in or parcel ticket from New Order.',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: colors.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          )
+        else
+          for (final order in snapshot.open.take(6)) ...[
+            Builder(
+              builder: (_) {
+                final code = OrdersService.shortOrderCode(order);
+                final tableName =
+                    order['table_name']?.toString() ?? 'Parcel / takeaway';
+                final isDineIn = order['table_name'] != null;
+                final stage = snapshot.kotStageFor(order);
+                final stageColor = _stageColor(colors, stage);
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Material(
+                    color: colors.surfaceContainerLowest,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                      side: BorderSide(
+                        color: colors.outlineVariant.withValues(alpha: 0.55),
+                      ),
+                    ),
+                    clipBehavior: Clip.antiAlias,
+                    child: InkWell(
+                      onTap: () => onOpen('live'),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 11,
+                        ),
+                        child: Row(
+                          children: [
+                            Container(
+                              width: 40,
+                              height: 40,
+                              decoration: BoxDecoration(
+                                color: stageColor.withValues(alpha: 0.12),
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              child: Icon(
+                                isDineIn
+                                    ? Icons.table_restaurant_rounded
+                                    : Icons.takeout_dining_rounded,
+                                size: 20,
+                                color: stageColor,
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    children: [
+                                      Text(
+                                        code,
+                                        style: theme.textTheme.titleSmall
+                                            ?.copyWith(
+                                              fontWeight: FontWeight.w800,
+                                            ),
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 7,
+                                          vertical: 2,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: stageColor.withValues(
+                                            alpha: 0.12,
+                                          ),
+                                          borderRadius: BorderRadius.circular(
+                                            6,
+                                          ),
+                                        ),
+                                        child: Text(
+                                          stage,
+                                          style: TextStyle(
+                                            fontSize: 10,
+                                            fontWeight: FontWeight.w700,
+                                            color: stageColor,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    tableName,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: theme.textTheme.bodySmall?.copyWith(
+                                      color: colors.onSurfaceVariant,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            Text(
+                              OrdersService.money(
+                                OrdersService.number(order['total_paise']),
+                              ),
+                              style: theme.textTheme.titleSmall?.copyWith(
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ],
+      ],
+    );
   }
 }

@@ -42,8 +42,10 @@ class _OrdersManagementPageState extends State<OrdersManagementPage> {
           ),
           for (final table in options)
             SimpleDialogOption(
-              onPressed: () =>
-                  Navigator.pop(ctx, OrdersService.number(table['resource_id'])),
+              onPressed: () => Navigator.pop(
+                ctx,
+                OrdersService.number(table['resource_id']),
+              ),
               child: Text(
                 '${table['resource_name']} • ${OrdersService.tableArea(table)}',
               ),
@@ -66,12 +68,16 @@ class _OrdersManagementPageState extends State<OrdersManagementPage> {
       widget.onChanged();
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Table transfer saved & queued for sync.')),
+          const SnackBar(
+            content: Text('Table transfer saved & queued for sync.'),
+          ),
         );
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('$e')));
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -80,26 +86,29 @@ class _OrdersManagementPageState extends State<OrdersManagementPage> {
 
   Future<void> _merge(Map<String, Object?> sourceOrder) async {
     final srcId = OrdersService.number(sourceOrder['sale_id']);
+    final srcCode = OrdersService.shortOrderCode(sourceOrder);
     final targets = widget.snapshot.open
         .where((o) => OrdersService.number(o['sale_id']) != srcId)
         .toList();
     if (targets.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Need at least two open orders to merge.')),
+        const SnackBar(
+          content: Text('Need at least two open orders to merge.'),
+        ),
       );
       return;
     }
     final targetId = await showDialog<int>(
       context: context,
       builder: (ctx) => SimpleDialog(
-        title: Text('Merge ${sourceOrder['sale_no']} into...'),
+        title: Text('Merge $srcCode into...'),
         children: [
           for (final t in targets)
             SimpleDialogOption(
               onPressed: () =>
                   Navigator.pop(ctx, OrdersService.number(t['sale_id'])),
               child: Text(
-                '${t['sale_no']} · ${t['table_name'] ?? 'Parcel'} '
+                '${OrdersService.shortOrderCode(t)} · ${t['table_name'] ?? 'Parcel'} '
                 '(${OrdersService.money(OrdersService.number(t['total_paise']))})',
               ),
             ),
@@ -120,12 +129,16 @@ class _OrdersManagementPageState extends State<OrdersManagementPage> {
       widget.onChanged();
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Orders merged atomically with audit log.')),
+          const SnackBar(
+            content: Text('Orders merged atomically with audit log.'),
+          ),
         );
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('$e')));
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -133,95 +146,176 @@ class _OrdersManagementPageState extends State<OrdersManagementPage> {
   }
 
   Future<void> _cancel(Map<String, Object?> order) async {
+    final code = OrdersService.shortOrderCode(order);
     final done = await showDialog<bool>(
       context: context,
-      builder: (_) => _CancelOrderDialog(
-        order: order,
-        service: widget.service,
-      ),
+      builder: (_) =>
+          _CancelOrderDialog(order: order, service: widget.service),
     );
     if (done == true && mounted) {
       widget.onChanged();
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('${order['sale_no']} cancelled with audit reason.')),
+        SnackBar(content: Text('$code cancelled with audit reason.')),
       );
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
     final p = widget.snapshot.policy;
     final canTransfer = p.can(OrdersFunctionKeys.mgmtTransfer);
     final canMerge = p.can(OrdersFunctionKeys.mgmtMerge);
     final canCancel = p.can(OrdersFunctionKeys.mgmtCancel);
 
     return ListView(
-      padding: const EdgeInsets.all(14),
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
       children: [
-        Text('Order Management', style: Theme.of(context).textTheme.titleLarge),
-        const SizedBox(height: 6),
-        const Text(
+        Text(
+          'Order Management',
+          style: theme.textTheme.titleLarge?.copyWith(
+            fontWeight: FontWeight.w800,
+          ),
+        ),
+        const SizedBox(height: 4),
+        Text(
           'Transfer running orders between tables, merge open orders, or cancel with an audit reason.',
+          style: theme.textTheme.bodySmall?.copyWith(
+            color: colors.onSurfaceVariant,
+          ),
         ),
         const SizedBox(height: 12),
         if (widget.snapshot.open.isEmpty)
-          const Card(
-            child: ListTile(
-              leading: Icon(Icons.swap_horiz_outlined),
-              title: Text('No open orders to manage'),
+          Container(
+            padding: const EdgeInsets.all(20),
+            decoration: BoxDecoration(
+              color: colors.surfaceContainerLowest,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(
+                color: colors.outlineVariant.withValues(alpha: 0.6),
+              ),
+            ),
+            child: Row(
+              children: [
+                Icon(Icons.swap_horiz_rounded, color: colors.primary),
+                const SizedBox(width: 12),
+                const Text('No open orders to manage'),
+              ],
             ),
           ),
         for (final order in widget.snapshot.open)
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(12),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          '${order['sale_no']} · ${order['table_name'] ?? 'Parcel / takeaway'}',
-                          style: Theme.of(context).textTheme.titleMedium,
-                        ),
-                      ),
-                      Text(
-                        OrdersService.money(
-                          OrdersService.number(order['total_paise']),
-                        ),
-                        style: const TextStyle(fontWeight: FontWeight.bold),
-                      ),
-                    ],
+          Builder(
+            builder: (_) {
+              final code = OrdersService.shortOrderCode(order);
+              final tableLabel =
+                  order['table_name']?.toString() ?? 'Parcel / takeaway';
+              final isDineIn = order['table_name'] != null;
+              return Container(
+                margin: const EdgeInsets.only(bottom: 10),
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: colors.surfaceContainerLowest,
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(
+                    color: colors.outlineVariant.withValues(alpha: 0.6),
                   ),
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 6,
-                    children: [
-                      if (canTransfer)
-                        OutlinedButton.icon(
-                          onPressed: _busy ? null : () => _transfer(order),
-                          icon: const Icon(Icons.swap_horiz, size: 18),
-                          label: const Text('Transfer Table'),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Container(
+                          width: 38,
+                          height: 38,
+                          decoration: BoxDecoration(
+                            color: colors.primary.withValues(alpha: 0.1),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Icon(
+                            isDineIn
+                                ? Icons.table_restaurant_rounded
+                                : Icons.takeout_dining_rounded,
+                            color: colors.primary,
+                            size: 19,
+                          ),
                         ),
-                      if (canMerge && widget.snapshot.open.length >= 2)
-                        OutlinedButton.icon(
-                          onPressed: _busy ? null : () => _merge(order),
-                          icon: const Icon(Icons.merge_type, size: 18),
-                          label: const Text('Merge'),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                code,
+                                style: theme.textTheme.titleMedium?.copyWith(
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                              Text(
+                                tableLabel,
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  color: colors.onSurfaceVariant,
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
-                      if (canCancel)
-                        TextButton.icon(
-                          onPressed: _busy ? null : () => _cancel(order),
-                          icon: const Icon(Icons.cancel_outlined, size: 18),
-                          label: const Text('Cancel Order'),
+                        Text(
+                          OrdersService.money(
+                            OrdersService.number(order['total_paise']),
+                          ),
+                          style: theme.textTheme.titleMedium?.copyWith(
+                            fontWeight: FontWeight.w800,
+                          ),
                         ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        if (canTransfer)
+                          OutlinedButton.icon(
+                            onPressed: _busy ? null : () => _transfer(order),
+                            icon: const Icon(Icons.swap_horiz_rounded, size: 17),
+                            label: const Text('Transfer Table'),
+                            style: OutlinedButton.styleFrom(
+                              visualDensity: VisualDensity.compact,
+                            ),
+                          ),
+                        if (canMerge && widget.snapshot.open.length >= 2)
+                          OutlinedButton.icon(
+                            onPressed: _busy ? null : () => _merge(order),
+                            icon: const Icon(Icons.merge_type_rounded, size: 17),
+                            label: const Text('Merge'),
+                            style: OutlinedButton.styleFrom(
+                              visualDensity: VisualDensity.compact,
+                            ),
+                          ),
+                        if (canCancel)
+                          TextButton.icon(
+                            onPressed: _busy ? null : () => _cancel(order),
+                            icon: Icon(
+                              Icons.cancel_outlined,
+                              size: 17,
+                              color: colors.error,
+                            ),
+                            label: Text(
+                              'Cancel Order',
+                              style: TextStyle(color: colors.error),
+                            ),
+                            style: TextButton.styleFrom(
+                              visualDensity: VisualDensity.compact,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ],
+                ),
+              );
+            },
           ),
       ],
     );
@@ -271,38 +365,41 @@ class _CancelOrderDialogState extends State<_CancelOrderDialog> {
   }
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
-        title: Text('Cancel ${widget.order['sale_no']}?'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: _reason,
-              autofocus: true,
-              decoration: const InputDecoration(
-                labelText: 'Cancellation reason *',
-                hintText: 'e.g. Customer changed order',
+  Widget build(BuildContext context) {
+    final code = OrdersService.shortOrderCode(widget.order);
+    return AlertDialog(
+      title: Text('Cancel $code?'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          TextField(
+            controller: _reason,
+            autofocus: true,
+            decoration: const InputDecoration(
+              labelText: 'Cancellation reason *',
+              hintText: 'e.g. Customer changed order',
+            ),
+          ),
+          if (_error != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(
+                _error!,
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
               ),
             ),
-            if (_error != null)
-              Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: Text(
-                  _error!,
-                  style: TextStyle(color: Theme.of(context).colorScheme.error),
-                ),
-              ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: _saving ? null : () => Navigator.pop(context, false),
-            child: const Text('Keep Order'),
-          ),
-          FilledButton(
-            onPressed: _saving ? null : _confirm,
-            child: Text(_saving ? 'Cancelling...' : 'Confirm Cancel'),
-          ),
         ],
-      );
+      ),
+      actions: [
+        TextButton(
+          onPressed: _saving ? null : () => Navigator.pop(context, false),
+          child: const Text('Keep Order'),
+        ),
+        FilledButton(
+          onPressed: _saving ? null : _confirm,
+          child: Text(_saving ? 'Cancelling...' : 'Confirm Cancel'),
+        ),
+      ],
+    );
+  }
 }
