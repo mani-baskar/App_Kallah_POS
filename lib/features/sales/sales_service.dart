@@ -165,6 +165,83 @@ class SalesService {
   static int lineBase(int quantityMilli, int pricePaise) =>
       (quantityMilli * pricePaise + 500) ~/ 1000;
 
+  /// Formats a memorable max-5-character display code for a bill or held draft
+  /// (e.g. `B0001` for posted bills, `H0001` for held drafts), while keeping
+  /// the full unique technical `sale_no` / `sale_uid` intact for sync & DB.
+  static String shortBillCode(
+    Map<String, Object?> row, {
+    bool? draft,
+  }) {
+    final isDraft =
+        draft ?? ((row['status']?.toString().toUpperCase() ?? '') == 'DRAFT');
+    final prefix = isDraft ? 'H' : 'B';
+    final saleId = integer(row['sale_id']);
+    if (saleId > 0) {
+      if (saleId <= 9999) {
+        return '$prefix${saleId.toString().padLeft(4, '0')}';
+      }
+      final s = saleId.toString();
+      return s.length <= 5 ? s : s.substring(s.length - 5);
+    }
+    final raw = '${row['sale_no'] ?? ''}'.trim();
+    if (raw.isEmpty) return '${prefix}0000';
+    final compact = raw.replaceAll(RegExp(r'[^A-Za-z0-9]'), '');
+    if (compact.length <= 5) return compact.toUpperCase();
+    return '$prefix${compact.substring(compact.length - 4).toUpperCase()}';
+  }
+
+  /// Formats a memorable max-5-character display code for a Quotation (`Q0001`)
+  /// or Proforma Invoice (`P0001`).
+  static String shortDocCode(Map<String, Object?> doc) {
+    final isProforma =
+        (doc['step_kind']?.toString().toUpperCase() ?? '') == 'PROFORMA';
+    final prefix = isProforma ? 'P' : 'Q';
+    final raw = '${doc['document_no'] ?? ''}'.trim();
+    final digits = RegExp(r'(\d+)$').firstMatch(raw)?.group(1);
+    if (digits != null && digits.isNotEmpty) {
+      final numVal = int.tryParse(digits) ?? 0;
+      if (numVal > 0 && numVal <= 9999) {
+        return '$prefix${numVal.toString().padLeft(4, '0')}';
+      }
+      return digits.length <= 5
+          ? digits
+          : digits.substring(digits.length - 5);
+    }
+    final id = integer(doc['step_id']);
+    if (id > 0) {
+      return '$prefix${(id % 10000).toString().padLeft(4, '0')}';
+    }
+    return '${prefix}0001';
+  }
+
+  /// Decodes a Quotation / Proforma `note` field into optional plain text +
+  /// itemized product lines (backward compatible with legacy plain-text notes).
+  static ({String note, List<Map<String, dynamic>> lines}) decodeQuotationNote(
+    Object? raw,
+  ) {
+    final text = (raw?.toString() ?? '').trim();
+    if (text.isEmpty) {
+      return (note: '', lines: const <Map<String, dynamic>>[]);
+    }
+    if (text.startsWith('{')) {
+      try {
+        final decoded = jsonDecode(text);
+        if (decoded is Map) {
+          final rawLines = decoded['lines'];
+          final lines = rawLines is List
+              ? rawLines
+                    .whereType<Map>()
+                    .map((e) => Map<String, dynamic>.from(e))
+                    .toList(growable: false)
+              : const <Map<String, dynamic>>[];
+          final noteText = (decoded['note']?.toString() ?? '').trim();
+          return (note: noteText, lines: lines);
+        }
+      } catch (_) {}
+    }
+    return (note: text, lines: const <Map<String, dynamic>>[]);
+  }
+
   static int get istTodayStartMs {
     final local = DateTime.now().toUtc().add(const Duration(minutes: 330));
     return DateTime.utc(
@@ -1151,6 +1228,7 @@ class SalesService {
     required int amountPaise,
     required String notes,
     int validDays = 7,
+    List<Map<String, Object?>> lines = const <Map<String, Object?>>[],
   }) async {
     final cleanKind = kind.toUpperCase() == 'PROFORMA'
         ? 'PROFORMA'
@@ -1172,14 +1250,21 @@ class SalesService {
       db,
       table: 'ops_document_steps',
       column: 'document_no',
-      prefix: cleanKind == 'PROFORMA' ? 'PRF' : 'QUO',
+      prefix: cleanKind == 'PROFORMA' ? 'P' : 'Q',
       branchId: policy.branchId,
     );
     final now = DateTime.now().toUtc().millisecondsSinceEpoch;
     final dueMs = now + validDays.clamp(1, 365) * 86400000;
+    final encodedNote = lines.isEmpty
+        ? notes.trim()
+        : jsonEncode(<String, Object?>{
+            'note': notes.trim(),
+            'lines': lines,
+          });
     final row = <String, Object?>{
       'branch_id': policy.branchId,
       'record_uid': uid,
+      'request_key': 'req-$uid',
       'step_kind': cleanKind,
       'party_uid': (customerUid ?? '').trim().isEmpty
           ? null
@@ -1190,7 +1275,7 @@ class SalesService {
       'occurred_at_ms': now,
       'due_at_ms': dueMs,
       'charge_paise': amountPaise,
-      'note': notes.trim(),
+      'note': encodedNote,
       'record_version': 1,
       'modified_at_ms': now,
     };

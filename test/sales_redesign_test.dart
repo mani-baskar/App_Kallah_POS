@@ -1,0 +1,139 @@
+import 'package:app_kallah_pos/core/common/module_foundation/module_foundation.dart';
+import 'package:app_kallah_pos/core/database/app_database.dart';
+import 'package:app_kallah_pos/features/sales/sales_quotation_builder_page.dart';
+import 'package:app_kallah_pos/features/sales/sales_service.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+
+SalesService _fakeSalesService() => SalesService(
+  AppDatabase(
+    databasePath: inMemoryDatabasePath,
+    databaseKey: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=',
+    databaseFactory: databaseFactoryFfi,
+  ),
+);
+
+ModulePolicySnapshot _allowAllSalesPolicy() => ModulePolicySnapshot(
+  moduleCode: 'sales',
+  tenantUid: 'ten-1',
+  branchId: 1,
+  branchUid: 'br-1',
+  branchName: 'Ponmalar Bakery',
+  branchCode: 'B34',
+  deviceId: 1,
+  deviceLocked: false,
+  moduleEnabled: true,
+  actorUserId: 1,
+  actorRoleCode: 'OWNER',
+  planName: 'Diamond',
+  hasWriteLease: true,
+  writeLeaseExpired: false,
+  writeLeasePolicyRevision: '1',
+  writeLeaseInstallationUid: 'inst-1',
+  writeLeaseFunctions: SalesFunctionKeys.all.toSet(),
+  enabledFeatures: SalesFunctionKeys.all.toSet(),
+  disabledFeatures: const <String>{},
+  planLimits: const <String, int>{},
+  hasCanonicalKeysSeeded: true,
+);
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('shortBillCode & shortDocCode always return memorable max-5-char codes', () {
+    expect(
+      SalesService.shortBillCode({'sale_id': 1, 'status': 'POSTED'}),
+      'B0001',
+    );
+    expect(
+      SalesService.shortBillCode({'sale_id': 42, 'status': 'DRAFT'}),
+      'H0042',
+    );
+    expect(
+      SalesService.shortBillCode({'sale_id': 123456, 'status': 'POSTED'}).length,
+      lessThanOrEqualTo(5),
+    );
+    expect(
+      SalesService.shortDocCode({
+        'step_kind': 'QUOTATION',
+        'document_no': 'QUO001',
+      }),
+      'Q0001',
+    );
+    expect(
+      SalesService.shortDocCode({
+        'step_kind': 'PROFORMA',
+        'document_no': 'PRF012',
+      }),
+      'P0012',
+    );
+  });
+
+  test('decodeQuotationNote parses itemized JSON lines and plain legacy text', () {
+    final jsonResult = SalesService.decodeQuotationNote(
+      '{"note":"Urgent delivery","lines":[{"item_name":"Butter Bun","qty_milli":2000,"line_total_paise":3000}]}',
+    );
+    expect(jsonResult.note, 'Urgent delivery');
+    expect(jsonResult.lines.length, 1);
+    expect(jsonResult.lines.first['item_name'], 'Butter Bun');
+
+    final legacy = SalesService.decodeQuotationNote('Plain text estimate note');
+    expect(legacy.note, 'Plain text estimate note');
+    expect(legacy.lines, isEmpty);
+  });
+
+  testWidgets('SalesQuotationBuilderPage adds catalog products and computes live total', (
+    tester,
+  ) async {
+    final service = _fakeSalesService();
+    final snapshot = SalesSnapshot(
+      policy: _allowAllSalesPolicy(),
+      products: const [
+        {
+          'item_id': 1,
+          'item_uid': 'item-bun',
+          'item_code': 'PRD001',
+          'item_name': 'Butter Bun',
+          'unit_code': 'BOX',
+          'selling_price_paise': 1500,
+          'category_code': 'SNACKS',
+          'category_name': 'Snacks',
+        },
+        {
+          'item_id': 2,
+          'item_uid': 'item-tea',
+          'item_code': 'PRD002',
+          'item_name': 'Masala Tea',
+          'unit_code': 'PCS',
+          'selling_price_paise': 2000,
+          'category_code': 'BEV',
+          'category_name': 'Beverages',
+        },
+      ],
+      bills: const [],
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SalesQuotationBuilderPage(
+          service: service,
+          snapshot: snapshot,
+          initialKind: 'QUOTATION',
+        ),
+      ),
+    );
+    await tester.pump();
+
+    // Tap Butter Bun twice (2 x ₹15 = ₹30) and Masala Tea once (₹20) => ₹50.00
+    await tester.tap(find.byKey(const ValueKey('quote-prod-card-1')));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('quote-prod-card-1')));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('quote-prod-card-2')));
+    await tester.pump();
+
+    expect(find.text('₹50.00'), findsWidgets);
+    expect(find.text('2 items'), findsOneWidget);
+  });
+}

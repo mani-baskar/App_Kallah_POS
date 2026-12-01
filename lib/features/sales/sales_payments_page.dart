@@ -21,13 +21,14 @@ class _SalesPaymentsPageState extends State<SalesPaymentsPage> {
 
   Future<void> _confirmPending(Map<String, Object?> payment) async {
     final paymentId = SalesService.integer(payment['payment_id']);
+    final shortCode = SalesService.shortBillCode(payment);
     final amountText = SalesService.money(
       SalesService.integer(payment['amount_paise']),
     );
     final ref = await showDialog<String>(
       context: context,
       builder: (_) => _ConfirmDigitalPaymentDialog(
-        saleNo: '${payment['sale_no']}',
+        saleNo: shortCode,
         method: '${payment['method']}',
         amountText: amountText,
         initialRef: (payment['reference_code']?.toString() ?? '').trim(),
@@ -53,13 +54,14 @@ class _SalesPaymentsPageState extends State<SalesPaymentsPage> {
   }
 
   Future<void> _cancelPending(Map<String, Object?> payment) async {
+    final shortCode = SalesService.shortBillCode(payment);
     final approved = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text('Cancel pending ${payment['method']}?'),
         content: Text(
           'Mark the pending ${SalesService.money(SalesService.integer(payment['amount_paise']))} '
-          'entry on ${payment['sale_no']} as CANCELLED so you can collect another payment method?',
+          'entry on $shortCode as CANCELLED so you can collect another payment method?',
         ),
         actions: [
           TextButton(
@@ -98,10 +100,11 @@ class _SalesPaymentsPageState extends State<SalesPaymentsPage> {
     final collectible = (total - paid - pending).clamp(0, total);
     if (collectible <= 0) return;
 
+    final shortCode = SalesService.shortBillCode(bill);
     final result = await showDialog<(String, int)>(
       context: context,
       builder: (_) => _CollectInvoiceDialog(
-        saleNo: '${bill['sale_no']}',
+        saleNo: shortCode,
         collectiblePaise: collectible,
       ),
     );
@@ -126,6 +129,8 @@ class _SalesPaymentsPageState extends State<SalesPaymentsPage> {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
     final pendingPayments = widget.snapshot.pendingPayments;
     final creditInvoices = widget.snapshot.posted.where((row) {
       final total = SalesService.integer(row['total_paise']);
@@ -135,22 +140,60 @@ class _SalesPaymentsPageState extends State<SalesPaymentsPage> {
     }).toList();
 
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.fromLTRB(12, 12, 12, 92),
       children: [
-        Text(
-          'Payments & Credit',
-          style: Theme.of(context).textTheme.titleLarge,
-        ),
-        const SizedBox(height: 6),
-        Text(
-          'Unconfirmed / Credit outstanding (latest 500 bills): '
-          '${SalesService.money(widget.snapshot.outstanding)}',
-          style: const TextStyle(fontWeight: FontWeight.w600),
-        ),
-        const SizedBox(height: 6),
-        const Text(
-          'Pending UPI/Card/Bank transfers are NOT confirmed income until verified below. '
-          'Credit bills are also tracked in Credit & Dues.',
+        // Summary Banner Card
+        Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              colors: [
+                colors.surface,
+                Colors.orange.shade800.withValues(alpha: 0.1),
+              ],
+            ),
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(
+              color: Colors.orange.shade800.withValues(alpha: 0.25),
+            ),
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 40,
+                height: 40,
+                decoration: BoxDecoration(
+                  color: Colors.orange.shade800.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Icon(
+                  Icons.account_balance_wallet_outlined,
+                  color: Colors.orange.shade800,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Pending & Credit Outstanding',
+                      style: theme.textTheme.labelMedium?.copyWith(
+                        color: colors.onSurfaceVariant,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    Text(
+                      SalesService.money(widget.snapshot.outstanding),
+                      style: theme.textTheme.titleLarge?.copyWith(
+                        fontWeight: FontWeight.w900,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
         ),
         if (_busy)
           const Padding(
@@ -160,79 +203,248 @@ class _SalesPaymentsPageState extends State<SalesPaymentsPage> {
         const SizedBox(height: 14),
         Text(
           'Pending Digital Verification (${pendingPayments.length})',
-          style: Theme.of(context).textTheme.titleMedium,
+          style: theme.textTheme.titleSmall?.copyWith(
+            fontWeight: FontWeight.w800,
+          ),
         ),
-        const SizedBox(height: 6),
+        const SizedBox(height: 8),
         if (pendingPayments.isEmpty)
-          const Card(
-            child: ListTile(
-              leading: Icon(Icons.check_circle_outline),
-              title: Text('No pending UPI / Card / Bank payments'),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 18),
+            decoration: BoxDecoration(
+              color: colors.surfaceContainerLow,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: colors.outlineVariant),
+            ),
+            child: const Row(
+              children: [
+                Icon(Icons.check_circle_outline, size: 20),
+                SizedBox(width: 10),
+                Text('No pending UPI / Card / Bank payments'),
+              ],
             ),
           )
         else
           for (final p in pendingPayments)
-            Card(
-              child: ListTile(
-                leading: const Icon(
-                  Icons.qr_code_2_rounded,
-                  color: Color(0xFF245A9C),
+            () {
+              final shortCode = SalesService.shortBillCode(p);
+              final customer = (p['customer_name']?.toString() ?? '').trim();
+              final amt = SalesService.money(
+                SalesService.integer(p['amount_paise']),
+              );
+              return Card(
+                margin: const EdgeInsets.only(bottom: 8),
+                elevation: 0.8,
+                color: colors.surface,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                  side: BorderSide(
+                    color: const Color(0xFF245A9C).withValues(alpha: 0.35),
+                  ),
                 ),
-                title: Text(
-                  '${p['sale_no']} · ${p['method']} ${SalesService.money(SalesService.integer(p['amount_paise']))}',
-                  style: const TextStyle(fontWeight: FontWeight.w600),
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 4,
+                            ),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF245A9C)
+                                  .withValues(alpha: 0.12),
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: Text(
+                              shortCode,
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w900,
+                                fontSize: 12,
+                                color: Color(0xFF245A9C),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  customer.isEmpty
+                                      ? 'Walk-in Customer'
+                                      : customer,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: theme.textTheme.titleSmall?.copyWith(
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                                Text(
+                                  '${p['method']} · Pending verification',
+                                  style: theme.textTheme.bodySmall?.copyWith(
+                                    color: colors.onSurfaceVariant,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          Text(
+                            amt,
+                            style: theme.textTheme.titleMedium?.copyWith(
+                              fontWeight: FontWeight.w900,
+                              color: const Color(0xFF245A9C),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: SizedBox(
+                              height: 36,
+                              child: OutlinedButton(
+                                onPressed: _busy
+                                    ? null
+                                    : () => _cancelPending(p),
+                                style: OutlinedButton.styleFrom(
+                                  foregroundColor: colors.error,
+                                  side: BorderSide(
+                                    color: colors.error.withValues(alpha: 0.5),
+                                  ),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(10),
+                                  ),
+                                ),
+                                child: const Text('Cancel'),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: SizedBox(
+                              height: 36,
+                              child: FilledButton(
+                                onPressed: _busy
+                                    ? null
+                                    : () => _confirmPending(p),
+                                style: FilledButton.styleFrom(
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(10),
+                                  ),
+                                ),
+                                child: const Text('Confirm'),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
                 ),
-                subtitle: Text(
-                  '${(p['customer_name']?.toString() ?? '').isEmpty ? 'Walk-in Customer' : p['customer_name']}'
-                  ' · Pending verification',
-                ),
-                trailing: Wrap(
-                  spacing: 6,
-                  children: [
-                    TextButton(
-                      onPressed: _busy ? null : () => _cancelPending(p),
-                      child: const Text('Cancel'),
-                    ),
-                    FilledButton(
-                      onPressed: _busy ? null : () => _confirmPending(p),
-                      child: const Text('Confirm'),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-        const SizedBox(height: 16),
+              );
+            }(),
+        const SizedBox(height: 14),
         Text(
           'Credit & Unpaid Invoices (${creditInvoices.length})',
-          style: Theme.of(context).textTheme.titleMedium,
+          style: theme.textTheme.titleSmall?.copyWith(
+            fontWeight: FontWeight.w800,
+          ),
         ),
-        const SizedBox(height: 6),
+        const SizedBox(height: 8),
         if (creditInvoices.isEmpty)
-          const Card(
-            child: ListTile(title: Text('No unpaid credit invoices')),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 18),
+            decoration: BoxDecoration(
+              color: colors.surfaceContainerLow,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: colors.outlineVariant),
+            ),
+            child: const Text('No unpaid credit invoices'),
           )
         else
           for (final bill in creditInvoices)
             () {
+              final shortCode = SalesService.shortBillCode(bill);
               final total = SalesService.integer(bill['total_paise']);
               final paid = SalesService.integer(bill['paid_paise']);
               final pending = SalesService.integer(bill['pending_paise']);
               final due = total - paid - pending;
               final customer = (bill['customer_name']?.toString() ?? '').trim();
               return Card(
-                child: ListTile(
-                  leading: const Icon(
-                    Icons.account_balance_wallet_outlined,
-                    color: Color(0xFF995019),
+                margin: const EdgeInsets.only(bottom: 8),
+                elevation: 0.8,
+                color: colors.surface,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                  side: BorderSide(
+                    color: const Color(0xFF995019).withValues(alpha: 0.35),
                   ),
-                  title: Text(
-                    '${bill['sale_no']}${customer.isEmpty ? '' : ' · $customer'}',
-                    style: const TextStyle(fontWeight: FontWeight.w600),
-                  ),
-                  subtitle: Text('Unpaid due: ${SalesService.money(due)}'),
-                  trailing: OutlinedButton(
-                    onPressed: _busy ? null : () => _collect(bill),
-                    child: const Text('Collect'),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Row(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF995019)
+                              .withValues(alpha: 0.12),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Text(
+                          shortCode,
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w900,
+                            fontSize: 12,
+                            color: Color(0xFF995019),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              customer.isEmpty ? 'Walk-in Customer' : customer,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.titleSmall?.copyWith(
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                            Text(
+                              'Unpaid due: ${SalesService.money(due)}',
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: const Color(0xFF995019),
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      SizedBox(
+                        height: 36,
+                        child: FilledButton.tonal(
+                          onPressed: _busy ? null : () => _collect(bill),
+                          style: FilledButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(horizontal: 14),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                          ),
+                          child: const Text('Collect'),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               );

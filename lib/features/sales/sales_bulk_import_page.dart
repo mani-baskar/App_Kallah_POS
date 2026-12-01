@@ -33,7 +33,21 @@ class _SalesBulkImportPageState extends State<SalesBulkImportPage> {
   }
 
   Future<void> _check() async {
-    final error = await _import.accessError();
+    String? error;
+    try {
+      final policy = await widget.service.foundation.loadPolicy();
+      if (policy.deviceLocked) {
+        error = 'This device is locked. Contact your owner/admin.';
+      } else if (!policy.moduleEnabled) {
+        error = 'Sales & Billing module is disabled for this branch.';
+      } else if (policy.accessError != null) {
+        error = policy.accessError;
+      } else if (!policy.can(SalesFunctionKeys.bulkImport)) {
+        error = 'Bulk Sales Import is not enabled for your role or plan.';
+      }
+    } catch (e) {
+      error = await _import.accessError() ?? '$e';
+    }
     if (!mounted) return;
     setState(() {
       _checking = false;
@@ -108,73 +122,186 @@ class _SalesBulkImportPageState extends State<SalesBulkImportPage> {
   }
 
   @override
-  Widget build(BuildContext context) => ListView(
-    padding: const EdgeInsets.all(16), children: [
-      Text('Sales · Bulk Import',
-          style: Theme.of(context).textTheme.titleLarge),
-      const SizedBox(height: 10),
-      const Text('Import historical posted invoice lines and CASH collections '
-          'from CSV or Excel sheet "Sales History". The same invoice number '
-          'may appear on multiple lines. Payment fields should be filled '
-          'once per payment, not repeated on each product line.'),
-      const SizedBox(height: 9),
-      const Text('Important: history-only import never reduces current stock. '
-          'Existing invoice numbers are rejected. Non-cash payments must '
-          'be reconciled separately. This does not import quotation or '
-          'recurring schedules.'),
-      const SizedBox(height: 12),
-      if (_checking)
-        const LinearProgressIndicator()
-      else if (_accessProblem != null) ...[
-        Card(child: ListTile(
-          leading: const Icon(Icons.lock_outline),
-          title: const Text('Sales import permission denied'),
-          subtitle: Text(_accessProblem!),
-        )),
-        OutlinedButton.icon(
-          onPressed: () { setState(() => _checking = true); _check(); },
-          icon: const Icon(Icons.refresh),
-          label: const Text('Recheck permissions')),
-      ] else ...[
-        Wrap(spacing: 8, runSpacing: 8, children: [
-          OutlinedButton.icon(onPressed: _busy ? null : _sample,
-            icon: const Icon(Icons.download_outlined),
-            label: const Text('CSV Sample')),
-          FilledButton.icon(onPressed: _busy ? null : _upload,
-            icon: const Icon(Icons.upload_file_outlined),
-            label: const Text('Upload & Validate')),
-        ]),
-        if (_busy) const LinearProgressIndicator(),
-        if (_draft != null) ...[
-          const SizedBox(height: 14),
-          Card(child: Padding(padding: const EdgeInsets.all(12),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start,
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(12, 12, 12, 92),
+      children: [
+        Card(
+          elevation: 0,
+          color: colors.surfaceContainerLow,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+            side: BorderSide(color: colors.outlineVariant),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(_draft!.filename,
-                    style: Theme.of(context).textTheme.titleMedium),
-                Text('Lines: '+_draft!.rows.length.toString()+
-                    ' · Errors: '+_draft!.errors.length.toString()),
-                for (final issue in _draft!.errors.take(20))
-                  Padding(padding: const EdgeInsets.only(top: 6),
-                    child: Text(issue)),
-                if (_draft!.valid) ...[
-                  const SizedBox(height: 9),
-                  for (final row in _draft!.rows.take(4))
-                    Text(row['sale_no']!+' · '+row['item_code']!+
-                        ' × '+row['qty']!),
-                  const SizedBox(height: 10),
-                  FilledButton.icon(onPressed: _busy ? null : _commit,
-                    icon: const Icon(Icons.save_outlined),
-                    label: const Text('Confirm Local Import')),
-                ],
-              ]),
-          )),
+                Text(
+                  'Sales · Bulk History Import',
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  'Import historical posted invoice lines and CASH collections from CSV or Excel ("Sales History"). History-only import never reduces current stock and rejects duplicate invoice numbers.',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: colors.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        if (_checking)
+          const LinearProgressIndicator(minHeight: 2)
+        else if (_accessProblem != null) ...[
+          Card(
+            elevation: 0,
+            color: colors.errorContainer.withValues(alpha: 0.4),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(14),
+              side: BorderSide(color: colors.error.withValues(alpha: 0.4)),
+            ),
+            child: ListTile(
+              leading: Icon(Icons.lock_outline, color: colors.error),
+              title: const Text(
+                'Sales import permission denied',
+                style: TextStyle(fontWeight: FontWeight.w700),
+              ),
+              subtitle: Text(_accessProblem!),
+            ),
+          ),
+          const SizedBox(height: 8),
+          OutlinedButton.icon(
+            onPressed: () {
+              setState(() => _checking = true);
+              _check();
+            },
+            icon: const Icon(Icons.refresh),
+            label: const Text('Recheck permissions'),
+            style: OutlinedButton.styleFrom(
+              minimumSize: const Size(double.infinity, 44),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
+              ),
+            ),
+          ),
+        ] else ...[
+          Row(
+            children: [
+              Expanded(
+                child: SizedBox(
+                  height: 44,
+                  child: OutlinedButton.icon(
+                    onPressed: _busy ? null : _sample,
+                    icon: const Icon(Icons.download_outlined, size: 18),
+                    label: const Text('CSV Sample'),
+                    style: OutlinedButton.styleFrom(
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: SizedBox(
+                  height: 44,
+                  child: FilledButton.icon(
+                    onPressed: _busy ? null : _upload,
+                    icon: const Icon(Icons.upload_file_outlined, size: 18),
+                    label: const Text('Upload CSV'),
+                    style: FilledButton.styleFrom(
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          if (_busy)
+            const Padding(
+              padding: EdgeInsets.only(top: 10),
+              child: LinearProgressIndicator(minHeight: 2),
+            ),
+          if (_draft != null) ...[
+            const SizedBox(height: 12),
+            Card(
+              elevation: 0,
+              color: colors.surfaceContainerLow,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(16),
+                side: BorderSide(color: colors.outlineVariant),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.all(14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      _draft!.filename,
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    Text(
+                      'Lines: ${_draft!.rows.length} · Errors: ${_draft!.errors.length}',
+                      style: theme.textTheme.bodySmall,
+                    ),
+                    for (final issue in _draft!.errors.take(20))
+                      Padding(
+                        padding: const EdgeInsets.only(top: 6),
+                        child: Text(
+                          issue,
+                          style: TextStyle(color: colors.error, fontSize: 12),
+                        ),
+                      ),
+                    if (_draft!.valid) ...[
+                      const SizedBox(height: 9),
+                      for (final row in _draft!.rows.take(4))
+                        Text(
+                          '${row['sale_no']} · ${row['item_code']} × ${row['qty']}',
+                        ),
+                      const SizedBox(height: 10),
+                      FilledButton.icon(
+                        onPressed: _busy ? null : _commit,
+                        icon: const Icon(Icons.save_outlined),
+                        label: const Text('Confirm Local Import'),
+                        style: FilledButton.styleFrom(
+                          minimumSize: const Size(double.infinity, 44),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ],
+        if (_message != null) ...[
+          const SizedBox(height: 12),
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: colors.primaryContainer.withValues(alpha: 0.4),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: SelectableText(_message!),
+          ),
         ],
       ],
-      if (_message != null) ...[
-        const SizedBox(height: 12),
-        SelectableText(_message!),
-      ],
-    ],
-  );
+    );
+  }
 }

@@ -27,12 +27,13 @@ class _SalesHoldRecurringPageState extends State<SalesHoldRecurringPage> {
   bool _busy = false;
 
   Future<void> _void(Map<String, Object?> bill) async {
+    final shortCode = SalesService.shortBillCode(bill, draft: true);
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (_) => AlertDialog(
         title: const Text('Cancel held bill?'),
         content: Text(
-          'Mark ${bill['sale_no']} VOID? The audit trail will remain.',
+          'Mark $shortCode VOID? The audit trail will remain.',
         ),
         actions: [
           TextButton(
@@ -100,85 +101,144 @@ class _SalesHoldRecurringPageState extends State<SalesHoldRecurringPage> {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
     final canVoid = widget.snapshot.policy.can(SalesFunctionKeys.holdVoid);
     final canRecurring =
         widget.snapshot.policy.can(SalesFunctionKeys.recurringManage);
 
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.fromLTRB(12, 12, 12, 92),
       children: [
         Text(
-          'Hold & Recurring Billing',
-          style: Theme.of(context).textTheme.titleLarge,
-        ),
-        const SizedBox(height: 8),
-        Text(
-          'Held drafts: ${widget.snapshot.drafts.length}',
-          style: Theme.of(context).textTheme.titleMedium,
+          'Held Drafts (${widget.snapshot.drafts.length})',
+          style: theme.textTheme.titleSmall?.copyWith(
+            fontWeight: FontWeight.w800,
+          ),
         ),
         const SizedBox(height: 8),
         if (widget.snapshot.drafts.isEmpty)
-          const Card(
-            child: ListTile(
-              title: Text('No held bills'),
-              subtitle: Text('Use Hold Bill in New Billing to resume later.'),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 20),
+            decoration: BoxDecoration(
+              color: colors.surfaceContainerLow,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: colors.outlineVariant),
+            ),
+            child: const Text(
+              'No held bills. Use Hold in New Billing to resume later.',
             ),
           ),
         for (final bill in widget.snapshot.drafts)
-          Card(
-            child: ListTile(
-              title: Text('${bill['sale_no']}'),
-              subtitle: Text(
-                '${SalesService.money(SalesService.integer(bill['total_paise']))} · Draft, not included in sales',
+          () {
+            final shortCode = SalesService.shortBillCode(bill, draft: true);
+            return Card(
+              margin: const EdgeInsets.only(bottom: 8),
+              elevation: 0.8,
+              color: colors.surface,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
+                side: BorderSide(
+                  color: colors.outlineVariant.withValues(alpha: 0.85),
+                ),
               ),
-              trailing: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  IconButton(
-                    tooltip: 'Resume',
-                    onPressed: _busy
-                        ? null
-                        : () => widget.onResume(
+              child: ListTile(
+                dense: true,
+                leading: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 6,
+                  ),
+                  decoration: BoxDecoration(
+                    color: colors.secondaryContainer,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Text(
+                    shortCode,
+                    style: TextStyle(
+                      fontWeight: FontWeight.w900,
+                      fontSize: 12,
+                      color: colors.onSecondaryContainer,
+                    ),
+                  ),
+                ),
+                title: Text(
+                  SalesService.money(SalesService.integer(bill['total_paise'])),
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w900,
+                  ),
+                ),
+                subtitle: Text(
+                  'Held draft · Not included in sales',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: colors.onSurfaceVariant,
+                  ),
+                ),
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    IconButton(
+                      tooltip: 'Resume',
+                      onPressed: _busy
+                          ? null
+                          : () => widget.onResume(
                               SalesService.integer(bill['sale_id']),
                             ),
-                    icon: const Icon(Icons.play_arrow_outlined),
-                  ),
-                  if (canVoid)
-                    IconButton(
-                      tooltip: 'Void draft',
-                      onPressed: _busy ? null : () => _void(bill),
-                      icon: const Icon(Icons.cancel_outlined),
+                      icon: Icon(
+                        Icons.play_arrow_rounded,
+                        color: colors.primary,
+                      ),
                     ),
-                ],
+                    if (canVoid)
+                      IconButton(
+                        tooltip: 'Void draft',
+                        onPressed: _busy ? null : () => _void(bill),
+                        icon: Icon(Icons.cancel_outlined, color: colors.error),
+                      ),
+                  ],
+                ),
               ),
-            ),
-          ),
-        const SizedBox(height: 18),
+            );
+          }(),
+        const SizedBox(height: 14),
         Row(
           children: [
             Expanded(
               child: Text(
-                'Recurring Billing Schedules (${widget.snapshot.recurringSchedules.length})',
-                style: Theme.of(context).textTheme.titleMedium,
+                'Recurring Schedules (${widget.snapshot.recurringSchedules.length})',
+                style: theme.textTheme.titleSmall?.copyWith(
+                  fontWeight: FontWeight.w800,
+                ),
               ),
             ),
             if (canRecurring)
-              FilledButton.icon(
-                onPressed: _busy ? null : _openRecurringDialog,
-                icon: const Icon(Icons.event_repeat_outlined),
-                label: const Text('Add Schedule'),
+              SizedBox(
+                height: 38,
+                child: FilledButton.icon(
+                  onPressed: _busy ? null : _openRecurringDialog,
+                  icon: const Icon(Icons.event_repeat_outlined, size: 17),
+                  label: const Text('Add Schedule'),
+                  style: FilledButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                  ),
+                ),
               ),
           ],
         ),
         const SizedBox(height: 8),
         if (widget.snapshot.recurringSchedules.isEmpty)
-          const Card(
-            child: ListTile(
-              leading: Icon(Icons.event_repeat_outlined),
-              title: Text('No recurring billing schedules yet'),
-              subtitle: Text(
-                'Set up daily, weekly, or monthly subscription/delivery billing.',
-              ),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 20),
+            decoration: BoxDecoration(
+              color: colors.surfaceContainerLow,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: colors.outlineVariant),
+            ),
+            child: const Text(
+              'No recurring billing schedules yet. Set up daily, weekly, or monthly delivery billing.',
             ),
           )
         else
@@ -189,24 +249,64 @@ class _SalesHoldRecurringPageState extends State<SalesHoldRecurringPage> {
                 final isActive = sch['state'] == 'ACTIVE';
                 final amt = SalesService.integer(info['amount_paise']);
                 return Card(
+                  margin: const EdgeInsets.only(bottom: 8),
+                  elevation: 0.8,
+                  color: colors.surface,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    side: BorderSide(
+                      color: colors.outlineVariant.withValues(alpha: 0.85),
+                    ),
+                  ),
                   child: ListTile(
-                    leading: Icon(
-                      Icons.event_repeat_outlined,
-                      color: isActive
-                          ? Theme.of(context).colorScheme.primary
-                          : Theme.of(context).colorScheme.outline,
+                    dense: true,
+                    leading: Container(
+                      width: 40,
+                      height: 40,
+                      decoration: BoxDecoration(
+                        color: isActive
+                            ? colors.primaryContainer
+                            : colors.surfaceContainerHighest,
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Icon(
+                        Icons.event_repeat_outlined,
+                        size: 20,
+                        color: isActive ? colors.primary : colors.outline,
+                      ),
                     ),
                     title: Text(
                       '${info['customer_name'] ?? 'Recurring Bill'} · ${sch['cadence']}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w800,
+                      ),
                     ),
                     subtitle: Text(
-                      '${SalesService.money(amt)} · ${sch['state']} · Next due '
+                      '${SalesService.money(amt)} · ${sch['state']} · Next '
                       '${ModuleFoundation.formatDate(SalesService.integer(sch['next_due_ms']))}',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: colors.onSurfaceVariant,
+                      ),
                     ),
                     trailing: canRecurring
-                        ? OutlinedButton(
-                            onPressed: _busy ? null : () => _toggleSchedule(sch),
-                            child: Text(isActive ? 'Pause' : 'Resume'),
+                        ? SizedBox(
+                            height: 34,
+                            child: OutlinedButton(
+                              onPressed: _busy
+                                  ? null
+                                  : () => _toggleSchedule(sch),
+                              style: OutlinedButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                ),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                              ),
+                              child: Text(isActive ? 'Pause' : 'Resume'),
+                            ),
                           )
                         : null,
                   ),
