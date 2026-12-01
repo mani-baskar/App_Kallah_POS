@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -607,6 +608,60 @@ class _InventoryProductDetailPageState
     );
   }
 
+  Widget _buildAmbientBackdrop(ColorScheme colors) => ValueListenableBuilder<int>(
+    valueListenable: ImageProcessEngine.instance.version,
+    builder: (_, _, _) {
+      final raw = ImageProcessEngine.instance.cachedPathSync(
+        'product',
+        _imageUid,
+      );
+      final resolved = ImageProcessEngine.resolvePlatformPath(raw);
+      return Stack(
+        fit: StackFit.expand,
+        children: [
+          Container(
+            decoration: const BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [
+                  Color(0xFFF6F2FA),
+                  Color(0xFFF1F4FA),
+                  Color(0xFFF9F1F6),
+                ],
+              ),
+            ),
+          ),
+          if (resolved != null)
+            Opacity(
+              opacity: 0.24,
+              child: ImageFiltered(
+                imageFilter: ui.ImageFilter.blur(sigmaX: 28, sigmaY: 28),
+                child: Image.file(
+                  File(resolved),
+                  fit: BoxFit.cover,
+                  cacheWidth: 256,
+                  errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                ),
+              ),
+            ),
+          Container(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [
+                  colors.surface.withValues(alpha: 0.58),
+                  colors.surface.withValues(alpha: 0.72),
+                ],
+              ),
+            ),
+          ),
+        ],
+      );
+    },
+  );
+
   Widget _buildViewBody(ThemeData theme, ColorScheme colors) {
     final prod = widget.product!;
     final priceText = prod['branch_item_id'] == null
@@ -624,175 +679,198 @@ class _InventoryProductDetailPageState
                 )
               : 'Hidden');
 
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 14, 16, 32),
+    return Stack(
+      fit: StackFit.expand,
       children: [
-        // Hero Image + Status Pills
-        Center(
-          child: EntityImageAvatar(
-            entityKind: 'product',
-            entityUid: _imageUid,
-            label: '${_name.text} ${_currentCategoryName()}',
-            size: 168,
-            inactive: !_isActive,
-          ),
-        ),
-        const SizedBox(height: 14),
-        Center(
-          child: Text(
-            _name.text.trim(),
-            textAlign: TextAlign.center,
-            style: theme.textTheme.headlineSmall?.copyWith(
-              fontWeight: FontWeight.w800,
-            ),
-          ),
-        ),
-        const SizedBox(height: 4),
-        Center(
-          child: Text(
-            '${prod['item_code']} · ${_currentCategoryName()} · $_unitCode',
-            style: theme.textTheme.bodyMedium?.copyWith(
-              color: colors.onSurfaceVariant,
-            ),
-          ),
-        ),
-        const SizedBox(height: 12),
-        Wrap(
-          alignment: WrapAlignment.center,
-          spacing: 8,
-          runSpacing: 6,
+        _buildAmbientBackdrop(colors),
+        ListView(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 36),
           children: [
-            _StatusBadge(
-              label: _isActive ? 'Active' : 'Inactive',
-              color: _isActive ? Colors.green.shade700 : colors.error,
-            ),
-            _StatusBadge(
-              label: _isAvailable ? 'Available' : 'Not Available',
-              color: _isAvailable ? colors.primary : Colors.orange.shade800,
-            ),
-            _StatusBadge(
-              label: _trackInventory
-                  ? 'Inventory Tracked'
-                  : 'Non-Inventory (No Stock Deduct)',
-              color: _trackInventory ? Colors.indigo : Colors.teal.shade700,
-            ),
-          ],
-        ),
-        const SizedBox(height: 18),
-
-        // Pricing & Stock Card
-        Card(
-          elevation: 0,
-          color: colors.surfaceContainerLow,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(16),
-            side: BorderSide(color: colors.outlineVariant),
-          ),
-          child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: Column(
+            // Hero Split Row: Left = Big Product Image, Right = Title, Code & Status Pills
+            Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  'Pricing & Stock',
-                  style: theme.textTheme.titleSmall?.copyWith(
-                    fontWeight: FontWeight.w700,
+                Container(
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(20),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: 0.14),
+                        blurRadius: 16,
+                        offset: const Offset(0, 6),
+                      ),
+                    ],
                   ),
-                ),
-                const SizedBox(height: 10),
-                _DetailRow(label: 'Selling Price', value: priceText),
-                if (_canCost) _DetailRow(label: 'Cost Price', value: costText),
-                if (_trackInventory && _canViewOnHand)
-                  _DetailRow(
-                    label: 'On-Hand Stock',
-                    value:
-                        '${InventoryService.quantity(_initialQtyMilli)} $_unitCode',
-                  ),
-                if (_trackInventory)
-                  _DetailRow(
-                    label: 'Reorder Level',
-                    value: _reorderLevel.text.trim().isEmpty
-                        ? '0'
-                        : '${_reorderLevel.text.trim()} $_unitCode',
-                  ),
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(height: 12),
-
-        // Details & Barcode Card
-        Card(
-          elevation: 0,
-          color: colors.surfaceContainerLow,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(16),
-            side: BorderSide(color: colors.outlineVariant),
-          ),
-          child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Product Information',
-                  style: theme.textTheme.titleSmall?.copyWith(
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                const SizedBox(height: 10),
-                _DetailRow(label: 'Category', value: _currentCategoryName()),
-                _DetailRow(label: 'Unit', value: _unitCode),
-                _DetailRow(
-                  label: 'Barcode / QR',
-                  value: _barcode.text.trim().isEmpty
-                      ? 'Not assigned'
-                      : _barcode.text.trim(),
-                ),
-                if (_description.text.trim().isNotEmpty)
-                  _DetailRow(
-                    label: 'Description',
-                    value: _description.text.trim(),
-                  ),
-                if (_canLifecycle) ...[
-                  const SizedBox(height: 8),
-                  OutlinedButton.icon(
-                    onPressed: _showBarcodeLabel,
-                    icon: const Icon(Icons.qr_code_2_outlined, size: 18),
-                    label: const Text('Barcode Label Preview'),
-                  ),
-                ],
-              ],
-            ),
-          ),
-        ),
-        if (_savedCaption.isNotEmpty) ...[
-          const SizedBox(height: 12),
-          Card(
-            elevation: 0,
-            color: colors.surfaceContainerLow,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(16),
-              side: BorderSide(color: colors.outlineVariant),
-            ),
-            child: Padding(
-              padding: const EdgeInsets.all(14),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Saved Social Share Caption',
-                    style: theme.textTheme.titleSmall?.copyWith(
-                      fontWeight: FontWeight.w700,
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(20),
+                    child: EntityImageAvatar(
+                      entityKind: 'product',
+                      entityUid: _imageUid,
+                      label: '${_name.text} ${_currentCategoryName()}',
+                      size: 148,
+                      inactive: !_isActive,
                     ),
                   ),
-                  const SizedBox(height: 6),
-                  Text(_savedCaption, style: theme.textTheme.bodySmall),
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const SizedBox(height: 2),
+                      Text(
+                        _name.text.trim(),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.headlineSmall?.copyWith(
+                          fontWeight: FontWeight.w800,
+                          height: 1.15,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        '${prod['item_code']} · ${_currentCategoryName()} · $_unitCode',
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          color: colors.onSurfaceVariant,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: [
+                          _StatusBadge(
+                            label: _isActive ? 'Active' : 'Inactive',
+                            color: _isActive
+                                ? const Color(0xFF2E7D32)
+                                : colors.error,
+                          ),
+                          _StatusBadge(
+                            label: _isAvailable ? 'Available' : 'Not available',
+                            color: _isAvailable
+                                ? const Color(0xFF7B3FA0)
+                                : Colors.orange.shade800,
+                          ),
+                          _StatusBadge(
+                            label: _trackInventory
+                                ? 'Inventory Tracked'
+                                : 'Non-Inventory',
+                            color: _trackInventory
+                                ? const Color(0xFF2B6CB0)
+                                : Colors.teal.shade700,
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 20),
+
+            // Card 1: Pricing & Stock (Frosted Glass Card)
+            _FrostedDetailCard(
+              title: 'Pricing & Stock',
+              trailingIcon: Icons.credit_card_outlined,
+              gradientColors: const [Color(0xE8FFFFFF), Color(0xE0F5ECF9)],
+              child: Column(
+                children: [
+                  _DetailRow(
+                    icon: Icons.sell_outlined,
+                    label: 'Selling Price',
+                    value: priceText,
+                    highlightValue: true,
+                  ),
+                  if (_canCost)
+                    _DetailRow(
+                      icon: Icons.receipt_long_outlined,
+                      label: 'Cost Price',
+                      value: costText,
+                    ),
+                  if (_trackInventory && _canViewOnHand)
+                    _DetailRow(
+                      icon: Icons.inventory_2_outlined,
+                      label: 'On-Hand Stock',
+                      value:
+                          '${InventoryService.quantity(_initialQtyMilli)} $_unitCode',
+                    ),
+                  if (_trackInventory)
+                    _DetailRow(
+                      icon: Icons.warning_amber_rounded,
+                      label: 'Reorder Level',
+                      value: _reorderLevel.text.trim().isEmpty
+                          ? '0'
+                          : '${_reorderLevel.text.trim()} $_unitCode',
+                    ),
                 ],
               ),
             ),
-          ),
-        ],
+            const SizedBox(height: 14),
+
+            // Card 2: Product Information (Frosted Glass Card)
+            _FrostedDetailCard(
+              title: 'Product Information',
+              trailingIcon: Icons.info_outline,
+              gradientColors: const [Color(0xE8FDF2F6), Color(0xE0EEF3FC)],
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _DetailRow(
+                    icon: Icons.folder_outlined,
+                    label: 'Category',
+                    value: _currentCategoryName(),
+                  ),
+                  _DetailRow(
+                    icon: Icons.view_in_ar_outlined,
+                    label: 'Unit',
+                    value: _unitCode,
+                  ),
+                  _DetailRow(
+                    icon: Icons.qr_code_2_outlined,
+                    label: 'Barcode / QR',
+                    value: _barcode.text.trim().isEmpty
+                        ? 'Not assigned'
+                        : _barcode.text.trim(),
+                    mutedValue: _barcode.text.trim().isEmpty,
+                  ),
+                  if (_description.text.trim().isNotEmpty)
+                    _DetailRow(
+                      icon: Icons.notes_outlined,
+                      label: 'Description',
+                      value: _description.text.trim(),
+                    ),
+                  if (_canLifecycle) ...[
+                    const SizedBox(height: 12),
+                    FilledButton.icon(
+                      onPressed: _showBarcodeLabel,
+                      icon: const Icon(Icons.qr_code_2_outlined, size: 18),
+                      label: const Text('Barcode Label Preview'),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: const Color(0xFF4A2574),
+                        foregroundColor: Colors.white,
+                        shape: const StadiumBorder(),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 18,
+                          vertical: 11,
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            if (_savedCaption.isNotEmpty) ...[
+              const SizedBox(height: 14),
+              _FrostedDetailCard(
+                title: 'Saved Social Share Caption',
+                trailingIcon: Icons.auto_awesome_outlined,
+                gradientColors: const [Color(0xE8FFFFFF), Color(0xE0F3F0FA)],
+                child: Text(_savedCaption, style: theme.textTheme.bodySmall),
+              ),
+            ],
+          ],
+        ),
       ],
     );
   }
@@ -1249,12 +1327,22 @@ class _ProductSocialShareSheetState extends State<_ProductSocialShareSheet> {
       if (image == null) {
         throw StateError('Upload a product image first before sharing.');
       }
-      final shareFile = File(image.originalPath).existsSync()
-          ? File(image.originalPath)
-          : File(image.preferredThumbPath);
-      final bytes = await shareFile.readAsBytes();
-      final ext = image.extension.toLowerCase();
-      final mime = ext == 'png' ? 'image/png' : 'image/jpeg';
+      final origFile = File(image.originalPath);
+      final thumbFile = File(image.preferredThumbPath);
+      Uint8List bytes = origFile.existsSync()
+          ? await origFile.readAsBytes()
+          : await thumbFile.readAsBytes();
+      String mime = _detectSupportedImageMime(bytes);
+      // If original is WebP/GIF/BMP (not PNG/JPEG), fall back to our HD local PNG thumb.
+      if (mime.isEmpty && thumbFile.existsSync()) {
+        bytes = await thumbFile.readAsBytes();
+        mime = _detectSupportedImageMime(bytes);
+      }
+      if (mime.isEmpty) {
+        throw const FormatException(
+          'Unsupported image format for sharing. Please re-upload as PNG or JPG.',
+        );
+      }
       await DocumentShareEngine.share(
         bytes: bytes,
         name: 'Product_${widget.itemId}',
@@ -1411,6 +1499,29 @@ class _ProductSocialShareSheetState extends State<_ProductSocialShareSheet> {
   }
 }
 
+/// Detects PNG or JPEG directly from file magic bytes so WhatsApp/Instagram
+/// share never fails when extension metadata differs from actual bytes.
+String _detectSupportedImageMime(Uint8List bytes) {
+  if (bytes.length >= 8 &&
+      bytes[0] == 137 &&
+      bytes[1] == 80 &&
+      bytes[2] == 78 &&
+      bytes[3] == 71 &&
+      bytes[4] == 13 &&
+      bytes[5] == 10 &&
+      bytes[6] == 26 &&
+      bytes[7] == 10) {
+    return 'image/png';
+  }
+  if (bytes.length >= 3 &&
+      bytes[0] == 255 &&
+      bytes[1] == 216 &&
+      bytes[2] == 255) {
+    return 'image/jpeg';
+  }
+  return '';
+}
+
 class _StatusBadge extends StatelessWidget {
   const _StatusBadge({required this.label, required this.color});
   final String label;
@@ -1418,43 +1529,136 @@ class _StatusBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4.5),
     decoration: BoxDecoration(
-      color: color.withValues(alpha: 0.12),
+      color: Colors.white.withValues(alpha: 0.90),
       borderRadius: BorderRadius.circular(20),
-      border: Border.all(color: color.withValues(alpha: 0.4)),
+      border: Border.all(color: color.withValues(alpha: 0.35)),
+      boxShadow: [
+        BoxShadow(
+          color: Colors.black.withValues(alpha: 0.05),
+          blurRadius: 6,
+          offset: const Offset(0, 2),
+        ),
+      ],
     ),
-    child: Text(
-      label,
-      style: TextStyle(
-        color: color,
-        fontSize: 12,
-        fontWeight: FontWeight.w700,
-      ),
+    child: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: 7,
+          height: 7,
+          decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+        ),
+        const SizedBox(width: 6),
+        Text(
+          label,
+          style: TextStyle(
+            color: color,
+            fontSize: 11.5,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+      ],
     ),
   );
 }
 
-class _DetailRow extends StatelessWidget {
-  const _DetailRow({required this.label, required this.value});
-  final String label;
-  final String value;
+class _FrostedDetailCard extends StatelessWidget {
+  const _FrostedDetailCard({
+    required this.title,
+    required this.trailingIcon,
+    required this.gradientColors,
+    required this.child,
+  });
+
+  final String title;
+  final IconData trailingIcon;
+  final List<Color> gradientColors;
+  final Widget child;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4),
-      child: Row(
+    return Container(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: gradientColors,
+        ),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.85)),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.07),
+            blurRadius: 16,
+            offset: const Offset(0, 6),
+          ),
+        ],
+      ),
+      padding: const EdgeInsets.all(16),
+      child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  title,
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+              Icon(
+                trailingIcon,
+                size: 20,
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          child,
+        ],
+      ),
+    );
+  }
+}
+
+class _DetailRow extends StatelessWidget {
+  const _DetailRow({
+    required this.icon,
+    required this.label,
+    required this.value,
+    this.highlightValue = false,
+    this.mutedValue = false,
+  });
+
+  final IconData icon;
+  final String label;
+  final String value;
+  final bool highlightValue;
+  final bool mutedValue;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 5),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          Icon(icon, size: 17, color: colors.onSurfaceVariant),
+          const SizedBox(width: 8),
           SizedBox(
-            width: 118,
+            width: 112,
             child: Text(
               label,
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
-                fontWeight: FontWeight.w600,
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: colors.onSurfaceVariant,
+                fontWeight: FontWeight.w500,
               ),
             ),
           ),
@@ -1462,7 +1666,9 @@ class _DetailRow extends StatelessWidget {
             child: Text(
               value,
               style: theme.textTheme.bodyMedium?.copyWith(
-                fontWeight: FontWeight.w600,
+                fontWeight: mutedValue ? FontWeight.w500 : FontWeight.w800,
+                fontSize: highlightValue ? 15.5 : 14,
+                color: mutedValue ? colors.onSurfaceVariant : colors.onSurface,
               ),
             ),
           ),

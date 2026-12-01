@@ -1072,12 +1072,17 @@ class ImageProcessEngine {
         _evictFile(path);
       }
     }
+    final origExt = p
+        .extension(paths[0])
+        .replaceAll('.', '')
+        .toLowerCase();
     final result = ProcessedEntityImage(
       entityKind: entityKind,
       entityUid: entityUid,
       originalPath: paths[0],
       windowsThumbPath: paths[1],
       mobileThumbPath: paths[2],
+      extension: origExt.isEmpty ? 'jpg' : origExt,
     );
     _resolvedCache[_cacheKey(entityKind, entityUid)] =
         result.preferredThumbPath;
