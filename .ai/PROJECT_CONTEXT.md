@@ -1690,3 +1690,39 @@ all advertised for this Employee scope, so absence of errors is not acceptance.
 See the dated audit in Database Sync & Control Architecture.md for the
 module matrix and the separately required Publish source changes. Preserve
 the previous instruction requiring separate approval for API Publish edits.
+
+## 2026-12-02 — Update button fails before starting the download
+
+Request: inspect the newly connected Motorola phone and fix its unresponsive
+Update button in POS source. Baseline: 527247f on v1.0.1; clean working tree.
+
+- Reproduced on Motorola ZD2232WCSL, installed 1.0.0/build 3, with the R2 notice
+  advertising 1.1/build 4. Logcat captured an unhandled "No ScaffoldMessenger
+  widget found" exception in _KallahAppState._triggerAppUpdate before the
+  installUpdate call. This was a UI context failure, not a failed APK download.
+- lib/app.dart: KallahApp owns MaterialApp, so its State.context is above the
+  app's messenger/navigator. Reuse _scaffoldMessengerKey for asynchronous error
+  feedback and _navigatorKey.currentContext for Windows confirmation, with a
+  missing-context guard. Existing controller, downloader, checksum verification,
+  native installer, database, activation and version contracts remain in use.
+- Device verification: Flutter attach/hot restart with the patched source;
+  update flow reached Android's Open with chooser and Package installer. The
+  phone then requested its normal unknown-source installation permission.
+  Subsequently package inspection showed 1.1.0/build 4, the update notice was
+  absent, and the existing Ponmalar Bakery workspace remained accessible.
+- Focused checks: existing R2 updater selection in sqlite_system_sync_test.dart
+  passed 3/3 (Android download/handoff, Windows integrity/handoff, update button).
+  Existing system-notice widget test passed 1/1. The edited method passed a
+  scoped dart format check; git diff --check passed. Whole-file format dry run
+  reports pre-existing formatting differences; unrelated lines were preserved.
+- Targeted flutter analyze --no-pub --no-fatal-infos lib/app.dart: no errors;
+  existing DashboardPage.testing warning and two existing informational lints
+  (unnecessary import and unrelated async context use). Windows native execution
+  was not tested. No new test hooks, dependency/schema changes, API/Admin edits,
+  Hosting SQL, R2 publication or deployment.
+- Local flutter build apk --debug --no-pub succeeded. Installed that patched
+  1.1.0/build 4 APK on ZD2232WCSL using adb install -r: Success. This preserves
+  the fix across process restarts without uninstalling or clearing app data.
+  This is a local debug APK, not a new published R2 release. Other devices on
+  affected older builds still need a separately distributed corrected build;
+  a source commit cannot repair their already-installed update callback.

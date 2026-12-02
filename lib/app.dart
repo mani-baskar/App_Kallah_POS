@@ -2283,10 +2283,13 @@ class _KallahAppState extends State<KallahApp>
   Future<void> _triggerAppUpdate(SystemNotice notice) async {
     final worker = _controller;
     if (worker == null || worker.updating) return;
-    final messenger = ScaffoldMessenger.of(context);
+    // This State owns MaterialApp, so its context is above the messenger and
+    // navigator. Reuse the app keys for update feedback and confirmation.
     if (!kIsWeb && Platform.isWindows) {
+      final dialogContext = _navigatorKey.currentContext;
+      if (dialogContext == null) return;
       final confirmed = await showDialog<bool>(
-        context: context,
+        context: dialogContext,
         barrierDismissible: !notice.isForceUpdate,
         builder: (ctx) => AlertDialog(
           title: Text('Update & Restart (${notice.title})'),
@@ -2313,7 +2316,7 @@ class _KallahAppState extends State<KallahApp>
     }
     final ok = await worker.installUpdate(notice);
     if (!ok && mounted && worker.updateError != null) {
-      messenger.showSnackBar(
+      _scaffoldMessengerKey.currentState?.showSnackBar(
         SnackBar(content: Text(worker.updateError!)),
       );
     }
