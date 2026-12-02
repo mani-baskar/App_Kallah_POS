@@ -100,6 +100,8 @@ abstract final class MigrationManager {
       'SELECT tax_rate_milli_pct FROM pos_sale_lines',
       'SELECT request_hash,local_seq FROM syn_replica_commands',
       'SELECT epoch,applied_seq FROM syn_replica_checkpoints',
+      'SELECT notification_uid,tenant_uid,branch_uid FROM sys_notifications',
+      'SELECT notification_uid,user_uid,device_uid FROM sys_notification_receipts',
     ]) {
       await db.rawQuery('$query LIMIT 0');
     }
@@ -211,6 +213,9 @@ abstract final class MigrationManager {
     }
     if (oldVersion < 7 && newVersion >= 7) {
       await _migrateVersion7TableNames(db);
+    }
+    if (oldVersion < 8 && newVersion >= 8) {
+      await DatabaseTables.createVersion8Notifications(db);
     }
     await _validate(db);
   }

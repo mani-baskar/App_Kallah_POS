@@ -5,6 +5,7 @@ import 'dart:io';
 import '../../../activation/secure_device_store.dart';
 import '../../database/app_database.dart';
 import '../app_data_provider.dart';
+import '../notification/notification_engine.dart';
 import '../device_data_access/device_data_request_engine.dart';
 import '../image_process/media_sync_service.dart';
 import '../sync/business_transaction/business_transaction_engine.dart';
@@ -26,13 +27,25 @@ class ControllingEngine {
     BusinessReplica? replica,
     WriteLeaseAuthority? writeLeases,
     DeviceCommandChannel? commandChannel,
+    this.notifications,
   }) : _system = SystemSyncEngine(
          database: database,
          initialSession: initialSession,
          writeLeases: writeLeases,
          sessionProvider: sessionProvider,
          provider: provider,
-         onState: onState,
+         onState: (loading, notices) {
+           onState(loading, notices);
+           final engine = notifications;
+           if (engine != null) {
+             unawaited(engine.replaceSystemNotices(
+               notices.map((n) => n.toNotificationProjection()).toList(),
+             ).catchError((Object error, StackTrace stack) {
+               developer.log('System notice projection failed', error: error,
+                 stackTrace: stack, name: 'NotificationEngine');
+             }));
+           }
+         },
          onCatalogChanged: onCatalogChanged,
          onSessionRejected: onSessionRejected,
        ),
@@ -60,6 +73,7 @@ class ControllingEngine {
   }
   final Future<ActivationSession> Function() _sessionProvider;
   final AppDataProvider _provider;
+  final NotificationEngine? notifications;
   final SystemSyncEngine _system;
   final BusinessTransactionEngine _business;
   final InfrastructureEngine infrastructure;
@@ -129,6 +143,7 @@ class ControllingEngine {
   void resume() {
     if (_active || _disposed) return;
     _active = true;
+    notifications?.resume();
     _system.activate();
     _hourly = Timer.periodic(
       SystemSyncEngine.interval,
@@ -367,6 +382,7 @@ class ControllingEngine {
 
   void pause() {
     _active = false;
+    notifications?.pause();
     _generation++;
     _pending.clear();
     _hourly?.cancel();
@@ -385,5 +401,6 @@ class ControllingEngine {
     infrastructure.dispose();
     await _subscription.cancel();
     await _cycle;
+    await notifications?.dispose();
   }
 }

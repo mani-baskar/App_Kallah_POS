@@ -2,7 +2,7 @@ import 'package:sqflite_common/sqlite_api.dart';
 
 import '../common/sync/sync_policy.dart';
 
-// KALLAH POS — Approved hybrid SQLite schema, Version 7.
+// KALLAH POS — Approved hybrid SQLite schema, Version 8.
 //
 // The 25 legacy business tables keep the v1 capture contract. Version 6
 // adds isolated workflow, authorization and replication foundations.
@@ -29,7 +29,7 @@ import '../common/sync/sync_policy.dart';
 class DatabaseTables {
   DatabaseTables._();
 
-  static const int version = 7;
+  static const int version = 8;
   static const String suggestedFileName = 'kallah.db';
 
   // Version 7: approved three-letter table prefixes. The map is also used
@@ -1626,6 +1626,34 @@ CREATE TABLE fin_standalone_settlements (
   static Future<void> create(Database db) async {
     await createLegacySchema(db);
     await createVersion6Foundations(db);
+    await createVersion8Notifications(db);
+  }
+
+  // Local-only, no sync capture triggers.
+  static Future<void> createVersion8Notifications(Database db) async {
+    await db.execute("""
+CREATE TABLE IF NOT EXISTS sys_notifications (
+ notification_uid TEXT PRIMARY KEY, tenant_uid TEXT NOT NULL, branch_uid TEXT NOT NULL,
+ source_key TEXT NOT NULL, event_key TEXT NOT NULL, title TEXT NOT NULL, message TEXT NOT NULL,
+ priority TEXT NOT NULL CHECK(priority IN ('info','success','warning','critical')),
+ target_json TEXT NOT NULL, delivery_type TEXT NOT NULL CHECK(delivery_type IN ('inApp','popup','system')),
+ action_key TEXT, payload_json TEXT NOT NULL, scheduled_at_ms INTEGER NOT NULL,
+ expires_at_ms INTEGER, created_at_ms INTEGER NOT NULL,
+ is_dismissible INTEGER NOT NULL CHECK(is_dismissible IN (0,1)), cancelled_at_ms INTEGER,
+ UNIQUE(tenant_uid,branch_uid,source_key,event_key)
+)
+""");
+    await db.execute("""
+CREATE TABLE IF NOT EXISTS sys_notification_receipts (
+ receipt_uid TEXT PRIMARY KEY,
+ notification_uid TEXT NOT NULL REFERENCES sys_notifications(notification_uid) ON DELETE CASCADE,
+ user_uid TEXT NOT NULL, device_uid TEXT NOT NULL, delivered_at_ms INTEGER,
+ read_at_ms INTEGER, dismissed_at_ms INTEGER, action_at_ms INTEGER,
+ UNIQUE(notification_uid,user_uid,device_uid)
+)
+""");
+    await db.execute('CREATE INDEX IF NOT EXISTS ix_notifications_due ON sys_notifications(tenant_uid,branch_uid,scheduled_at_ms,expires_at_ms)');
+    await db.execute('CREATE INDEX IF NOT EXISTS ix_notification_receipts_recipient ON sys_notification_receipts(user_uid,device_uid,notification_uid)');
   }
 
   static Future<void> createLegacySchema(Database db) async {

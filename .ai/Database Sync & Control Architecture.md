@@ -569,3 +569,7 @@ policy/data reads inside branch-scoped transactions.
   avoids `ConflictAlgorithm.replace`, and blocks silent overwrite/tombstoning
   of closed sessions, confirmed payments, posted purchases/returns/payroll,
   append-only cash/allocation ledger rows, and obligation `principal_paise`.
+
+
+## Notification Engine — schema V8, local only
+`sys_notifications` and `sys_notification_receipts` are installation-local infrastructure, not Business Transaction Engine or System Sync transport targets. Scope is verified tenant + single branch + current actor/device. `app_settings` notification preferences are user/device-local and never accepted as remote control settings. Existing system-sync notices are an eligible local projection; update/license eligibility and mandatory update rules remain owned by SystemSyncEngine. No hosting DDL, API change or cross-device notification replication. V7-to-V8 is additive with existing backup and integrity checks. Scheduling is app-running/resume only; native delivery deferred.

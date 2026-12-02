@@ -209,6 +209,11 @@ void main() {
         "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'",
       )).map((r) => r['name']).toSet();
       expect(names, SyncPolicy.tables.keys.toSet());
+      for (final table in ['sys_notifications', 'sys_notification_receipts']) {
+        expect(SyncPolicy.capturesLegacyTable(table), isFalse);
+        expect(SyncPolicy.receivesControl(table), isFalse);
+        expect(SyncPolicy.transport(table), 'none');
+      }
       expect(
         SyncPolicy.tables.values.where((p) => p.kind == TableClass.business),
         hasLength(47),
@@ -375,7 +380,7 @@ void main() {
             .map((row) => row['name'] as String)
             .toSet();
 
-        expect(DatabaseTables.version, 7);
+        expect(DatabaseTables.version, 8);
         expect(DatabaseTables.version7TableRenames.length, 25);
         for (final entry in DatabaseTables.version7TableRenames.entries) {
           expect(tableNames, contains(entry.value), reason: entry.value);
@@ -430,7 +435,7 @@ void main() {
         expect(await migrated.rawQuery('PRAGMA foreign_key_check'), isEmpty);
         expect(
           (await migrated.rawQuery('PRAGMA user_version')).single['user_version'],
-          7,
+          8,
         );
       } finally {
         await database.close();

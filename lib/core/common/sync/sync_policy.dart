@@ -7,7 +7,7 @@ import '../device_data_access/device_data_access_policy.dart';
 
 enum TableClass { control, business, infrastructure, audit }
 
-/// Schema-v7 policy. Business transport stays disabled until a domain adapter
+/// Schema-v8 policy. Business transport stays disabled until a domain adapter
 /// and a matching authenticated server capability have both been approved.
 class TablePolicy {
   const TablePolicy(
@@ -474,6 +474,12 @@ abstract final class SyncPolicy {
       'device only',
       ['org_branches'],
       'internal',
+    ),
+    'sys_notifications': TablePolicy(
+      TableClass.infrastructure, 'notification', 'device only', [], 'restricted',
+    ),
+    'sys_notification_receipts': TablePolicy(
+      TableClass.infrastructure, 'notification', 'device only', ['sys_notifications'], 'restricted',
     ),
     'sys_audit_events': TablePolicy(
       TableClass.audit,

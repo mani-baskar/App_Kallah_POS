@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 
 import 'horizontal_scroll_template_view.dart';
 import 'print/print_test_view.dart';
+import 'notification/notification_engine.dart';
+import 'notification/notification_test_view.dart';
 import 'vertical_scroll_template_view.dart';
 import 'sub_module_template_view.dart';
 import 'voice_model/voice_model_page.dart';
@@ -11,7 +13,9 @@ import 'voice_search_test_view.dart';
 /// Preview switching happens inside this page and never changes main menus,
 /// module permissions, data, routes or application layout preferences.
 class TestPage extends StatefulWidget {
-  const TestPage({super.key, this.shareTestBuilder});
+  const TestPage({super.key, this.shareTestBuilder, this.notificationEngine});
+
+  final NotificationEngine? notificationEngine;
 
   /// Provided by the app shell; this temporary gallery contains no share logic.
   final WidgetBuilder? shareTestBuilder;
@@ -106,6 +110,10 @@ class _TestPageState extends State<TestPage> {
                       title: 'Voice Model',
                       icon: Icons.record_voice_over_outlined,
                     ),
+                    if (widget.notificationEngine != null) ...[
+                      const SizedBox(width: 8),
+                      _button(index: 7, title: 'Notification Test', icon: Icons.notifications_outlined),
+                    ],
                   ],
                 ),
               ),
@@ -119,6 +127,7 @@ class _TestPageState extends State<TestPage> {
               4 => const PrintTestView(),
               5 => const VoiceSearchTestView(),
               6 => const VoiceModelPage(),
+              7 => widget.notificationEngine == null ? const Center(child: Text('Activation required')) : NotificationTestView(engine: widget.notificationEngine!),
               _ => widget.shareTestBuilder?.call(context) ??
                   const Center(child: Text('Share test unavailable')),
             },

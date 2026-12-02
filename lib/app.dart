@@ -21,6 +21,7 @@ import 'activation/activation_service.dart';
 import 'activation/secure_device_store.dart';
 import 'core/common/app_data_provider.dart';
 import 'core/common/test_page.dart';
+import 'core/common/notification/notification_engine.dart';
 import 'core/common/whatsapp_share.dart';
 import 'core/common/instagram_share.dart';
 import 'core/common/controlling/controlling_engine.dart';
@@ -413,6 +414,12 @@ class _KallahAppState extends State<KallahApp>
   final TextEditingController _stockWhatsappNumber = TextEditingController();
   final TextEditingController _instagramMetaAppId = TextEditingController();
   List<SystemNotice> _systemNotices = [];
+  NotificationEngine? _notifications;
+  StreamSubscription<List<NotificationEntry>>? _notificationSubscription;
+  StreamSubscription<NotificationEntry>? _popupSubscription;
+  List<NotificationEntry> _notificationEntries = const [];
+  List<NotificationEntry> get _localNotifications => _notificationEntries.where((n) => !n.isSystemNotice).toList();
+  int get _notificationUnread => _localNotifications.where((n) => !n.read).length + _systemNotices.where((n) => !_notificationEntries.any((e) => e.isSystemNotice && e.eventKey == n.id && e.read)).length;
   Timer? _activationExpiryTimer;
   Timer? _secretAccessTapResetTimer;
   int _secretAccessTapCount = 0;
@@ -645,6 +652,8 @@ class _KallahAppState extends State<KallahApp>
       }
     });
     _controller?.selectPage(_selectedId);
+    final engine = _notifications;
+    if (engine != null) unawaited(engine.refresh().catchError((Object _) {}));
   }
 
   BackendTransport? _v2Transport;
@@ -680,7 +689,33 @@ class _KallahAppState extends State<KallahApp>
             verifier: verifier,
           )
         : null;
+    NotificationEngine? notificationEngine;
+    if (database.userId != null && database.deviceId != null &&
+        database.tenantUid?.isNotEmpty == true && database.branchUid?.isNotEmpty == true) {
+      final engine = NotificationEngine.forSession(database);
+      notificationEngine = engine;
+      _notifications = engine;
+      engine.attach();
+      engine.registerAction('notification.test', (_) async {
+        if (!mounted || !identical(_notifications, engine)) return false;
+        _scaffoldMessengerKey.currentState?.showSnackBar(
+          const SnackBar(content: Text('Notification test action executed')));
+        return true;
+      });
+      _notificationSubscription = engine.watchNotifications().listen((entries) {
+        if (mounted && identical(_notifications, engine)) {
+          setState(() => _notificationEntries = entries);
+        }
+      });
+      _popupSubscription = engine.popups.listen((entry) {
+        if (!mounted || !identical(_notifications, engine)) return;
+        _scaffoldMessengerKey.currentState?.showSnackBar(SnackBar(content: Text(entry.title)));
+        if (engine.preferences.sound) unawaited(SystemSound.play(SystemSoundType.click).catchError((Object _) {}));
+        if (engine.preferences.vibration) unawaited(HapticFeedback.lightImpact().catchError((Object _) {}));
+      });
+    }
     final worker = ControllingEngine(
+      notifications: notificationEngine,
       database: database,
       initialSession: session,
       sessionProvider: _activationService.sessionForSync,
@@ -709,6 +744,12 @@ class _KallahAppState extends State<KallahApp>
   Future<void> _stopController() async {
     final worker = _controller;
     _controller = null;
+    _notifications = null;
+    await _notificationSubscription?.cancel();
+    await _popupSubscription?.cancel();
+    _notificationSubscription = null;
+    _popupSubscription = null;
+    _notificationEntries = const [];
     final transport = _v2Transport;
     _v2Transport = null;
     _provider.bindDatabase(null);
@@ -1039,6 +1080,7 @@ class _KallahAppState extends State<KallahApp>
       MaterialPageRoute(
         builder: (_) => TestPage(
           shareTestBuilder: (_) => _stockShareTestPage(),
+          notificationEngine: _notifications,
         ),
       ),
     );
@@ -1839,6 +1881,7 @@ class _KallahAppState extends State<KallahApp>
   }
 
   Future<void> _clearAllNotifications() async {
+    try { await _notifications?.clearAll(); } catch (_) {}
     final worker = _controller;
     if (worker == null) {
       if (mounted) setState(() => _systemNotices = []);
@@ -1949,8 +1992,36 @@ class _KallahAppState extends State<KallahApp>
     );
   }
 
+  Widget _localNotificationTile(NotificationEntry entry, _Colors p) {
+    final icon = switch (entry.priority) {
+      NotificationPriority.info => Icons.info_outline,
+      NotificationPriority.success => Icons.check_circle_outline,
+      NotificationPriority.warning => Icons.warning_amber_rounded,
+      NotificationPriority.critical => Icons.error_outline,
+    };
+    return ListTile(
+      key: ValueKey(entry.uid), tileColor: p.card ?? p.sidebar,
+      leading: Icon(icon, color: p.primary),
+      title: Text(entry.title, style: TextStyle(color: p.ink,
+        fontWeight: entry.read ? FontWeight.normal : FontWeight.bold)),
+      subtitle: Text(entry.message, style: TextStyle(color: p.muted)),
+      onTap: () async {
+        final engine = _notifications;
+        if (engine == null) return;
+        await engine.markAsRead(entry.uid);
+        if (entry.actionKey != null) await engine.executeAction(entry.uid);
+      },
+      trailing: entry.dismissible ? IconButton(
+        tooltip: 'Clear', icon: Icon(Icons.close, color: p.muted),
+        onPressed: () async { await _notifications?.clear(entry.uid); },
+      ) : null,
+    );
+  }
+
   Widget _notificationsDrawer(_Colors p) {
     final notices = _systemNotices;
+    final local = _localNotifications;
+    final total = notices.length + local.length;
     final width = MediaQuery.sizeOf(context).width;
     final hasMandatory = notices.any((notice) => notice.isForceUpdate);
     return Drawer(
@@ -2023,7 +2094,7 @@ class _KallahAppState extends State<KallahApp>
                         ),
                         const SizedBox(height: 2),
                         Text(
-                          '${notices.length} ${notices.length == 1 ? 'notification' : 'notifications'}',
+                          '$total notifications · $_notificationUnread unread',
                           style: TextStyle(
                             color: p.onPrimary.withValues(alpha: 0.88),
                             fontSize: 11,
@@ -2043,7 +2114,7 @@ class _KallahAppState extends State<KallahApp>
               ),
             ),
             Expanded(
-              child: notices.isEmpty
+              child: total == 0
                   ? Center(
                       child: Padding(
                         padding: const EdgeInsets.all(28),
@@ -2077,12 +2148,28 @@ class _KallahAppState extends State<KallahApp>
                   : ListView.separated(
                       key: const ValueKey('notifications-list'),
                       padding: const EdgeInsets.all(14),
-                      itemCount: notices.length,
+                      itemCount: total,
                       separatorBuilder: (_, _) => const SizedBox(height: 10),
-                      itemBuilder: (context, index) =>
-                          _notificationTile(notices[index], p),
+                      itemBuilder: (context, index) {
+                        if (index >= notices.length) return _localNotificationTile(local[index - notices.length], p);
+                        final notice = notices[index];
+                        return GestureDetector(
+                          onTap: () async {
+                            for (final entry in _notificationEntries) {
+                              if (entry.isSystemNotice && entry.eventKey == notice.id) {
+                                await _notifications?.markAsRead(entry.uid);
+                                break;
+                              }
+                            }
+                          },
+                          child: _notificationTile(notice, p),
+                        );
+                      },
                     ),
             ),
+            if (_notificationUnread > 0 && _notifications != null)
+              TextButton(onPressed: () async { await _notifications?.markAllAsRead(); },
+                child: const Text('Mark All as Read')),
             if (hasMandatory)
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
@@ -2105,7 +2192,7 @@ class _KallahAppState extends State<KallahApp>
                 width: double.infinity,
                 child: OutlinedButton.icon(
                   key: const ValueKey('notifications-clear-all'),
-                  onPressed: notices.isEmpty ||
+                  onPressed: !local.any((n) => n.dismissible) &&
                           notices.every((notice) => notice.isForceUpdate)
                       ? null
                       : _clearAllNotifications,
@@ -2345,7 +2432,11 @@ class _KallahAppState extends State<KallahApp>
               IconButton(
                 key: const ValueKey('notifications-button'),
                 tooltip: 'Notifications',
-                icon: Icon(Icons.notifications_none_rounded, color: p.onPrimary),
+                icon: Badge(
+                  isLabelVisible: _notificationUnread > 0,
+                  label: Text(_notificationUnread > 99 ? '99+' : '$_notificationUnread'),
+                  child: Icon(Icons.notifications_none_rounded, color: p.onPrimary),
+                ),
                 onPressed: () =>
                     _scaffoldKey.currentState?.openEndDrawer(),
               ),

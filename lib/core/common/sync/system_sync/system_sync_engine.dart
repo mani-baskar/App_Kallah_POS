@@ -16,6 +16,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../../../activation/secure_device_store.dart';
 import '../../../config/app_environment.dart';
 import '../../app_data_provider.dart';
+import '../../notification/notification_models.dart';
 import '../sync_policy.dart';
 import '../../../database/app_database.dart';
 
@@ -52,6 +53,13 @@ class SystemNotice {
       condition: Map<String, dynamic>.from(condition),
     );
   }
+
+  NotificationSystemProjection toNotificationProjection() => NotificationSystemProjection(
+    id: id, title: title, message: message,
+    priority: isForceUpdate ? NotificationPriority.critical :
+        kind == 'license_renewal' ? NotificationPriority.warning : NotificationPriority.info,
+    dismissible: !isForceUpdate,
+  );
 
   Map<String, dynamic> toJson() => {
     'id': id, 'kind': kind, 'title': title, 'message': message,

@@ -1600,3 +1600,7 @@ Verification & boundaries
   were left untouched/unstaged.
 - API Publish, Admin Dev_v01, Hosting SQL and physical device builds were
   outside this checkpoint's scope.
+
+
+## Common Notification Engine — Phase 1 (2026-12-02)
+Approved local-first engine under `lib/core/common/notification/` (engine, models, test view). V8 adds `sys_notifications` and `sys_notification_receipts`, registered as installation-only infrastructure with no transport or business capture. Preferences reuse user-local `app_settings`. Engine uses activated tenant/branch/device/user and verified local role/plan/feature scope. Existing SystemSyncEngine remains authoritative for update and license notices. Native OS delivery, app-closed scheduling and cross-device sync require separate approval. Tests added; Flutter SDK execution not available in this environment.
