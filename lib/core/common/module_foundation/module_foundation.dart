@@ -85,7 +85,13 @@ class ModulePolicySnapshot {
     final parts = key.split('.');
     if (parts.length != 3) return false;
     final sub = '${parts[0]}.${parts[1]}';
-    if (disabledFeatures.contains(sub) || disabledFeatures.contains(parts[0])) {
+    if (disabledFeatures.contains(sub)) {
+      return false;
+    }
+    // Legacy 1-part feature rows (e.g., stale 'credit' = PLAN_ENTITLEMENT_REQUIRED)
+    // only block when canonical 3-part keys are not seeded; when canonical keys ARE
+    // seeded, module-level enablement is governed by `app_modules.enabled` above.
+    if (!hasCanonicalKeysSeeded && disabledFeatures.contains(parts[0])) {
       return false;
     }
     if (enabledFeatures.contains(key)) return true;
