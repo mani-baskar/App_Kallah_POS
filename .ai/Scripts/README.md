@@ -11,11 +11,18 @@ git pull origin v1.0.1
 Double-click directly in Windows Explorer (requires `R:` bucket mount):
 
 - **Android:** `.ai\Scripts\android-publish.bat`
+  - Auto-bumps version by **`+0.1`** and `+1` build number (comparing `pubspec.yaml` and existing `R:\app-updates\kallah-pos\android\latest.json`, e.g. `1.0 (b3)` -> `1.1 (b4)` -> `1.2 (b5)` ... -> `1.9` -> `2.0`), updates `pubspec.yaml` automatically, and rolls back `pubspec.yaml` if the build/upload fails.
   - Builds signed ARM64 APK + `latest.json`
   - Copies `.apk` to `R:\app-updates\kallah-pos\android\releases\` **first**, verifies SHA-256, then updates `R:\app-updates\kallah-pos\android\latest.json`
 - **Windows:** `.ai\Scripts\windows-publish.bat`
+  - Auto-bumps version by **`+0.1`** and `+1` build number (or reuses the just-bumped `pubspec.yaml` version if Android was just published for the same release so Android & Windows stay in sync; rolls back `pubspec.yaml` on failure).
   - Builds Windows Release (`KALLAH_POS.exe`), compiles single Inno Setup `.exe` + `latest.json`
   - Copies `.exe` to `R:\app-updates\kallah-pos\windows\releases\` **first**, verifies SHA-256, then updates `R:\app-updates\kallah-pos\windows\latest.json`
+
+### Auto-Bump Flags (Optional)
+- Default with `-PublishToR2`: auto-bumps **`+0.1`** (and `+1` build) if `pubspec.yaml <= R2 latest.json` or no R2 manifest exists.
+- `-NoAutoBump`: keep exact `pubspec.yaml` version without bumping.
+- `-ForceBump`: force another `+0.1` bump even if `pubspec.yaml` is already ahead of R2 `latest.json`.
 
 ## Manual / Advanced CLI Usage
 

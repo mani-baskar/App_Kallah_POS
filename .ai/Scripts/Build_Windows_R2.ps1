@@ -8,6 +8,8 @@
 param(
     [switch]$SkipFlutterBuild,
     [switch]$PublishToR2,
+    [switch]$NoAutoBump,
+    [switch]$ForceBump,
     [string]$R2WindowsDir = 'R:\app-updates\kallah-pos\windows',
     [string]$LeasePublicKeyHex = $env:KALLAH_LEASE_PUBLIC_KEY_HEX
 )
@@ -17,6 +19,10 @@ $ErrorActionPreference = 'Stop'
 
 $repoRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
 $previousLocation = (Get-Location).Path
+$pubspecPath = Join-Path $repoRoot 'pubspec.yaml'
+$originalPubspecContent = $null
+$pubspecBumped = $false
+$publishSucceeded = $false
 
 try {
     if ($env:OS -ne 'Windows_NT') {
@@ -47,15 +53,68 @@ try {
     }
 
     $pubspec = Get-Content -LiteralPath $pubspecPath -Raw
+    $originalPubspecContent = $pubspec
     $match = [regex]::Match(
         $pubspec,
-        '(?m)^\s*version:\s*(\d+\.\d+\.\d+)\+([1-9]\d*)\s*$'
+        '(?m)^(\s*version:\s*)(\d+)\.(\d+)\.(\d+)\+([1-9]\d*)(\s*)$'
     )
     if (-not $match.Success) {
         throw 'Expected pubspec.yaml version format such as 1.0.0+3.'
     }
-    $versionName = $match.Groups[1].Value
-    $buildNumber = [int]$match.Groups[2].Value
+    $pubMajor = [int]$match.Groups[2].Value
+    $pubMinor = [int]$match.Groups[3].Value
+    $pubPatch = [int]$match.Groups[4].Value
+    $buildNumber = [int]$match.Groups[5].Value
+    $versionName = "$pubMajor.$pubMinor.$pubPatch"
+
+    # Auto-bump version by +0.1 (e.g. 1.0 -> 1.1 -> ... -> 1.9 -> 2.0) and +1 build when publishing to R2.
+    if ($PublishToR2 -and -not $NoAutoBump) {
+        $pubVerKey = ($pubMajor * 10) + $pubMinor
+        $r2VerKey = -1
+        $r2Build = 0
+        $r2Display = $null
+        $r2ManifestFile = Join-Path $R2WindowsDir 'latest.json'
+        if (Test-Path -LiteralPath $r2ManifestFile -PathType Leaf) {
+            try {
+                $r2Json = Get-Content -LiteralPath $r2ManifestFile -Raw | ConvertFrom-Json
+                if ($null -ne $r2Json.version -and "$($r2Json.version)" -match '^(\d+)\.(\d+)') {
+                    $r2VerKey = ([int]$Matches[1] * 10) + [int]$Matches[2]
+                    $r2Display = "$($r2Json.version)"
+                }
+                if ($null -ne $r2Json.version_code) {
+                    $r2Build = [int]$r2Json.version_code
+                }
+            } catch {
+                Write-Warning "Could not parse existing R2 latest.json ($r2ManifestFile); falling back to pubspec.yaml version."
+            }
+        }
+
+        $needsBump = $ForceBump -or ($r2VerKey -lt 0) -or ($pubVerKey -le $r2VerKey) -or ($buildNumber -le $r2Build)
+        if ($needsBump) {
+            $baseVerKey = [Math]::Max($pubVerKey, $r2VerKey)
+            $baseBuild = [Math]::Max($buildNumber, $r2Build)
+            $nextVerKey = $baseVerKey + 1
+            $nextMajor = [int][Math]::Floor($nextVerKey / 10)
+            $nextMinor = $nextVerKey % 10
+            $prevDisplay = "$pubMajor.$pubMinor"
+            $prevBuild = $buildNumber
+
+            $versionName = "$nextMajor.$nextMinor.0"
+            $buildNumber = $baseBuild + 1
+            $updatedPubspec = [regex]::Replace(
+                $pubspec,
+                '(?m)^(\s*version:\s*)\d+\.\d+\.\d+\+[1-9]\d*(\r?\n?)$',
+                "`${1}$versionName+$buildNumber`${2}",
+                1
+            )
+            $utf8NoBomPub = [System.Text.UTF8Encoding]::new($false)
+            [System.IO.File]::WriteAllText($pubspecPath, $updatedPubspec, $utf8NoBomPub)
+            $pubspecBumped = $true
+            Write-Host "Auto-bumped version (+0.1): $prevDisplay (b$prevBuild) -> $nextMajor.$nextMinor (b$buildNumber) [pubspec.yaml updated]" -ForegroundColor Magenta
+        } else {
+            Write-Host "Using already-bumped pubspec.yaml version $pubMajor.$pubMinor (b$buildNumber) (ahead of R2 $r2Display b$r2Build). Pass -ForceBump to increment +0.1 again." -ForegroundColor Cyan
+        }
+    }
     $displayVersion = $versionName -replace '\.0$', ''
 
     # Verify branded Windows executable name (KALLAH_POS.exe) and preserved AppData identity.
@@ -248,6 +307,7 @@ try {
 
         Write-Host "  2/2 Uploading manifest -> $r2ManifestDest" -ForegroundColor Yellow
         Copy-Item -LiteralPath $manifestPath -Destination $r2ManifestDest -Force
+        $publishSucceeded = $true
 
         Write-Host ''
         Write-Host 'PUBLISHED TO R2 BUCKET (WINDOWS)' -ForegroundColor Green
@@ -255,7 +315,7 @@ try {
         Write-Host "Manifest uploaded:  $r2ManifestDest"
         Write-Host "Version:            $displayVersion  |  build: $buildNumber"
         Write-Host "SHA-256 verified:   $uploadedHash"
-        Write-Host 'Increase the +build number in pubspec.yaml before creating a future update.' -ForegroundColor Yellow
+        Write-Host 'Next -PublishToR2 run will automatically bump +0.1 (e.g. 1.1 -> 1.2).' -ForegroundColor Cyan
     } else {
         Write-Host ''
         Write-Host 'BUILD COMPLETE - MANUAL R2 UPLOAD FILES (WINDOWS)' -ForegroundColor Green
@@ -270,5 +330,10 @@ try {
         Write-Host 'Increase the +build number in pubspec.yaml before creating a future update.' -ForegroundColor Yellow
     }
 } finally {
+    if ($pubspecBumped -and -not $publishSucceeded -and $null -ne $originalPubspecContent) {
+        $utf8NoBomRollback = [System.Text.UTF8Encoding]::new($false)
+        [System.IO.File]::WriteAllText($pubspecPath, $originalPubspecContent, $utf8NoBomRollback)
+        Write-Warning 'Build/publish did not complete; rolled back pubspec.yaml to its previous version.'
+    }
     Set-Location -LiteralPath $previousLocation
 }
