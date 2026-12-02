@@ -13,9 +13,17 @@ import '../../ui_kit/ui_kit.dart';
 import 'cash_service.dart';
 
 class CashPage extends StatefulWidget {
-  const CashPage({super.key, required this.database, this.controller});
+  const CashPage({
+    super.key,
+    required this.database,
+    this.controller,
+    this.initialAction,
+    this.onInitialActionHandled,
+  });
   final AppDatabase database;
   final ControllingEngine? controller;
+  final String? initialAction;
+  final VoidCallback? onInitialActionHandled;
 
   @override
   State<CashPage> createState() => _CashPageState();
@@ -28,6 +36,7 @@ class _CashPageState extends State<CashPage> {
   );
   late Future<CashSnapshot> _snapshot = _service.load();
   String _selectedId = 'overview';
+  bool _initialActionHandled = false;
   String _paymentFilter = 'ALL';
   String _auditMode = 'BOOK';
   String _bookDirFilter = 'ALL';
@@ -83,6 +92,27 @@ class _CashPageState extends State<CashPage> {
   void _snack(String msg) {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+  }
+
+  void _handleInitialAction(CashSnapshot data) {
+    final action = widget.initialAction;
+    if (_initialActionHandled || action == null) return;
+    _initialActionHandled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      widget.onInitialActionHandled?.call();
+      if (action != 'open_register') return;
+      if (!data.policy.can(CashFunctionKeys.openRegister)) {
+        _snack('Permission to open the cash register is unavailable.');
+        return;
+      }
+      if (data.openSession != null) {
+        setState(() => _selectedId = 'register');
+        _snack('A cash register is already open. Showing the active register.');
+        return;
+      }
+      _openRegisterDialog(data);
+    });
   }
 
   List<UiItem<void>> _visibleTabs(ModulePolicySnapshot p) => [
@@ -538,6 +568,7 @@ class _CashPageState extends State<CashPage> {
       if (visible.isEmpty) {
         return const Center(child: Text('No Cash Handling submodules enabled.'));
       }
+      _handleInitialAction(data);
       final activeId = visible.any((t) => t.id == _selectedId)
           ? _selectedId
           : visible.first.id;

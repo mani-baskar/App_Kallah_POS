@@ -8,6 +8,12 @@ import 'package:app_kallah_pos/app.dart';
 import 'package:app_kallah_pos/core/database/app_database.dart';
 import 'package:path/path.dart' as path;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+// The in-memory async mock is part of shared_preferences' test platform API.
+// ignore: depend_on_referenced_packages
+import 'package:shared_preferences_platform_interface/in_memory_shared_preferences_async.dart';
+// ignore: depend_on_referenced_packages
+import 'package:shared_preferences_platform_interface/shared_preferences_async_platform_interface.dart';
 import 'package:app_kallah_pos/core/common/app_data_provider.dart';
 import 'package:app_kallah_pos/core/common/sync/system_sync/system_sync_engine.dart';
 import 'package:app_kallah_pos/features/dashboard/dashboard_page.dart';
@@ -357,6 +363,95 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  test('Dashboard Quick Access preferences stay isolated by branch and user',
+      () async {
+    final previousPreferencesPlatform =
+        SharedPreferencesAsyncPlatform.instance;
+    SharedPreferencesAsyncPlatform.instance =
+        InMemorySharedPreferencesAsync.empty();
+    addTearDown(() {
+      SharedPreferencesAsyncPlatform.instance = previousPreferencesPlatform;
+    });
+    final provider = AppDataProvider(
+      preferences: SharedPreferencesAsync(),
+    );
+    const branchOneUserOne = <String, Object?>{
+      'branch_uid': 'branch-one',
+      'user_uid': 'user-11',
+    };
+    const branchOneUserTwo = <String, Object?>{
+      'branch_uid': 'branch-one',
+      'user_uid': 'user-12',
+    };
+    const branchTwoUserOne = <String, Object?>{
+      'branch_uid': 'branch-two',
+      'user_uid': 'user-11',
+    };
+
+    await provider.write(
+      'ui.dashboard.quick_access',
+      data: const ['sales.open', 'cash.open_register'],
+      params: branchOneUserOne,
+    );
+    await provider.write(
+      'ui.dashboard.quick_access_style',
+      data: 'large_cards',
+      params: branchOneUserOne,
+    );
+
+    expect(
+      await provider.read(
+        'ui.dashboard.quick_access',
+        params: branchOneUserOne,
+      ),
+      ['sales.open', 'cash.open_register'],
+    );
+    expect(
+      await provider.read(
+        'ui.dashboard.quick_access',
+        params: branchOneUserTwo,
+      ),
+      isNull,
+    );
+    expect(
+      await provider.read(
+        'ui.dashboard.quick_access',
+        params: branchTwoUserOne,
+      ),
+      isNull,
+    );
+    expect(
+      await provider.read(
+        'ui.dashboard.quick_access_style',
+        params: branchOneUserOne,
+      ),
+      'large_cards',
+    );
+    await expectLater(
+      provider.read('ui.dashboard.quick_access'),
+      throwsStateError,
+    );
+  });
+
+  testWidgets('Dashboard has the two approved submodules in a fixed order',
+      (WidgetTester tester) async {
+    await tester.pumpWidget(
+      const MaterialApp(home: Scaffold(body: DashboardPage.testing())),
+    );
+    await tester.pumpAndSettle();
+
+    final navigation = tester.widget<UiSubModuleNavigation<void>>(
+      find.byKey(const ValueKey('dashboard-submodules')),
+    );
+    expect(
+      navigation.items.map((item) => item.id).toList(),
+      ['quick_access', 'kpi_trends'],
+    );
+    expect(navigation.reorderable, isFalse);
+    expect(navigation.selectedId, 'kpi_trends');
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('Dashboard reads three periods and KPI values from JSON',
       (WidgetTester tester) async {
     // Dashboard data: JSON assets மட்டும்; SQLite/API mock தேவையில்லை.
@@ -519,7 +614,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('Dashboard privacy masks KPI values, counts and trend by default',
+  testWidgets('Dashboard keeps KPI & Trends hidden until authentication',
       (WidgetTester tester) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1.0;
@@ -527,25 +622,20 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
 
     await tester.pumpWidget(
-      const MaterialApp(home: Scaffold(body: DashboardPage())),
+      const MaterialApp(
+        home: Scaffold(
+          body: DashboardPage.testing(privacyUnlocked: false),
+        ),
+      ),
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('Financial details are hidden'), findsOneWidget);
-    expect(find.byIcon(Icons.visibility_off_outlined), findsOneWidget);
-    final sensitive = tester.widget<ExcludeSemantics>(
+    expect(find.text('KPI & Trends is protected'), findsOneWidget);
+    expect(
       find.byKey(const ValueKey('dashboard-sensitive-content')),
+      findsNothing,
     );
-    expect(sensitive.excluding, isTrue);
-
-    final mask = tester.getRect(
-      find.byKey(const ValueKey('dashboard-privacy-mask')),
-    );
-    final trend = tester.getRect(
-      find.byKey(const ValueKey('dashboard-trend-last_7_days')),
-    );
-    expect(mask.top, lessThanOrEqualTo(trend.top));
-    expect(mask.bottom, greaterThanOrEqualTo(trend.bottom));
+    expect(find.text('Overall Sales'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
@@ -562,18 +652,18 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('Financial details are hidden'), findsOneWidget);
-    await tester.tap(find.byKey(const ValueKey('dashboard-privacy-toggle')));
+    expect(find.text('KPI & Trends is protected'), findsOneWidget);
+    await tester.tap(find.text('Unlock KPI & Trends'));
     await tester.pumpAndSettle();
 
     expect(authenticationCalls, 1);
-    expect(find.text('Financial details are hidden'), findsNothing);
+    expect(find.text('KPI & Trends is protected'), findsNothing);
     expect(find.text('₹6,353.00'), findsOneWidget);
 
     await tester.pump(const Duration(seconds: 29));
-    expect(find.text('Financial details are hidden'), findsNothing);
+    expect(find.text('KPI & Trends is protected'), findsNothing);
     await tester.pump(const Duration(seconds: 1));
-    expect(find.text('Financial details are hidden'), findsOneWidget);
+    expect(find.text('KPI & Trends is protected'), findsOneWidget);
   });
 
   testWidgets('Failed or cancelled dashboard authentication stays hidden',
@@ -583,14 +673,15 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byKey(const ValueKey('dashboard-privacy-toggle')));
+    await tester.tap(find.text('Unlock KPI & Trends'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Financial details are hidden'), findsOneWidget);
-    final sensitive = tester.widget<ExcludeSemantics>(
+    expect(find.text('KPI & Trends is protected'), findsOneWidget);
+    expect(
       find.byKey(const ValueKey('dashboard-sensitive-content')),
+      findsNothing,
     );
-    expect(sensitive.excluding, isTrue);
+    expect(find.text('₹6,353.00'), findsNothing);
   });
 
   testWidgets('Dashboard privacy hides immediately on app background or screen lock',
@@ -599,17 +690,17 @@ void main() {
       KallahApp.testing(authenticatePrivacy: () async => true),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('dashboard-privacy-toggle')));
+    await tester.tap(find.text('Unlock KPI & Trends'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Financial details are hidden'), findsNothing);
+    expect(find.text('KPI & Trends is protected'), findsNothing);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
     await tester.pump();
-    expect(find.text('Financial details are hidden'), findsOneWidget);
+    expect(find.text('KPI & Trends is protected'), findsOneWidget);
 
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     await tester.pump();
-    expect(find.text('Financial details are hidden'), findsOneWidget);
+    expect(find.text('KPI & Trends is protected'), findsOneWidget);
   });
 
   testWidgets('Dashboard screen activity restarts the 30-second privacy idle timer',
@@ -618,17 +709,17 @@ void main() {
       KallahApp.testing(authenticatePrivacy: () async => true),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('dashboard-privacy-toggle')));
+    await tester.tap(find.text('Unlock KPI & Trends'));
     await tester.pumpAndSettle();
 
     await tester.pump(const Duration(seconds: 20));
     await tester.tap(find.byKey(const ValueKey('dashboard-refresh')));
     await tester.pumpAndSettle();
     await tester.pump(const Duration(seconds: 20));
-    expect(find.text('Financial details are hidden'), findsNothing);
+    expect(find.text('KPI & Trends is protected'), findsNothing);
 
     await tester.pump(const Duration(seconds: 10));
-    expect(find.text('Financial details are hidden'), findsOneWidget);
+    expect(find.text('KPI & Trends is protected'), findsOneWidget);
   });
 
   testWidgets('Common provider reads modules, business and dashboard data',

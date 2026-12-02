@@ -401,6 +401,7 @@ class _KallahAppState extends State<KallahApp>
   final LocalAuthentication _localAuthentication = LocalAuthentication();
   bool _desktopSidebarExpanded = false;
   bool _workspaceFullscreen = false;
+  String? _pendingCashAction;
   static const MethodChannel _windowThemeChannel = MethodChannel('kallah/window_theme');
   Timer? _dashboardPrivacyIdleTimer;
   bool _dashboardPrivacyUnlocked = false;
@@ -533,12 +534,9 @@ class _KallahAppState extends State<KallahApp>
     );
   }
 
-  Future<void> _toggleDashboardPrivacy() async {
-    if (_dashboardPrivacyUnlocked) {
-      _lockDashboardPrivacy();
-      return;
-    }
-    if (_dashboardPrivacyAuthenticating) return;
+  Future<bool> _requestDashboardPrivacyUnlock() async {
+    if (_dashboardPrivacyUnlocked) return true;
+    if (_dashboardPrivacyAuthenticating) return false;
 
     setState(() => _dashboardPrivacyAuthenticating = true);
     var authenticated = false;
@@ -559,13 +557,14 @@ class _KallahAppState extends State<KallahApp>
       authenticated = false;
     }
 
-    if (!mounted) return;
+    if (!mounted) return false;
     setState(() {
       _dashboardPrivacyAuthenticating = false;
       _dashboardPrivacyUnlocked =
           authenticated && _selectedId == 'dashboard';
     });
     if (_dashboardPrivacyUnlocked) _recordDashboardActivity();
+    return _dashboardPrivacyUnlocked;
   }
 
   Future<AppDatabase> _openEncryptedDatabase(ActivationSession session) async {
@@ -1063,6 +1062,14 @@ class _KallahAppState extends State<KallahApp>
       _workspaceFullscreen = false;
     });
     _controller?.selectPage(id);
+  }
+
+  void _handleDashboardQuickAction(String moduleId, String actionId) {
+    if (moduleId != 'people' && _module(moduleId) == null) return;
+    if (actionId == 'cash.open_register') {
+      setState(() => _pendingCashAction = 'open_register');
+    }
+    _navigate(moduleId);
   }
 
   Future<bool> _chooseTheme(_ThemePreset next) async {
@@ -2528,11 +2535,27 @@ class _KallahAppState extends State<KallahApp>
                 ),
               Expanded(
                 child: _selectedId == 'dashboard'
-                    ? DashboardPage(
-                  privacyUnlocked: _dashboardPrivacyUnlocked,
-                  privacyAuthenticating: _dashboardPrivacyAuthenticating,
-                  onPrivacyToggle: _toggleDashboardPrivacy,
-                )
+                    ? (widget._skipActivation && _database == null
+                        ? DashboardPage.testing(
+                            privacyUnlocked: _dashboardPrivacyUnlocked,
+                            privacyAuthenticating:
+                                _dashboardPrivacyAuthenticating,
+                            onPrivacyRequest:
+                                _requestDashboardPrivacyUnlock,
+                            onPrivacyLock: _lockDashboardPrivacy,
+                            onQuickAction: _handleDashboardQuickAction,
+                          )
+                        : DashboardPage(
+                            database: _database,
+                            controller: _controller,
+                            privacyUnlocked: _dashboardPrivacyUnlocked,
+                            privacyAuthenticating:
+                                _dashboardPrivacyAuthenticating,
+                            onPrivacyRequest:
+                                _requestDashboardPrivacyUnlock,
+                            onPrivacyLock: _lockDashboardPrivacy,
+                            onQuickAction: _handleDashboardQuickAction,
+                          ))
               : _selectedId == 'administration' && _database != null
                   ? AdministrationPage(
                       database: _database!,
@@ -2589,6 +2612,12 @@ class _KallahAppState extends State<KallahApp>
                   ? CashPage(
                       database: _database!,
                       controller: _controller,
+                      initialAction: _pendingCashAction,
+                      onInitialActionHandled: () {
+                        if (mounted && _pendingCashAction != null) {
+                          setState(() => _pendingCashAction = null);
+                        }
+                      },
                     )
               : (_selectedId == 'credit_dues' || _selectedId == 'credit') &&
                       _database != null

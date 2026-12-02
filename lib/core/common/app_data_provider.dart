@@ -118,6 +118,21 @@ class AppDataProvider {
   static const _menuStyleKey = 'kallah.ui.menu_style.v1';
   static const _inventoryOrderKey = 'kallah.ui.inventory.tabs.v1';
   static const _salesOrderKey = 'kallah.ui.sales.tabs.v1';
+  static const _dashboardQuickAccessKey = 'kallah.ui.dashboard.quick_access.v1';
+  static const _dashboardQuickAccessStyleKey = 'kallah.ui.dashboard.quick_access_style.v1';
+
+  String _dashboardScopedKey(String base, Map<String, Object?> params) {
+    final branch = (params['branch_uid']?.toString() ?? '').trim();
+    final user = (params['user_uid']?.toString() ?? '').trim();
+    if (branch.isEmpty || user.isEmpty) {
+      throw StateError(
+        'Dashboard preferences require an active branch and user identity.',
+      );
+    }
+    final safeBranch = branch.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_');
+    final safeUser = user.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_');
+    return base + '.' + safeBranch + '.' + safeUser;
+  }
 
   // Read contract: future SQLite data source-உம் இதே result shape தர வேண்டும்.
   Future<Object?> read(
@@ -220,6 +235,20 @@ class AppDataProvider {
           throw const FormatException('Invalid saved shortcut list');
         }
         return List<String>.from(decoded);
+      case 'ui.dashboard.quick_access':
+        final saved = await _prefs.getString(
+          _dashboardScopedKey(_dashboardQuickAccessKey, params),
+        );
+        if (saved == null) return null;
+        final decoded = jsonDecode(saved);
+        if (decoded is! List || !decoded.every((item) => item is String)) {
+          throw const FormatException('Invalid Dashboard shortcut list');
+        }
+        return List<String>.from(decoded);
+      case 'ui.dashboard.quick_access_style':
+        return _prefs.getString(
+          _dashboardScopedKey(_dashboardQuickAccessStyleKey, params),
+        );
       default:
         throw UnsupportedError('Unknown resource: $resource');
     }
@@ -231,6 +260,7 @@ class AppDataProvider {
     String resource, {
     required Object? data,
     String action = 'save',
+    Map<String, Object?> params = const {},
   }) async {
     switch (resource) {
       case 'ui.theme':
@@ -274,6 +304,32 @@ class AppDataProvider {
           throw ArgumentError.value(data, 'data', 'Shortcut list expected');
         }
         await _prefs.setString(_shortcutsKey, jsonEncode(data));
+        return;
+      case 'ui.dashboard.quick_access':
+        if (data is! List<String> ||
+            data.length > 12 ||
+            data.toSet().length != data.length ||
+            data.any((id) => id.trim().isEmpty)) {
+          throw ArgumentError.value(
+            data,
+            'data',
+            'Expected up to twelve unique Dashboard shortcut IDs',
+          );
+        }
+        await _prefs.setString(
+          _dashboardScopedKey(_dashboardQuickAccessKey, params),
+          jsonEncode(data),
+        );
+        return;
+      case 'ui.dashboard.quick_access_style':
+        if (data is! String ||
+            !const {'grid', 'large_cards', 'compact'}.contains(data)) {
+          throw ArgumentError.value(data, 'data', 'Unknown Dashboard layout style');
+        }
+        await _prefs.setString(
+          _dashboardScopedKey(_dashboardQuickAccessStyleKey, params),
+          data,
+        );
         return;
       default:
         throw UnsupportedError(
