@@ -16,9 +16,11 @@ import '../expenses/expenses_service.dart';
 import '../inventory/inventory_service.dart';
 import '../orders/orders_service.dart';
 import '../purchase/purchase_service.dart';
+import '../reports/reports_service.dart';
 import '../returns/returns_service.dart';
 import '../sales/sales_service.dart';
 import '../suppliers/suppliers_service.dart';
+import 'dashboard_service.dart';
 
 /// A shortcut routes to its owning module, except the explicitly supported
 /// Cash Register entry point. Business operations remain owner-owned.
@@ -163,6 +165,14 @@ class _DashboardQuickAccessPageState extends State<DashboardQuickAccessPage> {
       subtitle: 'View addressed transfers only',
       icon: Icons.swap_horiz_rounded,
     ),
+    DashboardQuickAction(
+      id: 'reports.open',
+      moduleId: 'reports',
+      functionKey: ReportsFunctionKeys.overviewOpen,
+      title: 'Reports & Analytics',
+      subtitle: 'View P&L & branch analytics',
+      icon: Icons.analytics_outlined,
+    ),
   ];
 
   static const _defaultIds = <String>[
@@ -216,16 +226,25 @@ class _DashboardQuickAccessPageState extends State<DashboardQuickAccessPage> {
   Future<void> _load() async {
     if (mounted) setState(() => _loading = true);
     try {
+      final dashboardPolicy = await DashboardService(
+        widget.database,
+        controller: widget.controller,
+      ).loadAuthorizedPolicy();
+      final canApplyVisibility =
+          dashboardPolicy.can(DashboardFunctionKeys.applyFeatureVisibility);
+
       final moduleRows =
           await _provider.read('modules') as List<Map<String, dynamic>>;
       final enabledModules = <String>{
         for (final row in moduleRows)
           if (row['status'] == 'enable') (row['id']?.toString() ?? ''),
       };
-      final moduleIds = _catalog
-          .map((action) => action.moduleId)
-          .where(enabledModules.contains)
-          .toSet();
+      final moduleIds = canApplyVisibility
+          ? _catalog
+              .map((action) => action.moduleId)
+              .where(enabledModules.contains)
+              .toSet()
+          : const <String>{};
       final policies = <String, ModulePolicySnapshot>{};
       await Future.wait([
         for (final moduleId in moduleIds)
@@ -244,31 +263,39 @@ class _DashboardQuickAccessPageState extends State<DashboardQuickAccessPage> {
 
       final branchUid = widget.database.branchUid;
       final permitted = <DashboardQuickAction>[
-        for (final action in _catalog)
-          if (policies[action.moduleId] != null)
-            if (policies[action.moduleId]!.branchId > 0 &&
-                policies[action.moduleId]!.branchUid == branchUid &&
-                policies[action.moduleId]!.moduleEnabled &&
-                !policies[action.moduleId]!.deviceLocked &&
-                policies[action.moduleId]!.accessError == null &&
-                policies[action.moduleId]!.can(action.functionKey))
-              action,
+        if (canApplyVisibility)
+          for (final action in _catalog)
+            if (policies[action.moduleId] != null)
+              if (policies[action.moduleId]!.branchId > 0 &&
+                  policies[action.moduleId]!.branchUid == branchUid &&
+                  policies[action.moduleId]!.moduleEnabled &&
+                  !policies[action.moduleId]!.deviceLocked &&
+                  policies[action.moduleId]!.accessError == null &&
+                  policies[action.moduleId]!.can(action.functionKey))
+                action,
       ];
 
-      final saved = await _provider.read('ui.dashboard.quick_access', params: _scope);
-      final savedStyle =
-          await _provider.read('ui.dashboard.quick_access_style', params: _scope);
+      final saved =
+          await _provider.read('ui.dashboard.quick_access', params: _scope);
+      final savedStyle = await _provider.read(
+        'ui.dashboard.quick_access_style',
+        params: _scope,
+      );
       final allowedIds = permitted.map((action) => action.id).toSet();
       final savedIds = saved is List<String>
           ? saved.where(allowedIds.contains).toSet().toList()
           : null;
       final selected = savedIds ??
           _defaultIds.where(allowedIds.contains).toList(growable: false);
-      String? branch;
-      for (final policy in policies.values) {
-        if (policy.branchName.trim().isNotEmpty) {
-          branch = policy.branchName;
-          break;
+      String? branch = dashboardPolicy.branchName.trim().isNotEmpty
+          ? dashboardPolicy.branchName
+          : null;
+      if (branch == null) {
+        for (final policy in policies.values) {
+          if (policy.branchName.trim().isNotEmpty) {
+            branch = policy.branchName;
+            break;
+          }
         }
       }
 
@@ -382,12 +409,12 @@ class _DashboardQuickAccessPageState extends State<DashboardQuickAccessPage> {
       color: scheme.surface,
       borderRadius: BorderRadius.circular(18),
       child: InkWell(
-        key: ValueKey('dashboard-quick-' + action.id),
+        key: ValueKey('dashboard-quick-${action.id}'),
         borderRadius: BorderRadius.circular(18),
         onTap: _editing ? null : () => _openAction(action),
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 180),
-          padding: EdgeInsets.all(compact ? 9 : 12),
+          padding: EdgeInsets.all(compact ? 10 : 12),
           decoration: BoxDecoration(
             color: highlighted
                 ? accent.withValues(alpha: 0.10)
@@ -412,47 +439,56 @@ class _DashboardQuickAccessPageState extends State<DashboardQuickAccessPage> {
               Column(
                 mainAxisAlignment: compact
                     ? MainAxisAlignment.center
-                    : MainAxisAlignment.spaceBetween,
+                    : MainAxisAlignment.start,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Container(
-                    width: large ? 54 : 44,
-                    height: large ? 54 : 44,
+                    width: large ? 50 : (compact ? 38 : 42),
+                    height: large ? 50 : (compact ? 38 : 42),
                     decoration: BoxDecoration(
                       color: accent.withValues(alpha: 0.12),
-                      borderRadius: BorderRadius.circular(14),
+                      borderRadius: BorderRadius.circular(13),
                     ),
                     alignment: Alignment.center,
                     child: Icon(
                       action.icon,
                       color: accent,
-                      size: large ? 29 : 25,
+                      size: large ? 27 : (compact ? 21 : 23),
                     ),
                   ),
-                  const SizedBox(height: 8),
-                  Text(
-                    action.title,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: compact ? 11 : 12,
-                      fontWeight: FontWeight.w800,
-                      color: scheme.onSurface,
+                  SizedBox(height: compact ? 6 : 8),
+                  Flexible(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          action.title,
+                          maxLines: compact ? 1 : 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: compact ? 11 : 12,
+                            height: 1.2,
+                            fontWeight: FontWeight.w800,
+                            color: scheme.onSurface,
+                          ),
+                        ),
+                        if (!compact) ...[
+                          const SizedBox(height: 3),
+                          Text(
+                            action.subtitle,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 10,
+                              height: 1.2,
+                              color: scheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ],
                     ),
                   ),
-                  if (!compact) ...[
-                    const SizedBox(height: 3),
-                    Text(
-                      action.subtitle,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 9,
-                        height: 1.2,
-                        color: scheme.onSurfaceVariant,
-                      ),
-                    ),
-                  ],
                 ],
               ),
               if (_editing)
@@ -460,7 +496,7 @@ class _DashboardQuickAccessPageState extends State<DashboardQuickAccessPage> {
                   right: -8,
                   top: -8,
                   child: IconButton(
-                    tooltip: 'Remove ' + action.title,
+                    tooltip: 'Remove ${action.title}',
                     visualDensity: VisualDensity.compact,
                     onPressed: () => _removeAction(action.id),
                     icon: Icon(
@@ -538,11 +574,11 @@ class _DashboardQuickAccessPageState extends State<DashboardQuickAccessPage> {
                     : constraints.maxWidth >= 360
                         ? 3
                         : 2;
-        final ratio = _style == 'large_cards'
-            ? 0.88
+        final tileHeight = _style == 'large_cards'
+            ? 162.0
             : _style == 'compact'
-                ? 1.45
-                : 1.08;
+                ? 100.0
+                : 136.0;
         return RefreshIndicator(
           onRefresh: _load,
           child: ListView(
@@ -596,7 +632,7 @@ class _DashboardQuickAccessPageState extends State<DashboardQuickAccessPage> {
                           Text(
                             _branchName.isEmpty
                                 ? 'Your frequently used functions'
-                                : _branchName + ' · Your frequently used functions',
+                                : '$_branchName · Your frequently used functions',
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
@@ -616,64 +652,81 @@ class _DashboardQuickAccessPageState extends State<DashboardQuickAccessPage> {
                 ),
               ),
               const SizedBox(height: 14),
-              Row(
+              Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 8,
+                runSpacing: 8,
                 children: [
-                  const Expanded(
-                    child: Text(
-                      'Your shortcuts',
-                      style: TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w800,
-                      ),
+                  const Text(
+                    'Your shortcuts',
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w800,
                     ),
                   ),
-                  PopupMenuButton<String>(
-                    tooltip: 'Shortcut display style',
-                    initialValue: _style,
-                    onSelected: _setStyle,
-                    itemBuilder: (_) => const [
-                      PopupMenuItem(
-                        value: 'grid',
-                        child: Text('Icon & Label Grid'),
+                  Wrap(
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: 4,
+                    runSpacing: 6,
+                    children: [
+                      PopupMenuButton<String>(
+                        tooltip: 'Shortcut display style',
+                        initialValue: _style,
+                        onSelected: _setStyle,
+                        itemBuilder: (_) => const [
+                          PopupMenuItem(
+                            value: 'grid',
+                            child: Text('Icon & Label Grid'),
+                          ),
+                          PopupMenuItem(
+                            value: 'large_cards',
+                            child: Text('Large Cards'),
+                          ),
+                          PopupMenuItem(
+                            value: 'compact',
+                            child: Text('Compact Grid'),
+                          ),
+                        ],
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 6,
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.grid_view_rounded,
+                                size: 18,
+                                color: scheme.primary,
+                              ),
+                              const SizedBox(width: 4),
+                              Text(
+                                'Layout',
+                                style: TextStyle(
+                                  color: scheme.primary,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              Icon(Icons.arrow_drop_down, color: scheme.primary),
+                            ],
+                          ),
+                        ),
                       ),
-                      PopupMenuItem(
-                        value: 'large_cards',
-                        child: Text('Large Cards'),
-                      ),
-                      PopupMenuItem(
-                        value: 'compact',
-                        child: Text('Compact Grid'),
+                      FilledButton.tonalIcon(
+                        onPressed: _saving
+                            ? null
+                            : () async {
+                                if (_editing) await _saveLayout();
+                                if (mounted) setState(() => _editing = !_editing);
+                              },
+                        icon: Icon(
+                          _editing ? Icons.check_rounded : Icons.tune_rounded,
+                        ),
+                        label: Text(_editing ? 'Done' : 'Customize'),
                       ),
                     ],
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                      child: Row(
-                        children: [
-                          Icon(Icons.grid_view_rounded,
-                              size: 18, color: scheme.primary),
-                          const SizedBox(width: 5),
-                          Text(
-                            'Layout',
-                            style: TextStyle(
-                              color: scheme.primary,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                          Icon(Icons.arrow_drop_down, color: scheme.primary),
-                        ],
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 4),
-                  FilledButton.tonalIcon(
-                    onPressed: _saving
-                        ? null
-                        : () async {
-                            if (_editing) await _saveLayout();
-                            if (mounted) setState(() => _editing = !_editing);
-                          },
-                    icon: Icon(_editing ? Icons.check_rounded : Icons.tune_rounded),
-                    label: Text(_editing ? 'Done' : 'Customize'),
                   ),
                 ],
               ),
@@ -720,7 +773,7 @@ class _DashboardQuickAccessPageState extends State<DashboardQuickAccessPage> {
                     crossAxisCount: columns,
                     mainAxisSpacing: 9,
                     crossAxisSpacing: 9,
-                    childAspectRatio: ratio,
+                    mainAxisExtent: tileHeight,
                   ),
                   itemBuilder: (context, index) =>
                       _buildActionTile(context, _selectedIds[index], index),
@@ -739,7 +792,7 @@ class _DashboardQuickAccessPageState extends State<DashboardQuickAccessPage> {
                       ),
                     ),
                     Text(
-                      _selectedIds.length.toString() + '/12',
+                      '${_selectedIds.length}/12',
                       style: TextStyle(
                         color: scheme.onSurfaceVariant,
                         fontSize: 11,
@@ -792,7 +845,7 @@ class _DashboardQuickAccessPageState extends State<DashboardQuickAccessPage> {
                       ),
                       subtitle: Text(action.subtitle),
                       trailing: IconButton.filledTonal(
-                        tooltip: 'Add ' + action.title,
+                        tooltip: 'Add ${action.title}',
                         onPressed: _selectedIds.length >= 12
                             ? null
                             : () => _addAction(action.id),

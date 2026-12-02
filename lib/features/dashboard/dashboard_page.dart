@@ -17,9 +17,10 @@ import '../inventory/inventory_service.dart';
 import '../orders/orders_service.dart';
 import '../sales/sales_service.dart';
 import 'dashboard_quick_access_page.dart';
+import 'dashboard_service.dart';
 
-/// Quick Access is the default landing tab. Only KPI & Trends is protected by
-/// the existing device-authentication privacy guard.
+/// Quick Access is the default landing tab. KPI & Trends is protected by the
+/// device-authentication privacy guard when `financial_privacy_guard` is active.
 class DashboardPage extends StatefulWidget {
   const DashboardPage({
     super.key,
@@ -64,12 +65,21 @@ class _DashboardPageState extends State<DashboardPage> {
   String _selectedId = 'quick_access';
   bool _loading = true;
   bool _dashboardPolicyAllowsKpi = false;
+  bool _canApplyVisibility = false;
+  bool _canBranchSalesKpi = false;
   bool _canSelectPeriod = false;
-  bool _canRefresh = false;
   bool _canKpiDrilldown = false;
-  bool _canChartDrilldown = false;
+  bool _usePrivacyGuard = true;
+  bool _canAttentionStrip = false;
+  bool _canProfitPreview = false;
+  bool _canPaymentPie = false;
   String _branchName = '';
   StreamSubscription<void>? _catalogSubscription;
+
+  bool get _isKpiUnlocked =>
+      widget._testingPreview
+          ? widget.privacyUnlocked
+          : (!_usePrivacyGuard || widget.privacyUnlocked);
 
   @override
   void initState() {
@@ -77,14 +87,28 @@ class _DashboardPageState extends State<DashboardPage> {
     if (widget._testingPreview) {
       _selectedId = 'kpi_trends';
       _dashboardPolicyAllowsKpi = true;
+      _canApplyVisibility = true;
+      _canBranchSalesKpi = true;
       _canSelectPeriod = true;
-      _canRefresh = true;
       _canKpiDrilldown = true;
-      _canChartDrilldown = true;
+      _usePrivacyGuard = true;
+      _canAttentionStrip = false;
+      _canProfitPreview = false;
+      _canPaymentPie = false;
     }
     _catalogSubscription =
         AppDataProvider.shared.catalogChanges.listen((_) => _loadData());
     _loadData();
+  }
+
+  @override
+  void didUpdateWidget(covariant DashboardPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!widget._testingPreview &&
+        (oldWidget.database?.branchUid != widget.database?.branchUid ||
+            oldWidget.database?.userId != widget.database?.userId)) {
+      _loadData();
+    }
   }
 
   @override
@@ -127,34 +151,33 @@ class _DashboardPageState extends State<DashboardPage> {
         if (database == null) {
           throw StateError('An activated local database is required.');
         }
-        final policy = await ModuleFoundation(
+        final service = DashboardService(
           database,
-          moduleCode: 'dashboard',
           controller: widget.controller,
-        ).loadPolicy();
-        if (policy.deviceLocked ||
-            !policy.moduleEnabled ||
-            policy.accessError != null ||
-            policy.branchId <= 0 ||
-            policy.branchUid != database.branchUid) {
-          throw StateError(
-            policy.accessError ?? 'The active branch session is unavailable.',
-          );
-        }
-        _dashboardPolicyAllowsKpi =
-            policy.can('dashboard.overview.open');
-        _canSelectPeriod = policy.can('dashboard.overview.select_period');
-        _canRefresh = policy.can('dashboard.overview.refresh');
-        _canKpiDrilldown = policy.can('dashboard.overview.kpi_drilldown');
-        _canChartDrilldown = policy.can('dashboard.overview.chart_drilldown');
+        );
+        final policy = await service.loadAuthorizedPolicy();
+        _dashboardPolicyAllowsKpi = policy.can(DashboardFunctionKeys.open);
+        _canApplyVisibility =
+            policy.can(DashboardFunctionKeys.applyFeatureVisibility);
+        _canBranchSalesKpi = policy.can(DashboardFunctionKeys.branchSalesKpi);
+        _canSelectPeriod = policy.can(DashboardFunctionKeys.selectPeriod);
+        _canKpiDrilldown = policy.can(DashboardFunctionKeys.kpiDrilldown);
+        _usePrivacyGuard =
+            policy.can(DashboardFunctionKeys.financialPrivacyGuard);
+        _canAttentionStrip =
+            policy.can(DashboardFunctionKeys.presentAttentionStrip);
+        _canProfitPreview =
+            policy.can(DashboardFunctionKeys.presentProfitPreview);
+        _canPaymentPie = policy.can(DashboardFunctionKeys.renderPaymentPie);
         _branchName = policy.branchName;
+
         if (!_dashboardPolicyAllowsKpi) {
           config = <String, dynamic>{
             'defaultPeriod': 'today',
             'periods': <String, dynamic>{},
           };
         } else {
-          config = await _loadLiveDashboard(database);
+          config = await _loadLiveDashboard(database, service, policy);
         }
       }
 
@@ -186,39 +209,49 @@ class _DashboardPageState extends State<DashboardPage> {
 
   Future<Map<String, dynamic>> _loadLiveDashboard(
     AppDatabase database,
+    DashboardService dashboardService,
+    ModulePolicySnapshot dashboardPolicy,
   ) async {
     // Each domain service remains the owner of its calculations and
     // authorization. Dashboard only composes their branch-scoped snapshots.
-    final snapshots = await Future.wait<Object?>([
-      _safeLoad(() => SalesService(
-            database,
-            controller: widget.controller,
-          ).load()),
-      _safeLoad(() => InventoryService(
-            database,
-            controller: widget.controller,
-          ).load()),
-      _safeLoad(() => CashService(
-            database,
-            controller: widget.controller,
-          ).load()),
-      _safeLoad(() => CreditDuesService(
-            database,
-            controller: widget.controller,
-          ).load()),
-      _safeLoad(() => OrdersService(
-            database,
-            controller: widget.controller,
-          ).load()),
-      _safeLoad(() => ExpensesService(
-            database,
-            controller: widget.controller,
-          ).load()),
-      _safeLoad(() => CustomersService(
-            database,
-            controller: widget.controller,
-          ).load()),
-    ]);
+    final supplementalFuture = _safeLoad(
+      () => dashboardService.loadSupplemental(existingPolicy: dashboardPolicy),
+    );
+
+    final snapshots = _canApplyVisibility
+        ? await Future.wait<Object?>([
+            _safeLoad(() => SalesService(
+                  database,
+                  controller: widget.controller,
+                ).load()),
+            _safeLoad(() => InventoryService(
+                  database,
+                  controller: widget.controller,
+                ).load()),
+            _safeLoad(() => CashService(
+                  database,
+                  controller: widget.controller,
+                ).load()),
+            _safeLoad(() => CreditDuesService(
+                  database,
+                  controller: widget.controller,
+                ).load()),
+            _safeLoad(() => OrdersService(
+                  database,
+                  controller: widget.controller,
+                ).load()),
+            _safeLoad(() => ExpensesService(
+                  database,
+                  controller: widget.controller,
+                ).load()),
+            _safeLoad(() => CustomersService(
+                  database,
+                  controller: widget.controller,
+                ).load()),
+          ])
+        : List<Object?>.filled(7, null);
+
+    final supplemental = await supplementalFuture;
 
     final sales = snapshots[0] as SalesSnapshot?;
     final inventory = snapshots[1] as InventorySnapshot?;
@@ -228,21 +261,22 @@ class _DashboardPageState extends State<DashboardPage> {
     final expenses = snapshots[5] as ExpensesSnapshot?;
     final customers = snapshots[6] as CustomersSnapshot?;
 
-    final salesReadable = sales != null &&
+    final salesReadable = _canBranchSalesKpi &&
+        sales != null &&
         sales.policy.can(SalesFunctionKeys.overviewOpen);
-    final salesCapped = salesReadable && sales!.bills.length >= 500;
+    final salesCapped = salesReadable && sales.bills.length >= 500;
     final inventoryReadable = inventory != null &&
         inventory.policy.moduleEnabled &&
         !inventory.policy.deviceLocked &&
         inventory.policy.accessError == null;
-    final cashReadable = cash != null &&
-        cash.policy.can(CashFunctionKeys.overviewOpen);
+    final cashReadable =
+        cash != null && cash.policy.can(CashFunctionKeys.overviewOpen);
     final creditReadable = credit != null &&
         credit.policy.moduleEnabled &&
         !credit.policy.deviceLocked &&
         credit.policy.accessError == null;
-    final ordersReadable = orders != null &&
-        orders.policy.can(OrdersFunctionKeys.overviewOpen);
+    final ordersReadable =
+        orders != null && orders.policy.can(OrdersFunctionKeys.overviewOpen);
     final expensesReadable = expenses != null &&
         expenses.policy.can(ExpensesFunctionKeys.overviewOpen);
     final customersReadable = customers != null &&
@@ -250,10 +284,26 @@ class _DashboardPageState extends State<DashboardPage> {
         !customers.policy.deviceLocked &&
         customers.policy.accessError == null;
 
+    final attentionItems = _canAttentionStrip
+        ? _buildAttentionItems(
+            inventory: inventory,
+            inventoryReadable: inventoryReadable,
+            cash: cash,
+            cashReadable: cashReadable,
+            credit: credit,
+            creditReadable: creditReadable,
+            orders: orders,
+            ordersReadable: ordersReadable,
+            pendingDigitalCount: supplemental?.pendingDigitalCount ?? 0,
+            pendingDigitalPaise: supplemental?.pendingDigitalPaise ?? 0,
+          )
+        : const <Map<String, dynamic>>[];
+
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
     final periods = <String, dynamic>{
       'today': _buildPeriod(
+        'today',
         'Today',
         1,
         today,
@@ -272,8 +322,11 @@ class _DashboardPageState extends State<DashboardPage> {
         customers,
         customersReadable,
         salesCapped,
+        supplemental?.periods['today'],
+        attentionItems,
       ),
       'last7': _buildPeriod(
+        'last7',
         'Last 7 Days',
         7,
         today,
@@ -292,8 +345,11 @@ class _DashboardPageState extends State<DashboardPage> {
         customers,
         customersReadable,
         salesCapped,
+        supplemental?.periods['last7'],
+        attentionItems,
       ),
       'last30': _buildPeriod(
+        'last30',
         'Last 30 Days',
         30,
         today,
@@ -312,6 +368,8 @@ class _DashboardPageState extends State<DashboardPage> {
         customers,
         customersReadable,
         salesCapped,
+        supplemental?.periods['last30'],
+        attentionItems,
       ),
     };
     return <String, dynamic>{
@@ -320,7 +378,101 @@ class _DashboardPageState extends State<DashboardPage> {
     };
   }
 
+  List<Map<String, dynamic>> _buildAttentionItems({
+    required InventorySnapshot? inventory,
+    required bool inventoryReadable,
+    required CashSnapshot? cash,
+    required bool cashReadable,
+    required CreditDuesSnapshot? credit,
+    required bool creditReadable,
+    required OrdersSnapshot? orders,
+    required bool ordersReadable,
+    required int pendingDigitalCount,
+    required int pendingDigitalPaise,
+  }) {
+    final alerts = <DashboardAttentionItem>[];
+    if (inventoryReadable &&
+        inventory != null &&
+        inventory.policy.can(InventoryFunctionKeys.overviewLowStockCount) &&
+        inventory.lowStock.isNotEmpty) {
+      final count = inventory.lowStock.length;
+      alerts.add(
+        DashboardAttentionItem(
+          id: 'low_stock',
+          title: '$count Low Stock',
+          subtitle: 'At or below reorder level',
+          severity: DashboardAttentionSeverity.critical,
+          moduleId: 'inventory',
+          actionId: 'attention_low_stock',
+          count: count,
+        ),
+      );
+    }
+    if (pendingDigitalCount > 0) {
+      alerts.add(
+        DashboardAttentionItem(
+          id: 'pending_digital',
+          title: '$pendingDigitalCount Pending UPI/Card',
+          subtitle:
+              '${ModuleFoundation.rupees(pendingDigitalPaise)} awaiting confirmation',
+          severity: DashboardAttentionSeverity.warning,
+          moduleId: 'sales',
+          actionId: 'attention_pending_payments',
+          count: pendingDigitalCount,
+        ),
+      );
+    }
+    if (cashReadable &&
+        cash != null &&
+        cash.policy.can(CashFunctionKeys.expectedBalance) &&
+        cash.openSession == null) {
+      alerts.add(
+        const DashboardAttentionItem(
+          id: 'cash_closed',
+          title: 'Cash Drawer Closed',
+          subtitle: 'Tap to open today’s register',
+          severity: DashboardAttentionSeverity.warning,
+          moduleId: 'cash',
+          actionId: 'cash.open_register',
+          count: 1,
+        ),
+      );
+    }
+    if (creditReadable &&
+        credit != null &&
+        credit.policy.can(CreditDuesFunctionKeys.totalReceivables) &&
+        credit.totalReceivablePaise > 0) {
+      alerts.add(
+        DashboardAttentionItem(
+          id: 'customer_dues',
+          title: 'Dues ${ModuleFoundation.rupees(credit.totalReceivablePaise)}',
+          subtitle: 'Open customer receivables',
+          severity: DashboardAttentionSeverity.info,
+          moduleId: 'credit_dues',
+          actionId: 'attention_customer_dues',
+          count: 1,
+        ),
+      );
+    }
+    if (ordersReadable && orders != null && orders.open.isNotEmpty) {
+      final count = orders.open.length;
+      alerts.add(
+        DashboardAttentionItem(
+          id: 'open_orders',
+          title: '$count Active Orders',
+          subtitle: 'Awaiting fulfillment or billing',
+          severity: DashboardAttentionSeverity.info,
+          moduleId: 'orders',
+          actionId: 'attention_active_orders',
+          count: count,
+        ),
+      );
+    }
+    return alerts.map((a) => a.toMap()).toList(growable: false);
+  }
+
   Map<String, dynamic> _buildPeriod(
+    String periodKey,
     String label,
     int days,
     DateTime today,
@@ -339,6 +491,8 @@ class _DashboardPageState extends State<DashboardPage> {
     CustomersSnapshot? customers,
     bool customersReadable,
     bool salesCapped,
+    DashboardPeriodMetrics? metrics,
+    List<Map<String, dynamic>> attentionItems,
   ) {
     final start = today.subtract(Duration(days: days - 1));
     final chartDays = days == 1 ? 7 : days;
@@ -354,7 +508,8 @@ class _DashboardPageState extends State<DashboardPage> {
       for (final bill in sales.posted) {
         final postedAt = SalesService.integer(bill['posted_at_ms']);
         if (postedAt <= 0) continue;
-        final localDate = DateTime.fromMillisecondsSinceEpoch(postedAt).toLocal();
+        final localDate =
+            DateTime.fromMillisecondsSinceEpoch(postedAt).toLocal();
         final date = DateTime(localDate.year, localDate.month, localDate.day);
         final key = _dateKey(date);
         final amount = SalesService.integer(bill['total_paise']);
@@ -374,7 +529,7 @@ class _DashboardPageState extends State<DashboardPage> {
         'title': 'Overall Sales',
         'moduleId': 'sales',
         'value': ModuleFoundation.rupees(salesTotal),
-        'description': 'Posted sales · ' + label.toLowerCase(),
+        'description': 'Posted sales · ${label.toLowerCase()}',
         'icon': 'show_chart',
         'highlight': true,
       });
@@ -406,7 +561,8 @@ class _DashboardPageState extends State<DashboardPage> {
         });
       }
     }
-    if (cashReadable && cash != null &&
+    if (cashReadable &&
+        cash != null &&
         cash.policy.can(CashFunctionKeys.expectedBalance)) {
       cards.add({
         'title': 'Cash drawer',
@@ -449,7 +605,8 @@ class _DashboardPageState extends State<DashboardPage> {
         'icon': 'receipt',
       });
     }
-    if (expensesReadable && expenses != null &&
+    if (expensesReadable &&
+        expenses != null &&
         expenses.policy.can(ExpensesFunctionKeys.dailyMonthlyTotals) &&
         expenses.expenses.length < 200) {
       cards.add({
@@ -460,7 +617,8 @@ class _DashboardPageState extends State<DashboardPage> {
         'icon': 'payments',
       });
     }
-    if (customersReadable && customers != null &&
+    if (customersReadable &&
+        customers != null &&
         customers.policy.can(CustomersFunctionKeys.customerCount)) {
       cards.add({
         'title': 'Customers',
@@ -474,19 +632,27 @@ class _DashboardPageState extends State<DashboardPage> {
     final trend = salesReadable && !salesCapped && sales != null
         ? _buildSalesTrend(dailyTotals, chartStart, chartDays)
         : null;
-    final summaryTitles = const ['Sales Bills', 'Customer Dues', 'Cash drawer'];
+    const summaryTitles = ['Sales Bills', 'Customer Dues', 'Cash drawer'];
     final summaries = <Map<String, dynamic>>[
       for (final title in summaryTitles)
         ...cards.where((item) => item['title'] == title).take(1),
     ];
     return <String, dynamic>{
+      'periodKey': periodKey,
       'label': label,
       'caption': _branchName.isEmpty
           ? 'Current authorized branch · local SQLite'
-          : _branchName + ' · Current authorized branch · local SQLite',
+          : '$_branchName · Current authorized branch · local SQLite',
       'kpis': cards,
       'salesTrend': trend,
       'summaries': summaries,
+      'attentionItems': _canAttentionStrip ? attentionItems : null,
+      'profitPreview': _canProfitPreview ? metrics?.profitPreview?.toMap() : null,
+      'paymentSlices': _canPaymentPie
+          ? (metrics?.paymentSlices ?? const <DashboardPaymentSlice>[])
+              .map((s) => s.toMap())
+              .toList(growable: false)
+          : null,
       'note': salesCapped
           ? 'Sales data reached the existing 500-invoice snapshot limit. Full-period sales totals and trend are withheld to avoid under-reporting.'
           : '',
@@ -502,27 +668,28 @@ class _DashboardPageState extends State<DashboardPage> {
     for (var i = 0; i < days; i++) {
       final date = start.add(Duration(days: i));
       final total = dailyTotals[_dateKey(date)] ?? 0;
-      final label = date.day.toString().padLeft(2, '0') +
-          '/' + date.month.toString().padLeft(2, '0');
+      final day = date.day.toString().padLeft(2, '0');
+      final month = date.month.toString().padLeft(2, '0');
       points.add({
-        'label': label,
+        'label': '$day/$month',
         'value': total / 100.0,
         'display': ModuleFoundation.rupees(total),
       });
     }
     return <String, dynamic>{
-      'title': 'Sales Trend · Last ' + days.toString() + ' Days',
+      'title': 'Sales Trend · Last $days Days',
       'points': points,
     };
   }
 
-  String _dateKey(DateTime date) =>
-      date.year.toString() + '-' +
-      date.month.toString().padLeft(2, '0') + '-' +
-      date.day.toString().padLeft(2, '0');
+  String _dateKey(DateTime date) {
+    final month = date.month.toString().padLeft(2, '0');
+    final day = date.day.toString().padLeft(2, '0');
+    return '${date.year}-$month-$day';
+  }
 
   Future<void> _selectSubmodule(String id) async {
-    if (id == 'kpi_trends' && !widget.privacyUnlocked) {
+    if (id == 'kpi_trends' && _usePrivacyGuard && !widget.privacyUnlocked) {
       final unlocked = await widget.onPrivacyRequest?.call() ?? false;
       if (!unlocked) {
         if (mounted && !widget._testingPreview) {
@@ -531,8 +698,7 @@ class _DashboardPageState extends State<DashboardPage> {
         return;
       }
     }
-    if (id == 'quick_access' &&
-        widget.privacyUnlocked) {
+    if (id == 'quick_access' && _usePrivacyGuard && widget.privacyUnlocked) {
       widget.onPrivacyLock?.call();
     }
     if (mounted) setState(() => _selectedId = id);
@@ -595,7 +761,7 @@ class _DashboardPageState extends State<DashboardPage> {
     final moduleId = item['moduleId']?.toString();
     if (moduleId == null || moduleId.isEmpty) return;
     if (_canKpiDrilldown) {
-      widget.onQuickAction?.call(moduleId, 'dashboard.kpi.' + moduleId);
+      widget.onQuickAction?.call(moduleId, 'kpi_$moduleId');
     }
   }
 
@@ -607,19 +773,22 @@ class _DashboardPageState extends State<DashboardPage> {
   ) {
     final scheme = Theme.of(context).colorScheme;
     final selector = DropdownButtonFormField<String>(
-      key: ValueKey('dashboard-period-' + (_period ?? 'today')),
+      key: ValueKey('dashboard-period-${_period ?? 'today'}'),
       initialValue: _period,
       isExpanded: true,
       icon: const Icon(Icons.keyboard_arrow_down_rounded),
       decoration: InputDecoration(
-        prefixIcon: Icon(Icons.calendar_month_outlined, color: scheme.primary, size: 21),
+        prefixIcon:
+            Icon(Icons.calendar_month_outlined, color: scheme.primary, size: 21),
         filled: true,
         fillColor: scheme.primary.withValues(alpha: 0.055),
         isDense: true,
-        contentPadding: const EdgeInsets.symmetric(horizontal: 11, vertical: 13),
+        contentPadding:
+            const EdgeInsets.symmetric(horizontal: 11, vertical: 13),
         enabledBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(15),
-          borderSide: BorderSide(color: scheme.primary.withValues(alpha: 0.24)),
+          borderSide:
+              BorderSide(color: scheme.primary.withValues(alpha: 0.24)),
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(15),
@@ -675,18 +844,19 @@ class _DashboardPageState extends State<DashboardPage> {
               ),
             ],
             const SizedBox(width: 8),
-            IconButton.filledTonal(
-              key: const ValueKey('dashboard-privacy-toggle'),
-              tooltip: 'Lock KPI & Trends',
-              onPressed: widget.onPrivacyLock == null
-                  ? null
-                  : () {
-                      widget.onPrivacyLock?.call();
-                      setState(() => _selectedId = 'quick_access');
-                    },
-              icon: const Icon(Icons.lock_outline_rounded),
-            ),
-            if (_canRefresh)
+            if (_usePrivacyGuard)
+              IconButton.filledTonal(
+                key: const ValueKey('dashboard-privacy-toggle'),
+                tooltip: 'Lock KPI & Trends',
+                onPressed: widget.onPrivacyLock == null
+                    ? null
+                    : () {
+                        widget.onPrivacyLock?.call();
+                        setState(() => _selectedId = 'quick_access');
+                      },
+                icon: const Icon(Icons.lock_outline_rounded),
+              ),
+            if (_dashboardPolicyAllowsKpi)
               IconButton.filledTonal(
                 key: const ValueKey('dashboard-refresh'),
                 tooltip: 'Refresh dashboard',
@@ -717,7 +887,7 @@ class _DashboardPageState extends State<DashboardPage> {
             mainAxisSize: MainAxisSize.min,
             children: [
               Text(
-                'Dashboard data error: ' + _error!,
+                'Dashboard data error: $_error',
                 textAlign: TextAlign.center,
               ),
               const SizedBox(height: 10),
@@ -750,13 +920,36 @@ class _DashboardPageState extends State<DashboardPage> {
     final otherCards = cards
         .where((item) => !identical(item, hero) && !identical(item, cash))
         .toList(growable: false);
-    final summaries =
-        (current['summaries'] as List<dynamic>? ?? const [])
-            .whereType<Map<String, dynamic>>()
-            .toList(growable: false);
+    final rawSummaries = current['summaries'];
+    final summaries = rawSummaries is List
+        ? rawSummaries.whereType<Map<String, dynamic>>().toList(growable: false)
+        : <Map<String, dynamic>>[
+            for (final title in const [
+              'Sales Bills',
+              'Paid expenses',
+              'Purchases',
+            ])
+              ...cards.where((item) => item['title'] == title).take(1),
+          ];
     final rawTrend = current['salesTrend'];
     final chart = rawTrend is Map<String, dynamic> ? rawTrend : null;
     final caption = current['caption']?.toString() ?? '';
+    final periodLabel = current['label']?.toString() ?? 'Period';
+
+    final rawAttention = current['attentionItems'];
+    final attentionItems = _canAttentionStrip && rawAttention is List
+        ? rawAttention.whereType<Map<String, dynamic>>().toList(growable: false)
+        : null;
+    final rawProfit = current['profitPreview'];
+    final profitPreview = _canProfitPreview && rawProfit is Map<String, dynamic>
+        ? rawProfit
+        : null;
+    final rawPaymentSlices = current['paymentSlices'];
+    final paymentSlices = _canPaymentPie && rawPaymentSlices is List
+        ? rawPaymentSlices
+            .whereType<Map<String, dynamic>>()
+            .toList(growable: false)
+        : null;
 
     return LayoutBuilder(
       builder: (context, limits) {
@@ -772,8 +965,19 @@ class _DashboardPageState extends State<DashboardPage> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           mainAxisSize: MainAxisSize.min,
           children: [
+            if (attentionItems != null) ...[
+              const SizedBox(height: 12),
+              _AttentionStrip(
+                key: const ValueKey('dashboard-attention-strip'),
+                items: attentionItems,
+                onSelect: _canKpiDrilldown
+                    ? (moduleId, actionId) =>
+                        widget.onQuickAction?.call(moduleId, actionId)
+                    : null,
+              ),
+            ],
             if (hero != null) ...[
-              const SizedBox(height: 16),
+              const SizedBox(height: 14),
               _FeaturedKpiCard(
                 data: hero,
                 onTap: _canKpiDrilldown ? () => _openKpiOwner(hero) : null,
@@ -791,13 +995,12 @@ class _DashboardPageState extends State<DashboardPage> {
                   mainAxisSpacing: 10,
                   crossAxisSpacing: 10,
                 ),
-                itemBuilder: (context, index) =>
-                    _KpiCard(
-                      data: otherCards[index],
-                      onTap: _canKpiDrilldown
-                          ? () => _openKpiOwner(otherCards[index])
-                          : null,
-                    ),
+                itemBuilder: (context, index) => _KpiCard(
+                  data: otherCards[index],
+                  onTap: _canKpiDrilldown
+                      ? () => _openKpiOwner(otherCards[index])
+                      : null,
+                ),
               ),
             ],
             if (cash != null) ...[
@@ -807,15 +1010,37 @@ class _DashboardPageState extends State<DashboardPage> {
                 onTap: _canKpiDrilldown ? () => _openKpiOwner(cash) : null,
               ),
             ],
+            if (profitPreview != null) ...[
+              const SizedBox(height: 14),
+              _ProfitPreviewCard(
+                key: const ValueKey('dashboard-profit-preview'),
+                data: profitPreview,
+                periodLabel: periodLabel,
+                onOpenReports: _canKpiDrilldown
+                    ? () => widget.onQuickAction?.call(
+                          'reports',
+                          'kpi_profit_preview',
+                        )
+                    : null,
+              ),
+            ],
+            if (paymentSlices != null) ...[
+              const SizedBox(height: 14),
+              _PaymentPieCard(
+                key: const ValueKey('dashboard-payment-pie'),
+                slices: paymentSlices,
+                periodLabel: periodLabel,
+              ),
+            ],
             if (chart != null) ...[
-              const SizedBox(height: 18),
+              const SizedBox(height: 16),
               _TrendCard(
-                key: ValueKey('dashboard-trend-' + (_period ?? 'today')),
+                key: ValueKey('dashboard-trend-${_period ?? 'today'}'),
                 data: chart,
-                onOpen: _canChartDrilldown
+                onOpen: _canKpiDrilldown
                     ? () => widget.onQuickAction?.call(
                           'sales',
-                          'dashboard.kpi.sales_trend',
+                          'kpi_sales_trend',
                         )
                     : null,
               ),
@@ -845,7 +1070,9 @@ class _DashboardPageState extends State<DashboardPage> {
               const SizedBox(height: 14),
               _QuickSummary(items: summaries),
             ],
-            if (cards.isEmpty)
+            if (cards.isEmpty &&
+                profitPreview == null &&
+                paymentSlices == null)
               Padding(
                 padding: const EdgeInsets.all(24),
                 child: Text(
@@ -867,7 +1094,7 @@ class _DashboardPageState extends State<DashboardPage> {
             ),
           ],
         );
-        return _canRefresh
+        return _dashboardPolicyAllowsKpi
             ? RefreshIndicator(onRefresh: _loadData, child: list)
             : list;
       },
@@ -886,13 +1113,13 @@ class _DashboardPageState extends State<DashboardPage> {
         UiItem(
           id: 'kpi_trends',
           title: 'KPI & Trends',
-          icon: widget.privacyUnlocked || widget._testingPreview
+          icon: _isKpiUnlocked || widget._testingPreview
               ? Icons.insights_outlined
               : Icons.lock_outline_rounded,
         ),
     ];
     final activeId = _dashboardPolicyAllowsKpi &&
-            (widget.privacyUnlocked || widget._testingPreview)
+            (_isKpiUnlocked || widget._testingPreview)
         ? _selectedId
         : 'quick_access';
 
@@ -923,7 +1150,7 @@ class _DashboardPageState extends State<DashboardPage> {
                   widget.onQuickAction?.call(moduleId, actionId),
             );
           }
-          if (!widget.privacyUnlocked) {
+          if (!_isKpiUnlocked) {
             return _lockedKpiPage(context);
           }
           return _buildKpiContent(context);
@@ -933,17 +1160,693 @@ class _DashboardPageState extends State<DashboardPage> {
   }
 }
 
+class _AttentionStrip extends StatelessWidget {
+  const _AttentionStrip({
+    super.key,
+    required this.items,
+    this.onSelect,
+  });
+
+  final List<Map<String, dynamic>> items;
+  final void Function(String moduleId, String actionId)? onSelect;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    if (items.isEmpty) {
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 10),
+        decoration: BoxDecoration(
+          color: const Color(0xFF16A34A).withValues(alpha: 0.08),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(
+            color: const Color(0xFF16A34A).withValues(alpha: 0.25),
+          ),
+        ),
+        child: Row(
+          children: [
+            const Icon(
+              Icons.check_circle_outline_rounded,
+              color: Color(0xFF15803D),
+              size: 19,
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                'All clear · No urgent branch alerts right now',
+                style: TextStyle(
+                  color: scheme.onSurface,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Icon(
+              Icons.notifications_active_outlined,
+              size: 16,
+              color: scheme.error,
+            ),
+            const SizedBox(width: 6),
+            Text(
+              'Attention Needed (${items.length})',
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w800,
+                color: scheme.onSurface,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: [
+              for (var i = 0; i < items.length; i++) ...[
+                if (i > 0) const SizedBox(width: 8),
+                _buildAlertChip(context, items[i]),
+              ],
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildAlertChip(BuildContext context, Map<String, dynamic> item) {
+    final scheme = Theme.of(context).colorScheme;
+    final severity = item['severity']?.toString() ?? 'info';
+    final color = switch (severity) {
+      'critical' => scheme.error,
+      'warning' => const Color(0xFFD97706),
+      _ => scheme.primary,
+    };
+    final icon = switch (severity) {
+      'critical' => Icons.warning_amber_rounded,
+      'warning' => Icons.pending_actions_rounded,
+      _ => Icons.info_outline_rounded,
+    };
+    final moduleId = item['moduleId']?.toString() ?? '';
+    final actionId = item['actionId']?.toString() ?? '';
+    final tappable = onSelect != null && moduleId.isNotEmpty;
+
+    return Material(
+      color: color.withValues(alpha: 0.08),
+      borderRadius: BorderRadius.circular(14),
+      child: InkWell(
+        key: ValueKey('dashboard-attention-${item['id']?.toString() ?? ''}'),
+        onTap: tappable ? () => onSelect!(moduleId, actionId) : null,
+        borderRadius: BorderRadius.circular(14),
+        child: Container(
+          constraints: const BoxConstraints(maxWidth: 230),
+          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 9),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: color.withValues(alpha: 0.28)),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, color: color, size: 20),
+              const SizedBox(width: 8),
+              Flexible(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      item['title']?.toString() ?? '',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: scheme.onSurface,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    Text(
+                      item['subtitle']?.toString() ?? '',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: scheme.onSurfaceVariant,
+                        fontSize: 10,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (tappable) ...[
+                const SizedBox(width: 4),
+                Icon(Icons.chevron_right_rounded, size: 17, color: color),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ProfitPreviewCard extends StatelessWidget {
+  const _ProfitPreviewCard({
+    super.key,
+    required this.data,
+    required this.periodLabel,
+    this.onOpenReports,
+  });
+
+  final Map<String, dynamic> data;
+  final String periodLabel;
+  final VoidCallback? onOpenReports;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final netSales = (data['netSalesPaise'] as int?) ?? 0;
+    final saleReturns = (data['saleReturnsPaise'] as int?) ?? 0;
+    final cogs = (data['estimatedCogsPaise'] as int?) ?? 0;
+    final expenses = (data['operatingExpensesPaise'] as int?) ?? 0;
+    final netProfit = (data['netProfitPaise'] as int?) ?? 0;
+    final margin = data['netMarginPct'] as double?;
+    final missingCostLines = (data['missingCostLines'] as int?) ?? 0;
+    final positive = netProfit >= 0;
+    final accent = positive ? const Color(0xFF15803D) : scheme.error;
+
+    return Container(
+      padding: const EdgeInsets.all(15),
+      decoration: BoxDecoration(
+        color: scheme.surface,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: scheme.outlineVariant),
+        boxShadow: [
+          BoxShadow(
+            color: scheme.shadow.withValues(alpha: 0.04),
+            blurRadius: 14,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 36,
+                height: 36,
+                decoration: BoxDecoration(
+                  color: accent.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(11),
+                ),
+                child: Icon(
+                  positive
+                      ? Icons.trending_up_rounded
+                      : Icons.trending_down_rounded,
+                  color: accent,
+                  size: 21,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Profit Preview',
+                      style:
+                          TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+                    ),
+                    Text(
+                      '$periodLabel · Net sales − est. COGS − expenses',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: scheme.onSurfaceVariant,
+                        fontSize: 10,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (onOpenReports != null)
+                TextButton.icon(
+                  onPressed: onOpenReports,
+                  style: TextButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                  ),
+                  icon: const Icon(Icons.analytics_outlined, size: 16),
+                  label: const Text('Full P&L', style: TextStyle(fontSize: 12)),
+                ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.baseline,
+            textBaseline: TextBaseline.alphabetic,
+            children: [
+              Expanded(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    ModuleFoundation.rupees(netProfit),
+                    style: TextStyle(
+                      color: accent,
+                      fontSize: 26,
+                      fontWeight: FontWeight.w900,
+                    ),
+                  ),
+                ),
+              ),
+              if (margin != null)
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: accent.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    '${margin.toStringAsFixed(1)}% margin',
+                    style: TextStyle(
+                      color: accent,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              _metricPill(
+                context,
+                label: 'Net Sales',
+                value: ModuleFoundation.rupees(netSales),
+              ),
+              _metricPill(
+                context,
+                label: 'Est. COGS',
+                value: ModuleFoundation.rupees(cogs),
+              ),
+              _metricPill(
+                context,
+                label: 'Expenses',
+                value: ModuleFoundation.rupees(expenses),
+              ),
+              if (saleReturns > 0)
+                _metricPill(
+                  context,
+                  label: 'Returns',
+                  value: ModuleFoundation.rupees(saleReturns),
+                ),
+            ],
+          ),
+          if (missingCostLines > 0) ...[
+            const SizedBox(height: 10),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+              decoration: BoxDecoration(
+                color: const Color(0xFFD97706).withValues(alpha: 0.09),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(
+                  color: const Color(0xFFD97706).withValues(alpha: 0.25),
+                ),
+              ),
+              child: Row(
+                children: [
+                  const Icon(
+                    Icons.info_outline_rounded,
+                    size: 15,
+                    color: Color(0xFFB45309),
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      '$missingCostLines sold item line(s) have no cost price configured; COGS is estimated from available costs.',
+                      style: TextStyle(
+                        color: scheme.onSurfaceVariant,
+                        fontSize: 10,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _metricPill(
+    BuildContext context, {
+    required String label,
+    required String value,
+  }) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerHighest.withValues(alpha: 0.45),
+        borderRadius: BorderRadius.circular(11),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            label,
+            style: TextStyle(fontSize: 10, color: scheme.onSurfaceVariant),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            value,
+            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _PaymentPieCard extends StatelessWidget {
+  const _PaymentPieCard({
+    super.key,
+    required this.slices,
+    required this.periodLabel,
+  });
+
+  final List<Map<String, dynamic>> slices;
+  final String periodLabel;
+
+  static Color _sliceColor(BuildContext context, String code) {
+    final scheme = Theme.of(context).colorScheme;
+    return switch (code) {
+      'CASH' => const Color(0xFF16A34A),
+      'UPI' => scheme.primary,
+      'CARD' => const Color(0xFF0284C7),
+      'BANK' => const Color(0xFF7C3AED),
+      'PENDING' => const Color(0xFFD97706),
+      'CREDIT' => scheme.error,
+      _ => scheme.secondary,
+    };
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final totalPaise = slices.fold<int>(
+      0,
+      (sum, s) => sum + ((s['amountPaise'] as int?) ?? 0),
+    );
+    final totalTxns = slices.fold<int>(
+      0,
+      (sum, s) => sum + ((s['count'] as int?) ?? 0),
+    );
+
+    return Container(
+      padding: const EdgeInsets.all(15),
+      decoration: BoxDecoration(
+        color: scheme.surface,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: scheme.outlineVariant),
+        boxShadow: [
+          BoxShadow(
+            color: scheme.shadow.withValues(alpha: 0.04),
+            blurRadius: 14,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.pie_chart_outline_rounded,
+                  color: scheme.primary, size: 22),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Payment Method Mix',
+                      style:
+                          TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+                    ),
+                    Text(
+                      '$periodLabel · Confirmed, pending & credit split',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: scheme.onSurfaceVariant,
+                        fontSize: 10,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          if (slices.isEmpty || totalPaise <= 0)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 14),
+              child: Text(
+                'No sales payment data recorded for $periodLabel.',
+                style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 12),
+              ),
+            )
+          else
+            LayoutBuilder(
+              builder: (context, bounds) {
+                final donut = SizedBox(
+                  width: 132,
+                  height: 132,
+                  child: Stack(
+                    alignment: Alignment.center,
+                    children: [
+                      CustomPaint(
+                        key: const ValueKey('dashboard-payment-pie-chart'),
+                        size: const Size(132, 132),
+                        painter: _DonutPainter(
+                          values: [
+                            for (final s in slices)
+                              ((s['amountPaise'] as int?) ?? 0).toDouble(),
+                          ],
+                          colors: [
+                            for (final s in slices)
+                              _sliceColor(
+                                context,
+                                s['code']?.toString() ?? 'OTHER',
+                              ),
+                          ],
+                          trackColor: scheme.outlineVariant.withValues(
+                            alpha: 0.25,
+                          ),
+                        ),
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.all(22),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                ModuleFoundation.rupees(totalPaise),
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w900,
+                                  fontSize: 13,
+                                ),
+                              ),
+                            ),
+                            Text(
+                              '$totalTxns entries',
+                              style: TextStyle(
+                                color: scheme.onSurfaceVariant,
+                                fontSize: 9,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+
+                final legend = Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    for (final s in slices) ...[
+                      _legendRow(
+                        context,
+                        color: _sliceColor(
+                          context,
+                          s['code']?.toString() ?? 'OTHER',
+                        ),
+                        label: s['label']?.toString() ?? '',
+                        amountPaise: (s['amountPaise'] as int?) ?? 0,
+                        pct: totalPaise <= 0
+                            ? 0.0
+                            : (((s['amountPaise'] as int?) ?? 0) * 100.0) /
+                                totalPaise,
+                      ),
+                      const SizedBox(height: 7),
+                    ],
+                  ],
+                );
+
+                if (bounds.maxWidth < 310) {
+                  return Column(
+                    children: [
+                      Center(child: donut),
+                      const SizedBox(height: 12),
+                      legend,
+                    ],
+                  );
+                }
+                return Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    donut,
+                    const SizedBox(width: 16),
+                    Expanded(child: legend),
+                  ],
+                );
+              },
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _legendRow(
+    BuildContext context, {
+    required Color color,
+    required String label,
+    required int amountPaise,
+    required double pct,
+  }) {
+    final scheme = Theme.of(context).colorScheme;
+    return Row(
+      children: [
+        Container(
+          width: 10,
+          height: 10,
+          decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+        ),
+        const SizedBox(width: 7),
+        Expanded(
+          child: Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+          ),
+        ),
+        const SizedBox(width: 6),
+        Text(
+          '${pct.toStringAsFixed(0)}%',
+          style: TextStyle(
+            fontSize: 11,
+            fontWeight: FontWeight.w700,
+            color: scheme.onSurfaceVariant,
+          ),
+        ),
+        const SizedBox(width: 8),
+        Text(
+          ModuleFoundation.rupees(amountPaise),
+          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
+        ),
+      ],
+    );
+  }
+}
+
+class _DonutPainter extends CustomPainter {
+  const _DonutPainter({
+    required this.values,
+    required this.colors,
+    required this.trackColor,
+  });
+
+  final List<double> values;
+  final List<Color> colors;
+  final Color trackColor;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = Offset(size.width / 2, size.height / 2);
+    const strokeWidth = 18.0;
+    final radius = (math.min(size.width, size.height) - strokeWidth) / 2;
+    if (radius <= 0) return;
+
+    final rect = Rect.fromCircle(center: center, radius: radius);
+    final total = values.fold<double>(0.0, (a, b) => a + math.max(0.0, b));
+
+    final trackPaint = Paint()
+      ..color = trackColor
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = strokeWidth;
+    canvas.drawArc(rect, 0, math.pi * 2, false, trackPaint);
+
+    if (total <= 0) return;
+    var startAngle = -math.pi / 2;
+    final nonZeroCount = values.where((v) => v > 0).length;
+    final gap = nonZeroCount > 1 ? 0.04 : 0.0;
+
+    for (var i = 0; i < values.length; i++) {
+      final v = values[i];
+      if (v <= 0) continue;
+      final fullSweep = (v / total) * math.pi * 2;
+      final sweep = math.max(0.02, fullSweep - gap);
+      final paint = Paint()
+        ..color = colors[i % colors.length]
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = strokeWidth
+        ..strokeCap = StrokeCap.butt;
+      canvas.drawArc(rect, startAngle + gap / 2, sweep, false, paint);
+      startAngle += fullSweep;
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _DonutPainter other) =>
+      trackColor != other.trackColor ||
+      !listEquals(values, other.values) ||
+      !listEquals(colors, other.colors);
+}
+
 IconData _icon(String? name) => switch (name) {
-  'show_chart' => Icons.storefront_outlined,
-  'qr_code' => Icons.qr_code_2_outlined,
-  'warning' => Icons.warning_amber_rounded,
-  'payments' => Icons.savings_outlined,
-  'receipt' => Icons.receipt_long_outlined,
-  'list' => Icons.account_balance_wallet_outlined,
-  'shopping_bag' => Icons.shopping_cart_outlined,
-  'wallet' => Icons.point_of_sale_outlined,
-  _ => Icons.dashboard_outlined,
-};
+      'show_chart' => Icons.storefront_outlined,
+      'qr_code' => Icons.qr_code_2_outlined,
+      'warning' => Icons.warning_amber_rounded,
+      'payments' => Icons.savings_outlined,
+      'receipt' => Icons.receipt_long_outlined,
+      'list' => Icons.account_balance_wallet_outlined,
+      'shopping_bag' => Icons.shopping_cart_outlined,
+      'wallet' => Icons.point_of_sale_outlined,
+      _ => Icons.dashboard_outlined,
+    };
 
 // Semantic accent colors come from the selected global ColorScheme.
 Color _accent(BuildContext context, String? name) {
@@ -992,103 +1895,109 @@ class _FeaturedKpiCard extends StatelessWidget {
       onTap: onTap,
       borderRadius: BorderRadius.circular(23),
       child: Container(
-      key: ValueKey('dashboard-kpi-${data['title']?.toString() ?? ''}'),
-      constraints: const BoxConstraints(minHeight: 147),
-      clipBehavior: Clip.antiAlias,
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(23),
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [color, Color.lerp(color, scheme.secondary, 0.65)!],
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: color.withValues(alpha: 0.17),
-            blurRadius: 22,
-            offset: const Offset(0, 8),
+        key: ValueKey('dashboard-kpi-${data['title']?.toString() ?? ''}'),
+        constraints: const BoxConstraints(minHeight: 147),
+        clipBehavior: Clip.antiAlias,
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(23),
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [color, Color.lerp(color, scheme.secondary, 0.65)!],
           ),
-        ],
-      ),
-      child: Stack(
-        children: [
-          Positioned(
-            right: -40,
-            bottom: -112,
-            child: Container(
-              width: 220,
-              height: 220,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                border: Border.all(color: Colors.white.withValues(alpha: 0.12), width: 28),
+          boxShadow: [
+            BoxShadow(
+              color: color.withValues(alpha: 0.17),
+              blurRadius: 22,
+              offset: const Offset(0, 8),
+            ),
+          ],
+        ),
+        child: Stack(
+          children: [
+            Positioned(
+              right: -40,
+              bottom: -112,
+              child: Container(
+                width: 220,
+                height: 220,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  border: Border.all(
+                    color: Colors.white.withValues(alpha: 0.12),
+                    width: 28,
+                  ),
+                ),
               ),
             ),
-          ),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 19, vertical: 21),
-            child: Row(
-              children: [
-                Container(
-                  width: 55,
-                  height: 61,
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    color: Colors.white.withValues(alpha: 0.18),
-                    borderRadius: BorderRadius.circular(18),
-                    border: Border.all(color: Colors.white.withValues(alpha: 0.16)),
-                  ),
-                  child: const Icon(
-                    Icons.storefront_rounded,
-                    color: Colors.white,
-                    size: 36,
-                  ),
-                ),
-                const SizedBox(width: 13),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        data['title']?.toString() ?? '',
-                        style: TextStyle(
-                          color: Colors.white.withValues(alpha: 0.92),
-                          fontSize: 14,
-                          fontWeight: FontWeight.w600,
-                        ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 19, vertical: 21),
+              child: Row(
+                children: [
+                  Container(
+                    width: 55,
+                    height: 61,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.18),
+                      borderRadius: BorderRadius.circular(18),
+                      border: Border.all(
+                        color: Colors.white.withValues(alpha: 0.16),
                       ),
-                      const SizedBox(height: 6),
-                      FittedBox(
-                        fit: BoxFit.scaleDown,
-                        alignment: Alignment.centerLeft,
-                        child: Text(
-                          data['value']?.toString() ?? '',
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 30,
-                            fontWeight: FontWeight.w800,
+                    ),
+                    child: const Icon(
+                      Icons.storefront_rounded,
+                      color: Colors.white,
+                      size: 36,
+                    ),
+                  ),
+                  const SizedBox(width: 13),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          data['title']?.toString() ?? '',
+                          style: TextStyle(
+                            color: Colors.white.withValues(alpha: 0.92),
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
                           ),
                         ),
-                      ),
-                      const SizedBox(height: 5),
-                      Text(
-                        data['description']?.toString() ?? '',
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: Colors.white.withValues(alpha: 0.86),
-                          fontSize: 11,
+                        const SizedBox(height: 6),
+                        FittedBox(
+                          fit: BoxFit.scaleDown,
+                          alignment: Alignment.centerLeft,
+                          child: Text(
+                            data['value']?.toString() ?? '',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 30,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
                         ),
-                      ),
-                    ],
+                        const SizedBox(height: 5),
+                        Text(
+                          data['description']?.toString() ?? '',
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: Colors.white.withValues(alpha: 0.86),
+                            fontSize: 11,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
-    ));
+    );
   }
 }
 
@@ -1106,73 +2015,75 @@ class _KpiCard extends StatelessWidget {
       onTap: onTap,
       borderRadius: BorderRadius.circular(19),
       child: Container(
-      key: ValueKey('dashboard-kpi-${data['title']?.toString() ?? ''}'),
-      decoration: BoxDecoration(
-        color: Color.alphaBlend(accent.withValues(alpha: 0.035), scheme.surface),
-        borderRadius: BorderRadius.circular(19),
-        border: Border.all(color: accent.withValues(alpha: 0.16)),
-        boxShadow: [
-          BoxShadow(
-            color: scheme.shadow.withValues(alpha: 0.035),
-            blurRadius: 10,
-            offset: const Offset(0, 3),
-          ),
-        ],
-      ),
-      padding: const EdgeInsets.all(10),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // Row 1: full-width title, separate from the icon and amount.
-          Text(
-            data['title']?.toString() ?? '',
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              color: scheme.onSurface,
-              fontSize: 11,
-              fontWeight: FontWeight.w700,
+        key: ValueKey('dashboard-kpi-${data['title']?.toString() ?? ''}'),
+        decoration: BoxDecoration(
+          color:
+              Color.alphaBlend(accent.withValues(alpha: 0.035), scheme.surface),
+          borderRadius: BorderRadius.circular(19),
+          border: Border.all(color: accent.withValues(alpha: 0.16)),
+          boxShadow: [
+            BoxShadow(
+              color: scheme.shadow.withValues(alpha: 0.035),
+              blurRadius: 10,
+              offset: const Offset(0, 3),
             ),
-          ),
-          const SizedBox(height: 5),
-          // Row 2: larger icon on the left, amount on the right.
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              _IconTile(name: name),
-              const SizedBox(width: 8),
-              Expanded(
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    data['value']?.toString() ?? '',
-                    maxLines: 1,
-                    style: TextStyle(
-                      color: scheme.onSurface,
-                      fontSize: 20,
-                      fontWeight: FontWeight.w800,
+          ],
+        ),
+        padding: const EdgeInsets.all(10),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // Row 1: full-width title, separate from the icon and amount.
+            Text(
+              data['title']?.toString() ?? '',
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: scheme.onSurface,
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: 5),
+            // Row 2: larger icon on the left, amount on the right.
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                _IconTile(name: name),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      data['value']?.toString() ?? '',
+                      maxLines: 1,
+                      style: TextStyle(
+                        color: scheme.onSurface,
+                        fontSize: 20,
+                        fontWeight: FontWeight.w800,
+                      ),
                     ),
                   ),
                 ),
-              ),
-            ],
-          ),
-          const Spacer(),
-          // Row 3: full-width description at the bottom.
-          Text(
-            data['description']?.toString() ?? '',
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              color: scheme.onSurfaceVariant,
-              fontSize: 10,
-              height: 1.25,
+              ],
             ),
-          ),
-        ],
+            const Spacer(),
+            // Row 3: full-width description at the bottom.
+            Text(
+              data['description']?.toString() ?? '',
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: scheme.onSurfaceVariant,
+                fontSize: 10,
+                height: 1.25,
+              ),
+            ),
+          ],
+        ),
       ),
-    ));
+    );
   }
 }
 
@@ -1188,40 +2099,50 @@ class _CashCard extends StatelessWidget {
       onTap: onTap,
       borderRadius: BorderRadius.circular(19),
       child: Container(
-      key: ValueKey('dashboard-kpi-${data['title']?.toString() ?? ''}'),
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: scheme.primary.withValues(alpha: 0.055),
-        borderRadius: BorderRadius.circular(19),
-        border: Border.all(color: scheme.primary.withValues(alpha: 0.18)),
-      ),
-      child: Row(
-        children: [
-          _IconTile(name: data['icon']?.toString(), large: true),
-          const SizedBox(width: 13),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  data['title']?.toString() ?? '',
-                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
-                ),
-                const SizedBox(height: 3),
-                Text(
-                  data['value']?.toString() ?? '',
-                  style: const TextStyle(fontSize: 23, fontWeight: FontWeight.w800),
-                ),
-                Text(
-                  data['description']?.toString() ?? '',
-                  style: TextStyle(fontSize: 10, color: scheme.onSurfaceVariant),
-                ),
-              ],
+        key: ValueKey('dashboard-kpi-${data['title']?.toString() ?? ''}'),
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: scheme.primary.withValues(alpha: 0.055),
+          borderRadius: BorderRadius.circular(19),
+          border: Border.all(color: scheme.primary.withValues(alpha: 0.18)),
+        ),
+        child: Row(
+          children: [
+            _IconTile(name: data['icon']?.toString(), large: true),
+            const SizedBox(width: 13),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    data['title']?.toString() ?? '',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    data['value']?.toString() ?? '',
+                    style: const TextStyle(
+                      fontSize: 23,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  Text(
+                    data['description']?.toString() ?? '',
+                    style: TextStyle(
+                      fontSize: 10,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
-    ));
+    );
   }
 }
 
@@ -1240,10 +2161,13 @@ class _QuickSummary extends StatelessWidget {
           children: [
             for (final item in items)
               Container(
-                key: ValueKey('dashboard-summary-${item['title']?.toString() ?? ''}'),
+                key: ValueKey(
+                  'dashboard-summary-${item['title']?.toString() ?? ''}',
+                ),
                 width: (constraints.maxWidth - 16) / 3,
                 constraints: const BoxConstraints(minHeight: 116),
-                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 14),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 7, vertical: 14),
                 decoration: BoxDecoration(
                   color: scheme.surface,
                   borderRadius: BorderRadius.circular(16),
@@ -1262,14 +2186,20 @@ class _QuickSummary extends StatelessWidget {
                       item['title']?.toString() ?? '',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 10),
+                      style: TextStyle(
+                        color: scheme.onSurfaceVariant,
+                        fontSize: 10,
+                      ),
                     ),
                     const SizedBox(height: 4),
                     FittedBox(
                       fit: BoxFit.scaleDown,
                       child: Text(
                         item['value']?.toString() ?? '',
-                        style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800),
+                        style: const TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w800,
+                        ),
                       ),
                     ),
                   ],
@@ -1289,10 +2219,10 @@ class _TrendPoint {
   final String display;
 
   factory _TrendPoint.fromJson(Map<String, dynamic> raw) => _TrendPoint(
-    raw['label']?.toString() ?? '',
-    (raw['value'] as num?)?.toDouble() ?? 0.0,
-    raw['display']?.toString() ?? '',
-  );
+        raw['label']?.toString() ?? '',
+        (raw['value'] as num?)?.toDouble() ?? 0.0,
+        raw['display']?.toString() ?? '',
+      );
 }
 
 class _TrendCard extends StatefulWidget {
@@ -1356,7 +2286,10 @@ class _TrendCardState extends State<_TrendCard> {
               Expanded(
                 child: Text(
                   widget.data['title']?.toString() ?? '',
-                  style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w800,
+                    fontSize: 16,
+                  ),
                 ),
               ),
               if (widget.onOpen != null)
@@ -1390,7 +2323,10 @@ class _TrendCardState extends State<_TrendCard> {
                       ),
                       Text(
                         active.label,
-                        style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 11),
+                        style: TextStyle(
+                          color: scheme.onSurfaceVariant,
+                          fontSize: 11,
+                        ),
                       ),
                     ],
                   ),
@@ -1455,7 +2391,10 @@ class _TrendCardState extends State<_TrendCard> {
                         points[i].label,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 9, color: scheme.onSurfaceVariant),
+                        style: TextStyle(
+                          fontSize: 9,
+                          color: scheme.onSurfaceVariant,
+                        ),
                       ),
                     ),
                 ],
@@ -1495,7 +2434,8 @@ class _LinePainter extends CustomPainter {
     final width = math.max(1.0, size.width - left - right);
     final height = math.max(1.0, size.height - top - bottom);
     final peak = math.max(0.0, values.reduce(math.max));
-    final ceiling = peak <= 0 ? 500.0 : math.max(500.0, (peak / 500).ceil() * 500.0);
+    final ceiling =
+        peak <= 0 ? 500.0 : math.max(500.0, (peak / 500).ceil() * 500.0);
 
     for (var row = 0; row <= 4; row++) {
       final y = top + height * row / 4;
@@ -1504,7 +2444,10 @@ class _LinePainter extends CustomPainter {
           ? '${(amount / 1000).toStringAsFixed(amount % 1000 == 0 ? 0 : 1)}K'
           : amount.toStringAsFixed(0);
       final tp = TextPainter(
-        text: TextSpan(text: label, style: TextStyle(fontSize: 9, color: axisText)),
+        text: TextSpan(
+          text: label,
+          style: TextStyle(fontSize: 9, color: axisText),
+        ),
         textDirection: TextDirection.ltr,
       )..layout();
       tp.paint(canvas, Offset(0, y - tp.height / 2));
@@ -1558,8 +2501,16 @@ class _LinePainter extends CustomPainter {
         ..strokeJoin = StrokeJoin.round,
     );
     for (var i = 0; i < dots.length; i++) {
-      canvas.drawCircle(dots[i], i == chosen ? 5.2 : 3.6, Paint()..color = stroke);
-      canvas.drawCircle(dots[i], i == chosen ? 2.7 : 1.8, Paint()..color = Colors.white);
+      canvas.drawCircle(
+        dots[i],
+        i == chosen ? 5.2 : 3.6,
+        Paint()..color = stroke,
+      );
+      canvas.drawCircle(
+        dots[i],
+        i == chosen ? 2.7 : 1.8,
+        Paint()..color = Colors.white,
+      );
     }
   }
 
