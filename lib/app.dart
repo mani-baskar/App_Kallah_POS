@@ -22,6 +22,7 @@ import 'activation/secure_device_store.dart';
 import 'core/common/app_data_provider.dart';
 import 'core/common/test_page.dart';
 import 'core/common/notification/notification_engine.dart';
+import 'core/common/notification/notification_native_adapter.dart';
 import 'core/common/whatsapp_share.dart';
 import 'core/common/instagram_share.dart';
 import 'core/common/controlling/controlling_engine.dart';
@@ -415,6 +416,9 @@ class _KallahAppState extends State<KallahApp>
   final TextEditingController _instagramMetaAppId = TextEditingController();
   List<SystemNotice> _systemNotices = [];
   NotificationEngine? _notifications;
+  PlatformNotificationNativeAdapter? _nativeNotificationAdapter;
+  StreamSubscription<NotificationEntry>? _nativeTapSubscription;
+  bool _pendingNativeDrawer = false;
   StreamSubscription<List<NotificationEntry>>? _notificationSubscription;
   StreamSubscription<NotificationEntry>? _popupSubscription;
   List<NotificationEntry> _notificationEntries = const [];
@@ -692,7 +696,9 @@ class _KallahAppState extends State<KallahApp>
     NotificationEngine? notificationEngine;
     if (database.userId != null && database.deviceId != null &&
         database.tenantUid?.isNotEmpty == true && database.branchUid?.isNotEmpty == true) {
-      final engine = NotificationEngine.forSession(database);
+      final nativeAdapter = !kIsWeb && (Platform.isAndroid || Platform.isWindows)
+          ? (_nativeNotificationAdapter ??= PlatformNotificationNativeAdapter()) : null;
+      final engine = NotificationEngine.forSession(database, nativeAdapter: nativeAdapter);
       notificationEngine = engine;
       _notifications = engine;
       engine.attach();
@@ -706,6 +712,12 @@ class _KallahAppState extends State<KallahApp>
         if (mounted && identical(_notifications, engine)) {
           setState(() => _notificationEntries = entries);
         }
+      });
+      _nativeTapSubscription = engine.nativeTaps.listen((entry) {
+        if (!mounted || !identical(_notifications, engine)) return;
+        // A validated native tap opens the drawer, never a business action.
+        _pendingNativeDrawer = true;
+        _showPendingNativeDrawer();
       });
       _popupSubscription = engine.popups.listen((entry) {
         if (!mounted || !identical(_notifications, engine)) return;
@@ -741,10 +753,48 @@ class _KallahAppState extends State<KallahApp>
     if (state == null || state == AppLifecycleState.resumed) worker.resume();
   }
 
-  Future<void> _stopController() async {
+  void _showPendingNativeDrawer() {
+    if (!_pendingNativeDrawer || !mounted || _loading || _activationSession == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_pendingNativeDrawer || _activationSession == null) return;
+      if (_workspaceFullscreen) {
+        setState(() => _workspaceFullscreen = false);
+        _showPendingNativeDrawer();
+        return;
+      }
+      final scaffold = _scaffoldKey.currentState;
+      if (scaffold == null) return;
+      _pendingNativeDrawer = false;
+      scaffold.openEndDrawer();
+    });
+  }
+
+  Future<void> _cancelUnscopedNativeNotifications() async {
+    if (kIsWeb || !Platform.isAndroid) return;
+    try {
+      final adapter = _nativeNotificationAdapter ??= PlatformNotificationNativeAdapter();
+      await adapter.initialize((_) {});
+      await adapter.cancelAll();
+    } catch (_) {
+      // OS cancellation can fail; native notifications contain only generic text.
+    }
+  }
+
+  Future<void> _stopController({bool revokeNative = false}) async {
     final worker = _controller;
+    final notifications = _notifications;
     _controller = null;
     _notifications = null;
+    _pendingNativeDrawer = false;
+    await _nativeTapSubscription?.cancel();
+    _nativeTapSubscription = null;
+    if (revokeNative) {
+      if (notifications != null) {
+        await notifications.revokeNativeNotifications();
+      } else {
+        await _cancelUnscopedNativeNotifications();
+      }
+    }
     await _notificationSubscription?.cancel();
     await _popupSubscription?.cancel();
     _notificationSubscription = null;
@@ -786,8 +836,11 @@ class _KallahAppState extends State<KallahApp>
         _startController(database, session, installationUid: installationUid);
         _scheduleActivationExpiryCheck();
         _initialize();
+      } else {
+        await _cancelUnscopedNativeNotifications();
       }
     } catch (error) {
+      await _cancelUnscopedNativeNotifications();
       await database?.close();
       if (!mounted) return;
       setState(() {
@@ -865,7 +918,7 @@ class _KallahAppState extends State<KallahApp>
       setState(() => _activationSession = verified);
     } catch (error) {
       _activationExpiryTimer?.cancel();
-      await _stopController();
+      await _stopController(revokeNative: true);
       final database = _database;
       _database = null;
       await database?.close();
@@ -956,6 +1009,7 @@ class _KallahAppState extends State<KallahApp>
         _loading = false;
       });
       _controller?.selectPage(_selectedId);
+      _showPendingNativeDrawer();
       unawaited(_syncWindowsTitleBar());
     } catch (error) {
       if (!mounted) return;

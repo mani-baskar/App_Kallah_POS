@@ -101,7 +101,7 @@ abstract final class MigrationManager {
       'SELECT request_hash,local_seq FROM syn_replica_commands',
       'SELECT epoch,applied_seq FROM syn_replica_checkpoints',
       'SELECT notification_uid,tenant_uid,branch_uid FROM sys_notifications',
-      'SELECT notification_uid,user_uid,device_uid FROM sys_notification_receipts',
+      'SELECT notification_uid,user_uid,device_uid,native_id,native_token,native_status,native_settings FROM sys_notification_receipts',
     ]) {
       await db.rawQuery('$query LIMIT 0');
     }
@@ -216,6 +216,9 @@ abstract final class MigrationManager {
     }
     if (oldVersion < 8 && newVersion >= 8) {
       await DatabaseTables.createVersion8Notifications(db);
+    }
+    if (oldVersion < 9 && newVersion >= 9) {
+      await DatabaseTables.createVersion9NativeNotifications(db);
     }
     await _validate(db);
   }

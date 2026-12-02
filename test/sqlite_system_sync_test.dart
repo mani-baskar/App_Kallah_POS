@@ -380,7 +380,7 @@ void main() {
             .map((row) => row['name'] as String)
             .toSet();
 
-        expect(DatabaseTables.version, 8);
+        expect(DatabaseTables.version, 9);
         expect(DatabaseTables.version7TableRenames.length, 25);
         for (final entry in DatabaseTables.version7TableRenames.entries) {
           expect(tableNames, contains(entry.value), reason: entry.value);
@@ -435,7 +435,7 @@ void main() {
         expect(await migrated.rawQuery('PRAGMA foreign_key_check'), isEmpty);
         expect(
           (await migrated.rawQuery('PRAGMA user_version')).single['user_version'],
-          8,
+          9,
         );
       } finally {
         await database.close();

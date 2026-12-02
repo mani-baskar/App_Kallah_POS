@@ -2,6 +2,8 @@ import 'dart:convert';
 
 enum NotificationPriority { info, success, warning, critical }
 enum NotificationDelivery { inApp, popup, system }
+enum NativeNotificationPermission { granted, denied, osManaged, unavailable }
+enum NativeNotificationStatus { none, scheduled, submitting, submitted, cancelled, failed }
 
 /// Each nonempty dimension must match; tenant and branch are implicit.
 class NotificationTarget {
@@ -41,13 +43,15 @@ class NotificationEntry {
         jsonDecode(row['payload_json'] as String) as Map<String, dynamic>),
       dismissible = row['is_dismissible'] == 1,
       read = row['read_at_ms'] != null,
-      delivered = row['delivered_at_ms'] != null;
+      delivered = row['delivered_at_ms'] != null,
+      nativeStatus = NativeNotificationStatus.values.byName(row['native_status'] as String? ?? 'none');
   final String uid, source, eventKey, title, message;
   final NotificationPriority priority;
   final NotificationDelivery delivery;
   final String? actionKey;
   final Map<String, dynamic> payload;
   final bool dismissible, read, delivered;
+  final NativeNotificationStatus nativeStatus;
   bool get isSystemNotice => source == 'system.sync';
 }
 

@@ -2,7 +2,7 @@ import 'package:sqflite_common/sqlite_api.dart';
 
 import '../common/sync/sync_policy.dart';
 
-// KALLAH POS — Approved hybrid SQLite schema, Version 8.
+// KALLAH POS — Approved hybrid SQLite schema, Version 9.
 //
 // The 25 legacy business tables keep the v1 capture contract. Version 6
 // adds isolated workflow, authorization and replication foundations.
@@ -29,7 +29,7 @@ import '../common/sync/sync_policy.dart';
 class DatabaseTables {
   DatabaseTables._();
 
-  static const int version = 8;
+  static const int version = 9;
   static const String suggestedFileName = 'kallah.db';
 
   // Version 7: approved three-letter table prefixes. The map is also used
@@ -1627,6 +1627,7 @@ CREATE TABLE fin_standalone_settlements (
     await createLegacySchema(db);
     await createVersion6Foundations(db);
     await createVersion8Notifications(db);
+    await createVersion9NativeNotifications(db);
   }
 
   // Local-only, no sync capture triggers.
@@ -1654,6 +1655,24 @@ CREATE TABLE IF NOT EXISTS sys_notification_receipts (
 """);
     await db.execute('CREATE INDEX IF NOT EXISTS ix_notifications_due ON sys_notifications(tenant_uid,branch_uid,scheduled_at_ms,expires_at_ms)');
     await db.execute('CREATE INDEX IF NOT EXISTS ix_notification_receipts_recipient ON sys_notification_receipts(user_uid,device_uid,notification_uid)');
+  }
+
+  // Native dispatch metadata is local to the recipient; no business capture.
+  static Future<void> createVersion9NativeNotifications(Database db) async {
+    final columns = (await db.rawQuery('PRAGMA table_info(sys_notification_receipts)'))
+        .map((row) => row['name']).toSet();
+    for (final column in const <String, String>{
+      'native_id': 'INTEGER',
+      'native_token': 'TEXT',
+      'native_status': "TEXT NOT NULL DEFAULT 'none'",
+      'native_settings': 'TEXT',
+    }.entries) {
+      if (!columns.contains(column.key)) {
+        await db.execute('ALTER TABLE sys_notification_receipts ADD COLUMN ${column.key} ${column.value}');
+      }
+    }
+    await db.execute('CREATE UNIQUE INDEX IF NOT EXISTS ux_notification_native_id ON sys_notification_receipts(native_id)');
+    await db.execute('CREATE UNIQUE INDEX IF NOT EXISTS ux_notification_native_token ON sys_notification_receipts(native_token)');
   }
 
   static Future<void> createLegacySchema(Database db) async {

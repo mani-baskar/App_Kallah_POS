@@ -1,9 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:developer' as developer;
+import 'dart:math';
 import 'package:sqflite_common/sqlite_api.dart';
 import '../../database/app_database.dart';
 import 'notification_models.dart';
+import 'notification_native_adapter.dart';
 
 export 'notification_models.dart';
 
@@ -17,13 +19,15 @@ class NotificationEngine {
     required this.deviceUid, required this.userUid,
     required Future<NotificationAccess?> Function() access,
     DateTime Function()? clock,
-  }) : _open = open, _access = access, _clock = clock ?? DateTime.now {
+    NotificationNativeAdapter? nativeAdapter,
+  }) : _open = open, _access = access, _clock = clock ?? DateTime.now, _native = nativeAdapter {
     if ([tenantUid, branchUid, deviceUid, userUid].any((s) => s.trim().isEmpty)) {
       throw ArgumentError('Verified notification identity required');
     }
   }
 
-  factory NotificationEngine.forSession(AppDatabase database) => NotificationEngine(
+  factory NotificationEngine.forSession(AppDatabase database, {NotificationNativeAdapter? nativeAdapter}) => NotificationEngine(
+    nativeAdapter: nativeAdapter,
     open: database.open, tenantUid: database.tenantUid ?? '',
     branchUid: database.branchUid ?? '', deviceUid: database.deviceId?.toString() ?? '',
     userUid: database.userId?.toString() ?? '',
@@ -66,6 +70,14 @@ class NotificationEngine {
   final Future<Database> Function() _open;
   final Future<NotificationAccess?> Function() _access;
   final DateTime Function() _clock;
+  final NotificationNativeAdapter? _native;
+  final _nativeTaps = StreamController<NotificationEntry>.broadcast();
+  final _pendingNativeTokens = <String>{};
+  bool _nativeReady = false, _nativeRevoked = false;
+  NativeNotificationPermission _nativePermission = NativeNotificationPermission.unavailable;
+  NativeNotificationPermission get nativePermission => _nativePermission;
+  bool get supportsBackgroundScheduling => _native?.supportsBackgroundScheduling ?? false;
+  Stream<NotificationEntry> get nativeTaps => _nativeTaps.stream;
   final String tenantUid, branchUid, deviceUid, userUid;
   final _changes = StreamController<List<NotificationEntry>>.broadcast();
   final _popups = StreamController<NotificationEntry>.broadcast();
@@ -123,6 +135,7 @@ class NotificationEngine {
     if (identical(_active, this)) _active = null;
     await _tail;
     _actions.clear();
+    await _nativeTaps.close();
     await _popups.close();
     await _changes.close();
   }
@@ -139,8 +152,8 @@ class NotificationEngine {
     DateTime? scheduledAt, DateTime? expiresAt, bool dismissible = true,
   }) => _serial(() async {
     if (source == 'system.sync') throw ArgumentError('Reserved source');
-    if (delivery == NotificationDelivery.system) {
-      throw UnsupportedError('Native delivery is not enabled in Phase 1');
+    if (delivery == NotificationDelivery.system && _native == null) {
+      throw UnsupportedError('Native notification adapter unavailable');
     }
     if (await _access() == null) throw StateError('Notification access denied');
     final now = _now;
@@ -264,6 +277,7 @@ class NotificationEngine {
     final generation = _generation;
     final access = await _access();
     if (access == null) {
+      await _cancelNativeAll();
       _entries = const [];
       if (_running && !_closed) _changes.add(_entries);
       return;
@@ -272,7 +286,7 @@ class NotificationEngine {
     await _loadPreferences(db);
     final now = _now;
     final rows = await db.rawQuery(
-      'SELECT n.*,r.delivered_at_ms,r.read_at_ms,r.dismissed_at_ms '
+      'SELECT n.*,r.delivered_at_ms,r.read_at_ms,r.dismissed_at_ms,r.native_id,r.native_token,r.native_status,r.native_settings '
       'FROM sys_notifications n LEFT JOIN sys_notification_receipts r '
       'ON r.notification_uid=n.notification_uid AND r.user_uid=? AND r.device_uid=? '
       'WHERE n.tenant_uid=? AND n.branch_uid=? AND n.cancelled_at_ms IS NULL '
@@ -280,6 +294,7 @@ class NotificationEngine {
       "ORDER BY CASE n.priority WHEN 'critical' THEN 0 WHEN 'warning' THEN 1 ELSE 2 END, n.created_at_ms DESC",
       [userUid, deviceUid, tenantUid, branchUid, now]);
     final visible = <NotificationEntry>[], popup = <NotificationEntry>[];
+    final nativeCandidates = <Map<String, Object?>>[];
     int? next;
     void wake(int? at) {
       if (at != null && at > now && (next == null || at < next!)) next = at;
@@ -293,6 +308,9 @@ class NotificationEngine {
         if (!_preferences.enabled && entry.dismissible && !entry.isSystemNotice) continue;
         final due = row['scheduled_at_ms'] as int;
         wake(row['expires_at_ms'] as int?);
+        if (entry.delivery == NotificationDelivery.system && !entry.read && _preferences.enabled) {
+          nativeCandidates.add(row);
+        }
         if (due > now) { wake(due); continue; }
         visible.add(entry);
         if (!entry.delivered) {
@@ -303,7 +321,42 @@ class NotificationEngine {
       }
     });
     if (!_running || _closed || generation != _generation) return;
-    _entries = List.unmodifiable(visible);
+    // Native errors must not hide or roll back local notifications.
+    try {
+      await _reconcileNative(db, nativeCandidates, now);
+    } catch (error, stack) {
+      developer.log('Native notification reconciliation failed', error: error,
+        stackTrace: stack, name: 'NotificationEngine');
+    }
+    if (!_running || _closed || generation != _generation) return;
+    // Re-read native status after dispatch and consume authenticated tap tokens.
+    final updated = <NotificationEntry>[];
+    for (final entry in visible) {
+      if (entry.delivery != NotificationDelivery.system) {
+        updated.add(entry);
+        continue;
+      }
+      final receipt = await db.query('sys_notification_receipts',
+        where: 'notification_uid=? AND user_uid=? AND device_uid=?',
+        whereArgs: [entry.uid, userUid, deviceUid], limit: 1);
+      final original = rows.firstWhere((row) => row['notification_uid'] == entry.uid);
+      final current = <String, Object?>{...original, if (receipt.isNotEmpty) ...receipt.single};
+      final token = current['native_token'] as String?;
+      if (token != null && _pendingNativeTokens.remove(token) &&
+          current['native_status'] != 'cancelled' && _preferences.enabled) {
+        await _receipt(db, entry.uid, {'read_at_ms': _now});
+        current['read_at_ms'] = _now;
+        final tapped = NotificationEntry.fromRow(current);
+        updated.add(tapped);
+        if (_running && !_closed && generation == _generation) _nativeTaps.add(tapped);
+      } else {
+        updated.add(NotificationEntry.fromRow(current));
+      }
+    }
+    // Never carry an unauthorized/stale token into another policy or session.
+    _pendingNativeTokens.clear();
+    if (!_running || _closed || generation != _generation) return;
+    _entries = List.unmodifiable(updated);
     _changes.add(_entries);
     for (final item in popup) { _popups.add(item); }
     if (next != null) {
@@ -313,11 +366,171 @@ class NotificationEngine {
     }
   }
 
+  Future<void> _ensureNative() async {
+    final native = _native;
+    if (native == null || _nativeReady) return;
+    await native.initialize((token) {
+      if (_closed || _nativeRevoked) return;
+      _pendingNativeTokens.add(token);
+      if (_running) _background(refresh());
+    });
+    _nativeReady = true;
+  }
+
+  /// Permission prompts must be invoked by an explicit UI interaction.
+  Future<NativeNotificationPermission> checkNativePermission({bool request = false}) async {
+    final native = _native;
+    if (native == null || _closed || _nativeRevoked) return NativeNotificationPermission.unavailable;
+    try {
+      await _ensureNative();
+      _nativePermission = await native.permission(request: request);
+      if (_running) await refresh();
+      return _nativePermission;
+    } catch (error, stack) {
+      developer.log('Native notification permission unavailable', error: error,
+        stackTrace: stack, name: 'NotificationEngine');
+      return NativeNotificationPermission.unavailable;
+    }
+  }
+
+  Future<bool> requestExactAlarmPermission() async {
+    final native = _native;
+    if (native == null || !supportsBackgroundScheduling || _closed || _nativeRevoked) return false;
+    try {
+      await _ensureNative();
+      final granted = await native.requestExactAlarmPermission();
+      if (_running) await refresh();
+      return granted;
+    } catch (_) { return false; }
+  }
+
+  Future<void> _cancelNativeAll() async {
+    final native = _native;
+    if (native == null) return;
+    try {
+      await _ensureNative();
+      await native.cancelAll();
+      final db = await _open();
+      // The DB is installation-local; clear old recipient dispatch states too.
+      await db.update('sys_notification_receipts', {'native_status': 'cancelled'},
+        where: "native_status IN ('scheduled','submitting','submitted','failed')");
+    } catch (error, stack) {
+      developer.log('Native cancellation unavailable', error: error,
+        stackTrace: stack, name: 'NotificationEngine');
+    }
+  }
+
+  /// Explicit activation rejection, not normal app shutdown.
+  Future<void> revokeNativeNotifications() {
+    _nativeRevoked = true;
+    _pendingNativeTokens.clear();
+    return _serial(_cancelNativeAll);
+  }
+
+  Future<void> _reconcileNative(Database db, List<Map<String, Object?>> candidates, int now) async {
+    final native = _native;
+    if (native == null || _nativeRevoked || !_running || _closed) return;
+    await _ensureNative();
+    _nativePermission = await native.permission();
+    final enabled = _nativePermission == NativeNotificationPermission.granted ||
+        _nativePermission == NativeNotificationPermission.osManaged;
+    final desired = <String, Map<String, Object?>>{
+      if (enabled) for (final row in candidates) row['notification_uid'] as String: row,
+    };
+    final pending = await native.pendingIds();
+    final receipts = await db.query('sys_notification_receipts',
+      where: 'native_id IS NOT NULL');
+    final ownedIds = <int>{};
+    // Cancel stale, expired, dismissed, disabled or different-recipient alarms.
+    for (final receipt in receipts) {
+      final id = receipt['native_id'] as int;
+      ownedIds.add(id);
+      final uid = receipt['notification_uid'] as String;
+      final ours = receipt['user_uid'] == userUid && receipt['device_uid'] == deviceUid;
+      if (!ours || !desired.containsKey(uid)) {
+        final status = receipt['native_status'];
+        if (pending.contains(id) || status == 'scheduled' || status == 'submitted' ||
+            status == 'submitting' || status == 'failed') {
+          try {
+            await native.cancel(id);
+            await db.update('sys_notification_receipts', {'native_status': 'cancelled'},
+              where: 'receipt_uid=?', whereArgs: [receipt['receipt_uid']]);
+          } catch (error) {
+            developer.log('Native cancellation failed: $error', name: 'NotificationEngine');
+          }
+        }
+      }
+    }
+    // A wiped/replaced local DB must not leave previous installation alarms.
+    for (final id in pending.difference(ownedIds)) {
+      try { await native.cancel(id); } catch (_) {}
+    }
+    if (!enabled || !_running || _closed || _nativeRevoked) return;
+    final settings = jsonEncode(_preferences.toJson());
+    for (final row in desired.values) {
+      if (!_running || _closed || _nativeRevoked) return;
+      final uid = row['notification_uid'] as String;
+      final due = row['scheduled_at_ms'] as int;
+      final future = due > now;
+      if (future && !native.supportsBackgroundScheduling) continue;
+      try {
+        final identity = await db.transaction((tx) async {
+          await _receipt(tx, uid, {});
+          final rows = await tx.query('sys_notification_receipts',
+            where: 'notification_uid=? AND user_uid=? AND device_uid=?',
+            whereArgs: [uid, userUid, deviceUid], limit: 1);
+          final receipt = Map<String, Object?>.of(rows.single);
+          if (receipt['native_id'] == null) {
+            final highest = (await tx.rawQuery(
+              'SELECT COALESCE(MAX(native_id),0) AS n FROM sys_notification_receipts')).single['n'] as int;
+            if (highest >= 2147483646) throw StateError('Native notification ID exhausted');
+            final rng = Random.secure();
+            final token = List.generate(16, (_) => rng.nextInt(256).toRadixString(16).padLeft(2, '0')).join();
+            final fields = {'native_id': highest + 1, 'native_token': token};
+            await _receipt(tx, uid, fields);
+            receipt.addAll(fields);
+          }
+          return receipt;
+        });
+        final id = identity['native_id'] as int;
+        final token = identity['native_token'] as String;
+        final status = identity['native_status'] as String;
+        if (!future && (status == 'scheduled' || status == 'submitting' ||
+            status == 'submitted' || pending.contains(id))) {
+          // A previously scheduled request may already have displayed while
+          // Flutter was closed. Never show it again; submission is not proof of display.
+          await _receipt(db, uid, {'native_status': 'submitted'});
+          continue;
+        }
+        if (future && pending.contains(id) && identity['native_settings'] == settings) {
+          await _receipt(db, uid, {'native_status': 'scheduled'});
+          continue;
+        }
+        // If previously cancelled and now eligible, only reschedule future
+        // notifications; do not replay old dismissed/disabled notifications.
+        if (!future && status == 'cancelled') continue;
+        if (pending.contains(id)) await native.cancel(id);
+        await _receipt(db, uid, {'native_status': 'submitting', 'native_settings': settings});
+        if (future) {
+          await native.schedule(id, token, DateTime.fromMillisecondsSinceEpoch(due, isUtc: true), _preferences);
+        } else {
+          await native.show(id, token, _preferences);
+        }
+        await _receipt(db, uid, {'native_status': future ? 'scheduled' : 'submitted'});
+      } catch (error, stack) {
+        await _receipt(db, uid, {'native_status': 'failed'});
+        developer.log('Native notification dispatch failed', error: error,
+          stackTrace: stack, name: 'NotificationEngine');
+      }
+    }
+  }
+
   Future<void> _receipt(DatabaseExecutor db, String uid, Map<String, Object?> values) async {
     final key = _id([uid, userUid, deviceUid]);
     await db.insert('sys_notification_receipts', {
       'receipt_uid': key, 'notification_uid': uid, 'user_uid': userUid, 'device_uid': deviceUid,
     }, conflictAlgorithm: ConflictAlgorithm.ignore);
+    if (values.isEmpty) return;
     await db.update('sys_notification_receipts', values,
       where: 'receipt_uid=? AND user_uid=? AND device_uid=?', whereArgs: [key, userUid, deviceUid]);
   }

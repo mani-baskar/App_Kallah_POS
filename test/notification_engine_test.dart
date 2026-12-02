@@ -1,4 +1,5 @@
 import 'package:app_kallah_pos/core/common/notification/notification_engine.dart';
+import 'notification_native_adapter_test.dart' show FakeNativeAdapter;
 import 'package:app_kallah_pos/core/database/database_tables.dart';
 import 'package:app_kallah_pos/core/common/migration_manager/migration_manager.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -9,7 +10,8 @@ void main() {
   late Database db;
   late NotificationEngine engine;
   late DateTime now;
-  NotificationEngine make({String branch = 'b', String user = '1'}) => NotificationEngine(
+  NotificationEngine make({String branch = 'b', String user = '1', FakeNativeAdapter? native}) => NotificationEngine(
+    nativeAdapter: native,
     open: () async => db, tenantUid: 't', branchUid: branch, deviceUid: '10',
     userUid: user, clock: () => now,
     access: () async => const NotificationAccess(role: 'OWNER', plan: 'gold', features: {'test.view.open'}));
@@ -59,6 +61,52 @@ void main() {
     now = now.add(const Duration(seconds: 5)); await engine.processExpired();
     expect(engine.entries.any((n) => n.title == 'future'), isFalse);
     expect(await db.query('syn_queue'), isEmpty);
+  });
+  test('native schedule is deduplicated, retained on normal dispose and cancelled', () async {
+    await engine.dispose();
+    final native = FakeNativeAdapter();
+    engine = make(native: native); engine.resume(); await engine.refresh();
+    final uid = await engine.publish(source: 'test', eventKey: 'native-future',
+      title: 'Private title', message: 'Private message', delivery: NotificationDelivery.system,
+      scheduledAt: now.add(const Duration(seconds: 30)));
+    expect(native.scheduled.length, 1);
+    await engine.refresh();
+    expect(native.scheduleCount, 1);
+    await engine.dispose();
+    expect(native.scheduled.length, 1);
+    engine = make(native: native); engine.resume(); await engine.refresh();
+    expect(native.scheduleCount, 1);
+    await engine.cancel(uid);
+    expect(native.scheduled, isEmpty);
+  });
+  test('native tap is scoped, read and does not execute business action', () async {
+    await engine.dispose();
+    final native = FakeNativeAdapter();
+    engine = make(native: native); engine.resume(); await engine.refresh();
+    var actions = 0;
+    engine.registerAction('test.action', (_) async { actions++; return true; });
+    final uid = await engine.publish(source: 'test', eventKey: 'native-now',
+      title: 'Private', message: 'Private', delivery: NotificationDelivery.system,
+      actionKey: 'test.action');
+    expect(native.shown.length, 1);
+    expect(engine.entries.single.nativeStatus, NativeNotificationStatus.submitted);
+    final event = engine.nativeTaps.first;
+    native.tap(native.shown.values.single);
+    await engine.refresh();
+    expect((await event).uid, uid);
+    expect(engine.entries.single.read, isTrue);
+    expect(actions, 0);
+    await engine.revokeNativeNotifications();
+    expect(native.cancelAllCount, 1);
+  });
+  test('denied native permission keeps local entry and no native dispatch', () async {
+    await engine.dispose();
+    final native = FakeNativeAdapter()..granted = false;
+    engine = make(native: native); engine.resume(); await engine.refresh();
+    await engine.publish(source: 'test', eventKey: 'denied-native',
+      title: 'Local', message: 'Local', delivery: NotificationDelivery.system);
+    expect(engine.entries.length, 1);
+    expect(native.shown, isEmpty);
   });
   test('authoritative system projection and preferences persist', () async {
     await engine.replaceSystemNotices(const [NotificationSystemProjection(id: 'update',
