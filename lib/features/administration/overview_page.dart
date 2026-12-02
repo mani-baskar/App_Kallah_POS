@@ -184,58 +184,63 @@ class _OverviewPageState extends State<OverviewPage> {
         ],
         if (activated && snap != null && policy != null) ...[
           const SizedBox(height: 20),
-          if (policy.canUse(AdminFunctionKeys.overviewSystemStatusSummary))
+          if (policy.canUse(AdminFunctionKeys.overviewOpen) &&
+              policy.canUse(AdminFunctionKeys.overviewSystemStatusSummary))
             _buildSystemStatusCard(theme, snap, policy),
           const SizedBox(height: 14),
-          _buildAttentionCards(theme, snap, policy),
+          if (policy.canUse(AdminFunctionKeys.overviewOpen))
+            _buildAttentionCards(theme, snap, policy),
         ],
-        const SizedBox(height: 28),
-        Row(
-          children: [
-            Icon(Icons.grid_view_rounded, color: primary, size: 23),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Text(
-                'Administration Areas',
-                style: theme.textTheme.titleLarge?.copyWith(
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: -0.3,
+        if (policy == null ||
+            policy.canUse(AdminFunctionKeys.overviewPermissionFilteredShortcuts)) ...[
+          const SizedBox(height: 28),
+          Row(
+            children: [
+              Icon(Icons.grid_view_rounded, color: primary, size: 23),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  'Administration Areas',
+                  style: theme.textTheme.titleLarge?.copyWith(
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: -0.3,
+                  ),
                 ),
               ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 4),
-        Text(
-          'Manage data, access, licences, sync and system health.',
-          style: theme.textTheme.bodySmall?.copyWith(
-            color: theme.colorScheme.onSurfaceVariant,
+            ],
           ),
-        ),
-        const SizedBox(height: 14),
-        LayoutBuilder(
-          builder: (context, constraints) {
-            final columns = constraints.maxWidth >= 900
-                ? 3
-                : constraints.maxWidth >= 360
-                    ? 2
-                    : 1;
-            const gap = 12.0;
-            final width =
-                (constraints.maxWidth - (columns - 1) * gap) / columns;
-            return Wrap(
-              spacing: gap,
-              runSpacing: gap,
-              children: [
-                for (final section in widget.sections)
-                  SizedBox(
-                    width: width,
-                    child: _buildAreaCard(theme, section),
-                  ),
-              ],
-            );
-          },
-        ),
+          const SizedBox(height: 4),
+          Text(
+            'Manage data, access, licences, sync and system health.',
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+          const SizedBox(height: 14),
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final columns = constraints.maxWidth >= 900
+                  ? 3
+                  : constraints.maxWidth >= 360
+                      ? 2
+                      : 1;
+              const gap = 12.0;
+              final width =
+                  (constraints.maxWidth - (columns - 1) * gap) / columns;
+              return Wrap(
+                spacing: gap,
+                runSpacing: gap,
+                children: [
+                  for (final section in widget.sections)
+                    SizedBox(
+                      width: width,
+                      child: _buildAreaCard(theme, section),
+                    ),
+                ],
+              );
+            },
+          ),
+        ],
       ],
     );
   }

@@ -768,6 +768,7 @@ class _LicenseDevicesPageState extends State<LicenseDevicesPage> {
         const SizedBox(height: 12),
 
         // 1. Subscription & Plan Summary
+        if (policy.canUse(AdminFunctionKeys.licenseDevicesPlanSummary)) ...[
         Card(
           child: Padding(
             padding: const EdgeInsets.all(14),
@@ -880,8 +881,10 @@ class _LicenseDevicesPageState extends State<LicenseDevicesPage> {
           ),
         ),
         const SizedBox(height: 12),
+        ],
 
         // 2. Dynamic Device Quota + Owner Device Management Actions
+        if (policy.canUse(AdminFunctionKeys.licenseDevicesDeviceQuota)) ...[
         Card(
           child: Padding(
             padding: const EdgeInsets.all(14),
@@ -940,6 +943,11 @@ class _LicenseDevicesPageState extends State<LicenseDevicesPage> {
                   ),
                 ],
                 const SizedBox(height: 14),
+                if (policy.canUse(
+                  AdminFunctionKeys.licenseDevicesDeviceReassignmentRequest,
+                  write: true,
+                  requireOwnerDevice: true,
+                )) ...[
                 SizedBox(
                   width: double.infinity,
                   child: FilledButton.icon(
@@ -951,17 +959,23 @@ class _LicenseDevicesPageState extends State<LicenseDevicesPage> {
                   ),
                 ),
                 const SizedBox(height: 8),
+                ],
                 Wrap(
                   spacing: 8,
                   runSpacing: 8,
                   children: [
-                    OutlinedButton.icon(
-                      onPressed: actor.isOwnerDevice
-                          ? _openLicenseRotationDialog
-                          : null,
-                      icon: const Icon(Icons.vpn_key_outlined, size: 18),
-                      label: const Text('Request License Rotation'),
-                    ),
+                    if (policy.canUse(
+                      AdminFunctionKeys.licenseDevicesDeviceReassignmentRequest,
+                      write: true,
+                      requireOwnerDevice: true,
+                    ))
+                      OutlinedButton.icon(
+                        onPressed: actor.isOwnerDevice
+                            ? _openLicenseRotationDialog
+                            : null,
+                        icon: const Icon(Icons.vpn_key_outlined, size: 18),
+                        label: const Text('Request License Rotation'),
+                      ),
                     if (widget.onRequestRecovery != null)
                       OutlinedButton.icon(
                         onPressed: widget.onRequestRecovery,
@@ -975,8 +989,10 @@ class _LicenseDevicesPageState extends State<LicenseDevicesPage> {
           ),
         ),
         const SizedBox(height: 16),
+        ],
 
         // 3. Authorized Device List & User Mapping
+        if (policy.canUse(AdminFunctionKeys.licenseDevicesDeviceList)) ...[
         Row(children: [
           Icon(Icons.account_tree_outlined, color: accent, size: 23),
           const SizedBox(width: 9),
@@ -1002,6 +1018,9 @@ class _LicenseDevicesPageState extends State<LicenseDevicesPage> {
                 final assignedLabel = assignedId == null
                     ? 'Unassigned'
                     : (userNames[assignedId] ?? 'User #$assignedId');
+                final showMapping = policy.canUse(
+                  AdminFunctionKeys.licenseDevicesDeviceUserMapping,
+                );
                 return Card(
                   color: isSelf
                       ? Color.lerp(theme.colorScheme.surface, accent, 0.14)
@@ -1036,11 +1055,19 @@ class _LicenseDevicesPageState extends State<LicenseDevicesPage> {
                       '${isSelf ? ' (This Device)' : ''}',
                     ),
                     subtitle: Text(
-                      'Platform: ${d['platform']} · Status: ${d['status']}\n'
-                      'Assigned Staff: $assignedLabel',
+                      showMapping
+                          ? 'Platform: ${d['platform']} · Status: ${d['status']}\n'
+                              'Assigned Staff: $assignedLabel'
+                          : 'Platform: ${d['platform']} · Status: ${d['status']}',
                     ),
-                    isThreeLine: true,
+                    isThreeLine: showMapping,
                     trailing: actor.isOwnerDevice &&
+                            policy.canUse(
+                              AdminFunctionKeys
+                                  .licenseDevicesDeviceReassignmentRequest,
+                              write: true,
+                              requireOwnerDevice: true,
+                            ) &&
                             !isSelf &&
                             dId != null &&
                             !actor.authorizedOwnerDeviceIds.contains(dId)
@@ -1079,9 +1106,11 @@ class _LicenseDevicesPageState extends State<LicenseDevicesPage> {
                 );
               },
             ),
-
         const SizedBox(height: 16),
+        ],
+
         // 4. Activation & Signed Write Lease Health
+        if (policy.canUse(AdminFunctionKeys.licenseDevicesActivationHealth)) ...[
         Row(children: [
           Icon(Icons.verified_user_outlined, color: accent, size: 23),
           const SizedBox(width: 9),
@@ -1106,6 +1135,7 @@ class _LicenseDevicesPageState extends State<LicenseDevicesPage> {
             isThreeLine: true,
           ),
         ),
+        ],
 
         if (pendingRequests.isNotEmpty) ...[
           const SizedBox(height: 16),

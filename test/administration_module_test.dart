@@ -1,0 +1,580 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:app_kallah_pos/core/database/app_database.dart';
+import 'package:app_kallah_pos/features/administration/data_import_service.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+
+Future<({AppDatabase db, Database raw, Directory tempDir})> _seedAdminFixture({
+  List<String>? disabledKeys,
+  int actorUserId = 1,
+  int deviceId = 91,
+  int designatedOwnerDeviceId = 91,
+  bool fileBacked = false,
+}) async {
+  sqfliteFfiInit();
+  final tempDir = await Directory.systemTemp.createTemp('kallah_admin_test_');
+  addTearDown(() async {
+    if (await tempDir.exists()) {
+      await tempDir.delete(recursive: true);
+    }
+  });
+  final dbPath = fileBacked
+      ? p.join(tempDir.path, 'admin_test.db')
+      : inMemoryDatabasePath;
+  final db = AppDatabase(
+    databaseFactory: databaseFactoryFfiNoIsolate,
+    databasePath: dbPath,
+    databaseKey: base64UrlEncode(List.generate(32, (i) => i + 1)),
+    tenantUid: 'T1',
+    branchUid: 'B1',
+    deviceId: deviceId,
+    userId: actorUserId,
+  );
+  addTearDown(db.close);
+
+  await db.upsertHostedBranch(
+    hostedTenantUid: 'T1',
+    hostedBranchUid: 'B1',
+    hostedBranchCode: 'B34',
+    hostedBranchName: 'Lingam Nagar',
+    hostedBusinessType: 'bakery',
+  );
+  await db.applySystemRoster(
+    devices: [
+      {
+        'device_id': 91,
+        'label': 'Owner Emulator',
+        'platform': 'android',
+        'status': 'active',
+        'assigned_user_id': 1,
+      },
+      {
+        'device_id': 92,
+        'label': 'Counter Billing Tablet',
+        'platform': 'android',
+        'status': 'active',
+        'assigned_user_id': 2,
+      },
+    ],
+    users: const [
+      {
+        'user_id': 1,
+        'display_name': 'Mani Owner',
+        'role_code': 'owner',
+        'status': 'active',
+      },
+      {
+        'user_id': 2,
+        'display_name': 'Suresh Cashier',
+        'role_code': 'employee',
+        'status': 'active',
+      },
+    ],
+  );
+  final disabled = disabledKeys?.toSet() ?? const <String>{};
+  await db.applySystemCatalog(
+    modules: const [
+      {'module_key': 'administration', 'title': 'Administration', 'enabled': true},
+      {'module_key': 'sales', 'title': 'Sales', 'enabled': true},
+    ],
+    features: [
+      for (final f in AdminFunctionKeys.all)
+        {
+          'module_key': 'administration',
+          'feature_key': f,
+          'enabled': !disabled.contains(f),
+          'reason_code': disabled.contains(f)
+              ? 'ROLE_DENIED'
+              : 'OWNER_WITHIN_PLAN_BRANCH',
+        },
+    ],
+    assetModules: const [],
+  );
+
+  final raw = await db.open();
+  Future<void> putSyncedSetting(String key, Map<String, Object?> value) async {
+    await raw.insert(
+      'app_settings',
+      {
+        'setting_uid': 'seed:BRANCH:B1:$key',
+        'scope_type': 'BRANCH',
+        'scope_uid': 'B1',
+        'setting_key': key,
+        'value_json': jsonEncode(value),
+        'sync_status': 'SYNCED',
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  await putSyncedSetting('plan.current', {
+    'code': 'diamond',
+    'name': 'Diamond',
+    'status': 'ACTIVE',
+    'expires_at': '2027-12-31T00:00:00Z',
+  });
+  await putSyncedSetting(DataImportService.planPolicy, {
+    'devices': 12,
+    'products': 500,
+    'customers': 500,
+    'suppliers': 200,
+    'employees': 50,
+    'staff': 50,
+    'categories': 100,
+  });
+  await putSyncedSetting(DataImportService.devicePolicy, {
+    'device_users': {
+      '91': 1,
+      '92': 2,
+    },
+  });
+  await putSyncedSetting('security.owner_device_id', {
+    'device_id': designatedOwnerDeviceId,
+    'mode': 'single',
+  });
+
+  return (db: db, raw: raw, tempDir: tempDir);
+}
+
+void main() {
+  test(
+    'Administration full lifecycle covers all 7 submodules & 49 canonical keys',
+    () async {
+      final fx = await _seedAdminFixture(fileBacked: true);
+      final admin = AdministrationService(
+        fx.db,
+        stepUpAuthenticator: (_) async => true,
+      );
+      final importer = DataImportService(fx.db);
+
+      // Verify all 49 canonical keys are active for Owner on Owner Device
+      final policy = await admin.loadPolicy();
+      expect(AdminFunctionKeys.all, hasLength(49));
+      expect(policy.actor.isOwner, isTrue);
+      expect(policy.actor.isOwnerDevice, isTrue);
+      for (final key in AdminFunctionKeys.all) {
+        expect(policy.canUse(key), isTrue, reason: 'Expected $key enabled');
+      }
+
+      // 1. Overview
+      final overview = await admin.loadOverviewSnapshot(appVersion: '1.0.1');
+      expect(overview['activated'], isTrue);
+      expect(overview['branch_code'], 'B34');
+      expect(overview['active_device_count'], 2);
+      expect(overview['device_limit'], 12);
+
+      // 2. Data Management (template -> validate + duplicate check -> commit -> export -> quality -> v2 map)
+      expect(await importer.accessError(), isNull);
+      final csvTemplate = await importer.downloadTemplateBytes(
+        bulk: false,
+        type: ImportType.customers,
+      );
+      expect(csvTemplate, isNotEmpty);
+
+      const sampleCustomersCsv =
+          'name,phone,tax_number\r\n'
+          'Anitha Bakery Client,9842211001,33AABCP1234A1Z5\r\n'
+          'Karthik Sweets,9842211002,\r\n';
+      final draft = await importer.validateImportFile(
+        'bakery_customers.csv',
+        Uint8List.fromList(utf8.encode(sampleCustomersCsv)),
+        csvType: ImportType.customers,
+      );
+      expect(draft.valid, isTrue, reason: 'Errors: ${draft.errors}');
+      expect(draft.rows, hasLength(2));
+
+      final saved = await importer.commit(draft);
+      expect(saved.added, 2);
+      expect(saved.updated, 0);
+
+      // Re-importing same phone exercises duplicate update detection
+      final dupDraft = await importer.validateImportFile(
+        'bakery_customers_update.csv',
+        Uint8List.fromList(utf8.encode(sampleCustomersCsv)),
+        csvType: ImportType.customers,
+      );
+      final dupSaved = await importer.commit(dupDraft);
+      expect(dupSaved.updated, 2);
+
+      final exported = await admin.exportDataset(
+        ImportType.customers,
+        asExcel: false,
+      );
+      expect(exported.rowCount, 2);
+      expect(exported.bytes, isNotEmpty);
+
+      final qualityIssues = await admin.scanDataQuality();
+      expect(qualityIssues, isEmpty);
+
+      final history = await admin.loadDataJobHistory();
+      expect(history.length, greaterThanOrEqualTo(3));
+
+      final v2Status = await admin.loadV2OnboardingStatus();
+      expect(v2Status['enabled'], isTrue);
+
+      // 3. Access & Security
+      final secSnap = await admin.loadAccessSecuritySnapshot();
+      expect(secSnap['can_role_matrix'], isTrue);
+      expect(secSnap['can_access_denied_feedback'], isTrue);
+
+      await admin.saveSessionSecurityPolicy(
+        const AdminSessionSecurityPolicy(
+          inactivityMinutes: 30,
+          requireStepUpAuth: true,
+        ),
+      );
+      final polReqUid = await admin.submitRolePermissionPolicyRequest(
+        targetRole: 'EMPLOYEE',
+        requestedGrants: const {'sales.billing.open': true},
+        reason: 'Enable counter billing for cashier',
+      );
+      expect(polReqUid, startsWith('polreq:'));
+      await admin.cancelPendingWorkItem(polReqUid, 'Superseded by new shift');
+
+      final audits = await admin.loadAuditLogs(limit: 20);
+      expect(audits, isNotEmpty);
+
+      // 4. License & Devices
+      final licSnap = await admin.loadLicenseDevicesSnapshot();
+      expect(licSnap['can_plan_summary'], isTrue);
+      expect(licSnap['can_device_quota'], isTrue);
+      expect(licSnap['can_device_list'], isTrue);
+      expect(licSnap['can_device_user_mapping'], isTrue);
+      expect(licSnap['can_activation_health'], isTrue);
+      expect((licSnap['devices'] as List), hasLength(2));
+
+      final prepUid = await admin.requestPrepareStaffDevice(
+        deviceLabel: 'Bakery Kitchen KDS',
+        platform: 'android',
+        staffUserId: 2,
+        roleCode: 'EMPLOYEE',
+        allowedModules: const ['sales'],
+        reason: 'New kitchen display',
+      );
+      expect(prepUid, isNotEmpty);
+
+      final reassignUid = await admin.requestDeviceReassignment(
+        targetDeviceId: 92,
+        targetUserId: 2,
+        targetRoleCode: 'SENIOR_EMPLOYEE',
+        reason: 'Promote evening cashier',
+      );
+      expect(reassignUid, isNotEmpty);
+
+      final revokeUid = await admin.requestDeviceRevocation(
+        targetDeviceId: 92,
+        reason: 'Tablet sent for screen repair',
+      );
+      expect(revokeUid, isNotEmpty);
+
+      final rotUid = await admin.requestLicenseRotation(
+        reason: 'Quarterly key hygiene rotation',
+      );
+      expect(rotUid, isNotEmpty);
+
+      // 5. Business Settings & Printer Setup
+      final bizSnap = await admin.loadBusinessSettingsSnapshot();
+      final currentBiz = bizSnap['settings'] as AdminBusinessSettings;
+      await admin.saveBusinessSettings(
+        currentBiz.copyWith(defaultGstPercent: 5.0),
+        functionKey: AdminFunctionKeys.businessSettingsTaxDefaults,
+      );
+      await admin.saveBusinessSettings(
+        currentBiz.copyWith(activeFyLabel: 'FY 2026-27', fyStartMonth: 4),
+        functionKey: AdminFunctionKeys.businessSettingsFinancialPeriod,
+      );
+      await admin.saveBusinessSettings(
+        currentBiz.copyWith(invoicePrefix: 'PB', invoicePadWidth: 5),
+        functionKey: AdminFunctionKeys.businessSettingsInvoiceNumbering,
+      );
+      await admin.saveBusinessSettings(
+        currentBiz.copyWith(receiptFooterNote: 'Fresh from Ponmalar Bakery!'),
+        functionKey: AdminFunctionKeys.businessSettingsReceiptTemplate,
+      );
+      await admin.saveBusinessSettings(
+        currentBiz.copyWith(billPrinterType: 'BLUETOOTH', billPrinterName: 'Epson TM-T82'),
+        functionKey: AdminFunctionKeys.businessSettingsPrinterSetup,
+      );
+      await admin.saveBusinessSettings(
+        currentBiz.copyWith(barcodePrinterType: 'USB', barcodePrinterName: 'TSC TE244'),
+        functionKey: AdminFunctionKeys.businessSettingsBarcodePrinterSetup,
+      );
+      await admin.restoreBusinessSettingsDefaults();
+      await admin.authorizePrinterSetup();
+      final profiles = await admin.loadPrinterProfiles();
+      expect(profiles, isA<Map>());
+
+      // 6. Backup & Sync
+      final backupDir = Directory(p.join(fx.tempDir.path, 'backups'));
+      final backupSnap = await admin.loadBackupSyncSnapshot(
+        backupDirOverride: backupDir,
+      );
+      expect(backupSnap['can_queue'], isTrue);
+      expect(backupSnap['can_conflicts'], isTrue);
+      expect(backupSnap['can_system_sync'], isTrue);
+      expect(backupSnap['can_retry_sync'], isTrue);
+
+      final integrity = await admin.runDatabaseIntegrityCheck();
+      expect(integrity.ok, isTrue);
+      expect(integrity.foreignKeyViolations, 0);
+
+      final backupRec = await admin.createEncryptedBackup(
+        backupDirOverride: backupDir,
+      );
+      expect(backupRec.byteSize, greaterThan(0));
+      final restorePreview = await admin.previewBackupRestore(backupRec);
+      expect(restorePreview.sha256Verified, isTrue);
+      expect(restorePreview.eligible, isTrue);
+      await admin.saveBackupRetentionAndPrune(5, backupDirOverride: backupDir);
+      expect(await admin.retryBusinessSync(), isFalse); // no controller attached
+
+      // 7. System & Maintenance
+      final cacheDir = Directory(p.join(fx.tempDir.path, 'cache_clean'));
+      await cacheDir.create(recursive: true);
+      final dummyTmp = File(p.join(cacheDir.path, 'kallah_preview.tmp'));
+      await dummyTmp.writeAsString('temporary export preview');
+
+      final maintSnap = await admin.loadSystemMaintenanceSnapshot(
+        backupDirOverride: backupDir,
+        tempDirOverride: cacheDir,
+      );
+      expect(maintSnap['can_app_health'], isTrue);
+      expect(maintSnap['can_module_catalog'], isTrue);
+      expect(maintSnap['can_feature_catalog'], isTrue);
+      expect(maintSnap['can_update_availability'], isTrue);
+      expect(maintSnap['can_safe_cleanup'], isTrue);
+
+      final cleaned = await admin.executeTempCacheCleanup(
+        tempDirOverride: cacheDir,
+      );
+      expect(cleaned, greaterThanOrEqualTo(1));
+
+      final catReqUid = await admin.requestCatalogChange(
+        moduleKey: 'sales',
+        desiredEnabled: true,
+        reason: 'Confirm sales module enabled for seasonal counter',
+      );
+      expect(catReqUid, startsWith('catreq:'));
+
+      // Verify clean SQLite FK integrity after all operations
+      final fkViolations = await fx.raw.rawQuery('PRAGMA foreign_key_check');
+      expect(fkViolations, isEmpty);
+    },
+  );
+
+  test(
+    'Administration fail-closed gating blocks disabled keys without cascading crashes',
+    () async {
+      final fx = await _seedAdminFixture(
+        disabledKeys: const [
+          AdminFunctionKeys.overviewOpen,
+          AdminFunctionKeys.dataManagementDownloadTemplate,
+          AdminFunctionKeys.dataManagementValidateImport,
+          AdminFunctionKeys.dataManagementConfirmLocalImport,
+          AdminFunctionKeys.dataManagementExportBusinessData,
+          AdminFunctionKeys.dataManagementDataQualityReview,
+          AdminFunctionKeys.dataManagementV2OnboardingMapping,
+          AdminFunctionKeys.accessSecurityRolePermissionMatrix,
+          AdminFunctionKeys.accessSecurityAccessDeniedFeedback,
+          AdminFunctionKeys.accessSecurityAuditLogView,
+          AdminFunctionKeys.accessSecuritySessionTimeoutPolicy,
+          AdminFunctionKeys.licenseDevicesPlanSummary,
+          AdminFunctionKeys.licenseDevicesDeviceList,
+          AdminFunctionKeys.licenseDevicesDeviceUserMapping,
+          AdminFunctionKeys.licenseDevicesActivationHealth,
+          AdminFunctionKeys.licenseDevicesDeviceReassignmentRequest,
+          AdminFunctionKeys.businessSettingsTaxDefaults,
+          AdminFunctionKeys.backupSyncBusinessSyncQueue,
+          AdminFunctionKeys.backupSyncSystemSyncStatus,
+          AdminFunctionKeys.backupSyncConflictReview,
+          AdminFunctionKeys.backupSyncRetryBusinessSync,
+          AdminFunctionKeys.systemMaintenanceAppHealth,
+          AdminFunctionKeys.systemMaintenanceModuleCatalogStatus,
+          AdminFunctionKeys.systemMaintenanceFeatureCatalogStatus,
+          AdminFunctionKeys.systemMaintenanceUpdateAvailability,
+          AdminFunctionKeys.systemMaintenanceSafeCacheCleanup,
+        ],
+      );
+      final admin = AdministrationService(
+        fx.db,
+        stepUpAuthenticator: (_) async => true,
+      );
+      final importer = DataImportService(fx.db);
+
+      // Direct blocked calls MUST throw AdminAccessDeniedException
+      await expectLater(
+        admin.loadOverviewSnapshot(),
+        throwsA(isA<AdminAccessDeniedException>()),
+      );
+      await expectLater(
+        importer.downloadTemplateBytes(bulk: false, type: ImportType.products),
+        throwsA(isA<AdminAccessDeniedException>()),
+      );
+      await expectLater(
+        importer.validateImportFile(
+          'blocked.csv',
+          Uint8List.fromList(utf8.encode('code,name\n')),
+          csvType: ImportType.products,
+        ),
+        throwsA(isA<AdminAccessDeniedException>()),
+      );
+      await expectLater(
+        admin.exportDataset(ImportType.products, asExcel: false),
+        throwsA(isA<AdminAccessDeniedException>()),
+      );
+      await expectLater(
+        admin.scanDataQuality(),
+        throwsA(isA<AdminAccessDeniedException>()),
+      );
+      await expectLater(
+        admin.loadV2OnboardingStatus(),
+        throwsA(isA<AdminAccessDeniedException>()),
+      );
+      await expectLater(
+        admin.saveSessionSecurityPolicy(
+          const AdminSessionSecurityPolicy(inactivityMinutes: 15),
+        ),
+        throwsA(isA<AdminAccessDeniedException>()),
+      );
+      await expectLater(
+        admin.requestLicenseRotation(reason: 'Blocked'),
+        throwsA(isA<AdminAccessDeniedException>()),
+      );
+      await expectLater(
+        admin.saveBusinessSettings(
+          const AdminBusinessSettings(),
+          functionKey: AdminFunctionKeys.businessSettingsTaxDefaults,
+        ),
+        throwsA(isA<AdminAccessDeniedException>()),
+      );
+      await expectLater(
+        admin.retryBusinessSync(),
+        throwsA(isA<AdminAccessDeniedException>()),
+      );
+      await expectLater(
+        admin.executeTempCacheCleanup(tempDirOverride: fx.tempDir),
+        throwsA(isA<AdminAccessDeniedException>()),
+      );
+
+      // Parent submodule snapshots MUST still load gracefully (no crash!) when child keys are disabled
+      final secSnap = await admin.loadAccessSecuritySnapshot();
+      expect(secSnap['can_role_matrix'], isFalse);
+      expect(secSnap['can_access_denied_feedback'], isFalse);
+      expect((secSnap['audit_logs'] as List), isEmpty);
+
+      final licSnap = await admin.loadLicenseDevicesSnapshot();
+      expect(licSnap['plan'], isNull);
+      expect((licSnap['devices'] as List), isEmpty);
+      expect((licSnap['users'] as List), isEmpty);
+
+      final backupSnap = await admin.loadBackupSyncSnapshot(
+        backupDirOverride: fx.tempDir,
+      );
+      expect(backupSnap['can_queue'], isFalse);
+      expect(backupSnap['can_conflicts'], isFalse);
+      expect(backupSnap['can_system_sync'], isFalse);
+      expect(backupSnap['can_retry_sync'], isFalse);
+
+      final maintSnap = await admin.loadSystemMaintenanceSnapshot(
+        backupDirOverride: fx.tempDir,
+        tempDirOverride: fx.tempDir,
+      );
+      expect(maintSnap['can_app_health'], isFalse);
+      expect(maintSnap['integrity'], isNull);
+      expect((maintSnap['modules'] as List), isEmpty);
+      expect((maintSnap['features'] as List), isEmpty);
+    },
+  );
+
+  test(
+    'Employee on non-owner device enforces strict Administration role boundaries',
+    () async {
+      final fx = await _seedAdminFixture(
+        actorUserId: 2,
+        deviceId: 92,
+        designatedOwnerDeviceId: 91,
+      );
+      final admin = AdministrationService(
+        fx.db,
+        stepUpAuthenticator: (_) async => true,
+      );
+      final importer = DataImportService(fx.db);
+
+      final policy = await admin.loadPolicy();
+      expect(policy.actor.isOwner, isFalse);
+      expect(policy.actor.isManagerOrOwner, isFalse);
+      expect(policy.actor.isOwnerDevice, isFalse);
+
+      // Read-only views succeed when entitled
+      expect((await admin.loadOverviewSnapshot())['activated'], isTrue);
+      expect((await admin.loadAccessSecuritySnapshot())['activated'], isTrue);
+      expect((await admin.loadLicenseDevicesSnapshot())['activated'], isTrue);
+      expect(
+        (await admin.loadBackupSyncSnapshot(backupDirOverride: fx.tempDir))['activated'],
+        isTrue,
+      );
+      expect(
+        (await admin.loadSystemMaintenanceSnapshot(
+          backupDirOverride: fx.tempDir,
+          tempDirOverride: fx.tempDir,
+        ))['activated'],
+        isTrue,
+      );
+
+      // Privileged writes MUST be denied for employee / non-owner device
+      expect(await importer.accessError(), isNotNull);
+      await expectLater(
+        admin.saveSessionSecurityPolicy(
+          const AdminSessionSecurityPolicy(inactivityMinutes: 15),
+        ),
+        throwsA(isA<AdminAccessDeniedException>()),
+      );
+      await expectLater(
+        admin.submitRolePermissionPolicyRequest(
+          targetRole: 'EMPLOYEE',
+          requestedGrants: const {'sales.billing.open': true},
+          reason: 'Unauthorized change',
+        ),
+        throwsA(isA<AdminAccessDeniedException>()),
+      );
+      await expectLater(
+        admin.requestPrepareStaffDevice(
+          deviceLabel: 'Rogue Device',
+          platform: 'android',
+          staffUserId: 2,
+          roleCode: 'EMPLOYEE',
+          allowedModules: const ['sales'],
+          reason: 'Unauthorized',
+        ),
+        throwsA(isA<AdminAccessDeniedException>()),
+      );
+      await expectLater(
+        admin.saveBusinessSettings(
+          const AdminBusinessSettings(),
+          functionKey: AdminFunctionKeys.businessSettingsTaxDefaults,
+        ),
+        throwsA(isA<AdminAccessDeniedException>()),
+      );
+      await expectLater(
+        admin.retryBusinessSync(),
+        throwsA(isA<AdminAccessDeniedException>()),
+      );
+      await expectLater(
+        admin.executeTempCacheCleanup(tempDirOverride: fx.tempDir),
+        throwsA(isA<AdminAccessDeniedException>()),
+      );
+      await expectLater(
+        admin.requestCatalogChange(
+          moduleKey: 'sales',
+          desiredEnabled: false,
+          reason: 'Unauthorized',
+        ),
+        throwsA(isA<AdminAccessDeniedException>()),
+      );
+    },
+  );
+}

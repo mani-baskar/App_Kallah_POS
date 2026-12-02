@@ -500,6 +500,9 @@ class _SystemMaintenancePageState extends State<SystemMaintenancePage> {
         const SizedBox(height: 12),
 
         // 1. App Version & Update Availability
+        if (policy.canUse(
+          AdminFunctionKeys.systemMaintenanceUpdateAvailability,
+        )) ...[
         Card(
           child: Padding(
             padding: const EdgeInsets.all(14),
@@ -609,8 +612,10 @@ class _SystemMaintenancePageState extends State<SystemMaintenancePage> {
           ),
         ),
         const SizedBox(height: 12),
+        ],
 
         // 2. App Health, Storage & Safe Temp Cache Cleanup
+        if (policy.canUse(AdminFunctionKeys.systemMaintenanceAppHealth)) ...[
         Card(
           child: Padding(
             padding: const EdgeInsets.all(14),
@@ -677,16 +682,21 @@ class _SystemMaintenancePageState extends State<SystemMaintenancePage> {
                     style: theme.textTheme.bodySmall)),
                 ]),
                 const SizedBox(height: 14),
-                SizedBox(
-                  width: double.infinity,
-                  child: FilledButton.icon(
-                    onPressed: (_busy || !actor.isManagerOrOwner)
-                        ? null
-                        : _cleanTempCache,
-                    icon: const Icon(Icons.cleaning_services_outlined),
-                    label: const Text('Clean Temp Cache'),
+                if (policy.canUse(
+                  AdminFunctionKeys.systemMaintenanceSafeCacheCleanup,
+                  write: true,
+                  requireManagerOrOwner: true,
+                ))
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton.icon(
+                      onPressed: (_busy || !actor.isManagerOrOwner)
+                          ? null
+                          : _cleanTempCache,
+                      icon: const Icon(Icons.cleaning_services_outlined),
+                      label: const Text('Clean Temp Cache'),
+                    ),
                   ),
-                ),
                 if (failedQueue.isNotEmpty) ...[
                   const SizedBox(height: 12),
                   Text(
@@ -708,8 +718,12 @@ class _SystemMaintenancePageState extends State<SystemMaintenancePage> {
           ),
         ),
         const SizedBox(height: 16),
+        ],
 
         // 3. Module Catalog Viewer
+        if (policy.canUse(
+          AdminFunctionKeys.systemMaintenanceModuleCatalogStatus,
+        )) ...[
         Row(children: [
           Icon(Icons.grid_view_outlined, color: accent, size: 25),
           const SizedBox(width: 9),
@@ -752,8 +766,12 @@ class _SystemMaintenancePageState extends State<SystemMaintenancePage> {
           ),
         ),
         const SizedBox(height: 16),
+        ],
 
         // 4. Feature Catalog Viewer
+        if (policy.canUse(
+          AdminFunctionKeys.systemMaintenanceFeatureCatalogStatus,
+        )) ...[
         Text(
           'Feature Catalog & Reason Codes (${features.length})',
           style: theme.textTheme.titleMedium,
@@ -806,6 +824,7 @@ class _SystemMaintenancePageState extends State<SystemMaintenancePage> {
             ],
           ),
         ),
+        ],
       ],
       ),
     );

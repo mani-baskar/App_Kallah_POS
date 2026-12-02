@@ -114,14 +114,28 @@ class DataImportService {
       return 'Bad state: Activated local identity missing.';
     }
     try {
-      await database.transaction((txn) => _requireAccess(txn));
+      await database.transaction((txn) async {
+        await _requireAccess(
+          txn,
+          requiredFunctions: const [
+            AdminFunctionKeys.dataManagementOpen,
+            AdminFunctionKeys.dataManagementVerifyImportAccess,
+          ],
+        );
+      });
       return null;
     } catch (e) {
       return e.toString();
     }
   }
 
-  Future<void> _requireAccess(Transaction txn) async {
+  Future<void> _requireAccess(
+    Transaction txn, {
+    List<String> requiredFunctions = const [
+      AdminFunctionKeys.dataManagementVerifyImportAccess,
+    ],
+    bool write = false,
+  }) async {
     final tenant = database.tenantUid;
     final branch = database.branchUid;
     final device = database.deviceId;
@@ -140,6 +154,11 @@ class DataImportService {
         where: 'module_key=? AND enabled=1 AND deleted_at_ms IS NULL',
         whereArgs: ['administration'], limit: 1);
     if (admin.isEmpty) throw StateError('Administration module disabled.');
+
+    final adminPolicy = await AdministrationService(database).loadPolicy(txn);
+    for (final fn in requiredFunctions) {
+      adminPolicy.requireFunction(fn, write: write);
+    }
 
     final policy = await txn.query('app_settings', columns: ['value_json'],
       where: 'scope_type=? AND scope_uid=? AND setting_key=? '
@@ -171,6 +190,45 @@ class DataImportService {
         !const {'OWNER', 'MANAGER'}.contains(eligible.single['role_code'])) {
       throw StateError('This device has no locally verified Owner/Manager role.');
     }
+  }
+
+  /// Generates an Excel or CSV template after enforcing
+  /// `admin.data_management.download_excel_template`.
+  Future<Uint8List> downloadTemplateBytes({
+    required bool bulk,
+    ImportType? type,
+  }) async {
+    await database.transaction(
+      (txn) => _requireAccess(
+        txn,
+        requiredFunctions: const [
+          AdminFunctionKeys.dataManagementOpen,
+          AdminFunctionKeys.dataManagementDownloadTemplate,
+        ],
+      ),
+    );
+    return bulk ? excelSample() : csvSample(type ?? ImportType.products);
+  }
+
+  /// Validates an uploaded Excel/CSV file and runs duplicate record checks
+  /// after enforcing `admin.data_management.validate_import` and
+  /// `admin.data_management.duplicate_record_check`.
+  Future<ImportDraft> validateImportFile(
+    String fileName,
+    Uint8List bytes, {
+    ImportType? csvType,
+  }) async {
+    await database.transaction(
+      (txn) => _requireAccess(
+        txn,
+        requiredFunctions: const [
+          AdminFunctionKeys.dataManagementOpen,
+          AdminFunctionKeys.dataManagementValidateImport,
+          AdminFunctionKeys.dataManagementDuplicateRecordCheck,
+        ],
+      ),
+    );
+    return inspect(fileName, bytes, csvType: csvType);
   }
 
   Future<Map<String, int>> _readLimits(Transaction txn) async {
@@ -223,9 +281,15 @@ class DataImportService {
     }
     try {
       if (filename.toLowerCase().endsWith('.csv') && csvType != null) {
-        final csv = utf8.decode(bytes).replaceFirst('\uFEFF', '');
-        final parsed = const CsvToListConverter(shouldParseNumbers: false)
-            .convert(csv);
+        final csv = utf8
+            .decode(bytes)
+            .replaceFirst('\uFEFF', '')
+            .replaceAll('\r\n', '\n')
+            .replaceAll('\r', '\n');
+        final parsed = const CsvToListConverter(
+          eol: '\n',
+          shouldParseNumbers: false,
+        ).convert(csv);
         _append(csvType, parsed, records, errors);
       } else if (filename.toLowerCase().endsWith('.xlsx') && csvType == null) {
         final book = Excel.decodeBytes(bytes);
@@ -233,13 +297,13 @@ class DataImportService {
           if (title == 'Sheet1' && book.tables[title]!.rows.isEmpty) continue;
           final matches = ImportType.values.where((e) => e.title == title);
           if (matches.isEmpty) {
-            errors.add('Unsupported Excel sheet: ' + title);
+            errors.add('Unsupported Excel sheet: $title');
             continue;
           }
           final rows = <List<dynamic>>[];
           for (final line in book.tables[title]!.rows) {
             if (line.any((cell) => cell?.value is FormulaCellValue)) {
-              errors.add(title + ': formula cells are not supported.');
+              errors.add('$title: formula cells are not supported.');
             }
             rows.add(line.map((cell) => cell?.value?.toString() ?? '').toList());
           }
@@ -249,7 +313,7 @@ class DataImportService {
         errors.add('Only .xlsx bulk or selected-module .csv is supported.');
       }
     } catch (error) {
-      errors.add('File read failed: ' + error.toString());
+      errors.add('File read failed: $error');
     }
     if (records.length > maxRows) errors.add('Maximum 10,000 data rows.');
     if (records.isEmpty && errors.isEmpty) errors.add('No importable data rows.');
@@ -263,7 +327,7 @@ class DataImportService {
     if (header.toSet().length != header.length ||
         header.length != type.headers.length ||
         !type.headers.every(header.contains)) {
-      errors.add(type.title + ': wrong CSV/Excel columns. Download the sample.');
+      errors.add('${type.title}: wrong CSV/Excel columns. Download the sample.');
       return;
     }
     final seen = <String>{};
@@ -272,7 +336,7 @@ class DataImportService {
       if (raw.every((v) => v.isEmpty)) continue;
       if (raw.length > header.length &&
           raw.skip(header.length).any((e) => e.isNotEmpty)) {
-        errors.add(type.title + ' row ' + (i + 1).toString() + ': too many fields.');
+        errors.add('${type.title} row ${i + 1}: too many fields.');
         continue;
       }
       final values = <String, String>{};
@@ -281,26 +345,26 @@ class DataImportService {
       }
       final row = ImportRecord(type, i + 1, values);
       final key = row.key.toLowerCase();
-      final label = type.title + ' row ' + row.line.toString();
+      final label = '${type.title} row ${row.line}';
       if (key.isEmpty || key.startsWith('sample_')) {
-        errors.add(label + ': fill required key and replace sample values.');
+        errors.add('$label: fill required key and replace sample values.');
       } else if (!seen.add(key)) {
-        errors.add(label + ': duplicate key in this sheet.');
+        errors.add('$label: duplicate key in this sheet.');
       } else if (values.values.any((v) => v.length > 250)) {
-        errors.add(label + ': value too long (250 maximum).');
+        errors.add('$label: value too long (250 maximum).');
       } else if (type == ImportType.products &&
           (values['item_name']!.isEmpty || values['unit_code']!.isEmpty)) {
-        errors.add(label + ': item_name and unit_code are required.');
+        errors.add('$label: item_name and unit_code are required.');
       } else if (type == ImportType.categories && values['category_name']!.isEmpty ||
           type == ImportType.units && values['unit_name']!.isEmpty ||
           type == ImportType.employees && values['name']!.isEmpty ||
           type == ImportType.staff && values['name']!.isEmpty) {
-        errors.add(label + ': name required.');
+        errors.add('$label: name required.');
       } else if ((type == ImportType.customers ||
           type == ImportType.suppliers) &&
           (values['name']!.isEmpty ||
            !RegExp(r'^\+?[0-9]{7,15}$').hasMatch(key))) {
-        errors.add(label + ': valid name and phone required.');
+        errors.add('$label: valid name and phone required.');
       } else {
         out.add(row);
       }
@@ -310,7 +374,7 @@ class DataImportService {
   Future<Map<String, Object?>?> _get(Transaction txn, String table,
       String clause, List<Object?> args) async {
     final rows = await txn.query(table, where: clause, whereArgs: args, limit: 2);
-    if (rows.length > 1) throw StateError('Ambiguous duplicate in ' + table);
+    if (rows.length > 1) throw StateError('Ambiguous duplicate in $table');
     return rows.isEmpty ? null : rows.single;
   }
 
@@ -324,11 +388,11 @@ class DataImportService {
 
   int _fixed(String raw, int digits, String field) {
     if (!RegExp(r'^[0-9]{1,12}(\.[0-9]{1,3})?$').hasMatch(raw)) {
-      throw FormatException(field + ': nonnegative number expected.');
+      throw FormatException('$field: nonnegative number expected.');
     }
     final split = raw.split('.');
     if (split.length > 1 && split[1].length > digits) {
-      throw FormatException(field + ': too many decimal places.');
+      throw FormatException('$field: too many decimal places.');
     }
     final scale = digits == 2 ? 100 : 1000;
     return int.parse(split[0]) * scale +
@@ -386,7 +450,7 @@ class DataImportService {
         final item = await _get(txn, 'mst_items',
             'tenant_uid=? AND item_code=? AND deleted_at_ms IS NULL',
             [tenant, value]);
-        if (item == null) throw StateError('Unknown product: ' + value);
+        if (item == null) throw StateError('Unknown product: $value');
         final currentPrice = await _get(txn, 'mst_branch_items',
             'branch_id=? AND item_id=? AND deleted_at_ms IS NULL',
             [await _branchId(txn), item['item_id']]);
@@ -408,12 +472,20 @@ class DataImportService {
   }
 
   String _profileUid(ImportRecord row) =>
-      'import:' + row.type.name + ':' + database.tenantUid! + ':' + row.key;
+      'import:${row.type.name}:${database.tenantUid!}:${row.key}';
 
   Future<ImportSaved> commit(ImportDraft draft) async {
     if (!draft.valid) throw StateError('Resolve file errors before importing.');
     return database.transaction((txn) async {
-      await _requireAccess(txn);
+      await _requireAccess(
+        txn,
+        requiredFunctions: const [
+          AdminFunctionKeys.dataManagementVerifyImportAccess,
+          AdminFunctionKeys.dataManagementConfirmLocalImport,
+          AdminFunctionKeys.dataManagementDuplicateRecordCheck,
+        ],
+        write: true,
+      );
       final limits = await _readLimits(txn);
       final counts = <String, int>{};
       var added = 0, updated = 0;
@@ -427,11 +499,10 @@ class DataImportService {
           if (!existed) {
             final max = limits[quota];
             if (max == null) {
-              throw StateError('No locally synced plan limit for ' + quota);
+              throw StateError('No locally synced plan limit for $quota');
             }
             if (counts[quota]! >= max) {
-              throw StateError('Local plan limit reached: ' + quota +
-                  ' (' + counts[quota].toString() + '/' + max.toString() + ').');
+              throw StateError('Local plan limit reached: $quota (${counts[quota]}/$max).');
             }
             counts[quota] = counts[quota]! + 1;
           }
@@ -505,14 +576,14 @@ class DataImportService {
         final unit = await _get(txn, 'mst_units',
             'unit_code=? AND is_active=1 AND deleted_at_ms IS NULL',
             [d['unit_code']]);
-        if (unit == null) throw StateError('Unknown unit: ' + d['unit_code']!);
+        if (unit == null) throw StateError('Unknown unit: ${d['unit_code']!}');
         Map<String, Object?>? category;
         final cat = d['category_code']!;
         if (cat.isNotEmpty) {
           category = await _get(txn, 'mst_categories',
               'tenant_uid=? AND category_code=? AND deleted_at_ms IS NULL',
               [tenant, cat]);
-          if (category == null) throw StateError('Unknown category: ' + cat);
+          if (category == null) throw StateError('Unknown category: $cat');
         }
         final barcode = d['barcode']!;
         if (barcode.isNotEmpty) {
@@ -520,7 +591,7 @@ class DataImportService {
               where: 'tenant_uid=? AND barcode=? AND item_code!=? '
                   'AND deleted_at_ms IS NULL',
               whereArgs: [tenant, barcode, row.key], limit: 1);
-          if (clash.isNotEmpty) throw StateError('Barcode conflict: ' + barcode);
+          if (clash.isNotEmpty) throw StateError('Barcode conflict: $barcode');
         }
         final values = <String, Object?>{
           'item_name': d['item_name'], 'unit_id': unit['unit_id'],
@@ -537,7 +608,7 @@ class DataImportService {
           });
         } else {
           if (old['item_type'] != 'PRODUCT') {
-            throw StateError('Cannot replace service with product: ' + row.key);
+            throw StateError('Cannot replace service with product: ${row.key}');
           }
           await txn.update('mst_items', values,
               where: 'item_id=?', whereArgs: [old['item_id']]);
@@ -546,7 +617,7 @@ class DataImportService {
         final item = await _get(txn, 'mst_items',
             'tenant_uid=? AND item_code=? AND deleted_at_ms IS NULL',
             [tenant, row.key]);
-        if (item == null) throw StateError('Unknown product in prices: ' + row.key);
+        if (item == null) throw StateError('Unknown product in prices: ${row.key}');
         final branch = await _branchId(txn);
         final old = await _get(txn, 'mst_branch_items',
             'branch_id=? AND item_id=? AND deleted_at_ms IS NULL',
@@ -574,8 +645,7 @@ class DataImportService {
                 where: 'branch_id=? AND item_id=? AND deleted_at_ms IS NULL',
                 whereArgs: [branch, item['item_id']], limit: 1);
             if (prior.isNotEmpty) {
-              throw StateError('Opening stock already exists for ' + row.key +
-                  '. Remove opening_qty when updating prices.');
+              throw StateError('Opening stock already exists for ${row.key}. Remove opening_qty when updating prices.');
             }
             await txn.insert('inv_stock_movements', {
               'movement_uid': _newUid(), 'branch_id': branch,
@@ -686,8 +756,15 @@ extension SalesHistoryImport on DataImportService {
     try {
       List<List<String>> table;
       if (filename.toLowerCase().endsWith('.csv')) {
-        final csv = utf8.decode(bytes).replaceFirst('\uFEFF', '');
-        table = const CsvToListConverter(shouldParseNumbers: false)
+        final csv = utf8
+            .decode(bytes)
+            .replaceFirst('\uFEFF', '')
+            .replaceAll('\r\n', '\n')
+            .replaceAll('\r', '\n');
+        table = const CsvToListConverter(
+          eol: '\n',
+          shouldParseNumbers: false,
+        )
             .convert(csv)
             .map((row) => row.map((cell) => cell.toString()).toList())
             .toList();
@@ -733,46 +810,44 @@ extension SalesHistoryImport on DataImportService {
         if (values.every((v) => v.isEmpty)) continue;
         if (values.length > columns.length &&
             values.skip(columns.length).any((v) => v.isNotEmpty)) {
-          errors.add('Row '+(i+1).toString()+': too many fields.');
+          errors.add('Row ${i+1}: too many fields.');
           continue;
         }
         final row = <String, String>{
           for (var j = 0; j < columns.length; j++)
             columns[j]: j < values.length ? values[j] : '',
         };
-        final prefix = 'Row '+(i+1).toString()+': ';
+        final prefix = 'Row ${i+1}: ';
         if (row['sale_no']!.isEmpty || row['sale_no']!.length > 90 ||
             row['item_code']!.isEmpty || row['item_code']!.length > 100) {
-          errors.add(prefix+'sale_no and item_code are required.');
+          errors.add('${prefix}sale_no and item_code are required.');
         } else if (!RegExp(r'^\d{4}-\d{2}-\d{2}$')
             .hasMatch(row['posted_date']!)) {
-          errors.add(prefix+'posted_date must be YYYY-MM-DD.');
+          errors.add('${prefix}posted_date must be YYYY-MM-DD.');
         } else if (!qty.hasMatch(row['qty']!) ||
             double.parse(row['qty']!) <= 0 ||
             !amount.hasMatch(row['unit_price']!) ||
             (row['discount']!.isNotEmpty &&
                 !amount.hasMatch(row['discount']!)) ||
             (row['tax']!.isNotEmpty && !amount.hasMatch(row['tax']!))) {
-          errors.add(prefix+'invalid quantity, price, discount or tax.');
+          errors.add('${prefix}invalid quantity, price, discount or tax.');
         } else if (row['customer_phone']!.length > 30) {
-          errors.add(prefix+'customer phone is too long.');
+          errors.add('${prefix}customer phone is too long.');
         } else if (row['payment_method']!.isNotEmpty &&
             row['payment_method']!.toUpperCase() != 'CASH') {
-          errors.add(prefix+'only CASH can be imported as confirmed; '
-              'leave non-cash collection blank and reconcile separately.');
+          errors.add('${prefix}only CASH can be imported as confirmed; leave non-cash collection blank and reconcile separately.');
         } else if ((row['payment_method']!.isEmpty) !=
             (row['paid_amount']!.isEmpty) ||
             (row['paid_amount']!.isNotEmpty &&
               (!amount.hasMatch(row['paid_amount']!) ||
                double.parse(row['paid_amount']!) <= 0))) {
-          errors.add(prefix+'payment method/amount must both be filled '
-              'or both blank.');
+          errors.add('${prefix}payment method/amount must both be filled or both blank.');
         } else {
           output.add(row);
         }
       }
     } catch (error) {
-      errors.add('Cannot read sales import: '+error.toString());
+      errors.add('Cannot read sales import: $error');
     }
     if (output.isEmpty && errors.isEmpty) errors.add('No sales lines found.');
     return SalesHistoryDraft(filename, List.unmodifiable(output),
@@ -1494,8 +1569,8 @@ class AdministrationService {
     this.database, {
     this.api,
     this.controller,
-    Future<bool> Function(String reason)? stepUpAuthenticator,
-  }) : _stepUpAuthenticator = stepUpAuthenticator;
+    this._stepUpAuthenticator,
+  });
 
   final AppDatabase database;
   final ActivationService? api;
@@ -2072,6 +2147,7 @@ class AdministrationService {
         'schema_version': DatabaseTables.version,
       };
     }
+    policy.requireFunction(AdminFunctionKeys.overviewOpen);
     final db = await database.open();
     final branchId = await _activeBranchId(db);
     final branchRow = (await db.query(
@@ -2354,6 +2430,8 @@ class AdministrationService {
 
   Future<List<Map<String, Object?>>> loadDataJobHistory() async {
     if (!isActivated) return const [];
+    final policy = await loadPolicy();
+    policy.requireFunction(AdminFunctionKeys.dataManagementOpen);
     final db = await database.open();
     final branchId = await _activeBranchId(db);
     return db.query(
@@ -2367,10 +2445,25 @@ class AdministrationService {
     );
   }
 
+  /// Returns v2 onboarding mapping status gated by
+  /// `admin.data_management.v2_onboarding_mapping`.
+  Future<Map<String, Object?>> loadV2OnboardingStatus() async {
+    final policy = await loadPolicy();
+    if (isActivated) {
+      policy.requireFunction(AdminFunctionKeys.dataManagementV2OnboardingMapping);
+    }
+    return {
+      'enabled': policy.canUse(AdminFunctionKeys.dataManagementV2OnboardingMapping),
+      'v2_domains': const ['customer'],
+      'v1_pipeline_datasets': ImportType.values.map((e) => e.name).toList(),
+    };
+  }
+
   Future<List<AdminDataQualityIssue>> scanDataQuality() async {
     if (!isActivated) return const [];
     final policy = await loadPolicy();
     policy.requireFunction(AdminFunctionKeys.dataManagementDataQualityReview);
+    policy.requireFunction(AdminFunctionKeys.dataManagementDuplicateRecordCheck);
     final db = await database.open();
     final tenant = database.tenantUid!;
     final branchId = await _activeBranchId(db);
@@ -2462,8 +2555,12 @@ class AdministrationService {
     policy.requireFunction(AdminFunctionKeys.accessSecurityOpen);
     final db = await database.open();
     final branchId = await _activeBranchId(db);
-    final roster = await database.readSystemRoster() ??
-        const {'devices': <Object?>[], 'users': <Object?>[]};
+    final roster = policy.canUse(
+          AdminFunctionKeys.accessSecurityRolePermissionMatrix,
+        )
+        ? (await database.readSystemRoster() ??
+            const {'devices': <Object?>[], 'users': <Object?>[]})
+        : const {'devices': <Object?>[], 'users': <Object?>[]};
     final sessionJson = await _readSettingJson(
       db,
       scopeType: 'BRANCH',
@@ -2474,14 +2571,20 @@ class AdministrationService {
       inactivityMinutes: (sessionJson?['inactivity_minutes'] as int?) ?? 15,
       requireStepUpAuth: (sessionJson?['require_step_up_auth'] as bool?) ?? true,
     );
-    final workItems = await db.query(
-      'ops_work_items',
-      where: 'branch_id=? AND deleted_at_ms IS NULL',
-      whereArgs: [branchId],
-      orderBy: 'modified_at_ms DESC',
-      limit: 50,
-    );
-    final auditLogs = await loadAuditLogs(limit: 50);
+    final workItems = policy.canUse(
+          AdminFunctionKeys.accessSecurityCriticalChangeApproval,
+        )
+        ? await db.query(
+            'ops_work_items',
+            where: 'branch_id=? AND deleted_at_ms IS NULL',
+            whereArgs: [branchId],
+            orderBy: 'modified_at_ms DESC',
+            limit: 50,
+          )
+        : const <Map<String, Object?>>[];
+    final auditLogs = policy.canUse(AdminFunctionKeys.accessSecurityAuditLogView)
+        ? await loadAuditLogs(limit: 50)
+        : const <Map<String, Object?>>[];
     return {
       'activated': true,
       'policy': policy,
@@ -2489,6 +2592,12 @@ class AdministrationService {
       'session_policy': sessionPolicy,
       'work_items': workItems,
       'audit_logs': auditLogs,
+      'can_role_matrix': policy.canUse(
+        AdminFunctionKeys.accessSecurityRolePermissionMatrix,
+      ),
+      'can_access_denied_feedback': policy.canUse(
+        AdminFunctionKeys.accessSecurityAccessDeniedFeedback,
+      ),
     };
   }
 
@@ -2598,7 +2707,7 @@ class AdministrationService {
           : 'role:$normalizedRole';
       final payload = jsonEncode({
         'target_role': normalizedRole,
-        if (targetUserId != null) 'target_user_id': targetUserId,
+        'target_user_id': ?targetUserId,
         'requested_grants': requestedGrants,
         'reason': reason.trim(),
       });
@@ -2794,25 +2903,45 @@ class AdministrationService {
         .length;
     final deviceLimit = limits?['devices'] as int?;
 
+    final canPlan = policy.canUse(AdminFunctionKeys.licenseDevicesPlanSummary);
+    final canQuota = policy.canUse(AdminFunctionKeys.licenseDevicesDeviceQuota);
+    final canList = policy.canUse(AdminFunctionKeys.licenseDevicesDeviceList);
+    final canMapping = policy.canUse(
+      AdminFunctionKeys.licenseDevicesDeviceUserMapping,
+    );
+    final canHealth = policy.canUse(
+      AdminFunctionKeys.licenseDevicesActivationHealth,
+    );
+
     return {
       'activated': true,
       'policy': policy,
-      'plan': plan,
-      'limits': limits,
-      'active_device_count': activeDevices,
-      'pending_enrollment_count': pendingEnrollments,
-      'device_limit': deviceLimit,
+      'plan': canPlan ? plan : null,
+      'limits': (canPlan || canQuota) ? limits : null,
+      'active_device_count': canQuota || canList ? activeDevices : 0,
+      'pending_enrollment_count': canQuota ? pendingEnrollments : 0,
+      'device_limit': canQuota ? deviceLimit : null,
       'current_device_id': database.deviceId,
-      'devices': [
-        for (final d in rawDevices.whereType<Map>())
-          Map<String, Object?>.from(d),
-      ],
-      'users': [
-        for (final u in rawUsers.whereType<Map>()) Map<String, Object?>.from(u),
-      ],
+      'devices': canList
+          ? [
+              for (final d in rawDevices.whereType<Map>())
+                Map<String, Object?>.from(d),
+            ]
+          : const <Map<String, Object?>>[],
+      'users': canMapping
+          ? [
+              for (final u in rawUsers.whereType<Map>())
+                Map<String, Object?>.from(u),
+            ]
+          : const <Map<String, Object?>>[],
       'modules': modules,
       'pending_device_requests': pendingRequests,
       'notices': notices ?? const <SystemNotice>[],
+      'can_plan_summary': canPlan,
+      'can_device_quota': canQuota,
+      'can_device_list': canList,
+      'can_device_user_mapping': canMapping,
+      'can_activation_health': canHealth,
     };
   }
 
@@ -3898,11 +4027,17 @@ class AdministrationService {
         createdAtMs: now,
         integrity: 'ok',
       );
-      final mediaRoot = await ImageProcessEngine.instance.mediaRootDirectory();
-      final mediaFilesCount = await MediaBackupBundle.packMediaOnly(
-        mediaRoot: mediaRoot,
-        destinationFile: File(path.join(snapDir.path, 'media_bundle.kmba')),
-      );
+      var mediaFilesCount = 0;
+      try {
+        final mediaRoot = await ImageProcessEngine.instance.mediaRootDirectory();
+        mediaFilesCount = await MediaBackupBundle.packMediaOnly(
+          mediaRoot: mediaRoot,
+          destinationFile: File(path.join(snapDir.path, 'media_bundle.kmba')),
+        );
+      } catch (_) {
+        // Optional media directory unavailable (e.g., headless test or no photos yet);
+        // keep encrypted SQLCipher database backup intact.
+      }
       await File(path.join(snapDir.path, 'manifest.json')).writeAsString(
         jsonEncode({
           'tenant_uid': record.tenantUid,
@@ -4302,13 +4437,20 @@ class AdministrationService {
       };
     }
     policy.requireFunction(AdminFunctionKeys.backupSyncOpen);
+    final canQueue = policy.canUse(AdminFunctionKeys.backupSyncBusinessSyncQueue);
+    final canConflicts = policy.canUse(AdminFunctionKeys.backupSyncConflictReview);
+    final canSystemSync = policy.canUse(
+      AdminFunctionKeys.backupSyncSystemSyncStatus,
+    );
     final db = await database.open();
     final branchId = await _activeBranchId(db);
-    final queueStatusRows = await db.rawQuery(
-      "SELECT status, COUNT(*) AS n, MIN(created_at) AS oldest_ms "
-      "FROM syn_queue WHERE branch_uid=? AND direction='PUSH' GROUP BY status",
-      [database.branchUid],
-    );
+    final queueStatusRows = canQueue
+        ? await db.rawQuery(
+            "SELECT status, COUNT(*) AS n, MIN(created_at) AS oldest_ms "
+            "FROM syn_queue WHERE branch_uid=? AND direction='PUSH' GROUP BY status",
+            [database.branchUid],
+          )
+        : const <Map<String, Object?>>[];
     final queueByStatus = <String, int>{};
     int? oldestPendingMs;
     for (final row in queueStatusRows) {
@@ -4318,44 +4460,52 @@ class AdministrationService {
         oldestPendingMs = row['oldest_ms'] as int;
       }
     }
-    final queueByTable = await db.rawQuery(
-      "SELECT table_name, COUNT(*) AS n FROM syn_queue "
-      "WHERE branch_uid=? AND direction='PUSH' AND status='PENDING' "
-      'GROUP BY table_name ORDER BY n DESC LIMIT 20',
-      [database.branchUid],
-    );
-    final cmdStateRows = await db.rawQuery(
-      'SELECT state, COUNT(*) AS n FROM syn_replica_commands '
-      'WHERE branch_id=? AND deleted_at_ms IS NULL GROUP BY state',
-      [branchId],
-    );
+    final queueByTable = canQueue
+        ? await db.rawQuery(
+            "SELECT table_name, COUNT(*) AS n FROM syn_queue "
+            "WHERE branch_uid=? AND direction='PUSH' AND status='PENDING' "
+            'GROUP BY table_name ORDER BY n DESC LIMIT 20',
+            [database.branchUid],
+          )
+        : const <Map<String, Object?>>[];
+    final cmdStateRows = canQueue
+        ? await db.rawQuery(
+            'SELECT state, COUNT(*) AS n FROM syn_replica_commands '
+            'WHERE branch_id=? AND deleted_at_ms IS NULL GROUP BY state',
+            [branchId],
+          )
+        : const <Map<String, Object?>>[];
     final commandsByState = <String, int>{
       for (final r in cmdStateRows)
         r['state']?.toString() ?? 'UNKNOWN': (r['n'] as int?) ?? 0,
     };
-    final conflicts = await db.query(
-      'syn_replica_commands',
-      columns: [
-        'record_uid',
-        'aggregate_kind',
-        'aggregate_uid',
-        'base_revision',
-        'function_key',
-        'state',
-        'modified_at_ms',
-      ],
-      where:
-          "branch_id=? AND state IN ('CONFLICT','REJECTED') AND deleted_at_ms IS NULL",
-      whereArgs: [branchId],
-      orderBy: 'modified_at_ms DESC',
-      limit: 50,
-    );
-    final checkpoints = await db.query(
-      'syn_replica_checkpoints',
-      where: 'branch_id=? AND deleted_at_ms IS NULL',
-      whereArgs: [branchId],
-      orderBy: 'stream_key ASC',
-    );
+    final conflicts = canConflicts
+        ? await db.query(
+            'syn_replica_commands',
+            columns: [
+              'record_uid',
+              'aggregate_kind',
+              'aggregate_uid',
+              'base_revision',
+              'function_key',
+              'state',
+              'modified_at_ms',
+            ],
+            where:
+                "branch_id=? AND state IN ('CONFLICT','REJECTED') AND deleted_at_ms IS NULL",
+            whereArgs: [branchId],
+            orderBy: 'modified_at_ms DESC',
+            limit: 50,
+          )
+        : const <Map<String, Object?>>[];
+    final checkpoints = canQueue || canSystemSync
+        ? await db.query(
+            'syn_replica_checkpoints',
+            where: 'branch_id=? AND deleted_at_ms IS NULL',
+            whereArgs: [branchId],
+            orderBy: 'stream_key ASC',
+          )
+        : const <Map<String, Object?>>[];
     final backups = await listLocalBackups(backupDirOverride: backupDirOverride);
     final retSetting = await _readSettingJson(
       db,
@@ -4374,18 +4524,59 @@ class AdministrationService {
       'commands_by_state': commandsByState,
       'conflicts': conflicts,
       'checkpoints': checkpoints,
-      'readiness': controller?.infrastructure.readiness ?? ApiReadiness.unknown,
-      'last_heartbeat': controller?.infrastructure.lastHeartbeat,
-      'last_system_sync': controller?.lastSystemSyncAt,
-      'last_general_recovery': controller?.infrastructure.lastGeneralRecovery,
-      'last_page_sync': controller?.infrastructure.lastPageSync,
-      'capability_status': controller?.infrastructure.capabilityStatus,
-      'server_contract': controller?.infrastructure.serverContract,
-      'server_domains': controller?.infrastructure.serverDomains ?? const <String>{},
-      'business_writes': controller?.infrastructure.businessWrites ?? false,
-      'device_commands': controller?.infrastructure.deviceCommands ?? false,
-      'last_hold': controller?.infrastructure.lastHold,
+      'readiness': canSystemSync
+          ? (controller?.infrastructure.readiness ?? ApiReadiness.unknown)
+          : ApiReadiness.unknown,
+      'last_heartbeat': canSystemSync
+          ? controller?.infrastructure.lastHeartbeat
+          : null,
+      'last_system_sync': canSystemSync ? controller?.lastSystemSyncAt : null,
+      'last_general_recovery': canSystemSync
+          ? controller?.infrastructure.lastGeneralRecovery
+          : null,
+      'last_page_sync': canSystemSync
+          ? controller?.infrastructure.lastPageSync
+          : null,
+      'capability_status': canSystemSync
+          ? controller?.infrastructure.capabilityStatus
+          : null,
+      'server_contract': canSystemSync
+          ? controller?.infrastructure.serverContract
+          : null,
+      'server_domains': canSystemSync
+          ? (controller?.infrastructure.serverDomains ?? const <String>{})
+          : const <String>{},
+      'business_writes': canSystemSync
+          ? (controller?.infrastructure.businessWrites ?? false)
+          : false,
+      'device_commands': canSystemSync
+          ? (controller?.infrastructure.deviceCommands ?? false)
+          : false,
+      'last_hold': canSystemSync ? controller?.infrastructure.lastHold : null,
+      'can_queue': canQueue,
+      'can_conflicts': canConflicts,
+      'can_system_sync': canSystemSync,
+      'can_retry_sync': policy.canUse(
+        AdminFunctionKeys.backupSyncRetryBusinessSync,
+        write: true,
+        requireManagerOrOwner: true,
+      ),
     };
+  }
+
+  /// Triggers a manual Business Sync retry after enforcing
+  /// `admin.backup_sync.retry_business_sync`.
+  Future<bool> retryBusinessSync({ControllingEngine? engine}) async {
+    final policy = await loadPolicy();
+    policy.requireFunction(
+      AdminFunctionKeys.backupSyncRetryBusinessSync,
+      write: true,
+      requireManagerOrOwner: true,
+    );
+    final activeController = engine ?? controller;
+    if (activeController == null) return false;
+    activeController.request({SyncChannel.outbox, SyncChannel.recovery});
+    return activeController.refreshAll();
   }
 
   // --------------------------------------------------------------------------
@@ -4473,7 +4664,7 @@ class AdministrationService {
       final recordUid = 'catreq:${_uid()}';
       final details = <String, Object?>{
         'module_key': moduleKey,
-        if (featureKey != null) 'feature_key': featureKey,
+        'feature_key': ?featureKey,
         'desired_enabled': desiredEnabled,
         'reason': reason.trim(),
       };
@@ -4536,48 +4727,79 @@ class AdministrationService {
       };
     }
     policy.requireFunction(AdminFunctionKeys.systemMaintenanceOpen);
-    final modules = await database.readSystemModules();
-    final integrity = await runDatabaseIntegrityCheck();
+    final canAppHealth = policy.canUse(
+      AdminFunctionKeys.systemMaintenanceAppHealth,
+    );
+    final canModules = policy.canUse(
+      AdminFunctionKeys.systemMaintenanceModuleCatalogStatus,
+    );
+    final canFeatures = policy.canUse(
+      AdminFunctionKeys.systemMaintenanceFeatureCatalogStatus,
+    );
+    final canUpdates = policy.canUse(
+      AdminFunctionKeys.systemMaintenanceUpdateAvailability,
+    );
+    final canCleanup = policy.canUse(
+      AdminFunctionKeys.systemMaintenanceSafeCacheCleanup,
+    );
+    final modules = canModules
+        ? await database.readSystemModules()
+        : const <Map<String, Object?>>[];
+    final integrity = canAppHealth ? await runDatabaseIntegrityCheck() : null;
     var dbBytes = 0;
     final dbPath = database.databasePath;
-    if (dbPath != inMemoryDatabasePath) {
+    if (canAppHealth && dbPath != inMemoryDatabasePath) {
       for (final suffix in const ['', '-wal', '-shm', '-journal']) {
         final f = File('$dbPath$suffix');
         if (await f.exists()) dbBytes += await f.length();
       }
     }
-    final backups = await listLocalBackups(backupDirOverride: backupDirOverride);
+    final backups = canAppHealth
+        ? await listLocalBackups(backupDirOverride: backupDirOverride)
+        : const <AdminBackupRecord>[];
     final backupBytes = backups.fold<int>(0, (sum, b) => sum + b.byteSize);
-    final tempPreview =
-        await previewTempCacheCleanup(tempDirOverride: tempDirOverride);
+    final tempPreview = canCleanup
+        ? await previewTempCacheCleanup(tempDirOverride: tempDirOverride)
+        : null;
     final db = await database.open();
-    final failedQueue = await db.query(
-      'syn_queue',
-      columns: ['id', 'table_name', 'record_uid', 'status', 'created_at'],
-      where: "branch_uid=? AND status IN ('FAILED','ERROR')",
-      whereArgs: [database.branchUid],
-      orderBy: 'created_at DESC',
-      limit: 20,
-    );
+    final failedQueue = canAppHealth
+        ? await db.query(
+            'syn_queue',
+            columns: ['id', 'table_name', 'record_uid', 'status', 'created_at'],
+            where: "branch_uid=? AND status IN ('FAILED','ERROR')",
+            whereArgs: [database.branchUid],
+            orderBy: 'created_at DESC',
+            limit: 20,
+          )
+        : const <Map<String, Object?>>[];
     return {
       'activated': true,
       'policy': policy,
       'modules': modules,
-      'features': policy.features.values.toList(growable: false),
+      'features': canFeatures
+          ? policy.features.values.toList(growable: false)
+          : const <AdminFeatureRecord>[],
       'integrity': integrity,
       'db_bytes': dbBytes,
       'backup_bytes': backupBytes,
       'backup_count': backups.length,
-      'temp_cache_bytes': tempPreview.totalBytes,
-      'temp_cache_count': tempPreview.filePaths.length,
+      'temp_cache_bytes': tempPreview?.totalBytes ?? 0,
+      'temp_cache_count': tempPreview?.filePaths.length ?? 0,
       'failed_queue': failedQueue,
       'app_version': appVersion ?? controller?.installedVersion ?? '1.0.0',
       'build_number': controller?.installedBuildNumber ?? 0,
       'platform': Platform.operatingSystem,
-      'notices': notices ?? controller?.cachedNotices ?? const <SystemNotice>[],
+      'notices': canUpdates
+          ? (notices ?? controller?.cachedNotices ?? const <SystemNotice>[])
+          : const <SystemNotice>[],
       'readiness': controller?.infrastructure.readiness ?? ApiReadiness.unknown,
       'last_system_sync': controller?.lastSystemSyncAt,
       'catalog_revision': controller?.systemCatalogRevision,
+      'can_app_health': canAppHealth,
+      'can_module_catalog': canModules,
+      'can_feature_catalog': canFeatures,
+      'can_update_availability': canUpdates,
+      'can_safe_cleanup': canCleanup,
     };
   }
 }

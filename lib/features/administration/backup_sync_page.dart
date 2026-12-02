@@ -325,8 +325,7 @@ class _BackupSyncPageState extends State<BackupSyncPage> {
       _message = null;
     });
     try {
-      ctrl.request({SyncChannel.outbox, SyncChannel.recovery});
-      final ok = await ctrl.refreshAll();
+      final ok = await _service!.retryBusinessSync(engine: ctrl);
       final mediaSummary = await MediaSyncService.instance.syncNow();
       await _load();
       if (mounted) {
@@ -557,35 +556,42 @@ class _BackupSyncPageState extends State<BackupSyncPage> {
                   style: theme.textTheme.bodySmall,
                 ),
                 const SizedBox(height: 14),
-                SizedBox(
-                  width: double.infinity,
-                  child: FilledButton.icon(
-                    onPressed: (_busy || !actor.isManagerOrOwner)
-                        ? null
-                        : _createBackup,
-                    icon: const Icon(Icons.backup_outlined),
-                    label: const Text('Create Encrypted Backup'),
-                  ),
-                ),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: _busy ? null : _runIntegrityCheck,
-                        icon: const Icon(Icons.verified_outlined, size: 18),
-                        label: const Text('Verify DB Integrity'),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    OutlinedButton.icon(
+                if (policy.canUse(
+                  AdminFunctionKeys.backupSyncCreateEncryptedBackup,
+                  write: true,
+                  requireManagerOrOwner: true,
+                ))
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton.icon(
                       onPressed: (_busy || !actor.isManagerOrOwner)
                           ? null
-                          : _importBackupCopy,
-                      icon: const Icon(Icons.upload_file_outlined, size: 18),
-                      label: const Text('Import'),
+                          : _createBackup,
+                      icon: const Icon(Icons.backup_outlined),
+                      label: const Text('Create Encrypted Backup'),
                     ),
-                    const SizedBox(width: 10),
+                  ),
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 10,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    OutlinedButton.icon(
+                      onPressed: _busy ? null : _runIntegrityCheck,
+                      icon: const Icon(Icons.verified_outlined, size: 18),
+                      label: const Text('Verify DB Integrity'),
+                    ),
+                    if (policy.canUse(
+                      AdminFunctionKeys.backupSyncRestorePreview,
+                    ))
+                      OutlinedButton.icon(
+                        onPressed: (_busy || !actor.isManagerOrOwner)
+                            ? null
+                            : _importBackupCopy,
+                        icon: const Icon(Icons.upload_file_outlined, size: 18),
+                        label: const Text('Import'),
+                      ),
                     SizedBox(
                       width: 150,
                       child: DropdownButtonFormField<int>(
@@ -756,6 +762,8 @@ class _BackupSyncPageState extends State<BackupSyncPage> {
 
         const SizedBox(height: 16),
         // 2. Business Sync Queue & Retry
+        if (policy.canUse(AdminFunctionKeys.backupSyncBusinessSyncQueue) ||
+            policy.canUse(AdminFunctionKeys.backupSyncSystemSyncStatus)) ...[
         Row(
           children: [
             Icon(Icons.layers_outlined, color: accent, size: 25),
@@ -768,14 +776,19 @@ class _BackupSyncPageState extends State<BackupSyncPage> {
           ],
         ),
         const SizedBox(height: 8),
-        Align(
-          alignment: Alignment.centerRight,
-          child: FilledButton.icon(
-            onPressed: _busy ? null : _retrySync,
-            icon: const Icon(Icons.sync_outlined),
-            label: const Text('Retry Sync'),
+        if (policy.canUse(
+          AdminFunctionKeys.backupSyncRetryBusinessSync,
+          write: true,
+          requireManagerOrOwner: true,
+        ))
+          Align(
+            alignment: Alignment.centerRight,
+            child: FilledButton.icon(
+              onPressed: _busy ? null : _retrySync,
+              icon: const Icon(Icons.sync_outlined),
+              label: const Text('Retry Sync'),
+            ),
           ),
-        ),
         const SizedBox(height: 8),
         Card(
           child: Padding(
@@ -783,6 +796,9 @@ class _BackupSyncPageState extends State<BackupSyncPage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                if (policy.canUse(
+                  AdminFunctionKeys.backupSyncSystemSyncStatus,
+                )) ...[
                 Row(children: [
                   Container(
                     width: 47, height: 47,
@@ -817,6 +833,10 @@ class _BackupSyncPageState extends State<BackupSyncPage> {
                 Text(domains.isEmpty ? 'None reported' : domains.join(', '),
                   style: theme.textTheme.bodySmall),
                 const SizedBox(height: 11),
+                ],
+                if (policy.canUse(
+                  AdminFunctionKeys.backupSyncBusinessSyncQueue,
+                )) ...[
                 Text('syn_queue (PUSH): $queueByStatus',
                   style: theme.textTheme.bodySmall),
                 const SizedBox(height: 5),
@@ -832,6 +852,10 @@ class _BackupSyncPageState extends State<BackupSyncPage> {
                 const SizedBox(height: 12),
                 Divider(color: accent.withValues(alpha: 0.18), height: 1),
                 const SizedBox(height: 10),
+                ],
+                if (policy.canUse(
+                  AdminFunctionKeys.backupSyncSystemSyncStatus,
+                )) ...[
                 Row(children: [
                   Icon(Icons.sync_outlined, color: accent, size: 19),
                   const SizedBox(width: 8),
@@ -849,6 +873,7 @@ class _BackupSyncPageState extends State<BackupSyncPage> {
                     style: theme.textTheme.bodySmall,
                   )),
                 ]),
+                ],
                 if (snap['last_hold'] != null) ...[
                   const SizedBox(height: 6),
                   Text(
@@ -893,7 +918,9 @@ class _BackupSyncPageState extends State<BackupSyncPage> {
             ),
           ),
         ),
+        ],
 
+        if (policy.canUse(AdminFunctionKeys.backupSyncConflictReview)) ...[
         const SizedBox(height: 16),
         // 3. Sync Conflict Review
         Row(children: [
@@ -926,6 +953,7 @@ class _BackupSyncPageState extends State<BackupSyncPage> {
                 ),
               ),
             ),
+        ],
       ],
       ),
     );

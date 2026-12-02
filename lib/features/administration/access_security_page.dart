@@ -884,6 +884,9 @@ class _AccessSecurityPageState extends State<AccessSecurityPage> {
         const SizedBox(height: 16),
 
         // 1. Role & Function Permission Matrix
+        if (policy.canUse(
+          AdminFunctionKeys.accessSecurityRolePermissionMatrix,
+        )) ...[
         Row(
           children: [
             Expanded(
@@ -892,13 +895,18 @@ class _AccessSecurityPageState extends State<AccessSecurityPage> {
                 style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800),
               ),
             ),
-            FilledButton.icon(
-              onPressed: actor.isOwnerDevice
-                  ? () => _openPolicyRequestDialog(policy, users)
-                  : null,
-              icon: const Icon(Icons.tune_outlined),
-              label: const Text('Request Policy Change'),
-            ),
+            if (policy.canUse(
+              AdminFunctionKeys.accessSecurityFunctionPermissionPolicy,
+              write: true,
+              requireOwnerDevice: true,
+            ))
+              FilledButton.icon(
+                onPressed: actor.isOwnerDevice
+                    ? () => _openPolicyRequestDialog(policy, users)
+                    : null,
+                icon: const Icon(Icons.tune_outlined),
+                label: const Text('Request Policy Change'),
+              ),
           ],
         ),
         const SizedBox(height: 8),
@@ -978,6 +986,10 @@ class _AccessSecurityPageState extends State<AccessSecurityPage> {
               ],
             ),
           ),
+        ],
+        if (policy.canUse(
+          AdminFunctionKeys.accessSecurityAccessDeniedFeedback,
+        )) ...[
         const SizedBox(height: 12),
         TextField(
           decoration: const InputDecoration(
@@ -1082,6 +1094,7 @@ class _AccessSecurityPageState extends State<AccessSecurityPage> {
             ],
           ),
         ),
+        ],
 
         const SizedBox(height: 18),
         // 2. Session Timeout & Step-Up Auth

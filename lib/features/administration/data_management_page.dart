@@ -175,6 +175,7 @@ class _DataManagementPageState extends State<DataManagementPage> {
           child: switch (_tab) {
             _DataTab.importData => DataImportPage(
                 database: widget.database,
+                policy: _policy,
                 recentJobs: _policy?.canUse(
                           AdminFunctionKeys.dataManagementExportBusinessData,
                         ) == true
@@ -361,7 +362,10 @@ class _DataManagementPageState extends State<DataManagementPage> {
   Widget _buildQualityReview(ThemeData theme) {
     final canReview =
         _policy == null ||
-        _policy!.canUse(AdminFunctionKeys.dataManagementDataQualityReview);
+        (_policy!.canUse(AdminFunctionKeys.dataManagementDataQualityReview) &&
+            _policy!.canUse(
+              AdminFunctionKeys.dataManagementDuplicateRecordCheck,
+            ));
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
@@ -451,6 +455,9 @@ class _DataManagementPageState extends State<DataManagementPage> {
   }
 
   Widget _buildV2Onboarding(ThemeData theme) {
+    final canV2 =
+        _policy == null ||
+        _policy!.canUse(AdminFunctionKeys.dataManagementV2OnboardingMapping);
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
@@ -459,6 +466,17 @@ class _DataManagementPageState extends State<DataManagementPage> {
           style: theme.textTheme.titleMedium,
         ),
         const SizedBox(height: 8),
+        if (!canV2)
+          const Card(
+            child: ListTile(
+              leading: Icon(Icons.lock_outline),
+              title: Text('v2 Onboarding Mapping restricted'),
+              subtitle: Text(
+                'Enable admin.data_management.v2_onboarding_mapping to view onboarding pipeline mapping.',
+              ),
+            ),
+          )
+        else
         const Card(
           child: Padding(
             padding: EdgeInsets.all(14),

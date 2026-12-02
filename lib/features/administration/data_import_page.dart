@@ -11,12 +11,14 @@ class DataImportPage extends StatefulWidget {
   const DataImportPage({
     super.key,
     required this.database,
+    this.policy,
     this.recentJobs = const [],
     this.showRecentJobs = false,
     this.onViewHistory,
   });
 
   final AppDatabase database;
+  final AdminPolicySnapshot? policy;
   // Existing parent audit snapshot, passed for presentation only.
   final List<Map<String, Object?>> recentJobs;
   final bool showRecentJobs;
@@ -65,11 +67,13 @@ class _DataImportPageState extends State<DataImportPage> {
   }
 
   Future<void> _downloadSample() => _execute(() async {
-    final Uint8List bytes = _bulk
-        ? _import.excelSample() : _import.csvSample(_selected);
+    final Uint8List bytes = await _import.downloadTemplateBytes(
+      bulk: _bulk,
+      type: _selected,
+    );
     final name = _bulk
         ? 'KALLAH_Shop_Setup.xlsx'
-        : 'KALLAH_' + _selected.name + '_sample.csv';
+        : 'KALLAH_${_selected.name}_sample.csv';
     final saved = await FilePicker.saveFile(
       dialogTitle: 'Save your KALLAH import sample',
       fileName: name,
@@ -94,8 +98,11 @@ class _DataImportPageState extends State<DataImportPage> {
       throw StateError('File must be nonempty and smaller than 12 MB.');
     }
     final bytes = await selected.readAsBytes();
-    final draft = _import.inspect(selected.name, bytes,
-        csvType: _bulk ? null : _selected);
+    final draft = await _import.validateImportFile(
+      selected.name,
+      bytes,
+      csvType: _bulk ? null : _selected,
+    );
     if (!mounted) return;
     setState(() {
       _draft = draft;
@@ -112,9 +119,9 @@ class _DataImportPageState extends State<DataImportPage> {
     if (!mounted) return;
     setState(() {
       _draft = null;
-      _message = 'Saved locally: ' + saved.added.toString() + ' inserted, ' +
-          saved.updated.toString() + ' updated. Existing Sync Engine will '
-          'send pending records to hosting when online.';
+      _message =
+          'Saved locally: ${saved.added} inserted, ${saved.updated} updated. '
+          'Existing Sync Engine will send pending records to hosting when online.';
     });
   });
 
@@ -650,18 +657,29 @@ class _DataImportPageState extends State<DataImportPage> {
           spacing: 10,
           runSpacing: 10,
           children: [
-            OutlinedButton.icon(
-              onPressed: _busy ? null : _downloadSample,
-              icon: const Icon(Icons.download_outlined),
-              label: Text(
-                _bulk ? 'Download Excel Sample' : 'Download CSV Sample',
+            if (widget.policy == null ||
+                widget.policy!.canUse(
+                  AdminFunctionKeys.dataManagementDownloadTemplate,
+                ))
+              OutlinedButton.icon(
+                onPressed: _busy ? null : _downloadSample,
+                icon: const Icon(Icons.download_outlined),
+                label: Text(
+                  _bulk ? 'Download Excel Sample' : 'Download CSV Sample',
+                ),
               ),
-            ),
-            FilledButton.icon(
-              onPressed: _busy ? null : _uploadAndValidate,
-              icon: const Icon(Icons.upload_file_outlined),
-              label: const Text('Upload & Validate'),
-            ),
+            if (widget.policy == null ||
+                (widget.policy!.canUse(
+                      AdminFunctionKeys.dataManagementValidateImport,
+                    ) &&
+                    widget.policy!.canUse(
+                      AdminFunctionKeys.dataManagementDuplicateRecordCheck,
+                    )))
+              FilledButton.icon(
+                onPressed: _busy ? null : _uploadAndValidate,
+                icon: const Icon(Icons.upload_file_outlined),
+                label: const Text('Upload & Validate'),
+              ),
           ],
         ),
         if (_busy) ...[
@@ -690,8 +708,7 @@ class _DataImportPageState extends State<DataImportPage> {
                 ),
                 const SizedBox(height: 7),
                 Text(
-                  'Rows: ' + _draft!.rows.length.toString() +
-                      ' · Errors: ' + _draft!.errors.length.toString(),
+                  'Rows: ${_draft!.rows.length} · Errors: ${_draft!.errors.length}',
                 ),
                 for (final error in _draft!.errors.take(30))
                   Padding(
@@ -709,11 +726,19 @@ class _DataImportPageState extends State<DataImportPage> {
                     ),
                   ),
                 const SizedBox(height: 12),
-                FilledButton.icon(
-                  onPressed: _busy || !_draft!.valid ? null : _save,
-                  icon: const Icon(Icons.check_circle_outline),
-                  label: const Text('Confirm & Save to Local SQLite'),
-                ),
+                if (widget.policy == null ||
+                    (widget.policy!.canUse(
+                          AdminFunctionKeys.dataManagementConfirmLocalImport,
+                          write: true,
+                        ) &&
+                        widget.policy!.canUse(
+                          AdminFunctionKeys.dataManagementVerifyImportAccess,
+                        )))
+                  FilledButton.icon(
+                    onPressed: _busy || !_draft!.valid ? null : _save,
+                    icon: const Icon(Icons.check_circle_outline),
+                    label: const Text('Confirm & Save to Local SQLite'),
+                  ),
               ],
             ),
           ),
