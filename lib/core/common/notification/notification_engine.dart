@@ -43,8 +43,8 @@ class NotificationEngine {
       final rows = await db.rawQuery(
         'SELECT f.feature_key, f.enabled, m.enabled AS module_enabled '
         'FROM app_features f JOIN app_modules m ON m.module_id=f.module_id '
-        'JOIN org_branches b ON b.branch_id=m.branch_id '
-        'WHERE b.tenant_uid=? AND b.branch_uid=? AND b.is_active=1 '
+        'JOIN org_branches b ON b.tenant_uid=? AND b.branch_uid=? '
+        'WHERE b.is_active=1 '
         'AND f.deleted_at_ms IS NULL AND m.deleted_at_ms IS NULL '
         'AND (f.branch_id=b.branch_id OR f.branch_id IS NULL) '
         'ORDER BY CASE WHEN f.branch_id IS NULL THEN 0 ELSE 1 END',

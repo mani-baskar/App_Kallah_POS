@@ -38,12 +38,20 @@ class ControllingEngine {
            onState(loading, notices);
            final engine = notifications;
            if (engine != null) {
-             unawaited(engine.replaceSystemNotices(
-               notices.map((n) => n.toNotificationProjection()).toList(),
-             ).catchError((Object error, StackTrace stack) {
-               developer.log('System notice projection failed', error: error,
-                 stackTrace: stack, name: 'NotificationEngine');
-             }));
+             unawaited(
+               engine
+                   .replaceSystemNotices(
+                     notices.map((n) => n.toNotificationProjection()).toList(),
+                   )
+                   .catchError((Object error, StackTrace stack) {
+                     developer.log(
+                       'System notice projection failed',
+                       error: error,
+                       stackTrace: stack,
+                       name: 'NotificationEngine',
+                     );
+                   }),
+             );
            }
          },
          onCatalogChanged: onCatalogChanged,
@@ -80,6 +88,7 @@ class ControllingEngine {
   final DeviceDataRequestEngine _requests;
   late final StreamSubscription<void> _subscription;
   final _pending = <SyncChannel>{};
+  final _businessHolds = <String, String>{};
   Timer? _hourly, _pagePoll, _retry, _network;
   bool _active = false, _disposed = false, _checkingNetwork = false;
   int _generation = 0;
@@ -223,7 +232,10 @@ class ControllingEngine {
       _resetPagePoll();
       _provider.notifyCatalogChanged();
     }
-    return _pending.isEmpty && _retry?.isActive != true;
+    return _pending.isEmpty &&
+        _retry?.isActive != true &&
+        _businessHolds.isEmpty &&
+        infrastructure.lastHold == null;
   }
 
   void request(Set<SyncChannel> channels) {
@@ -246,10 +258,75 @@ class ControllingEngine {
     });
   }
 
+  Future<bool> _runBusiness({
+    required bool Function() active,
+    required bool push,
+    String? stream,
+  }) async {
+    final key = stream ?? 'outbox';
+    try {
+      final more = await _business.run(
+        active: active,
+        push: push,
+        stream: stream,
+        enabledDomains: infrastructure.serverDomains,
+      );
+      _businessHolds.remove(key);
+      infrastructure.lastHold = _businessHolds.isEmpty
+          ? null
+          : _businessHolds.entries
+                .map((e) => e.key + ': ' + e.value)
+                .join('; ');
+      return more;
+    } catch (error) {
+      final reason = error is ReplicaHold
+          ? error.reason
+          : error is BackendHttpError
+          ? 'http_' + error.status.toString()
+          : error is SocketException
+          ? 'network_unavailable'
+          : error is TimeoutException
+          ? 'network_timeout'
+          : error is FormatException
+          ? 'invalid_projection'
+          : 'local_apply_failed';
+      _businessHolds[key] = reason;
+      infrastructure.lastHold = _businessHolds.entries
+          .map((e) => e.key + ': ' + e.value)
+          .join('; ');
+      developer.log(
+        'Business sync held for ' + key + ': ' + reason,
+        name: 'Kallah.Sync',
+      );
+      final transient =
+          error is SocketException ||
+          error is TimeoutException ||
+          (error is BackendHttpError &&
+              (error.status >= 500 ||
+                  error.status == 408 ||
+                  error.status == 429));
+      if (transient && active()) {
+        _pending.add(
+          stream == 'general'
+              ? SyncChannel.recovery
+              : stream == null
+              ? SyncChannel.outbox
+              : SyncChannel.page,
+        );
+        _retry ??= Timer(infrastructure.retryDelay(), () {
+          _retry = null;
+          request({});
+        });
+      }
+      // Preserve each checkpoint and continue unrelated active-page work.
+      return false;
+    }
+  }
+
   Future<void> _drain() async {
     final generation = _generation;
     bool active() => _active && generation == _generation;
-    while (active() && _pending.isNotEmpty) {
+    while (active() && _pending.isNotEmpty && _retry?.isActive != true) {
       final work = Set.of(_pending);
       _pending.clear();
       try {
@@ -288,10 +365,12 @@ class ControllingEngine {
             replica.installation == infrastructure.serverInstallation &&
             replica.epoch == infrastructure.serverEpoch &&
             replica.filterVersion == infrastructure.serverFilter &&
-            infrastructure.serverDomains.intersection(replica.domains).isNotEmpty) {
+            infrastructure.serverDomains
+                .intersection(replica.domains)
+                .isNotEmpty) {
           if (work.contains(SyncChannel.outbox) ||
               work.contains(SyncChannel.recovery)) {
-            final more = await _business.run(
+            final more = await _runBusiness(
               active: active,
               push: true,
               stream: work.contains(SyncChannel.recovery) ? 'general' : null,
@@ -302,23 +381,45 @@ class ControllingEngine {
                     ? SyncChannel.recovery
                     : SyncChannel.outbox,
               );
-            } else if (active() && work.contains(SyncChannel.recovery)) {
+            } else if (active() &&
+                work.contains(SyncChannel.recovery) &&
+                !_businessHolds.containsKey('general')) {
               infrastructure.lastGeneralRecovery = DateTime.now().toUtc();
             }
           }
           final page = _page;
           bool pageActive() => active() && page == _page;
           if (page != null && pageActive() && work.contains(SyncChannel.page)) {
-            final more = await _business.run(
+            final more = await _runBusiness(
               active: pageActive,
               push: true,
               stream: 'page:$page',
             );
             if (more && pageActive()) _pending.add(SyncChannel.page);
-            if (pageActive()) {
+            if (pageActive() && !_businessHolds.containsKey('page:' + page)) {
               infrastructure.lastPageSync = DateTime.now().toUtc();
             }
           }
+        }
+        if (active() && replica == null) {
+          _businessHolds['compatibility'] = 'replica_not_configured';
+        } else if (active() &&
+            replica != null &&
+            (!infrastructure.businessWrites ||
+                replica.installation != infrastructure.serverInstallation ||
+                replica.epoch != infrastructure.serverEpoch ||
+                replica.filterVersion != infrastructure.serverFilter ||
+                infrastructure.serverDomains
+                    .intersection(replica.domains)
+                    .isEmpty)) {
+          _businessHolds['compatibility'] =
+              infrastructure.capabilityStatus == 'compatible'
+              ? 'installation_filter_or_domain_mismatch'
+              : infrastructure.capabilityStatus ?? 'unavailable';
+          infrastructure.lastHold =
+              'Business sync unavailable: ' + _businessHolds['compatibility']!;
+        } else {
+          _businessHolds.remove('compatibility');
         }
         if (active() &&
             infrastructure.deviceCommands &&
@@ -342,6 +443,18 @@ class ControllingEngine {
             );
           }
         }
+        await infrastructure.refreshCounts();
+        if (infrastructure.unresolvedCommands > 0) {
+          _businessHolds['outbox_records'] = 'unresolved_commands';
+        } else {
+          _businessHolds.remove('outbox_records');
+        }
+        _businessHolds.remove('control');
+        infrastructure.lastHold = _businessHolds.isEmpty
+            ? null
+            : _businessHolds.entries
+                  .map((e) => '${e.key}: ${e.value}')
+                  .join('; ');
         infrastructure.recovered();
       } catch (error) {
         if (error is FormatException ||
@@ -360,6 +473,8 @@ class ControllingEngine {
             'Sync hold (${infrastructure.lastHold}): $error',
             name: 'Kallah.Sync',
           );
+          _businessHolds['control'] =
+              infrastructure.lastHold ?? 'invalid_response';
           // Preserve pending records. A future authorized refresh or recovery
           // can resolve a policy denial, missing predecessor or contract change.
           continue;

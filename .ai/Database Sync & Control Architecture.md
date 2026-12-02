@@ -577,3 +577,82 @@ policy/data reads inside branch-scoped transactions.
 
 ## Native notification dispatch — V9 / Phase 2A
 Receipt-native metadata is installation local and does not enter sync. Android uses OS scheduler, generic lock-screen text and opaque click token; notification permissions/exact alarms are optional. Policy/expiry/clear/cancel/deactivation reconciliation occurs when the app has a verified session; while closed, remote revocation and expiry cannot reliably cancel a previously registered OS alarm. Receipt status denotes OS request submission, not proof of display. Windows EXE uses foreground/resume scheduling and immediate toasts only; MSIX migration, closed-app delivery and Windows OS-history cancellation are excluded. Native tap does not grant authorization or execute business actions. Existing authoritative force-update notices unchanged.
+
+## 2026-12-02 — Sync release audit following missing customer names
+
+**Decision: do not mark this build as fully synchronized or ready for general
+publication.** Customer master recovery has been demonstrated on one connected
+DEV Employee phone. Valid partial recovery is explicitly reported as incomplete.
+
+The failure chain was an invalid legacy Sales SQL projection -> transaction
+rollback -> later Customer events absent locally. A signed snapshot contained
+four branch customers while the phone had zero. The repaired POS recovered all
+four and displayed their names, preserving the blocked stream checkpoints.
+
+### Module findings
+
+| Module | Evidence and remaining condition |
+| --- | --- |
+| Administration | Control/roster/catalog and capability reads succeeded. Current schema 9 is within the live 7..9 range. Backup diagnostics now distinguish compatibility from actual business recovery. |
+| Customers | Four customer masters recovered and displayed. Group and engagement/reward projections still hold; master recovery is not full Customer-module acceptance. |
+| Inventory | Existing typed domain recovery applied valid units/categories/products/branch items/movements/costs; local foreign keys clean. Existing replica checks pass. Full stock transaction regression was outside this basic check. |
+| Sales | Release blocker: older posted invoice envelopes lack full totals and lines. They now hold explicitly; the client never invents a zero-value invoice. |
+| Orders | Release blocker: action-only/partial projections do not reconstruct a complete resource/order/line graph. |
+| Cash | Release blocker: incomplete session/payment/custody projections; no payment is inferred from an action name. |
+| Credit & Dues | Release blocker: full obligation/allocation/source projections required; original principal is preserved. |
+| Employees | Release blocker: several action-only HR records cannot populate the actual required staff/source columns. |
+| Assets | Release blocker: complete resource, custody, job and agreement projections required. |
+| Dashboard | Derived from available owner data; held Sales/Cash/Orders sources mean the whole dashboard is not accepted as financially complete. |
+| Suppliers | Not advertised in this Employee capability response; scoped code exists but no live acceptance claim. |
+| Purchase | Not advertised for this session; PO/GRN/invoice/payable replication must be independently accepted as a source-linked transaction. |
+| Returns | Not advertised for this session; original lines, approval, inspection and refund effects need owner-scoped acceptance. |
+| Expenses | Not advertised for this session; draft/review/recognition/payment replication remains a separate acceptance requirement. |
+| Branches | Not advertised for this session; addressed cross-branch transfers require separate branch-role acceptance. |
+| Reports | Not advertised for this session; definitions/schedules and accurate owner data both need acceptance. |
+
+### Delivered POS recovery contract
+
+- Manifest signature, scope, item count and canonical content digest must all
+  match. The signature alone cannot authenticate a modified items array.
+- Independently addressed aggregates may be hydrated using their registered
+  owner codec in individual SQLite transactions. Capture markers and identity
+  updates commit with the row. Dependent rows get bounded retry passes.
+- Pending/conflicted/rejected/held local work is preserved and blocks unsafe
+  snapshot replacement. Invalid records leave the recovery incomplete.
+- A partial image never advances or ACKs the snapshot high-water mark. Its valid
+  identities make retry idempotent; an epoch change rechecks old revisions.
+- Recovery, outbox and page failures are surfaced independently. A successful
+  control-plane response or a nonempty capability list is not Sync success.
+- Only advertised domains enter push selection. Unsupported domains/tables
+  fail closed. Legacy row timestamps use last_updated/row_version; extension
+  tables use modified_at_ms/record_version. REPLACE is not a recovery mechanism.
+
+### Required Publish work — proposal awaiting separate approval
+
+Existing candidate paths in api.kallah.in/Publish:
+
+1. app/modules/sync/service.py — replace generic action/field echo acceptance
+   with reviewed domain command execution and complete canonical projections.
+   Parent/child changes and financial legs need an atomic source-group contract,
+   stable UID references, source/idempotency/revision checks, and consistent
+   incremental/snapshot materialization. Do not return APPLIED merely because
+   an intent was logged.
+2. .ai/tests/test_operational_sync.py — add realistic per-domain Device A ->
+   server -> fresh Device B checks using the real required columns and source
+   graphs, not assertions that only inspect echoed action fields. Include a
+   blocked financial record beside a valid customer, snapshot initial hydration,
+   missing parents, role/branch denial, retry and full-document recovery.
+3. .ai/ChatGPTHandBook.md — record the observed contract gap, affected domains,
+   verification and deployment dependencies.
+
+POS source serializers in the existing owner services will also need matching
+reviewed after-images where a current command only supplies an intent. Source
+changes cannot reconstruct missing historical invoice lines/totals from thin
+logs: use an approved authoritative-device recovery process. Do not delete
+events, reset devices, fabricate balances or skip failed checkpoints to make
+diagnostics green.
+
+Scope here remains POS only. API/Admin repositories were inspected read-only;
+no live Hosting SQL or deployment was performed. Publishing, cross-role and
+cross-device transaction acceptance remain required after the source contract
+is corrected. This proposal is not authorization to deploy or execute SQL.

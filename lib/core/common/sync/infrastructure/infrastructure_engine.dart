@@ -102,9 +102,13 @@ enum ApiReadiness { unknown, ready, unavailable }
 /// A successful authenticated System Sync is the heartbeat for the current
 /// API. A socket or IP address alone cannot establish readiness.
 class InfrastructureEngine {
-  InfrastructureEngine(this.database, this.sessionProvider);
+  InfrastructureEngine(
+    this.database,
+    this.sessionProvider, {
+    BackendTransport? transport,
+  }) : _transport = transport ?? BackendTransport();
   final Future<ActivationSession> Function() sessionProvider;
-  final _transport = BackendTransport();
+  final BackendTransport _transport;
   int? serverContract;
   bool businessWrites = false;
   Set<String> serverDomains = const {};
@@ -115,6 +119,7 @@ class InfrastructureEngine {
   String? capabilityStatus;
   int? oldestPendingMs;
   int pendingCommands = 0;
+  int unresolvedCommands = 0;
   final AppDatabase database;
   final _random = Random();
   ApiReadiness readiness = ApiReadiness.unknown;
@@ -142,6 +147,9 @@ class InfrastructureEngine {
     deviceCommands = false;
     serverContract = null;
     serverDomains = const {};
+    serverInstallation = null;
+    serverEpoch = null;
+    serverFilter = null;
     final session = await sessionProvider();
     if (session.tenantUid != database.tenantUid ||
         session.branchUid != database.branchUid ||
@@ -164,6 +172,18 @@ class InfrastructureEngine {
       }
       serverContract = data['contract_version'] as int;
       capabilityStatus = 'unsupported_contract';
+      if (data['schema_min'] is int &&
+          data['schema_max'] is int &&
+          ((data['schema_min'] as int) > schema ||
+              (data['schema_max'] as int) < schema)) {
+        capabilityStatus =
+            'schema_mismatch:local=' +
+            schema.toString() +
+            ',server=' +
+            data['schema_min'].toString() +
+            '..' +
+            data['schema_max'].toString();
+      }
       // Even a future version must bind this reply to our scope and schema.
       if (!negotiation ||
           serverContract != 2 ||
@@ -176,6 +196,16 @@ class InfrastructureEngine {
           data['device_id'].toString() != session.deviceUid) {
         return;
       }
+      if (data['installation_uid'] is! String ||
+          (data['installation_uid'] as String).isEmpty ||
+          data['epoch'] is! String ||
+          (data['epoch'] as String).isEmpty ||
+          data['filter_version'] is! int ||
+          (data['filter_version'] as int) < 1 ||
+          data['domains'] is! List ||
+          (data['domains'] as List).any((d) => d is! String)) {
+        throw const FormatException('Incomplete replica capabilities');
+      }
       serverInstallation = data['installation_uid'] as String?;
       serverEpoch = data['epoch'] as String?;
       serverFilter = data['filter_version'] as int?;
@@ -187,8 +217,12 @@ class InfrastructureEngine {
       capabilityStatus = 'compatible';
     } on BackendHttpError catch (error) {
       capabilityStatus = 'http_${error.status}';
+    } on TimeoutException {
+      capabilityStatus = 'network_timeout';
+    } on FormatException {
+      capabilityStatus = 'invalid_capabilities';
     } catch (_) {
-      capabilityStatus = 'unavailable';
+      capabilityStatus = 'network_or_capability_unavailable';
     }
   }
 
@@ -211,6 +245,13 @@ class InfrastructureEngine {
               "WHERE b.tenant_uid=? AND b.branch_uid=? AND c.state='PENDING' AND c.deleted_at_ms IS NULL",
               [database.tenantUid, database.branchUid],
             )).single['pending']
+            as int;
+    unresolvedCommands =
+        (await db.rawQuery(
+              "SELECT count(*) AS n FROM syn_replica_commands c JOIN org_branches b USING(branch_id) "
+              "WHERE b.tenant_uid=? AND b.branch_uid=? AND c.state!='APPLIED' AND c.deleted_at_ms IS NULL",
+              [database.tenantUid, database.branchUid],
+            )).single['n']
             as int;
   }
 }

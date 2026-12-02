@@ -1,3 +1,5 @@
+import 'package:app_kallah_pos/core/common/sync/infrastructure/infrastructure_engine.dart';
+import 'package:app_kallah_pos/core/common/notification/notification_engine.dart';
 import 'dart:convert';
 import 'dart:io';
 
@@ -14,7 +16,7 @@ import 'package:app_kallah_pos/features/administration/data_import_service.dart'
 import 'package:app_kallah_pos/features/administration/data_management_page.dart';
 import 'package:app_kallah_pos/features/administration/license_devices_page.dart';
 import 'package:app_kallah_pos/ui_kit/ui_kit.dart';
-import 'package:cryptography/cryptography.dart' show Sha256;
+import 'package:cryptography/cryptography.dart' show Sha256, Ed25519;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -177,8 +179,303 @@ class _TestReplica implements BusinessReplica {
   }
 }
 
+class _RecoveryReplica extends _TestReplica implements SnapshotRecovery {
+  bool complete = false;
+  String currentEpoch='epoch-1';
+  @override String get epoch=>currentEpoch;
+  @override
+  Set<String> get domains => {'customer', 'sales_document'};
+  @override
+  Set<String> domainsForPage(String page) => domains;
+  @override
+  Future<void> apply(Transaction txn, int branch, ReplicaChange change) =>
+      change.domain == 'customer'
+      ? CustomerDomainAdapter.applyChange(txn, branch, change)
+      : ModuleDomainAdapter.apply(txn, branch, change);
+  @override
+  Future<VerifiedSnapshot> loadSnapshot(
+    ActivationSession session,
+    String stream,
+  ) async {
+    final changes = <ReplicaChange>[
+      (
+        sequence: 0,
+        domain: 'sales_document',
+        aggregateUid: 'sale',
+        baseRevision: 0,
+        revision: 1,
+        tenantUid: session.tenantUid!,
+        branchUid: session.branchUid!,
+        aggregate: {
+          'table': 'pos_sales',
+          'uid_col': 'sale_uid',
+          'uid_val': 'sale',
+          'row': {
+            'sale_uid': 'sale',
+            'sale_no': 'INV-1',
+            'status': 'POSTED',
+            'created_at_ms': 1,
+            'modified_at_ms': 1,
+            if (complete) 'sub_total_paise': 2500,
+            if (complete) 'total_paise': 2500,
+          },
+        },
+      ),
+      (
+        sequence: 0,
+        domain: 'customer',
+        aggregateUid: 'customer',
+        baseRevision: 0,
+        revision: 1,
+        tenantUid: session.tenantUid!,
+        branchUid: session.branchUid!,
+        aggregate: {'customer_name':currentEpoch=='epoch-1'?'Recovered customer':'Recovered after epoch', 'status': 'active'},
+      ),
+    ];
+    return VerifiedSnapshot(
+      uid: 'snapshot',
+      installation: installation,
+      tenant: session.tenantUid!,
+      branch: session.branchUid!,
+      epoch: epoch,
+      stream: stream,
+      filterVersion: filterVersion,
+      sequence: 217,
+      domains: domains,
+      changes: changes,
+      apply: (txn, branch) async {
+        for (final change in changes) {
+          await apply(txn, branch, change);
+        }
+      },
+    );
+  }
+}
+
 void main() {
   setUpAll(sqfliteFfiInit);
+
+  test('Compatibility reports schema mismatch and clears stale negotiation',() async {
+    final folder=Directory.systemTemp.createTempSync('kallah_capability_guard_');
+    final database=await _createDatabase(folder);
+    addTearDown(() async {await database.close();folder.deleteSync(recursive:true);});
+    final session=ActivationSession(username:'fixture',licenseKey:'fixture',deviceKey:'fixture',databaseKey:'fixture',
+      tenantUid:'test-tenant',branchUid:'test-branch',deviceUid:'42',accessToken:'fixture',expiresAt:DateTime.now().add(const Duration(days:1)));
+    final data=<String,Object?>{'contract_version':2,'schema_min':7,'schema_max':7,
+      'tenant_id':'test-tenant','branch_id':'test-branch','device_id':'42','installation_uid':'installation',
+      'epoch':'epoch','filter_version':1,'domains':['customer'],'business_writes':true};
+    final transport=BackendTransport(client:MockClient((_) async=>http.Response(jsonEncode({'success':true,'data':data}),200)));
+    final engine=InfrastructureEngine(database,() async=>session,transport:transport);
+    addTearDown(engine.dispose);
+    await engine.checkCompatibility(negotiation:true);
+    expect(engine.businessWrites,isFalse);
+    expect(engine.capabilityStatus,startsWith('schema_mismatch:'));
+    data['schema_max']=DatabaseTables.version;
+    await engine.checkCompatibility(negotiation:true);
+    expect(engine.businessWrites,isTrue);
+    data.remove('installation_uid');
+    await engine.checkCompatibility(negotiation:true);
+    expect(engine.businessWrites,isFalse);
+    expect(engine.serverInstallation,isNull);
+    expect(engine.capabilityStatus,'invalid_capabilities');
+  });
+
+
+  test(
+    'Recovery hydrates customers without acknowledging incomplete invoices',
+    () async {
+      final folder = Directory.systemTemp.createTempSync(
+        'kallah_recovery_guard_',
+      );
+      final database = await _createDatabase(folder, userId: 101);
+      addTearDown(() async {
+        await database.close();
+        folder.deleteSync(recursive: true);
+      });
+      final session = ActivationSession(
+        username: 'fixture',
+        licenseKey: 'fixture',
+        deviceKey: 'fixture',
+        databaseKey: 'fixture',
+        tenantUid: 'test-tenant',
+        branchUid: 'test-branch',
+        deviceUid: '42',
+        accessToken: 'fixture',
+        expiresAt: DateTime.now().add(const Duration(days: 1)),
+      );
+      final replica = _RecoveryReplica();
+      final engine = BusinessTransactionEngine(
+        database,
+        () async => session,
+        replica: replica,
+      );
+      await expectLater(
+        engine.run(active: () => true, push: false, stream: 'general'),
+        throwsA(
+          isA<ReplicaHold>().having(
+            (e) => e.reason,
+            'reason',
+            contains('incomplete_invoice_projection'),
+          ),
+        ),
+      );
+      final raw = await database.open();
+      expect(
+        (await raw.query('mst_parties')).single['party_name'],
+        'Recovered customer',
+      );
+      expect(await raw.query('pos_sales'), isEmpty);
+      expect(await raw.query('syn_replica_checkpoints'), isEmpty);
+      expect(replica.acknowledgements, isEmpty);
+      expect(await raw.query('syn_queue'), isEmpty);
+      replica.complete = true;
+      await engine.run(active: () => true, push: false, stream: 'general');
+      expect(
+        (await raw.query('syn_replica_checkpoints')).single['applied_seq'],
+        217,
+      );
+      expect((await raw.query('pos_sales')).single['total_paise'], 2500);
+      expect(await raw.query('mst_parties'), hasLength(1));
+      expect(await raw.rawQuery('PRAGMA foreign_key_check'), isEmpty);
+      expect(replica.acknowledgements, [('general', 217)]);
+      replica.currentEpoch='epoch-2';
+      await engine.run(active:()=>true,push:false,stream:'general');
+      expect((await raw.query('mst_parties')).single['party_name'],'Recovered after epoch');
+      expect((await raw.query('syn_replica_checkpoints')).single['epoch'],'epoch-2');
+    },
+  );
+
+  test('Signed recovery rejects changed content and mismatched metadata', () async {
+    final signer = Ed25519();
+    final pair = await signer.newKeyPairFromSeed(
+      List.generate(32, (i) => i + 1),
+    );
+    final pub = (await pair.extractPublicKey()).bytes
+        .map((b) => b.toRadixString(16).padLeft(2, '0'))
+        .join();
+    final session = ActivationSession(
+      username: 'x',
+      licenseKey: 'x',
+      deviceKey: 'x',
+      databaseKey: 'x',
+      tenantUid: 't',
+      branchUid: 'b',
+      deviceUid: 'd',
+      expiresAt: DateTime.utc(2030),
+    );
+    final items = <Object?>[];
+    final claims = <String, Object?>{
+      'snapshot_uid': 'snapshot',
+      'installation_uid': 'installation',
+      'tenant_uid': 't',
+      'branch_uid': 'b',
+      'device_uid': 'd',
+      'epoch': 'epoch',
+      'stream': 'general',
+      'filter_version': 1,
+      'sequence': 0,
+      'domains': ['customer'],
+      'item_count': 0,
+      'digest_sha256': KallahCrypto.sha256Hex(utf8.encode('[]')),
+    };
+    final bytes = utf8.encode(jsonEncode(claims));
+    final signature = await signer.sign(bytes, keyPair: pair);
+    final token =
+        'snap1.${base64Url.encode(bytes)}.${base64Url.encode(signature.bytes)}';
+    final manifest = <String, Object?>{
+      ...claims,
+      'signed_manifest': token,
+      'items': items,
+    };
+    final verifier = SignedEnvelopeVerifier(publicKeyHex: pub);
+    expect(
+      (await CustomerDomainAdapter.verifySnapshot(
+        manifest,
+        session,
+        'general',
+        verifier,
+      )).sequence,
+      0,
+    );
+    await expectLater(
+      CustomerDomainAdapter.verifySnapshot(
+        {...manifest, 'sequence': 100},
+        session,
+        'general',
+        verifier,
+      ),
+      throwsFormatException,
+    );
+    final modified = <Object?>[
+      {
+        'aggregate_kind': 'customer',
+        'aggregate_uid': 'x',
+        'revision': 1,
+        'aggregate': {'customer_name': 'injected'},
+      },
+    ];
+    // Re-sign the count so only the actual digest check can reject the tampering.
+    final modifiedClaims = {...claims, 'item_count': 1};
+    final payload = utf8.encode(jsonEncode(modifiedClaims));
+    final sig = await signer.sign(payload, keyPair: pair);
+    await expectLater(
+      CustomerDomainAdapter.verifySnapshot(
+        {
+          ...manifest,
+          'signed_manifest':
+              'snap1.${base64Url.encode(payload)}.${base64Url.encode(sig.bytes)}',
+          'items': modified,
+        },
+        session,
+        'general',
+        verifier,
+      ),
+      throwsFormatException,
+    );
+  });
+
+  test(
+    'Session notification access uses the real branch scoped schema',
+    () async {
+      final folder = Directory.systemTemp.createTempSync(
+        'kallah_notification_scope_',
+      );
+      final database = await _createDatabase(folder, userId: 101);
+      await database.applySystemRoster(devices: _devices, users: _users);
+      await database.applySystemCatalog(
+        modules: _modules,
+        features: const [
+          {
+            'module_key': 'sales',
+            'feature_key': 'sales.billing.open',
+            'feature_name': 'Billing',
+            'enabled': true,
+          },
+        ],
+        assetModules: _seed,
+      );
+      final engine = NotificationEngine.forSession(database);
+      engine.resume();
+      try {
+        await engine.refresh();
+        await engine.publish(
+          source: 'fixture',
+          eventKey: 'scope',
+          title: 'Verified scope',
+          message: 'Local',
+          target: const NotificationTarget(featureKey: 'sales.billing.open'),
+        );
+        expect(engine.entries, hasLength(1));
+        expect(await (await database.open()).query('syn_queue'), isEmpty);
+      } finally {
+        await engine.dispose();
+        await database.close();
+        folder.deleteSync(recursive: true);
+      }
+    },
+  );
+
+
 
   test('ActivationSession retains the authenticated user identity', () {
     final session = ActivationSession(

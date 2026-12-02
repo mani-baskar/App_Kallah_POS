@@ -827,6 +827,7 @@ class _BackupSyncPageState extends State<BackupSyncPage> {
                 const SizedBox(height: 13),
                 Divider(color: accent.withValues(alpha: 0.18), height: 1),
                 const SizedBox(height: 13),
+                Text('Compatibility: ${widget.controller?.infrastructure.capabilityStatus ?? 'Not checked'}'),
                 Text('Enabled v2 Domains:',
                   style: theme.textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w800)),
                 const SizedBox(height: 5),

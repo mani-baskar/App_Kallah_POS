@@ -32,6 +32,9 @@ abstract interface class BusinessReplica {
 class ReplicaHold implements Exception {
   const ReplicaHold(this.reason);
   final String reason;
+
+  @override
+  String toString() => 'ReplicaHold($reason)';
 }
 
 typedef AggregateApplier = Future<void> Function(
@@ -48,18 +51,26 @@ abstract interface class SnapshotRecovery {
   );
 }
 
-typedef VerifiedSnapshot = ({
-  String uid,
-  String installation,
-  String tenant,
-  String branch,
-  String epoch,
-  String stream,
-  int filterVersion,
-  int sequence,
-  Set<String> domains,
-  Future<void> Function(Transaction txn, int branch) apply,
-});
+class VerifiedSnapshot {
+  const VerifiedSnapshot({
+    required this.uid,
+    required this.installation,
+    required this.tenant,
+    required this.branch,
+    required this.epoch,
+    required this.stream,
+    required this.filterVersion,
+    required this.sequence,
+    required this.domains,
+    required this.apply,
+    this.changes,
+  });
+  final String uid, installation, tenant, branch, epoch, stream;
+  final int filterVersion, sequence;
+  final Set<String> domains;
+  final Future<void> Function(Transaction txn, int branch) apply;
+  final List<ReplicaChange>? changes;
+}
 
 /// Draft v2 wire adapter. Construct only with jointly negotiated domain
 /// codecs, page dependencies, installation proof, epoch and filter revision.
@@ -672,6 +683,7 @@ class BusinessTransactionEngine {
     required bool Function() active,
     String? stream,
     required bool push,
+    Set<String>? enabledDomains,
   }) async {
     final adapter = replica;
     if (!active() || adapter == null || !compatible) return false;
@@ -686,9 +698,12 @@ class BusinessTransactionEngine {
     final db = await database.open();
     final branch = await _branch(db);
     var pushed = false;
-    final pageDomains = stream == null || stream == 'general'
+    final requestedDomains = stream == null || stream == 'general'
         ? adapter.domains
         : adapter.domainsForPage(stream);
+    final pageDomains = enabledDomains == null
+        ? requestedDomains
+        : requestedDomains.intersection(enabledDomains);
     if (pageDomains.isEmpty || !adapter.domains.containsAll(pageDomains)) {
       return false;
     }
@@ -801,8 +816,119 @@ class BusinessTransactionEngine {
         if (unsettled.isNotEmpty || legacy.isNotEmpty) {
           throw const ReplicaHold('snapshot_blocked_by_local_work');
         }
+      });
+
+      // Valid independent records remain readable while a damaged financial
+      // projection is held. Never acknowledge a recovery image with gaps.
+      final oldEpoch = await db.query(
+        'syn_replica_checkpoints',
+        columns: ['record_uid'],
+        where: 'branch_id=? AND installation_uid=? AND epoch<>?',
+        whereArgs: [branch, adapter.installation, snapshot.epoch],
+        limit: 1,
+      );
+      final changes = snapshot.changes;
+      if (changes != null) {
+        var appliedAny = false;
+        var remaining = List<ReplicaChange>.of(changes);
+        final held = <String, String>{};
+        var progress = true;
+        var passes = 0;
+        while (remaining.isNotEmpty && progress && active() && passes++ < 8) {
+          progress = false;
+          final deferred = <ReplicaChange>[];
+          for (final change in remaining) {
+            try {
+              final changed = await db.transaction<bool>((txn) async {
+                final work = await txn.query(
+                  'syn_replica_commands',
+                  columns: ['record_uid'],
+                  where: "branch_id=? AND aggregate_kind=? AND aggregate_uid=? AND state!='APPLIED'",
+                  whereArgs: [branch, change.domain, change.aggregateUid],
+                  limit: 1,
+                );
+                if (work.isNotEmpty)
+                  throw const ReplicaHold('unresolved_proposal');
+                final identity = (await txn.query(
+                  'syn_replica_identity',
+                  columns: ['server_revision'],
+                  where: 'branch_id=? AND entity_kind=? AND entity_uid=?',
+                  whereArgs: [branch, change.domain, change.aggregateUid],
+                )).firstOrNull;
+                if (oldEpoch.isEmpty &&
+                    (identity?['server_revision'] as int? ?? 0) >=
+                        change.revision)
+                  return false;
+                final marker = await _beginApply(txn, stream, session);
+                await adapter.apply(txn, branch, change);
+                if (!active()) throw StateError('Recovery paused');
+                await txn.rawInsert(
+                  'INSERT INTO syn_replica_identity (branch_id,record_uid,entity_kind,entity_uid,server_revision,modified_at_ms) '
+                  'VALUES (?,lower(hex(randomblob(16))),?,?,?,?) ON CONFLICT(branch_id,entity_kind,entity_uid) '
+                  'DO UPDATE SET server_revision=excluded.server_revision,modified_at_ms=excluded.modified_at_ms',
+                  [
+                    branch,
+                    change.domain,
+                    change.aggregateUid,
+                    change.revision,
+                    DateTime.now().millisecondsSinceEpoch,
+                  ],
+                );
+                await txn.delete(
+                  'syn_queue',
+                  where: 'event_uid=?',
+                  whereArgs: [marker],
+                );
+                return true;
+              });
+              appliedAny = appliedAny || changed;
+              progress = true;
+            } on DatabaseException {
+              held[change.domain] = 'invalid_projection';
+              deferred.add(change);
+            } on FormatException {
+              held[change.domain] = 'unsupported_projection';
+              deferred.add(change);
+            } on ReplicaHold catch (error) {
+              held[change.domain] = error.reason;
+              deferred.add(change);
+            } on StateError {
+              held[change.domain] = 'dependency_or_fact_conflict';
+              deferred.add(change);
+            }
+          }
+          remaining = deferred;
+        }
+        if (appliedAny) onDataApplied?.call();
+        if (!active()) return false;
+        if (remaining.isNotEmpty) {
+          final domains = remaining.map((c) => c.domain).toSet().toList()
+            ..sort();
+          throw ReplicaHold(
+            'snapshot_incomplete:${domains.map((d) => '$d=${held[d]}').join(',')}',
+          );
+        }
+      }
+      await db.transaction((txn) async {
+        final unsettled = await txn.query(
+          'syn_replica_commands',
+          columns: ['record_uid'],
+          where: "branch_id=? AND state!='APPLIED'",
+          whereArgs: [branch],
+          limit: 1,
+        );
+        final legacy = await txn.query(
+          'syn_queue',
+          columns: ['id'],
+          where: "branch_uid=? AND direction='PUSH' AND status!='SYNCED'",
+          whereArgs: [session.branchUid],
+          limit: 1,
+        );
+        if (unsettled.isNotEmpty || legacy.isNotEmpty) {
+          throw const ReplicaHold('snapshot_blocked_by_local_work');
+        }
         final marker = await _beginApply(txn, stream, session);
-        await snapshot.apply(txn, branch);
+        if (snapshot.changes == null) await snapshot.apply(txn, branch);
         if (!active()) throw StateError('Recovery paused');
         await txn.delete(
           'syn_queue',
@@ -829,7 +955,9 @@ class BusinessTransactionEngine {
       return active();
     }
 
-    if (stored != null && stored['epoch'] != adapter.epoch) return recover();
+    if ((stored?['snapshot_uid'] == null && adapter is SnapshotRecovery) ||
+        (stored != null && stored['epoch'] != adapter.epoch))
+      return recover();
     if (cursor > 0 && stored?['confirmed_ms'] == null) await confirm(cursor);
     if (active()) {
       late final ChangePage page;
@@ -848,103 +976,116 @@ class BusinessTransactionEngine {
         throw const FormatException('Invalid replica page');
       }
       if (page.changes.isEmpty) return pushed;
-      final next = await db.transaction((txn) async {
-        var seq = cursor;
-        final marker = await _beginApply(txn, stream, session);
-        for (final change in page.changes) {
-          if (change.sequence <= seq ||
-              change.branchUid != session.branchUid ||
-              change.tenantUid != session.tenantUid ||
-              !pageDomains.contains(change.domain)) {
-            throw const FormatException('Invalid scoped aggregate');
-          }
-          seq = change.sequence;
-          if (change.aggregateUid.isEmpty ||
-              change.aggregateUid.length > 128 ||
-              change.baseRevision < 0 ||
-              change.revision <= change.baseRevision) {
-            throw const FormatException('Invalid aggregate revision');
-          }
-          const identityWhere =
-              'branch_id=? AND entity_kind=? AND entity_uid=?';
-          final identityArgs = [branch, change.domain, change.aggregateUid];
-          final identity = (await txn.query(
-            'syn_replica_identity',
-            where: identityWhere,
-            whereArgs: identityArgs,
-          )).firstOrNull;
-          final known = identity?['server_revision'] as int? ?? 0;
-          if (change.revision <= known) {
-            continue; // Already applied via another stream.
-          }
-          if (known != change.baseRevision) {
-            throw const ReplicaHold('missing_predecessor');
-          }
-          final proposals = await txn.query(
-            'syn_replica_commands',
-            columns: ['record_uid'],
-            where: "branch_id=? AND aggregate_kind=? AND aggregate_uid=? AND state IN ('PENDING','CONFLICT','REJECTED')",
-            whereArgs: identityArgs,
-            limit: 1,
-          );
-          if (proposals.isNotEmpty) {
-            throw const ReplicaHold('unresolved_proposal');
-          }
-          await adapter.apply(txn, branch, change);
-          final modified = DateTime.now().millisecondsSinceEpoch;
-          if (identity == null) {
-            await txn.rawInsert(
-              'INSERT INTO syn_replica_identity '
-              '(branch_id,record_uid,entity_kind,entity_uid,server_revision,modified_at_ms) '
-              'VALUES (?,lower(hex(randomblob(16))),?,?,?,?)',
-              [...identityArgs, change.revision, modified],
-            );
-          } else {
-            await txn.update(
+      late final int next;
+      try {
+        next = await db.transaction((txn) async {
+          var seq = cursor;
+          final marker = await _beginApply(txn, stream, session);
+          for (final change in page.changes) {
+            if (change.sequence <= seq ||
+                change.branchUid != session.branchUid ||
+                change.tenantUid != session.tenantUid ||
+                !pageDomains.contains(change.domain)) {
+              throw const FormatException('Invalid scoped aggregate');
+            }
+            seq = change.sequence;
+            if (change.aggregateUid.isEmpty ||
+                change.aggregateUid.length > 128 ||
+                change.baseRevision < 0 ||
+                change.revision <= change.baseRevision) {
+              throw const FormatException('Invalid aggregate revision');
+            }
+            const identityWhere =
+                'branch_id=? AND entity_kind=? AND entity_uid=?';
+            final identityArgs = [branch, change.domain, change.aggregateUid];
+            final identity = (await txn.query(
               'syn_replica_identity',
-              {'server_revision': change.revision, 'modified_at_ms': modified},
               where: identityWhere,
               whereArgs: identityArgs,
+            )).firstOrNull;
+            final known = identity?['server_revision'] as int? ?? 0;
+            if (change.revision <= known) {
+              continue; // Already applied via another stream.
+            }
+            if (known != change.baseRevision) {
+              throw const ReplicaHold('missing_predecessor');
+            }
+            final proposals = await txn.query(
+              'syn_replica_commands',
+              columns: ['record_uid'],
+              where: "branch_id=? AND aggregate_kind=? AND aggregate_uid=? AND state IN ('PENDING','CONFLICT','REJECTED')",
+              whereArgs: identityArgs,
+              limit: 1,
             );
+            if (proposals.isNotEmpty) {
+              throw const ReplicaHold('unresolved_proposal');
+            }
+            await adapter.apply(txn, branch, change);
+            final modified = DateTime.now().millisecondsSinceEpoch;
+            if (identity == null) {
+              await txn.rawInsert(
+                'INSERT INTO syn_replica_identity '
+                '(branch_id,record_uid,entity_kind,entity_uid,server_revision,modified_at_ms) '
+                'VALUES (?,lower(hex(randomblob(16))),?,?,?,?)',
+                [...identityArgs, change.revision, modified],
+              );
+            } else {
+              await txn.update(
+                'syn_replica_identity',
+                {
+                  'server_revision': change.revision,
+                  'modified_at_ms': modified,
+                },
+                where: identityWhere,
+                whereArgs: identityArgs,
+              );
+            }
           }
-        }
-        if (!active()) throw StateError('Replication paused');
-        await txn.delete(
-          'syn_queue',
-          where: 'event_uid=?',
-          whereArgs: [marker],
-        );
-        final values = {
-          'confirmed_ms': null,
-          'applied_seq': seq,
-          'modified_at_ms': DateTime.now().millisecondsSinceEpoch,
-        };
-        if (cursor == 0 && stored == null) {
-          await txn.rawInsert(
-            'INSERT INTO syn_replica_checkpoints '
-            '(branch_id, record_uid, installation_uid, stream_key, filter_version, epoch, applied_seq, modified_at_ms) '
-            'VALUES (?,lower(hex(randomblob(16))),?,?,?,?,?,?)',
-            [
-              branch,
-              adapter.installation,
-              stream,
-              adapter.filterVersion,
-              adapter.epoch,
-              seq,
-              values['modified_at_ms'],
-            ],
+          if (!active()) throw StateError('Replication paused');
+          await txn.delete(
+            'syn_queue',
+            where: 'event_uid=?',
+            whereArgs: [marker],
           );
-        } else if (await txn.update(
-              'syn_replica_checkpoints',
-              values,
-              where: '$where AND epoch=? AND applied_seq=?',
-              whereArgs: [...keys, adapter.epoch, cursor],
-            ) !=
-            1) {
-          throw StateError('Checkpoint changed during pull');
-        }
-        return seq;
-      });
+          final values = {
+            'confirmed_ms': null,
+            'applied_seq': seq,
+            'modified_at_ms': DateTime.now().millisecondsSinceEpoch,
+          };
+          if (cursor == 0 && stored == null) {
+            await txn.rawInsert(
+              'INSERT INTO syn_replica_checkpoints '
+              '(branch_id, record_uid, installation_uid, stream_key, filter_version, epoch, applied_seq, modified_at_ms) '
+              'VALUES (?,lower(hex(randomblob(16))),?,?,?,?,?,?)',
+              [
+                branch,
+                adapter.installation,
+                stream,
+                adapter.filterVersion,
+                adapter.epoch,
+                seq,
+                values['modified_at_ms'],
+              ],
+            );
+          } else if (await txn.update(
+                'syn_replica_checkpoints',
+                values,
+                where: '$where AND epoch=? AND applied_seq=?',
+                whereArgs: [...keys, adapter.epoch, cursor],
+              ) !=
+              1) {
+            throw StateError('Checkpoint changed during pull');
+          }
+          return seq;
+        });
+      } catch (error) {
+        if (adapter is SnapshotRecovery &&
+            (error is DatabaseException ||
+                error is ReplicaHold ||
+                error is FormatException))
+          return recover();
+        rethrow;
+      }
       cursor = next;
       if (!active()) return false;
       onDataApplied?.call();
@@ -1057,6 +1198,37 @@ abstract final class CustomerDomainAdapter {
     }
   }
 
+  static String _canonicalSnapshot(Object? value) {
+    if (value is Map) {
+      final keys = value.keys.cast<String>().toList()..sort();
+      return '{${keys.map((k) => '${jsonEncode(k)}:${_canonicalSnapshot(value[k])}').join(',')}}';
+    }
+    if (value is List) return '[${value.map(_canonicalSnapshot).join(',')}]';
+    return jsonEncode(value);
+  }
+
+  static Future<void> applySnapshotChange(
+    Transaction txn,
+    int branch,
+    ReplicaChange change,
+  ) {
+    if (change.domain == 'customer') return applyChange(txn, branch, change);
+    if (change.domain == 'branch_settings')
+      return BranchSettingsDomainAdapter.applyChange(txn, branch, change);
+    if (change.domain == 'work_items')
+      return WorkItemsDomainAdapter.applyChange(txn, branch, change);
+    if (SyncPolicy.inventoryDomains.contains(change.domain))
+      return InventoryDomainAdapter.applyAggregate(
+        txn,
+        kind: change.domain,
+        branch: branch,
+        tenantUid: change.tenantUid,
+        aggregateUid: change.aggregateUid,
+        aggregate: change.aggregate,
+      );
+    return ModuleDomainAdapter.apply(txn, branch, change);
+  }
+
   static Future<VerifiedSnapshot> verifySnapshot(
     Map<String, Object?> manifest,
     ActivationSession session,
@@ -1064,30 +1236,71 @@ abstract final class CustomerDomainAdapter {
     SignedEnvelopeVerifier verifier,
   ) async {
     final token = manifest['signed_manifest'];
-    if (token is! String || token.isEmpty) {
+    if (token is! String || token.isEmpty)
       throw const FormatException('Snapshot missing signed_manifest');
-    }
     final claims = verifier.verify(token, expectedPrefix: 'snap1');
-    final itemsRaw = manifest['items'];
-    if (itemsRaw is! List) {
-      throw const FormatException('Snapshot missing items array');
+    final raw = manifest['items'];
+    if (raw is! List || raw.length > 10000)
+      throw const FormatException('Invalid snapshot items');
+    final items = raw.map((e) => Map<String, Object?>.from(e as Map)).toList();
+    for (final key in [
+      'snapshot_uid',
+      'installation_uid',
+      'tenant_uid',
+      'branch_uid',
+      'device_uid',
+      'epoch',
+      'stream',
+      'filter_version',
+      'sequence',
+      'domains',
+      'digest_sha256',
+    ]) {
+      if (_canonicalSnapshot(claims[key]) !=
+          _canonicalSnapshot(manifest[key])) {
+        throw const FormatException('Signed snapshot manifest mismatch');
+      }
     }
-    final items = itemsRaw
-        .map((e) => Map<String, Object?>.from(e as Map))
-        .toList();
-    if (claims['snapshot_uid'] != manifest['snapshot_uid'] ||
-        claims['installation_uid'] != manifest['installation_uid'] ||
-        claims['tenant_uid'] != session.tenantUid ||
+    if (claims['tenant_uid'] != session.tenantUid ||
         claims['branch_uid'] != session.branchUid ||
         claims['device_uid'] != session.deviceUid ||
         claims['stream'] != stream ||
         claims['item_count'] != items.length ||
-        claims['digest_sha256'] != manifest['digest_sha256']) {
-      throw const FormatException('Signed snapshot manifest mismatch');
+        claims['digest_sha256'] !=
+            KallahCrypto.sha256Hex(utf8.encode(_canonicalSnapshot(items)))) {
+      throw const FormatException('Snapshot content or subject mismatch');
     }
-    final domains =
-        (claims['domains'] as List?)?.whereType<String>().toSet() ?? const {};
-    return (
+    final domains = (claims['domains'] as List).cast<String>().toSet();
+    final seen = <String>{};
+    final changes = <ReplicaChange>[];
+    for (final item in items) {
+      final kind = item['aggregate_kind'],
+          uid = item['aggregate_uid'],
+          revision = item['revision'],
+          aggregate = item['aggregate'];
+      if (kind is! String ||
+          !domains.contains(kind) ||
+          uid is! String ||
+          uid.isEmpty ||
+          uid.length > 128 ||
+          revision is! int ||
+          revision < 1 ||
+          aggregate is! Map ||
+          !seen.add('$kind:$uid')) {
+        throw const FormatException('Invalid or duplicate snapshot aggregate');
+      }
+      changes.add((
+        sequence: 0,
+        domain: kind,
+        aggregateUid: uid,
+        baseRevision: 0,
+        revision: revision,
+        tenantUid: session.tenantUid!,
+        branchUid: session.branchUid!,
+        aggregate: Map<String, Object?>.from(aggregate),
+      ));
+    }
+    return VerifiedSnapshot(
       uid: claims['snapshot_uid'] as String,
       installation: claims['installation_uid'] as String,
       tenant: claims['tenant_uid'] as String,
@@ -1097,55 +1310,10 @@ abstract final class CustomerDomainAdapter {
       filterVersion: claims['filter_version'] as int,
       sequence: claims['sequence'] as int,
       domains: domains,
+      changes: changes,
       apply: (txn, branch) async {
-        final nowMs = DateTime.now().toUtc().millisecondsSinceEpoch;
-        for (final item in items) {
-          final kind = item['aggregate_kind']?.toString() ?? '';
-          final uid = item['aggregate_uid'] as String;
-          final rev = item['revision'] as int;
-          final agg = Map<String, Object?>.from(item['aggregate'] as Map);
-          if (kind == 'customer') {
-            await _upsertParty(
-              txn,
-              branch: branch,
-              tenantUid: session.tenantUid!,
-              partyUid: uid,
-              aggregate: agg,
-            );
-          } else if (kind == 'branch_settings') {
-            await BranchSettingsDomainAdapter.applyAggregate(
-              txn,
-              branchUid: session.branchUid!,
-              deviceUid: session.deviceUid ?? '0',
-              aggregate: agg,
-            );
-          } else if (kind == 'work_items') {
-            await WorkItemsDomainAdapter.applyAggregate(
-              txn,
-              branch: branch,
-              recordUid: uid,
-              aggregate: agg,
-            );
-          } else if (SyncPolicy.inventoryDomains.contains(kind)) {
-            await InventoryDomainAdapter.applyAggregate(
-              txn,
-              kind: kind,
-              branch: branch,
-              tenantUid: session.tenantUid!,
-              aggregateUid: uid,
-              aggregate: agg,
-            );
-          } else {
-            throw const FormatException('Unsupported aggregate in snapshot');
-          }
-          await txn.rawInsert(
-            'INSERT INTO syn_replica_identity '
-            '(branch_id,record_uid,entity_kind,entity_uid,server_revision,modified_at_ms) '
-            'VALUES (?,lower(hex(randomblob(16))),?,?,?,?) '
-            'ON CONFLICT(branch_id,entity_kind,entity_uid) '
-            'DO UPDATE SET server_revision=excluded.server_revision,modified_at_ms=excluded.modified_at_ms',
-            [branch, kind, uid, rev, nowMs],
-          );
+        for (final change in changes) {
+          await applySnapshotChange(txn, branch, change);
         }
       },
     );
@@ -2662,6 +2830,30 @@ abstract final class ModuleDomainAdapter {
   };
 
   static const _operationalTables = <String, Set<String>>{
+    'sales_document': {
+      'pos_sales',
+      'pos_sale_lines',
+      'fin_payments',
+      'ops_document_steps',
+      'ops_step_lines',
+      'ops_schedules',
+    },
+    'order_document': {
+      'pos_sales',
+      'pos_sale_lines',
+      'biz_resources',
+      'ops_document_steps',
+      'ops_step_lines',
+      'ops_bookings',
+    },
+    'asset_ops': {
+      'biz_resources',
+      'ops_asset_jobs',
+      'ops_asset_agreements',
+      'ops_asset_events',
+      'ops_work_items',
+    },
+    'report_def': {'rpt_definitions', 'ops_schedules'},
     'branch_ops': {'ops_document_steps'},
     'cash_register': {
       'fin_cash_sessions',
@@ -2699,6 +2891,9 @@ abstract final class ModuleDomainAdapter {
   };
 
   static const _operationalLegacyTables = <String>{
+    'pos_sales',
+    'pos_sale_lines',
+    'biz_resources',
     'fin_cash_sessions',
     'fin_payments',
     'pos_purchases',
@@ -2708,11 +2903,15 @@ abstract final class ModuleDomainAdapter {
   };
 
   static const _operationalChildLineTables = <String>{
+    'pos_sale_lines',
     'pos_purchase_lines',
     'pos_return_lines',
   };
 
   static const _operationalUidColumn = <String, String>{
+    'pos_sales': 'sale_uid',
+    'pos_sale_lines': 'sale_line_uid',
+    'biz_resources': 'resource_uid',
     'fin_cash_sessions': 'cash_session_uid',
     'fin_payments': 'payment_uid',
     'pos_purchases': 'purchase_uid',
@@ -2725,17 +2924,27 @@ abstract final class ModuleDomainAdapter {
     'cash_register': {'CASH_SESSION'},
     'staff_hr': {'LEAVE', 'PAYROLL', 'SALARY_ADVANCE'},
     'purchase_document': {'GRN', 'PURCHASE_INVOICE'},
-    'return_document': {'SALE_RETURN'},
+    'return_document': {'RETURN', 'SALE_RETURN'},
+    'asset_ops': {
+      'ASSET',
+      'ASSET_TRANSFER',
+      'ASSET_REPLACEMENT',
+      'ASSET_RETIREMENT',
+    },
     'credit_obligation': {'CREDIT_COLLECTION'},
   };
 
   static const _operationalStepKinds = <String, Set<String>>{
     'branch_ops': {'TRANSFER'},
-    'purchase_document': {'PO', 'GRN'},
+    'purchase_document': {'PO', 'GRN', 'SUPPLIER_INVOICE'},
+    'sales_document': {'QUOTATION', 'PROFORMA'},
+    'order_document': {'ORDER', 'KOT'},
     'return_document': {'RETURN_INSPECTION'},
   };
 
   static const _operationalReferenceKeys = <String, Set<String>>{
+    'pos_sales': {'customer_uid', 'resource_uid'},
+    'pos_sale_lines': {'sale_uid', 'item_uid'},
     'fin_cash_sessions': {'opened_by_user_uid', 'closed_by_user_uid'},
     'fin_payments': {
       'sale_uid',
@@ -2759,6 +2968,7 @@ abstract final class ModuleDomainAdapter {
     'branch_id',
     'tenant_uid',
     'party_id',
+    'resource_id',
     'supplier_id',
     'customer_id',
     'item_id',
@@ -2831,6 +3041,9 @@ abstract final class ModuleDomainAdapter {
         refs[key] = value?.toString().trim();
         continue;
       }
+      // Earlier row envelopes used the extension timestamp on legacy tables.
+      if (key == 'modified_at_ms' && _operationalLegacyTables.contains(table))
+        continue;
       if (!names.contains(key)) {
         throw FormatException('Unsupported $table field: $key');
       }
@@ -2922,7 +3135,46 @@ abstract final class ModuleDomainAdapter {
       return rows.single[idCol] as int;
     }
 
-    if (table == 'fin_cash_sessions') {
+    if (table == 'pos_sales') {
+      // Never turn an old header-only command into a zero-value invoice.
+      if (existing.isEmpty &&
+          (!row.containsKey('total_paise') ||
+              !row.containsKey('sub_total_paise'))) {
+        throw const ReplicaHold('incomplete_invoice_projection');
+      }
+      if ((refs['customer_uid'] ?? '').isNotEmpty)
+        row['customer_id'] = await resolveParty(
+          refs['customer_uid']!,
+          side: 'CUSTOMER',
+        );
+      if ((refs['resource_uid'] ?? '').isNotEmpty)
+        row['resource_id'] = await resolveByBranchUid(
+          'biz_resources',
+          'resource_id',
+          'resource_uid',
+          refs['resource_uid']!,
+        );
+    } else if (table == 'pos_sale_lines') {
+      final uid = refs['sale_uid'];
+      if (uid == null || uid.isEmpty)
+        throw const FormatException('Sale line requires sale_uid');
+      row['sale_id'] = await resolveByBranchUid(
+        'pos_sales',
+        'sale_id',
+        'sale_uid',
+        uid,
+      );
+      if ((refs['item_uid'] ?? '').isNotEmpty)
+        row['item_id'] = await resolveItem(refs['item_uid']!);
+    } else if (table == 'biz_resources') {
+      final type =
+          row['resource_type'] ?? existing.firstOrNull?['resource_type'];
+      if (change.domain == 'order_document' && type != 'TABLE')
+        throw const FormatException('Orders may only project tables');
+      if (change.domain == 'asset_ops' &&
+          !{'ASSET', 'EQUIPMENT'}.contains(type))
+        throw const FormatException('Invalid asset resource type');
+    } else if (table == 'fin_cash_sessions') {
       if ((refs['opened_by_user_uid'] ?? '').isNotEmpty) {
         row['opened_by_user_id'] = await resolveUser(
           refs['opened_by_user_uid']!,
@@ -3159,7 +3411,9 @@ abstract final class ModuleDomainAdapter {
             existing.firstOrNull?['status'] == 'CLOSED') ||
         (table == 'fin_payments' &&
             existing.firstOrNull?['payment_status'] == 'CONFIRMED') ||
-        ((table == 'pos_purchases' || table == 'pos_returns') &&
+        ((table == 'pos_sales' ||
+                table == 'pos_purchases' ||
+                table == 'pos_returns') &&
             existing.firstOrNull?['status'] == 'POSTED') ||
         (table == 'hrm_staff_pay_lines' &&
             existing.firstOrNull?['state'] == 'POSTED');
@@ -3230,50 +3484,6 @@ abstract final class ModuleDomainAdapter {
     if (_operationalTables.containsKey(change.domain)) {
       return _applyOperational(txn, branch, change);
     }
-    final agg = change.aggregate;
-    final table = agg['table']?.toString();
-    final rawRow = agg['row'];
-    if (table == null || !allowedTables.contains(table) || rawRow is! Map) {
-      return;
-    }
-    final uidCol = agg['uid_col']?.toString() ?? 'record_uid';
-    final uidVal = agg['uid_val']?.toString() ?? change.aggregateUid;
-    final nowMs = DateTime.now().toUtc().millisecondsSinceEpoch;
-    final row = <String, Object?>{};
-    rawRow.forEach((k, v) {
-      if (v is num || v is String || v == null) {
-        row['$k'] = v;
-      } else if (v is bool) {
-        row['$k'] = v ? 1 : 0;
-      } else {
-        row['$k'] = jsonEncode(v);
-      }
-    });
-    if (agg['deleted'] == true) {
-      row['deleted_at_ms'] = nowMs;
-    }
-    row['modified_at_ms'] = nowMs;
-
-    final existing = await txn.query(
-      table,
-      columns: [uidCol],
-      where: '$uidCol=?',
-      whereArgs: [uidVal],
-      limit: 1,
-    );
-    if (existing.isEmpty) {
-      row.putIfAbsent(uidCol, () => uidVal);
-      if (row.containsKey('branch_id')) {
-        row['branch_id'] = branch;
-      }
-      await txn.insert(
-        table,
-        row,
-        conflictAlgorithm: ConflictAlgorithm.replace,
-      );
-    } else {
-      row.remove(uidCol);
-      await txn.update(table, row, where: '$uidCol=?', whereArgs: [uidVal]);
-    }
+    throw ReplicaHold('unsupported_domain:' + change.domain);
   }
 }

@@ -1608,3 +1608,85 @@ Approved local-first engine under `lib/core/common/notification/` (engine, model
 
 ## Notification Engine — Phase 2A (2026-12-02)
 Native adapter uses flutter_local_notifications 21.0.0 and UTC instants via timezone. Schema V9 adds local receipt native IDs, opaque click tokens, dispatch state and settings. Android permission requests are user initiated; exact alarm access is optional, with inexact fallback. Android OS scheduling may continue after normal app close; force-stop, battery restrictions and permissions can delay/prevent delivery. Generic OS title/body only. Native taps are checked against current scoped, due, unexpired entries before opening the existing drawer; registered business actions are never executed from an OS payload. Windows retains Inno Setup EXE, with immediate toast and in-app timer only, no guaranteed closed-app delivery/history cancellation. No API/Admin/hosting or business feature changes. Flutter SDK/package resolution unavailable in this environment: run flutter pub get to regenerate lockfile and generated plugin registration, then analyze/test/build and review generated changes before release.
+
+## 2026-12-02 — Connected-device customer recovery and business-sync release audit
+
+Request: reproduce missing customer names on the connected phone, repair the
+common cause and check the other modules before publishing. Baseline POS HEAD:
+4e004f5, branch v1.0.1; working tree initially clean.
+
+Observed evidence
+
+- Connected RMX3360 Android debug app: version 1.1.0+4, SQLite v9, Employee
+  session in DEV. Manual Sync initially reported failure; local mst_parties
+  contained zero rows. General checkpoint was 50; Dashboard checkpoint was 65.
+- Authenticated scoped API reads returned compatible contract 2, schema 7..9,
+  and a signed branch snapshot at sequence 217 containing four customer masters.
+  Schema mismatch was not the current device's blocking cause.
+- Runtime inspection caught the real batch failure: INSERT OR REPLACE into
+  pos_sales with nonexistent modified_at_ms. That old generic adapter also
+  omitted branch_id and accepted incomplete invoice header payloads. Rolling
+  back the page prevented later customer records from being stored.
+- A separate notification query joined app_modules.branch_id, which does not
+  exist. An intermittent phone DNS failure for api.kallah.in was also observed;
+  network failures and malformed local projections are different conditions.
+- The live generic module handler in Publish echoes action/fields into the
+  replica log; it is not proof that a complete domain transaction was stored.
+  Older sales payloads contain labels/status/timestamps without invoice totals
+  or lines. They cannot safely reconstruct an invoice on another device.
+
+POS changes
+
+- business_transaction_engine.dart: recover from a verified snapshot on first
+  use and on older checkpoints without a snapshot marker; validate content
+  digest against signed claims and bind all manifest metadata. Route registered
+  module snapshots through the same scoped codecs as incremental changes.
+- Recover each independently addressed valid aggregate transactionally, with
+  capture suppression and an identity revision. Retry dependent records in at
+  most eight passes. Preserve unresolved local work. Keep valid masters readable
+  while retaining a hold for incomplete projections. Never ACK or advance a
+  snapshot checkpoint with gaps. Re-evaluate revisions across epoch changes.
+- Removed the permissive fallback that silently ignored unknown shapes, used
+  REPLACE and assigned extension metadata to legacy tables. Sales/Orders/
+  Assets/Report projections now enter the existing scoped allowlists. Old
+  incomplete invoice headers explicitly hold instead of becoming zero-value
+  bills. This does not invent missing financial legs.
+- controlling_engine.dart: isolate recovery/outbox/page failures, negotiate the
+  allowed domain intersection, retain per-stream holds, and make manual refresh
+  report incomplete when there are holds or unresolved commands. Network/server
+  failures retain bounded retry. Failed work does not stamp a successful sync time.
+- infrastructure_engine.dart: explicit schema-range diagnostics, strict replica
+  capability identifiers, stale negotiation reset and unresolved-command count.
+- notification_engine.dart: resolve the active branch independently of module
+  rows, preserving the actual branch/global feature precedence.
+- app.dart and backup_sync_page.dart: display the hold/compatibility reason.
+- test/sqlite_system_sync_test.dart: four focused regression tests for partial
+  recovery and epoch change, signature/content integrity, real-schema notification
+  access, and capability negotiation.
+
+Verification actually performed
+
+- Focused SQLite system-sync selection: 5/5 pass, including the existing
+  durable replay and independent checkpoint regression.
+- Existing selected/operational replica tests: 3/3 pass.
+- Targeted Dart analysis: zero errors; one existing app.dart warning for
+  DashboardPage.testing outside its test library, plus informational lints.
+- Connected phone debug hot restart and authenticated sync: local customers
+  changed from 0 to 4; all four names were visible in Customer Directory.
+  PRAGMA foreign_key_check returned no violations. General/page checkpoints
+  stayed at 50/65 while incomplete financial projections remained held.
+- No data reset, uninstall, live Hosting SQL, API/Admin edits or deployment.
+  Emulator was inventoried, not subjected to full transaction acceptance.
+  Debug hot restart is not a release APK build or an installed release update.
+
+Release boundary
+
+Customer master recovery is verified on this phone. Complete all-module
+multi-device replication is NOT verified or production-ready. DEV recovery
+identified outstanding projections in asset_ops, cash_register,
+credit_obligation, crm_engagement, crm_group, order_document, sales_document
+and staff_hr. Purchase, Supplier, Expense, Branch and Report domains were not
+all advertised for this Employee scope, so absence of errors is not acceptance.
+See the dated audit in Database Sync & Control Architecture.md for the
+module matrix and the separately required Publish source changes. Preserve
+the previous instruction requiring separate approval for API Publish edits.
