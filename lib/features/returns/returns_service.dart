@@ -1459,6 +1459,42 @@ class ReturnsService {
     );
   }
 
+  /// Exports branch return history facts as CSV for Reports/Analytics handoff
+  /// (`returns.history.analytics_handoff`).
+  Future<String> exportReturnHistoryCsv() async {
+    await foundation.authorize(ReturnsFunctionKeys.analyticsHandoff);
+    final snap = await load();
+    String esc(Object? v) {
+      final s = '${v ?? ''}'.replaceAll('"', '""');
+      return s.contains(',') || s.contains('"') || s.contains('\n')
+          ? '"$s"'
+          : s;
+    }
+
+    final buf = StringBuffer(
+      'ReturnCode,ReturnNo,BillCode,Status,Customer,AmountINR,CreatedAt\n',
+    );
+    for (final r in snap.returns) {
+      final rupees = (ModuleFoundation.number(r['total_paise']) / 100)
+          .toStringAsFixed(2);
+      final created = ModuleFoundation.formatDate(
+        ModuleFoundation.number(r['created_at_ms']),
+      );
+      buf.writeln(
+        [
+          esc(shortReturnCode(r)),
+          esc(r['return_no']),
+          esc(shortBillCode(r)),
+          esc(r['status']),
+          esc(r['customer_name'] ?? 'Walk-in'),
+          rupees,
+          esc(created),
+        ].join(','),
+      );
+    }
+    return buf.toString();
+  }
+
   Future<void> logDamagedWriteOff({
     required int itemId,
     required int qtyMilli,

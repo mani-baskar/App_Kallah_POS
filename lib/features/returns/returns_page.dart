@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../core/common/app_data_provider.dart';
 import '../../core/common/controlling/controlling_engine.dart';
@@ -1540,9 +1541,20 @@ class _ReturnsPageState extends State<ReturnsPage> {
     );
   }
 
+  Future<void> _exportAnalyticsCsv() async {
+    try {
+      final csv = await _service.exportReturnHistoryCsv();
+      await Clipboard.setData(ClipboardData(text: csv));
+      _snack('Return analytics CSV copied to clipboard.');
+    } catch (e) {
+      _snack('$e');
+    }
+  }
+
   Widget _buildHistory(ReturnsSnapshot data) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
+    final canAnalytics = data.policy.can(ReturnsFunctionKeys.analyticsHandoff);
     final q = _historySearch.text.trim().toLowerCase();
     final filtered = data.returns.where((r) {
       final st = '${r['status'] ?? ''}'.toUpperCase();
@@ -1566,12 +1578,65 @@ class _ReturnsPageState extends State<ReturnsPage> {
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
       children: [
-        Text(
-          'Return History',
-          style: theme.textTheme.titleLarge?.copyWith(
-            fontWeight: FontWeight.w800,
-          ),
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                'Return History',
+                style: theme.textTheme.titleLarge?.copyWith(
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ),
+            if (canAnalytics)
+              OutlinedButton.icon(
+                onPressed: data.returns.isEmpty ? null : _exportAnalyticsCsv,
+                icon: const Icon(Icons.download_outlined, size: 17),
+                label: const Text('Export CSV'),
+                style: OutlinedButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                ),
+              ),
+          ],
         ),
+        if (canAnalytics && data.returns.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+            decoration: BoxDecoration(
+              color: colors.surfaceContainerLowest,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(
+                color: colors.outlineVariant.withValues(alpha: 0.6),
+              ),
+            ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text(
+                  'Approved: ${ModuleFoundation.rupees(data.approvedReturnValuePaise)}',
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                Text(
+                  'Refunded: ${ModuleFoundation.rupees(data.totalRefundedPaise)}',
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
+                    color: const Color(0xFF15803D),
+                  ),
+                ),
+                Text(
+                  'Exchanges: ${data.exchanges.length}',
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
+                    color: colors.primary,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
         const SizedBox(height: 10),
         SizedBox(
           height: 42,
