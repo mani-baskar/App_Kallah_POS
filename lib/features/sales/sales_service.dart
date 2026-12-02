@@ -10,45 +10,88 @@ import '../../core/database/app_database.dart';
 import '../administration/data_import_service.dart';
 import '../inventory/inventory_service.dart';
 
-/// Canonical `sales.*` function keys enforced strictly (including on Primary Owner).
+/// All 27 canonical `sales.*` function keys enforced strictly (including on Primary Owner).
 abstract final class SalesFunctionKeys {
+  // 1. Overview (6)
   static const overviewOpen = 'sales.overview.open';
-  static const billingOpen = 'sales.billing.open';
-  static const sharePdf = 'sales.history.share_whatsapp_pdf';
-  static const shareReceipt = 'sales.history.share_text_invoice';
-  static const billingCreate = 'sales.billing.post_bill';
-  static const billingHold = 'sales.hold.resume_held_bill';
-  static const billingDiscount = 'sales.billing.apply_bill_discount';
+  static const overviewTodayPostedSales = 'sales.overview.today_posted_sales';
+  static const overviewTodayPostedBillCount =
+      'sales.overview.today_posted_bill_count';
+  static const overviewRecentUnpaidAmount =
+      'sales.overview.recent_unpaid_amount';
+  static const overviewAccuratePeriodTotals =
+      'sales.overview.accurate_period_totals';
+  static const paymentsList = 'sales.overview.payment_method_summary_link';
 
+  // 2. Billing (7)
+  static const billingOpen = 'sales.billing.open';
+  static const billingAddCartItem = 'sales.billing.add_cart_item';
+  static const billingSelectCustomer = 'sales.billing.select_existing_customer';
+  static const billingDiscount = 'sales.billing.apply_bill_discount';
+  static const billingCheckoutCash = 'sales.billing.checkout_cash';
+  static const billingCreateCreditBill = 'sales.billing.create_credit_bill';
+  static const billingCreate = 'sales.billing.post_bill';
+
+  // 3. Quotation (2)
   static const quotationsList = 'sales.quotation.create_quotation';
   static const quotationsCreate = 'sales.quotation.create_quotation';
   static const quotationsConvert =
       'sales.quotation.convert_proforma_to_invoice';
 
+  // 4. Hold & Recurring (2)
+  static const billingHold = 'sales.hold.resume_held_bill';
   static const holdList = 'sales.hold.resume_held_bill';
   static const holdVoid = 'sales.hold.resume_held_bill';
   static const recurringManage = 'sales.hold.create_recurring_schedule';
 
+  // 5. History (5)
   static const historyList = 'sales.history.preserve_invoice_snapshot';
-  static const paymentsList = 'sales.overview.payment_method_summary_link';
+  static const historyCustomerPurchaseHistory =
+      'sales.history.customer_purchase_history';
+  static const shareReceipt = 'sales.history.share_text_invoice';
+  static const sharePdf = 'sales.history.share_whatsapp_pdf';
+  static const historyOpenReturns = 'sales.history.open_returns_for_invoice';
+
+  // 6. Payments (3)
   static const paymentsCollect = 'sales.payments.record_cash_collection';
+  static const paymentsRecordPendingNonCash =
+      'sales.payments.record_pending_non_cash';
+  static const paymentsVerifyExternal =
+      'sales.payments.verify_external_payment';
+
+  // 7. Import (2)
   static const bulkImport = 'sales.import.confirm_local_history_import';
+  static const importReconcilePayments =
+      'sales.import.reconcile_imported_payments';
 
   static const all = <String>[
     overviewOpen,
+    overviewTodayPostedSales,
+    overviewTodayPostedBillCount,
+    overviewRecentUnpaidAmount,
+    overviewAccuratePeriodTotals,
+    paymentsList,
     billingOpen,
-    sharePdf,
-    shareReceipt,
-    billingCreate,
-    billingHold,
+    billingAddCartItem,
+    billingSelectCustomer,
     billingDiscount,
+    billingCheckoutCash,
+    billingCreateCreditBill,
+    billingCreate,
     quotationsCreate,
     quotationsConvert,
+    billingHold,
     recurringManage,
     historyList,
-    paymentsList,
+    historyCustomerPurchaseHistory,
+    shareReceipt,
+    sharePdf,
+    historyOpenReturns,
     paymentsCollect,
+    paymentsRecordPendingNonCash,
+    paymentsVerifyExternal,
     bulkImport,
+    importReconcilePayments,
   ];
 }
 
@@ -641,6 +684,13 @@ class SalesService {
       },
       writeLocal: (txn, policy) async {
         final branchId = policy.branchId;
+        if (!policy.can(SalesFunctionKeys.billingAddCartItem)) {
+          throw StateError('Adding cart items is not enabled.');
+        }
+        if (customerId != null &&
+            !policy.can(SalesFunctionKeys.billingSelectCustomer)) {
+          throw StateError('Selecting a customer on bills is not enabled.');
+        }
         final customerRow = await _customerRecord(txn, customerId, branchId);
         final resolved = <Map<String, Object?>>[];
         final requiredStock = <int, int>{};
@@ -652,6 +702,10 @@ class SalesService {
               line.discountPaise < 0 ||
               line.taxPaise < 0) {
             throw StateError('Invalid item quantity, discount or tax.');
+          }
+          if (line.discountPaise > 0 &&
+              !policy.can(SalesFunctionKeys.billingDiscount)) {
+            throw StateError('Applying bill discounts is not enabled.');
           }
           final items = await txn.rawQuery(
             'SELECT i.item_id, i.item_name, i.item_type, u.unit_code, '
@@ -707,17 +761,28 @@ class SalesService {
           _validatePayment(payment);
           paymentTotal += payment.amountPaise;
           if (payment.method == 'CASH') {
+            if (post && !policy.can(SalesFunctionKeys.billingCheckoutCash)) {
+              throw StateError('Cash checkout is not enabled.');
+            }
             confirmedPaid += payment.amountPaise;
+          } else if (post &&
+              !policy.can(SalesFunctionKeys.paymentsRecordPendingNonCash)) {
+            throw StateError('Recording pending non-cash payments is not enabled.');
           }
         }
         if (paymentTotal > grandTotal) {
           throw StateError('Payments cannot exceed bill amount.');
         }
         final unpaidCreditPaise = grandTotal - paymentTotal;
-        if (post && unpaidCreditPaise > 0 && customerRow == null) {
-          throw StateError(
-            'Select a customer before posting a Credit bill, or use Hold.',
-          );
+        if (post && unpaidCreditPaise > 0) {
+          if (!policy.can(SalesFunctionKeys.billingCreateCreditBill)) {
+            throw StateError('Creating credit bills is not enabled.');
+          }
+          if (customerRow == null) {
+            throw StateError(
+              'Select a customer before posting a Credit bill, or use Hold.',
+            );
+          }
         }
 
         // Enforce customer credit limit (if configured in mst_party_terms) & resolve due date.
@@ -969,8 +1034,11 @@ class SalesService {
     _validatePayment(payment);
     final payUid = _uid();
     final now = DateTime.now().toUtc().millisecondsSinceEpoch;
+    final key = payment.method == 'CASH'
+        ? SalesFunctionKeys.paymentsCollect
+        : SalesFunctionKeys.paymentsRecordPendingNonCash;
     await foundation.commitEnvelope<void>(
-      canonicalKey: SalesFunctionKeys.paymentsCollect,
+      canonicalKey: key,
       domain: 'sales_document',
       aggregateUid: payUid,
       auditAction: 'COLLECT_SALE_PAYMENT',
@@ -1063,7 +1131,7 @@ class SalesService {
     final now = DateTime.now().toUtc().millisecondsSinceEpoch;
 
     await foundation.commitEnvelope<void>(
-      canonicalKey: SalesFunctionKeys.paymentsCollect,
+      canonicalKey: SalesFunctionKeys.paymentsVerifyExternal,
       domain: 'sales_document',
       aggregateUid: payUid,
       auditAction: 'CONFIRM_SALE_PAYMENT',
@@ -1134,7 +1202,7 @@ class SalesService {
     final now = DateTime.now().toUtc().millisecondsSinceEpoch;
 
     await foundation.commitEnvelope<void>(
-      canonicalKey: SalesFunctionKeys.paymentsCollect,
+      canonicalKey: SalesFunctionKeys.paymentsVerifyExternal,
       domain: 'sales_document',
       aggregateUid: payUid,
       auditAction: 'CANCEL_PENDING_SALE_PAYMENT',
@@ -1436,10 +1504,118 @@ class SalesService {
     );
   }
 
+  /// Customer purchase history lookup (`sales.history.customer_purchase_history`).
+  Future<List<Map<String, Object?>>> customerPurchaseHistory(
+    int customerId,
+  ) => database.transaction((txn) async {
+    final policy = await foundation.loadPolicyInTransaction(txn);
+    if (!policy.can(SalesFunctionKeys.historyCustomerPurchaseHistory)) {
+      throw StateError('Customer purchase history is not enabled.');
+    }
+    await _customerRecord(txn, customerId, policy.branchId);
+    return txn.rawQuery(
+      'SELECT s.sale_id, s.sale_uid, s.sale_no, s.status, s.total_paise, '
+      's.posted_at_ms, s.created_at_ms, '
+      '(SELECT COALESCE(SUM(p.amount_paise),0) FROM fin_payments p '
+      "WHERE p.sale_id=s.sale_id AND p.payment_status='CONFIRMED' "
+      "AND p.direction='IN' AND p.deleted_at_ms IS NULL) AS paid_paise "
+      'FROM pos_sales s '
+      "WHERE s.branch_id=? AND s.customer_id=? AND s.status='POSTED' "
+      'AND s.deleted_at_ms IS NULL ORDER BY s.posted_at_ms DESC LIMIT 200',
+      [policy.branchId, customerId],
+    );
+  });
+
+  /// Builds a verified returns handoff payload for a posted invoice
+  /// (`sales.history.open_returns_for_invoice`).
+  Future<({Map<String, Object?> sale, List<Map<String, Object?>> lines})>
+  returnsHandoffForInvoice(int saleId) => database.transaction((txn) async {
+    final policy = await foundation.loadPolicyInTransaction(txn);
+    if (!policy.can(SalesFunctionKeys.historyOpenReturns)) {
+      throw StateError('Opening returns for an invoice is not enabled.');
+    }
+    final sale = await _sale(txn, saleId, policy.branchId);
+    if (sale['status'] != 'POSTED') {
+      throw StateError('Only posted invoices can be handed off to returns.');
+    }
+    final lines = await txn.query(
+      'pos_sale_lines',
+      where: 'sale_id=? AND deleted_at_ms IS NULL',
+      whereArgs: [saleId],
+      orderBy: 'line_no',
+    );
+    return (sale: sale, lines: lines);
+  });
+
+  /// Reconciles imported external statement rows against pending non-cash
+  /// payments (`sales.import.reconcile_imported_payments`).
+  Future<int> reconcileImportedPayments(
+    List<({String referenceCode, int amountPaise})> entries,
+  ) async {
+    if (entries.isEmpty) return 0;
+    final now = DateTime.now().toUtc().millisecondsSinceEpoch;
+    final batchUid = 'rec-pay-${_uid().substring(0, 12)}';
+    final matchedCount = await foundation.commitEnvelope<int>(
+      canonicalKey: SalesFunctionKeys.importReconcilePayments,
+      domain: 'sales_document',
+      aggregateUid: batchUid,
+      auditAction: 'RECONCILE_IMPORTED_PAYMENTS',
+      commandBody: {
+        'action': 'reconcile_payments',
+        'fields': {
+          'batch_uid': batchUid,
+          'entry_count': entries.length,
+        },
+      },
+      writeLocal: (txn, policy) async {
+        final branchId = policy.branchId;
+        var matched = 0;
+        for (final entry in entries) {
+          final cleanRef = entry.referenceCode.trim();
+          if (cleanRef.isEmpty || entry.amountPaise <= 0) continue;
+          final candidates = await txn.query(
+            'fin_payments',
+            where:
+                "branch_id=? AND direction='IN' AND payment_status='PENDING' "
+                'AND sale_id IS NOT NULL AND amount_paise=? AND deleted_at_ms IS NULL',
+            whereArgs: [branchId, entry.amountPaise],
+            orderBy: 'occurred_at_ms ASC',
+            limit: 1,
+          );
+          if (candidates.isEmpty) continue;
+          final pay = candidates.single;
+          final sale = await _sale(txn, integer(pay['sale_id']), branchId);
+          await txn.update(
+            'fin_payments',
+            {'payment_status': 'CONFIRMED', 'reference_code': cleanRef},
+            where: 'payment_id=?',
+            whereArgs: [pay['payment_id']],
+          );
+          await _applyPaymentToSaleReceivable(
+            txn,
+            branchId: branchId,
+            saleUid: '${sale['sale_uid']}',
+            paymentUid: '${pay['payment_uid']}',
+            amountPaise: entry.amountPaise,
+            effectiveMs: now,
+          );
+          matched++;
+        }
+        return matched;
+      },
+    );
+    if (matchedCount > 0) AppDataProvider.shared.notifyCatalogChanged();
+    return matchedCount;
+  }
+
   /// Historical import writes bill snapshots only: NO stock adjustments.
   /// A historical invoice is never used to silently deplete today's stock.
   Future<int> importHistory(SalesHistoryDraft draft) async {
     if (!draft.valid) throw StateError('Validate the import file first.');
+    final policy = await foundation.loadPolicy();
+    if (!policy.can(SalesFunctionKeys.bulkImport)) {
+      throw StateError('Local sales history import is not enabled.');
+    }
     final access = await DataImportService(database).accessError();
     if (access != null) throw StateError(access);
     final groups = <String, List<Map<String, String>>>{};

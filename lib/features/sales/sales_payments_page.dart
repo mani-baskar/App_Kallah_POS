@@ -301,48 +301,52 @@ class _SalesPaymentsPageState extends State<SalesPaymentsPage> {
                           ),
                         ],
                       ),
-                      const SizedBox(height: 10),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: SizedBox(
-                              height: 36,
-                              child: OutlinedButton(
-                                onPressed: _busy
-                                    ? null
-                                    : () => _cancelPending(p),
-                                style: OutlinedButton.styleFrom(
-                                  foregroundColor: colors.error,
-                                  side: BorderSide(
-                                    color: colors.error.withValues(alpha: 0.5),
+                      if (widget.snapshot.policy.can(
+                        SalesFunctionKeys.paymentsVerifyExternal,
+                      )) ...[
+                        const SizedBox(height: 10),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: SizedBox(
+                                height: 36,
+                                child: OutlinedButton(
+                                  onPressed: _busy
+                                      ? null
+                                      : () => _cancelPending(p),
+                                  style: OutlinedButton.styleFrom(
+                                    foregroundColor: colors.error,
+                                    side: BorderSide(
+                                      color: colors.error.withValues(alpha: 0.5),
+                                    ),
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(10),
+                                    ),
                                   ),
-                                  shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(10),
-                                  ),
+                                  child: const Text('Cancel'),
                                 ),
-                                child: const Text('Cancel'),
                               ),
                             ),
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: SizedBox(
-                              height: 36,
-                              child: FilledButton(
-                                onPressed: _busy
-                                    ? null
-                                    : () => _confirmPending(p),
-                                style: FilledButton.styleFrom(
-                                  shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(10),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: SizedBox(
+                                height: 36,
+                                child: FilledButton(
+                                  onPressed: _busy
+                                      ? null
+                                      : () => _confirmPending(p),
+                                  style: FilledButton.styleFrom(
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(10),
+                                    ),
                                   ),
+                                  child: const Text('Confirm'),
                                 ),
-                                child: const Text('Confirm'),
                               ),
                             ),
-                          ),
-                        ],
-                      ),
+                          ],
+                        ),
+                      ],
                     ],
                   ),
                 ),

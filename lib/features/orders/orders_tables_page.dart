@@ -39,6 +39,12 @@ class _OrdersTablesPageState extends State<OrdersTablesPage> {
     final canManage = widget.snapshot.policy.can(
       OrdersFunctionKeys.tablesManage,
     );
+    final canFloorPlan = widget.snapshot.policy.can(
+      OrdersFunctionKeys.tablesFloorPlan,
+    );
+    final canReserve = widget.snapshot.policy.can(
+      OrdersFunctionKeys.tablesReservations,
+    );
     final areas = <String>{
       for (final t in widget.snapshot.tables) OrdersService.tableArea(t),
     }.toList()..sort();
@@ -87,8 +93,8 @@ class _OrdersTablesPageState extends State<OrdersTablesPage> {
         ),
         const SizedBox(height: 12),
 
-        // Area filter chips
-        if (areas.length > 1) ...[
+        // Area / Floor Plan filter chips (`orders.tables.floor_plan`)
+        if (canFloorPlan && areas.length > 1) ...[
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             child: Row(
@@ -288,6 +294,111 @@ class _OrdersTablesPageState extends State<OrdersTablesPage> {
               );
             },
           ),
+        if (canReserve) ...[
+          const SizedBox(height: 20),
+          Row(
+            children: [
+              Text(
+                'Table Reservations (${widget.snapshot.reservations.length})',
+                style: theme.textTheme.titleMedium?.copyWith(
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              const Spacer(),
+              if (widget.snapshot.tables.isNotEmpty)
+                OutlinedButton.icon(
+                  onPressed: () async {
+                    final activeTables = widget.snapshot.tables
+                        .where((t) => t['status'] == 'ACTIVE')
+                        .toList();
+                    if (activeTables.isEmpty) return;
+                    final firstId = OrdersService.number(
+                      activeTables.first['resource_id'],
+                    );
+                    final guestCtrl = TextEditingController();
+                    final ok = await showDialog<bool>(
+                      context: context,
+                      builder: (ctx) => AlertDialog(
+                        title: const Text('New Table Reservation'),
+                        content: TextField(
+                          controller: guestCtrl,
+                          autofocus: true,
+                          decoration: const InputDecoration(
+                            labelText: 'Guest name *',
+                            border: OutlineInputBorder(),
+                          ),
+                        ),
+                        actions: [
+                          TextButton(
+                            onPressed: () => Navigator.pop(ctx, false),
+                            child: const Text('Cancel'),
+                          ),
+                          FilledButton(
+                            onPressed: () => Navigator.pop(ctx, true),
+                            child: const Text('Reserve'),
+                          ),
+                        ],
+                      ),
+                    );
+                    final guest = guestCtrl.text.trim();
+                    guestCtrl.dispose();
+                    if (ok == true && guest.isNotEmpty && context.mounted) {
+                      try {
+                        await widget.service.saveTableReservation(
+                          tableId: firstId,
+                          guestName: guest,
+                          partySize: 2,
+                          reservedForMs:
+                              DateTime.now().toUtc().millisecondsSinceEpoch +
+                              3600000,
+                        );
+                        widget.onChanged();
+                      } catch (e) {
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(content: Text('$e')),
+                          );
+                        }
+                      }
+                    }
+                  },
+                  icon: const Icon(Icons.event_available_outlined, size: 16),
+                  label: const Text('Reserve'),
+                ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          if (widget.snapshot.reservations.isEmpty)
+            Text(
+              'No active reservations.',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: colors.onSurfaceVariant,
+              ),
+            )
+          else
+            for (final res in widget.snapshot.reservations)
+              Card(
+                margin: const EdgeInsets.only(bottom: 8),
+                child: ListTile(
+                  dense: true,
+                  title: Text(
+                    '${res['counterparty_ref']} (${res['document_no']})',
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  subtitle: Text('State: ${res['state']}'),
+                  trailing: TextButton(
+                    onPressed: () async {
+                      await widget.service.updateTableReservationState(
+                        reservationUid: '${res['record_uid']}',
+                        nextState: 'CANCELLED',
+                      );
+                      widget.onChanged();
+                    },
+                    child: const Text('Cancel'),
+                  ),
+                ),
+              ),
+        ],
       ],
     );
   }

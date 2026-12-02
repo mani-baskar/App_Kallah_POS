@@ -3453,10 +3453,11 @@ LIMIT 1
         whereArgs: [p.branchId, sourceUid],
         limit: 1,
       );
-      if (inspected.isEmpty)
+      if (inspected.isEmpty) {
         throw StateError(
           'A physical sellable inspection is required for restock.',
         );
+      }
     }
     final rows = saleReturn
         ? await txn.rawQuery(
@@ -3473,8 +3474,9 @@ LIMIT 1
             "AND l.record_uid=? AND l.line_state='ACCEPTED' AND d.deleted_at_ms IS NULL AND l.deleted_at_ms IS NULL",
             [p.branchId, sourceUid, sourceLineUid],
           );
-    if (rows.length != 1)
+    if (rows.length != 1) {
       throw StateError('An accepted scoped source line is required for stock.');
+    }
     final source = rows.single;
     final item = await ModuleFoundation.requireItem(
       txn,
@@ -3509,8 +3511,9 @@ LIMIT 1
         where: 'branch_id=? AND record_uid=?',
         whereArgs: [p.branchId, costUid],
       );
-      if (cost.length != 1)
+      if (cost.length != 1) {
         throw StateError('Source valuation requires reconciliation.');
+      }
       return;
     }
     final now = DateTime.now().millisecondsSinceEpoch;
@@ -3522,7 +3525,7 @@ LIMIT 1
       'reason': saleReturn ? 'SALE_RETURN' : 'ADJUSTMENT',
       'qty_delta_milli': qty,
       'movement_at_ms': now,
-      'notes': (saleReturn ? '[SALE_RETURN] ' : '[PURCHASE] ') + sourceUid,
+      'notes': '${saleReturn ? '[SALE_RETURN] ' : '[PURCHASE] '}$sourceUid',
       'last_updated': now,
       'row_version': 1,
       'sync_status': 'SYNCED',
@@ -3532,10 +3535,7 @@ LIMIT 1
       'record_uid': costUid,
       'movement_uid': mvUid,
       'layer_ref':
-          (saleReturn ? 'SALE_RETURN:' : 'GRN:') +
-          sourceUid +
-          ':' +
-          sourceLineUid,
+          '${saleReturn ? 'SALE_RETURN' : 'GRN'}:$sourceUid:$sourceLineUid',
       'item_uid': item['item_uid'],
       'qty_delta_milli': qty,
       'value_delta_paise': value,

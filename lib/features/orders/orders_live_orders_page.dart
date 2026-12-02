@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'orders_service.dart';
 
-class OrdersLiveOrdersPage extends StatelessWidget {
+class OrdersLiveOrdersPage extends StatefulWidget {
   const OrdersLiveOrdersPage({
     super.key,
     required this.snapshot,
@@ -15,6 +15,25 @@ class OrdersLiveOrdersPage extends StatelessWidget {
   final OrdersService service;
   final ValueChanged<Map<String, Object?>> onEdit;
   final VoidCallback onChanged;
+
+  @override
+  State<OrdersLiveOrdersPage> createState() => _OrdersLiveOrdersPageState();
+}
+
+class _OrdersLiveOrdersPageState extends State<OrdersLiveOrdersPage> {
+  final TextEditingController _query = TextEditingController();
+  String _channel = 'ALL'; // 'ALL' | 'DINE_IN' | 'PARCEL' | 'DELIVERY'
+
+  OrdersSnapshot get snapshot => widget.snapshot;
+  OrdersService get service => widget.service;
+  ValueChanged<Map<String, Object?>> get onEdit => widget.onEdit;
+  VoidCallback get onChanged => widget.onChanged;
+
+  @override
+  void dispose() {
+    _query.dispose();
+    super.dispose();
+  }
 
   Color _stageColor(ColorScheme colors, String stage) => switch (stage) {
     'PREPARING' => const Color(0xFFD97706),
@@ -158,6 +177,22 @@ class OrdersLiveOrdersPage extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
+    final canFilter = snapshot.policy.can(
+      OrdersFunctionKeys.liveOrdersSearchFilter,
+    );
+    final q = _query.text.trim().toLowerCase();
+    final filteredOpen = snapshot.open.where((row) {
+      if (!canFilter) return true;
+      if (_channel != 'ALL' && snapshot.fulfillmentModeFor(row) != _channel) {
+        return false;
+      }
+      if (q.isEmpty) return true;
+      final code = OrdersService.shortOrderCode(row).toLowerCase();
+      final table = (row['table_name']?.toString() ?? 'parcel').toLowerCase();
+      final no = '${row['sale_no'] ?? ''}'.toLowerCase();
+      return code.contains(q) || table.contains(q) || no.contains(q);
+    }).toList(growable: false);
+
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
       children: [
@@ -177,7 +212,7 @@ class OrdersLiveOrdersPage extends StatelessWidget {
                 borderRadius: BorderRadius.circular(10),
               ),
               child: Text(
-                '${snapshot.open.length} open',
+                '${filteredOpen.length} open',
                 style: theme.textTheme.labelSmall?.copyWith(
                   color: colors.primary,
                   fontWeight: FontWeight.w700,
@@ -186,8 +221,45 @@ class OrdersLiveOrdersPage extends StatelessWidget {
             ),
           ],
         ),
+        if (canFilter) ...[
+          const SizedBox(height: 10),
+          SizedBox(
+            height: 40,
+            child: TextField(
+              controller: _query,
+              onChanged: (_) => setState(() {}),
+              decoration: const InputDecoration(
+                hintText: 'Search by order code or table...',
+                prefixIcon: Icon(Icons.search_rounded, size: 19),
+                isDense: true,
+                border: OutlineInputBorder(),
+              ),
+            ),
+          ),
+          const SizedBox(height: 8),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                for (final opt in const [
+                  ('ALL', 'All'),
+                  ('DINE_IN', 'Dine-in'),
+                  ('PARCEL', 'Parcel'),
+                  ('DELIVERY', 'Delivery'),
+                ]) ...[
+                  ChoiceChip(
+                    label: Text(opt.$2),
+                    selected: _channel == opt.$1,
+                    onSelected: (_) => setState(() => _channel = opt.$1),
+                  ),
+                  const SizedBox(width: 8),
+                ],
+              ],
+            ),
+          ),
+        ],
         const SizedBox(height: 12),
-        if (snapshot.open.isEmpty)
+        if (filteredOpen.isEmpty)
           Container(
             padding: const EdgeInsets.all(20),
             decoration: BoxDecoration(
@@ -205,7 +277,7 @@ class OrdersLiveOrdersPage extends StatelessWidget {
               ],
             ),
           ),
-        for (final row in snapshot.open)
+        for (final row in filteredOpen)
           Builder(
             builder: (_) {
               final code = OrdersService.shortOrderCode(row);

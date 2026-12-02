@@ -52,8 +52,11 @@ class _InventoryOverviewPageState extends State<InventoryOverviewPage> {
     }).length;
 
     // Permission-filtered KPI cards (`inventory.overview.permission_filtered_cards`)
+    final showCards = policy.can(
+      InventoryFunctionKeys.overviewPermissionFilteredCards,
+    );
     final cards = <(String, String, String, IconData, String?)>[
-      if (policy.can(InventoryFunctionKeys.overviewProductCount))
+      if (showCards && policy.can(InventoryFunctionKeys.overviewProductCount))
         (
           'Products',
           '${snapshot.activeProducts.length}',
@@ -61,7 +64,7 @@ class _InventoryOverviewPageState extends State<InventoryOverviewPage> {
           Icons.inventory_2_outlined,
           'products',
         ),
-      if (policy.can(InventoryFunctionKeys.overviewStockValuation))
+      if (showCards && policy.can(InventoryFunctionKeys.overviewStockValuation))
         (
           'Stock Value',
           InventoryService.rupees(snapshot.totalValuePaise),
@@ -71,7 +74,7 @@ class _InventoryOverviewPageState extends State<InventoryOverviewPage> {
           Icons.payments_outlined,
           'balance',
         ),
-      if (policy.can(InventoryFunctionKeys.overviewLowStockCount))
+      if (showCards && policy.can(InventoryFunctionKeys.overviewLowStockCount))
         (
           'Low Stock',
           '$low',
@@ -79,7 +82,7 @@ class _InventoryOverviewPageState extends State<InventoryOverviewPage> {
           Icons.warning_amber_outlined,
           'alerts',
         ),
-      if (policy.can(InventoryFunctionKeys.overviewOutOfStockCount))
+      if (showCards && policy.can(InventoryFunctionKeys.overviewOutOfStockCount))
         (
           'Out of Stock',
           '$out',

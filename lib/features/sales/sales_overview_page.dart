@@ -16,69 +16,86 @@ class SalesOverviewPage extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
+    final policy = snapshot.policy;
     final collected = snapshot.posted.fold<int>(
       0,
       (sum, bill) => sum + SalesService.integer(bill['paid_paise']),
     );
-    final kpis = <(String, String, String, IconData, Color)>[
-      (
-        "Today's Sales",
-        SalesService.money(snapshot.todayTotal),
-        '${snapshot.todayCount} posted today',
-        Icons.currency_rupee_outlined,
-        colors.primary,
-      ),
-      (
-        'Collected',
-        SalesService.money(collected),
-        'Confirmed cash / UPI',
-        Icons.payments_outlined,
-        const Color(0xFF2E7D32),
-      ),
-      (
-        'Pending / Due',
-        SalesService.money(snapshot.outstanding),
-        '${snapshot.pendingPayments.length} unverified · credit',
-        Icons.pending_actions_outlined,
-        Colors.orange.shade800,
-      ),
-      (
-        'Held / Quotes',
-        '${snapshot.drafts.length} / ${snapshot.quotations.where((q) => q['state'] == 'OPEN').length}',
-        'Drafts · Open quotes',
-        Icons.request_quote_outlined,
-        colors.tertiary,
-      ),
+    final kpis = <(String, String, String, IconData, Color, String)>[
+      if (policy.canAny([
+        SalesFunctionKeys.overviewTodayPostedSales,
+        SalesFunctionKeys.overviewTodayPostedBillCount,
+      ]))
+        (
+          "Today's Sales",
+          policy.can(SalesFunctionKeys.overviewTodayPostedSales)
+              ? SalesService.money(snapshot.todayTotal)
+              : '—',
+          policy.can(SalesFunctionKeys.overviewTodayPostedBillCount)
+              ? '${snapshot.todayCount} posted today'
+              : 'Posted summary',
+          Icons.currency_rupee_outlined,
+          colors.primary,
+          'history',
+        ),
+      if (policy.canAny([
+        SalesFunctionKeys.overviewAccuratePeriodTotals,
+        SalesFunctionKeys.paymentsList,
+      ]))
+        (
+          'Collected',
+          SalesService.money(collected),
+          'Confirmed cash / UPI',
+          Icons.payments_outlined,
+          const Color(0xFF2E7D32),
+          'payments',
+        ),
+      if (policy.can(SalesFunctionKeys.overviewRecentUnpaidAmount))
+        (
+          'Pending / Due',
+          SalesService.money(snapshot.outstanding),
+          '${snapshot.pendingPayments.length} unverified · credit',
+          Icons.pending_actions_outlined,
+          Colors.orange.shade800,
+          'payments',
+        ),
+      if (policy.canAny([
+        SalesFunctionKeys.billingHold,
+        SalesFunctionKeys.quotationsCreate,
+      ]))
+        (
+          'Held / Quotes',
+          '${snapshot.drafts.length} / ${snapshot.quotations.where((q) => q['state'] == 'OPEN').length}',
+          'Drafts · Open quotes',
+          Icons.request_quote_outlined,
+          colors.tertiary,
+          'quotation',
+        ),
     ];
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(12, 12, 12, 92),
       children: [
         // Compact 2x2 KPI Grid (matching Inventory Overview)
-        LayoutBuilder(
-          builder: (context, constraints) {
-            final cols = constraints.maxWidth >= 760 ? 4 : 2;
-            return GridView.builder(
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              itemCount: kpis.length,
-              gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                crossAxisCount: cols,
-                mainAxisExtent: 102,
-                crossAxisSpacing: 8,
-                mainAxisSpacing: 8,
-              ),
-              itemBuilder: (_, i) {
-                final card = kpis[i];
-                return InkWell(
-                  borderRadius: BorderRadius.circular(16),
-                  onTap: () => onOpen(
-                    i == 0
-                        ? 'history'
-                        : i == 1 || i == 2
-                        ? 'payments'
-                        : 'quotations',
-                  ),
+        if (kpis.isNotEmpty)
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final cols = constraints.maxWidth >= 760 ? 4 : 2;
+              return GridView.builder(
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                itemCount: kpis.length,
+                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: cols,
+                  mainAxisExtent: 102,
+                  crossAxisSpacing: 8,
+                  mainAxisSpacing: 8,
+                ),
+                itemBuilder: (_, i) {
+                  final card = kpis[i];
+                  return InkWell(
+                    borderRadius: BorderRadius.circular(16),
+                    onTap: () => onOpen(card.$6),
                   child: Container(
                     padding: const EdgeInsets.all(12),
                     decoration: BoxDecoration(

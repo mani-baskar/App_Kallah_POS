@@ -19,7 +19,7 @@ import 'package:path/path.dart' as path;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
-ModulePolicySnapshot _testPolicy() => const ModulePolicySnapshot(
+ModulePolicySnapshot _testPolicy() => ModulePolicySnapshot(
   moduleCode: 'sales',
   tenantUid: 'tenant-test',
   branchId: 1,
@@ -36,17 +36,10 @@ ModulePolicySnapshot _testPolicy() => const ModulePolicySnapshot(
   writeLeaseExpired: false,
   writeLeasePolicyRevision: 'v1',
   writeLeaseInstallationUid: 'inst-1',
-  writeLeaseFunctions: <String>{},
-  enabledFeatures: <String>{
-    'sales.overview.open',
-    'sales.billing.open',
-    'sales.billing.post_bill',
-    'sales.hold.resume_held_bill',
-    'sales.quotation.create_quotation',
-    'sales.quotation.convert_proforma_to_invoice',
-  },
-  disabledFeatures: <String>{},
-  planLimits: <String, int>{},
+  writeLeaseFunctions: SalesFunctionKeys.all.toSet(),
+  enabledFeatures: SalesFunctionKeys.all.toSet(),
+  disabledFeatures: const <String>{},
+  planLimits: const <String, int>{},
   hasCanonicalKeysSeeded: true,
 );
 
@@ -186,8 +179,8 @@ void main() {
         ),
       ),
     );
-    expect(find.text('Sales overview'), findsOneWidget);
     expect(find.text("Today's Sales"), findsOneWidget);
+    expect(find.text('Recent Posted Bills'), findsOneWidget);
     expect(find.text('₹25.00'), findsWidgets);
     expect(tester.takeException(), isNull);
   });
@@ -208,12 +201,12 @@ void main() {
             service: service,
             snapshot: sales,
             onSaved: () {},
-            onOpenBilling: () {},
+            onConvertToBill: (_) {},
           ),
         ),
       ),
     );
-    expect(find.text('Quotations & Proforma Invoices'), findsOneWidget);
+    expect(find.text('Quote'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -576,6 +569,144 @@ void main() {
       expect(creditSnap.totalReceivablePaise, 0);
       expect((await cashService.load()).drawerBalancePaise, 150000);
       expect((await salesService.load()).outstanding, 0);
+
+      // 6. Customer purchase history, returns handoff, and imported payment reconciliation
+      final custHist = await salesService.customerPurchaseHistory(customerId);
+      expect(custHist, hasLength(1));
+      final retHandoff = await salesService.returnsHandoffForInvoice(creditSaleId);
+      expect(retHandoff.lines, hasLength(1));
+
+      await salesService.saveBill(
+        lines: [SalesLineInput(itemId: itemId, qtyMilli: 1000, discountPaise: 1000)],
+        post: true,
+        payments: const [SalesPaymentInput(method: 'UPI', amountPaise: 19000)],
+      );
+      final reconciled = await salesService.reconcileImportedPayments([
+        (referenceCode: 'STMT-UPI-001', amountPaise: 19000),
+      ]);
+      expect(reconciled, 1);
+      expect((await salesService.load()).pendingPayments, isEmpty);
+
+      final raw = await db.open();
+      expect(await raw.rawQuery('PRAGMA foreign_key_check'), isEmpty);
     },
   );
+
+  test('SalesFunctionKeys covers all 27 unique keys and enforces fail-closed gating', () async {
+    expect(SalesFunctionKeys.all, hasLength(27));
+    expect(SalesFunctionKeys.all.toSet(), hasLength(27));
+
+    final dir = await Directory.systemTemp.createTemp('kallah_sales_gate_');
+    final db = AppDatabase(
+      databaseFactory: databaseFactoryFfiNoIsolate,
+      databasePath: path.join(dir.path, 'pos_gate.db'),
+      databaseKey: base64UrlEncode(List<int>.generate(32, (i) => i + 5)),
+      tenantUid: 'tenant-sg',
+      branchUid: 'branch-sg',
+      deviceId: 12,
+      userId: 22,
+    );
+    addTearDown(() async {
+      await db.close();
+      if (await dir.exists()) await dir.delete(recursive: true);
+    });
+    await db.open();
+    await db.upsertHostedBranch(
+      hostedTenantUid: 'tenant-sg',
+      hostedBranchUid: 'branch-sg',
+      hostedBranchCode: 'B02',
+      hostedBranchName: 'Gate Branch',
+      hostedBusinessType: 'retail',
+    );
+    await db.applySystemRoster(
+      devices: const [
+        {
+          'device_id': 12,
+          'label': 'Counter',
+          'platform': 'android',
+          'status': 'active',
+          'assigned_user_id': 22,
+        },
+      ],
+      users: const [
+        {
+          'user_id': 22,
+          'display_name': 'Owner',
+          'role_code': 'owner',
+          'status': 'active',
+        },
+      ],
+    );
+    final allowed = <String>{
+      SalesFunctionKeys.overviewOpen,
+      SalesFunctionKeys.billingOpen,
+      SalesFunctionKeys.billingAddCartItem,
+      SalesFunctionKeys.billingCreate,
+    };
+    await db.applySystemCatalog(
+      modules: const [
+        {'module_key': 'sales', 'title': 'Sales', 'enabled': true},
+        {'module_key': 'inventory', 'title': 'Inventory', 'enabled': true},
+      ],
+      features: [
+        for (final k in SalesFunctionKeys.all)
+          {'module_key': 'sales', 'feature_key': k, 'enabled': allowed.contains(k)},
+        for (final k in InventoryFunctionKeys.all)
+          {'module_key': 'inventory', 'feature_key': k, 'enabled': true},
+      ],
+      assetModules: const [],
+    );
+    final inv = InventoryService(db);
+    await inv.saveUnit(unitCode: 'PCS', unitName: 'Pieces', decimalPrecision: 0);
+    final itemId = await inv.saveProduct(itemName: 'Bun', unitCode: 'PCS');
+    await inv.saveBranchPricing(
+      itemId: itemId,
+      sellingPricePaise: 2000,
+      costPricePaise: 1000,
+      isAvailable: true,
+      openingQtyMilli: 5000,
+    );
+    final svc = SalesService(db);
+    // Discount blocked
+    await expectLater(
+      () => svc.saveBill(
+        lines: [SalesLineInput(itemId: itemId, qtyMilli: 1000, discountPaise: 100)],
+        post: true,
+      ),
+      throwsStateError,
+    );
+    // Cash checkout blocked
+    await expectLater(
+      () => svc.saveBill(
+        lines: [SalesLineInput(itemId: itemId, qtyMilli: 1000)],
+        post: true,
+        payments: const [SalesPaymentInput(method: 'CASH', amountPaise: 2000)],
+      ),
+      throwsStateError,
+    );
+    // Non-cash checkout blocked
+    await expectLater(
+      () => svc.saveBill(
+        lines: [SalesLineInput(itemId: itemId, qtyMilli: 1000)],
+        post: true,
+        payments: const [SalesPaymentInput(method: 'UPI', amountPaise: 2000)],
+      ),
+      throwsStateError,
+    );
+    // Credit checkout blocked
+    await expectLater(
+      () => svc.saveBill(
+        lines: [SalesLineInput(itemId: itemId, qtyMilli: 1000)],
+        post: true,
+      ),
+      throwsStateError,
+    );
+    // Reconcile blocked
+    await expectLater(
+      () => svc.reconcileImportedPayments([
+        (referenceCode: 'R1', amountPaise: 2000),
+      ]),
+      throwsStateError,
+    );
+  });
 }

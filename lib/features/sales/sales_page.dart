@@ -112,15 +112,37 @@ class _SalesPageState extends State<SalesPage> {
 
   bool _tabAllowed(ModulePolicySnapshot p, String id) => switch (id) {
     'overview' => p.can(SalesFunctionKeys.overviewOpen),
-    'billing' =>
-      p.can(SalesFunctionKeys.billingOpen) ||
-          p.can(SalesFunctionKeys.billingCreate) ||
-          p.can(SalesFunctionKeys.billingHold),
-    'quotation' => p.can(SalesFunctionKeys.quotationsList),
-    'hold' => p.can(SalesFunctionKeys.holdList),
-    'history' => p.can(SalesFunctionKeys.historyList),
-    'payments' => p.can(SalesFunctionKeys.paymentsList),
-    'import' => p.can(SalesFunctionKeys.bulkImport),
+    'billing' => p.canAny([
+      SalesFunctionKeys.billingOpen,
+      SalesFunctionKeys.billingCreate,
+      SalesFunctionKeys.billingHold,
+      SalesFunctionKeys.billingAddCartItem,
+    ]),
+    'quotation' => p.canAny([
+      SalesFunctionKeys.quotationsList,
+      SalesFunctionKeys.quotationsConvert,
+    ]),
+    'hold' => p.canAny([
+      SalesFunctionKeys.holdList,
+      SalesFunctionKeys.recurringManage,
+    ]),
+    'history' => p.canAny([
+      SalesFunctionKeys.historyList,
+      SalesFunctionKeys.historyCustomerPurchaseHistory,
+      SalesFunctionKeys.historyOpenReturns,
+      SalesFunctionKeys.shareReceipt,
+      SalesFunctionKeys.sharePdf,
+    ]),
+    'payments' => p.canAny([
+      SalesFunctionKeys.paymentsList,
+      SalesFunctionKeys.paymentsCollect,
+      SalesFunctionKeys.paymentsRecordPendingNonCash,
+      SalesFunctionKeys.paymentsVerifyExternal,
+    ]),
+    'import' => p.canAny([
+      SalesFunctionKeys.bulkImport,
+      SalesFunctionKeys.importReconcilePayments,
+    ]),
     _ => false,
   };
 

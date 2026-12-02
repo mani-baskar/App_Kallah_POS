@@ -225,6 +225,33 @@ class _SalesHistoryPageState extends State<SalesHistoryPage> {
                   spacing: 8,
                   runSpacing: 8,
                   children: [
+                    if (policy.can(SalesFunctionKeys.historyOpenReturns))
+                      OutlinedButton.icon(
+                        icon: const Icon(Icons.assignment_return_outlined, size: 16),
+                        label: const Text('Returns Handoff'),
+                        onPressed: () async {
+                          final navigator = Navigator.of(sheet);
+                          final messenger = ScaffoldMessenger.of(context);
+                          try {
+                            final handoff = await widget.service
+                                .returnsHandoffForInvoice(
+                                  SalesService.integer(sale['sale_id']),
+                                );
+                            navigator.pop();
+                            messenger.showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                  'Returns handoff ready for ${SalesService.shortBillCode(handoff.sale)} (${handoff.lines.length} line(s)). Open Returns module to process.',
+                                ),
+                              ),
+                            );
+                          } catch (e) {
+                            messenger.showSnackBar(
+                              SnackBar(content: Text('$e')),
+                            );
+                          }
+                        },
+                      ),
                     for (final action in _InvoiceAction.values)
                       if (policy.can(
                         action == _InvoiceAction.receiptImage ||

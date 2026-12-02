@@ -8,43 +8,95 @@ import '../../core/common/module_foundation/module_foundation.dart';
 import '../../core/database/app_database.dart';
 import '../sales/sales_service.dart';
 
-/// Canonical `orders.*` function keys enforced strictly (including on Primary Owner).
+/// All 28 canonical `orders.*` function keys enforced strictly (including on Primary Owner).
 abstract final class OrdersFunctionKeys {
+  // 1. Overview (4)
   static const overviewOpen = 'orders.overview.active_orders_count';
+  static const overviewPendingBreakdown =
+      'orders.overview.pending_order_breakdown';
+  static const overviewDelayedAlert = 'orders.overview.delayed_order_alert';
+  static const overviewOccupiedTables = 'orders.overview.occupied_tables_count';
+
+  // 2. New Order (5)
+  static const newOrderSelectProduct = 'orders.new_order.select_product';
+  static const newOrderSelectTable = 'orders.new_order.select_table';
+  static const newOrderItemInstructions = 'orders.new_order.item_instructions';
+  static const newOrderDeliveryFulfillment =
+      'orders.new_order.delivery_fulfillment';
   static const newOrderCreate = 'orders.new_order.save_open_order';
+
+  // 3. Live Orders (3)
   static const liveOrdersList = 'orders.live_orders.running_order_list';
+  static const liveOrdersSearchFilter = 'orders.live_orders.search_and_filter';
   static const liveOrdersHandoff = 'orders.live_orders.send_to_billing';
+
+  // 4. Tables (4)
   static const tablesList = 'orders.tables.table_directory';
   static const tablesManage = 'orders.tables.create_table';
+  static const tablesFloorPlan = 'orders.tables.floor_plan';
+  static const tablesReservations = 'orders.tables.table_reservations';
+
+  // 5. Kitchen (3)
   static const kitchenList = 'orders.kitchen.ticket_queue_preview';
+  static const kitchenGenerateKot = 'orders.kitchen.generate_kot';
   static const kitchenStage = 'orders.kitchen.preparation_status';
+
+  // 6. Management (4)
   static const mgmtTransfer = 'orders.management.table_transfer';
   static const mgmtMerge = 'orders.management.merge_orders';
   static const mgmtCancel = 'orders.management.cancel_open_order';
+  static const mgmtWaiterAssignment = 'orders.management.waiter_assignment';
+
+  // 7. History (5)
   static const historyList = 'orders.history.order_list';
+  static const historyCustomerOrders = 'orders.history.customer_order_history';
+  static const historyLifecycleTimeline = 'orders.history.lifecycle_timeline';
+  static const historyReturnsHandoff = 'orders.history.returns_handoff';
+  static const historyReportsHandoff = 'orders.history.reports_handoff';
 
   static const all = <String>[
     overviewOpen,
+    overviewPendingBreakdown,
+    overviewDelayedAlert,
+    overviewOccupiedTables,
+    newOrderSelectProduct,
+    newOrderSelectTable,
+    newOrderItemInstructions,
+    newOrderDeliveryFulfillment,
     newOrderCreate,
     liveOrdersList,
+    liveOrdersSearchFilter,
     liveOrdersHandoff,
     tablesList,
     tablesManage,
+    tablesFloorPlan,
+    tablesReservations,
     kitchenList,
+    kitchenGenerateKot,
     kitchenStage,
     mgmtTransfer,
     mgmtMerge,
     mgmtCancel,
+    mgmtWaiterAssignment,
     historyList,
+    historyCustomerOrders,
+    historyLifecycleTimeline,
+    historyReturnsHandoff,
+    historyReportsHandoff,
   ];
 }
 
 /// Orders use the existing branch-scoped POS header/lines. OPEN orders NEVER
 /// deduct stock or collect payments; Sales & Billing alone posts an invoice.
 class OrderItemInput {
-  const OrderItemInput({required this.itemId, required this.quantityMilli});
+  const OrderItemInput({
+    required this.itemId,
+    required this.quantityMilli,
+    this.instructions,
+  });
   final int itemId;
   final int quantityMilli;
+  final String? instructions;
 }
 
 class OrdersSnapshot {
@@ -54,6 +106,8 @@ class OrdersSnapshot {
     required this.tables,
     required this.orders,
     this.kotBySaleUid = const {},
+    this.reservations = const [],
+    this.waiterBySaleUid = const {},
   });
 
   final ModulePolicySnapshot policy;
@@ -61,6 +115,8 @@ class OrdersSnapshot {
   final List<Map<String, Object?>> tables;
   final List<Map<String, Object?>> orders;
   final Map<String, Map<String, Object?>> kotBySaleUid;
+  final List<Map<String, Object?>> reservations;
+  final Map<String, String> waiterBySaleUid;
 
   List<Map<String, Object?>> get open =>
       orders.where((row) => row['status'] == 'OPEN').toList(growable: false);
@@ -69,6 +125,27 @@ class OrdersSnapshot {
   int get occupiedTables =>
       tables.where((t) => t['open_sale_id'] != null).length;
   int get activeTables => tables.where((t) => t['status'] == 'ACTIVE').length;
+
+  Map<String, int> get pendingBreakdown {
+    final counts = <String, int>{'NEW': 0, 'PREPARING': 0, 'READY': 0, 'SERVED': 0};
+    for (final order in open) {
+      final st = kotStageFor(order);
+      counts[st] = (counts[st] ?? 0) + 1;
+    }
+    return counts;
+  }
+
+  List<Map<String, Object?>> delayedOrders({int thresholdMinutes = 20}) {
+    final cutoffMs =
+        DateTime.now().toUtc().millisecondsSinceEpoch -
+        thresholdMinutes * 60000;
+    return open.where((order) {
+      final stage = kotStageFor(order);
+      if (stage == 'READY' || stage == 'SERVED') return false;
+      final created = OrdersService.number(order['created_at_ms']);
+      return created > 0 && created <= cutoffMs;
+    }).toList(growable: false);
+  }
 
   String kotStageFor(Map<String, Object?> order) {
     final saleUid = '${order['sale_uid'] ?? ''}';
@@ -82,6 +159,28 @@ class OrdersSnapshot {
     final station = '${step?['counterparty_ref'] ?? ''}'.trim();
     return station.isEmpty ? 'Kitchen' : station;
   }
+
+  Map<String, dynamic> kotMetaFor(Map<String, Object?> order) {
+    final saleUid = '${order['sale_uid'] ?? ''}';
+    final note = '${kotBySaleUid[saleUid]?['note'] ?? ''}'.trim();
+    if (note.startsWith('{')) {
+      try {
+        final decoded = jsonDecode(note);
+        if (decoded is Map<String, dynamic>) return decoded;
+      } catch (_) {}
+    }
+    return const <String, dynamic>{};
+  }
+
+  String fulfillmentModeFor(Map<String, Object?> order) {
+    final meta = kotMetaFor(order);
+    final mode = '${meta['fulfillment_mode'] ?? ''}'.trim().toUpperCase();
+    if (mode.isNotEmpty) return mode;
+    return order['table_name'] != null ? 'DINE_IN' : 'PARCEL';
+  }
+
+  String waiterFor(Map<String, Object?> order) =>
+      waiterBySaleUid['${order['sale_uid'] ?? ''}'] ?? '';
 }
 
 class OrdersService {
@@ -303,12 +402,39 @@ class OrdersService {
           kotMap[src] = row;
         }
       }
+      final reservations = policy.can(OrdersFunctionKeys.tablesReservations)
+          ? await txn.query(
+              'ops_document_steps',
+              where:
+                  "branch_id=? AND step_kind='TABLE_RESERVATION' AND state='RESERVED' AND deleted_at_ms IS NULL",
+              whereArgs: [branchId],
+              orderBy: 'due_at_ms ASC',
+              limit: 100,
+            )
+          : <Map<String, Object?>>[];
+      final waiterRows = await txn.query(
+        'ops_document_steps',
+        where:
+            "branch_id=? AND step_kind='WAITER_ASSIGN' AND deleted_at_ms IS NULL",
+        whereArgs: [branchId],
+        orderBy: 'modified_at_ms DESC',
+      );
+      final waiterMap = <String, String>{};
+      for (final row in waiterRows) {
+        final src = '${row['source_uid'] ?? ''}';
+        final waiter = '${row['counterparty_ref'] ?? ''}'.trim();
+        if (src.isNotEmpty && waiter.isNotEmpty && !waiterMap.containsKey(src)) {
+          waiterMap[src] = waiter;
+        }
+      }
       return OrdersSnapshot(
         policy: policy,
         products: products,
         tables: tables,
         orders: orders,
         kotBySaleUid: kotMap,
+        reservations: reservations,
+        waiterBySaleUid: waiterMap,
       );
     });
   }
@@ -329,8 +455,12 @@ class OrdersService {
   Future<int> saveOrder({
     required List<OrderItemInput> items,
     int? tableId,
+    int? customerId,
     int? orderId,
     int? expectedVersion,
+    String fulfillmentMode = 'AUTO', // 'AUTO' | 'DINE_IN' | 'PARCEL' | 'DELIVERY'
+    String? deliveryAddress,
+    String? orderInstructions,
   }) async {
     if (items.isEmpty ||
         items.length > 500 ||
@@ -340,6 +470,17 @@ class OrdersService {
     if (orderId != null && expectedVersion == null) {
       throw StateError('An order version is required when editing.');
     }
+    final cleanMode = fulfillmentMode.trim().toUpperCase() == 'AUTO'
+        ? (tableId != null ? 'DINE_IN' : 'PARCEL')
+        : fulfillmentMode.trim().toUpperCase();
+    final cleanAddress = (deliveryAddress ?? '').trim();
+    final cleanOrderNote = (orderInstructions ?? '').trim();
+    final itemNotes = <String, String>{
+      for (final item in items)
+        if ((item.instructions ?? '').trim().isNotEmpty)
+          '${item.itemId}': item.instructions!.trim(),
+    };
+    final hasInstructions = cleanOrderNote.isNotEmpty || itemNotes.isNotEmpty;
     final now = DateTime.now().toUtc().millisecondsSinceEpoch;
     final newUid = _uid();
     final newOrderNo = _orderNumber();
@@ -365,6 +506,21 @@ class OrdersService {
         },
       },
       writeLocal: (txn, policy) async {
+        if (!policy.can(OrdersFunctionKeys.newOrderSelectProduct)) {
+          throw StateError('Selecting products on orders is not enabled.');
+        }
+        if (tableId != null &&
+            !policy.can(OrdersFunctionKeys.newOrderSelectTable)) {
+          throw StateError('Selecting a dine-in table is not enabled.');
+        }
+        if (hasInstructions &&
+            !policy.can(OrdersFunctionKeys.newOrderItemInstructions)) {
+          throw StateError('Item/order preparation instructions are not enabled.');
+        }
+        if (cleanMode == 'DELIVERY' &&
+            !policy.can(OrdersFunctionKeys.newOrderDeliveryFulfillment)) {
+          throw StateError('Delivery fulfillment orders are not enabled.');
+        }
         final branchId = policy.branchId;
         await _validateTable(txn, branchId, tableId, excludingOrderId: orderId);
         Map<String, Object?>? previous;
@@ -409,10 +565,17 @@ class OrdersService {
         }
         late final int id;
         var nextLine = 1;
+        final kotMeta = <String, Object?>{
+          'fulfillment_mode': cleanMode,
+          if (cleanAddress.isNotEmpty) 'delivery_address': cleanAddress,
+          if (cleanOrderNote.isNotEmpty) 'order_instructions': cleanOrderNote,
+          if (itemNotes.isNotEmpty) 'item_instructions': itemNotes,
+        };
         if (previous == null) {
           id = await txn.insert('pos_sales', {
             'sale_uid': newUid,
             'branch_id': branchId,
+            'customer_id': ?customerId,
             'resource_id': tableId,
             'sale_no': newOrderNo,
             'status': 'OPEN',
@@ -433,6 +596,7 @@ class OrdersService {
             'counterparty_ref': 'Kitchen',
             'state': 'NEW',
             'document_no': newOrderNo,
+            'note': jsonEncode(kotMeta),
             'occurred_at_ms': now,
             'record_version': 1,
             'modified_at_ms': now,
@@ -698,12 +862,12 @@ class OrdersService {
           'record_uid': stepUid,
           'request_key': 'req-$stepUid',
           'step_kind': 'ORDER_MERGE',
-          'source_uid': '${src['sale_uid']}',
-          'previous_uid': '${dst['sale_uid']}',
+          'source_uid': '${dst['sale_uid']}',
+          'counterparty_ref': '${src['sale_uid']}',
           'state': 'DONE',
           'document_no': '${src['sale_no']} -> ${dst['sale_no']}',
           'occurred_at_ms': now,
-          'note': 'Merged ${srcLines.length} lines into ${dst['sale_no']}',
+          'note': 'Merged ${srcLines.length} lines from ${src['sale_no']} into ${dst['sale_no']}',
           'record_version': 1,
           'modified_at_ms': now,
         });
@@ -954,4 +1118,294 @@ class OrdersService {
       },
     );
   }
+
+  /// Generates or re-fires a KOT ticket (`orders.kitchen.generate_kot`).
+  Future<String> generateKot({
+    required int orderId,
+    String station = 'Kitchen',
+    String? notes,
+  }) async {
+    final cleanStation = station.trim().isEmpty ? 'Kitchen' : station.trim();
+    final now = DateTime.now().toUtc().millisecondsSinceEpoch;
+    final kotUid = _uid();
+    await foundation.commitEnvelope<void>(
+      canonicalKey: OrdersFunctionKeys.kitchenGenerateKot,
+      domain: 'order_document',
+      aggregateUid: kotUid,
+      auditAction: 'GENERATE_KOT',
+      commandBody: {
+        'action': 'generate_kot',
+        'fields': {
+          'record_uid': kotUid,
+          'order_id': orderId,
+          'station': cleanStation,
+          'note': (notes ?? '').trim(),
+        },
+      },
+      writeLocal: (txn, policy) async {
+        final order = await _order(txn, policy.branchId, orderId);
+        if (order['status'] != 'OPEN') {
+          throw StateError('Only OPEN orders can generate a KOT ticket.');
+        }
+        await txn.insert('ops_document_steps', {
+          'branch_id': policy.branchId,
+          'record_uid': kotUid,
+          'request_key': 'kot-gen-$kotUid',
+          'step_kind': 'KOT',
+          'source_uid': '${order['sale_uid']}',
+          'counterparty_ref': cleanStation,
+          'state': 'NEW',
+          'document_no': '${order['sale_no']}',
+          if ((notes ?? '').trim().isNotEmpty) 'note': notes!.trim(),
+          'occurred_at_ms': now,
+          'record_version': 1,
+          'modified_at_ms': now,
+        });
+      },
+    );
+    return kotUid;
+  }
+
+  /// Assigns a waiter/server to an open order (`orders.management.waiter_assignment`).
+  Future<void> assignWaiter({
+    required int orderId,
+    required String waiterName,
+  }) async {
+    final cleanWaiter = ModuleFoundation.requiredNote(
+      waiterName,
+      label: 'Waiter name',
+      max: 80,
+    );
+    final now = DateTime.now().toUtc().millisecondsSinceEpoch;
+    final stepUid = _uid();
+    await foundation.commitEnvelope<void>(
+      canonicalKey: OrdersFunctionKeys.mgmtWaiterAssignment,
+      domain: 'order_document',
+      aggregateUid: stepUid,
+      auditAction: 'ASSIGN_ORDER_WAITER',
+      commandBody: {
+        'action': 'assign_waiter',
+        'fields': {
+          'record_uid': stepUid,
+          'order_id': orderId,
+          'waiter_name': cleanWaiter,
+        },
+      },
+      writeLocal: (txn, policy) async {
+        final order = await _order(txn, policy.branchId, orderId);
+        if (order['status'] != 'OPEN') {
+          throw StateError('Only OPEN orders can be assigned to a waiter.');
+        }
+        await txn.insert('ops_document_steps', {
+          'branch_id': policy.branchId,
+          'record_uid': stepUid,
+          'request_key': 'waiter-$stepUid',
+          'step_kind': 'WAITER_ASSIGN',
+          'source_uid': '${order['sale_uid']}',
+          'counterparty_ref': cleanWaiter,
+          'state': 'ASSIGNED',
+          'document_no': '${order['sale_no']}',
+          'occurred_at_ms': now,
+          'record_version': 1,
+          'modified_at_ms': now,
+        });
+      },
+    );
+  }
+
+  /// Creates a table reservation (`orders.tables.table_reservations`).
+  Future<String> saveTableReservation({
+    required int tableId,
+    required String guestName,
+    required int partySize,
+    required int reservedForMs,
+    String? phone,
+  }) async {
+    final cleanGuest = ModuleFoundation.requiredNote(
+      guestName,
+      label: 'Guest name',
+      max: 80,
+    );
+    if (partySize < 1 || partySize > 100) {
+      throw const FormatException('Party size must be between 1 and 100.');
+    }
+    final now = DateTime.now().toUtc().millisecondsSinceEpoch;
+    final resUid = _uid();
+    await foundation.commitEnvelope<void>(
+      canonicalKey: OrdersFunctionKeys.tablesReservations,
+      domain: 'order_document',
+      aggregateUid: resUid,
+      auditAction: 'CREATE_TABLE_RESERVATION',
+      commandBody: {
+        'action': 'reserve_table',
+        'fields': {
+          'record_uid': resUid,
+          'table_id': tableId,
+          'guest_name': cleanGuest,
+          'party_size': partySize,
+          'reserved_for_ms': reservedForMs,
+        },
+      },
+      writeLocal: (txn, policy) async {
+        final tables = await txn.query(
+          'biz_resources',
+          where:
+              "resource_id=? AND branch_id=? AND resource_type='TABLE' "
+              "AND status='ACTIVE' AND deleted_at_ms IS NULL",
+          whereArgs: [tableId, policy.branchId],
+          limit: 1,
+        );
+        if (tables.length != 1) {
+          throw StateError('Selected table is inactive or unavailable.');
+        }
+        final table = tables.single;
+        final no = await foundation.nextCode(
+          txn,
+          table: 'ops_document_steps',
+          column: 'document_no',
+          prefix: 'RES',
+          branchId: policy.branchId,
+        );
+        await txn.insert('ops_document_steps', {
+          'branch_id': policy.branchId,
+          'record_uid': resUid,
+          'request_key': 'res-$resUid',
+          'step_kind': 'TABLE_RESERVATION',
+          'source_uid': '${table['resource_uid']}',
+          'counterparty_ref': cleanGuest,
+          'state': 'RESERVED',
+          'document_no': no,
+          'occurred_at_ms': now,
+          'due_at_ms': reservedForMs,
+          'note': jsonEncode({
+            'table_id': tableId,
+            'table_name': table['resource_name'],
+            'party_size': partySize,
+            if ((phone ?? '').trim().isNotEmpty) 'phone': phone!.trim(),
+          }),
+          'record_version': 1,
+          'modified_at_ms': now,
+        });
+      },
+    );
+    return resUid;
+  }
+
+  /// Cancels or seats a table reservation (`orders.tables.table_reservations`).
+  Future<void> updateTableReservationState({
+    required String reservationUid,
+    required String nextState, // 'SEATED' | 'CANCELLED'
+  }) async {
+    final clean = nextState.trim().toUpperCase();
+    final now = DateTime.now().toUtc().millisecondsSinceEpoch;
+    await foundation.commitEnvelope<void>(
+      canonicalKey: OrdersFunctionKeys.tablesReservations,
+      domain: 'order_document',
+      aggregateUid: reservationUid,
+      auditAction: 'RESERVATION_$clean',
+      commandBody: {
+        'action': 'update_reservation',
+        'fields': {'record_uid': reservationUid, 'state': clean},
+      },
+      writeLocal: (txn, policy) async {
+        await txn.update(
+          'ops_document_steps',
+          {
+            'state': clean,
+            'completed_at_ms': now,
+            'modified_at_ms': now,
+          },
+          where:
+              "branch_id=? AND record_uid=? AND step_kind='TABLE_RESERVATION' AND deleted_at_ms IS NULL",
+          whereArgs: [policy.branchId, reservationUid],
+        );
+      },
+    );
+  }
+
+  /// Customer order history (`orders.history.customer_order_history`).
+  Future<List<Map<String, Object?>>> customerOrderHistory(int customerId) =>
+      database.transaction((txn) async {
+        final policy = await foundation.loadPolicyInTransaction(txn);
+        if (!policy.can(OrdersFunctionKeys.historyCustomerOrders)) {
+          throw StateError('Customer order history is not enabled.');
+        }
+        return txn.rawQuery(
+          'SELECT s.sale_id, s.sale_uid, s.sale_no, s.status, s.total_paise, '
+          's.created_at_ms, r.resource_name AS table_name '
+          'FROM pos_sales s LEFT JOIN biz_resources r ON r.resource_id=s.resource_id '
+          "WHERE s.branch_id=? AND s.customer_id=? AND s.sale_no LIKE 'ORD-%' "
+          'AND s.deleted_at_ms IS NULL ORDER BY s.created_at_ms DESC LIMIT 200',
+          [policy.branchId, customerId],
+        );
+      });
+
+  /// Lifecycle timeline for an order (`orders.history.lifecycle_timeline`).
+  Future<List<Map<String, Object?>>> orderLifecycleTimeline(
+    String saleUid,
+  ) => database.transaction((txn) async {
+    final policy = await foundation.loadPolicyInTransaction(txn);
+    if (!policy.can(OrdersFunctionKeys.historyLifecycleTimeline)) {
+      throw StateError('Order lifecycle timeline is not enabled.');
+    }
+    return txn.query(
+      'ops_document_steps',
+      where: 'branch_id=? AND source_uid=? AND deleted_at_ms IS NULL',
+      whereArgs: [policy.branchId, saleUid],
+      orderBy: 'occurred_at_ms ASC',
+    );
+  });
+
+  /// Verified returns handoff for a posted order (`orders.history.returns_handoff`).
+  Future<({Map<String, Object?> order, List<Map<String, Object?>> lines})>
+  returnsHandoff(int orderId) => database.transaction((txn) async {
+    final policy = await foundation.loadPolicyInTransaction(txn);
+    if (!policy.can(OrdersFunctionKeys.historyReturnsHandoff)) {
+      throw StateError('Order returns handoff is not enabled.');
+    }
+    final order = await _order(txn, policy.branchId, orderId);
+    if (order['status'] != 'POSTED') {
+      throw StateError('Only completed (POSTED) orders can be handed off to returns.');
+    }
+    final lines = await txn.query(
+      'pos_sale_lines',
+      where: 'sale_id=? AND deleted_at_ms IS NULL',
+      whereArgs: [orderId],
+      orderBy: 'line_no',
+    );
+    return (order: order, lines: lines);
+  });
+
+  /// Reports handoff summary for Orders (`orders.history.reports_handoff`).
+  Future<Map<String, int>> reportsSummary() =>
+      database.transaction((txn) async {
+        final policy = await foundation.loadPolicyInTransaction(txn);
+        if (!policy.can(OrdersFunctionKeys.historyReportsHandoff)) {
+          throw StateError('Order reports handoff is not enabled.');
+        }
+        final rows = await txn.rawQuery(
+          'SELECT status, COUNT(*) AS cnt, COALESCE(SUM(total_paise),0) AS tot '
+          "FROM pos_sales WHERE branch_id=? AND sale_no LIKE 'ORD-%' AND deleted_at_ms IS NULL "
+          'GROUP BY status',
+          [policy.branchId],
+        );
+        var openCount = 0, postedCount = 0, voidCount = 0, postedPaise = 0;
+        for (final r in rows) {
+          final st = '${r['status'] ?? ''}'.toUpperCase();
+          final cnt = number(r['cnt']);
+          final tot = number(r['tot']);
+          if (st == 'OPEN') openCount = cnt;
+          if (st == 'POSTED') {
+            postedCount = cnt;
+            postedPaise = tot;
+          }
+          if (st == 'VOID') voidCount = cnt;
+        }
+        return {
+          'open_count': openCount,
+          'posted_count': postedCount,
+          'void_count': voidCount,
+          'posted_paise': postedPaise,
+        };
+      });
 }

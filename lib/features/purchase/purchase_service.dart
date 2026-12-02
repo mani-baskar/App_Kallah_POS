@@ -1,8 +1,8 @@
 import '../../core/common/controlling/controlling_engine.dart';
 import '../../core/common/module_foundation/module_foundation.dart';
 import '../../core/database/app_database.dart';
-import '../inventory/inventory_service.dart';
 import '../credit_dues/credit_dues_service.dart';
+import '../inventory/inventory_service.dart';
 
 /// All 20 canonical `purchase.*` function keys.
 abstract final class PurchaseFunctionKeys {
@@ -67,19 +67,29 @@ class PurchaseSnapshot {
     required this.policy,
     required this.purchases,
     required this.orders,
+    required this.requests,
+    required this.approvalHistory,
     required this.suppliers,
     required this.items,
     required this.lowStockItems,
     required this.totalSpendPaise,
+    required this.openOrderCount,
+    required this.expectedReceiptsCount,
+    required this.invoiceExceptionCount,
   });
 
   final ModulePolicySnapshot policy;
   final List<Map<String, Object?>> purchases;
   final List<Map<String, Object?>> orders;
+  final List<Map<String, Object?>> requests;
+  final List<Map<String, Object?>> approvalHistory;
   final List<Map<String, Object?>> suppliers;
   final List<Map<String, Object?>> items;
   final List<Map<String, Object?>> lowStockItems;
   final int totalSpendPaise;
+  final int openOrderCount;
+  final int expectedReceiptsCount;
+  final int invoiceExceptionCount;
 }
 
 class PurchaseService {
@@ -108,42 +118,75 @@ class PurchaseService {
         p.canAny([
           PurchaseFunctionKeys.captureSupplierInvoice,
           PurchaseFunctionKeys.supplierInvoiceHistory,
+          PurchaseFunctionKeys.captureAdditionalCharges,
+          PurchaseFunctionKeys.approveAndPostInvoice,
+          PurchaseFunctionKeys.invoiceExceptionCount,
           PurchaseFunctionKeys.historyOpen,
         ])
         ? await txn.rawQuery(
-            'SELECT d.*,s.party_name AS supplier_name,w.requested_by,w.record_version AS review_version '
+            'SELECT d.*,s.party_name AS supplier_name,w.requested_by,w.record_version AS review_version,'
+            '(SELECT COALESCE(SUM(l.tax_paise),0) FROM pos_purchase_lines l WHERE l.purchase_id=d.purchase_id AND l.deleted_at_ms IS NULL) AS additional_charges_paise,'
+            "(SELECT st.note FROM ops_document_steps st WHERE st.branch_id=d.branch_id AND st.step_kind='SUPPLIER_INVOICE' AND st.source_uid=d.purchase_uid AND st.deleted_at_ms IS NULL LIMIT 1) AS charge_note "
             'FROM pos_purchases d LEFT JOIN mst_parties s ON s.party_id=d.supplier_id AND s.tenant_uid=? '
             "LEFT JOIN ops_work_items w ON w.branch_id=d.branch_id AND w.source_kind='PURCHASE_INVOICE' AND w.source_uid=d.purchase_uid "
             'WHERE d.branch_id=? AND d.deleted_at_ms IS NULL ORDER BY d.created_at_ms DESC LIMIT 100',
             [p.tenantUid, p.branchId],
           )
         : <Map<String, Object?>>[];
+    final canSeePos = p.canAny([
+      PurchaseFunctionKeys.createPurchaseOrder,
+      PurchaseFunctionKeys.purchaseOrderDetail,
+      PurchaseFunctionKeys.amendOrCancelOrder,
+      PurchaseFunctionKeys.pendingSupplierOrders,
+      PurchaseFunctionKeys.openOrderCount,
+      PurchaseFunctionKeys.expectedReceipts,
+    ]);
+    final canSeeGrns = p.canAny([
+      PurchaseFunctionKeys.createGoodsReceipt,
+      PurchaseFunctionKeys.partialReceiptStatus,
+      PurchaseFunctionKeys.approveOrRejectReceipt,
+      PurchaseFunctionKeys.expectedReceipts,
+      PurchaseFunctionKeys.invoiceExceptionCount,
+    ]);
     final orders = await txn.rawQuery(
-      'SELECT d.*,w.requested_by,l.qty_milli,l.accepted_milli,l.unit_price_paise,i.item_name '
+      'SELECT d.*,w.requested_by,l.qty_milli,l.accepted_milli,l.rejected_milli,l.unit_price_paise,i.item_name '
       'FROM ops_document_steps d LEFT JOIN ops_work_items w ON w.branch_id=d.branch_id AND w.record_uid=d.record_uid '
       'LEFT JOIN ops_step_lines l ON l.branch_id=d.branch_id AND l.step_uid=d.record_uid AND l.line_no=1 '
       'LEFT JOIN mst_items i ON i.item_uid=l.item_uid AND i.tenant_uid=? '
       'WHERE d.branch_id=? AND d.deleted_at_ms IS NULL AND '
       "((d.step_kind='PO' AND ?=1) OR (d.step_kind='GRN' AND ?=1)) "
       'ORDER BY d.occurred_at_ms DESC LIMIT 100',
-      [
-        p.tenantUid,
-        p.branchId,
-        p.canAny([
-              PurchaseFunctionKeys.createPurchaseOrder,
-              PurchaseFunctionKeys.purchaseOrderDetail,
-              PurchaseFunctionKeys.pendingSupplierOrders,
-            ])
-            ? 1
-            : 0,
-        p.canAny([
-              PurchaseFunctionKeys.createGoodsReceipt,
-              PurchaseFunctionKeys.approveOrRejectReceipt,
-            ])
-            ? 1
-            : 0,
-      ],
+      [p.tenantUid, p.branchId, canSeePos ? 1 : 0, canSeeGrns ? 1 : 0],
     );
+    final requests =
+        p.canAny([
+          PurchaseFunctionKeys.createPurchaseRequest,
+          PurchaseFunctionKeys.approveOrRejectRequest,
+          PurchaseFunctionKeys.historyOpen,
+          PurchaseFunctionKeys.approvalHistory,
+        ])
+        ? await txn.rawQuery(
+            'SELECT d.*,w.requested_by,w.decided_by,w.reason AS decision_reason,l.qty_milli,i.item_name '
+            'FROM ops_document_steps d LEFT JOIN ops_work_items w ON w.branch_id=d.branch_id AND w.record_uid=d.record_uid '
+            'LEFT JOIN ops_step_lines l ON l.branch_id=d.branch_id AND l.step_uid=d.record_uid AND l.line_no=1 '
+            'LEFT JOIN mst_items i ON i.item_uid=l.item_uid AND i.tenant_uid=? '
+            "WHERE d.branch_id=? AND d.step_kind='PR' AND d.deleted_at_ms IS NULL "
+            'ORDER BY d.occurred_at_ms DESC LIMIT 100',
+            [p.tenantUid, p.branchId],
+          )
+        : <Map<String, Object?>>[];
+    final approvalHistory = p.can(PurchaseFunctionKeys.approvalHistory)
+        ? await txn.rawQuery(
+            'SELECT w.record_uid,w.source_kind,w.source_uid,w.action_code,w.state,w.requested_by,'
+            'w.decided_by,w.decided_at_ms,w.reason,w.amount_paise,d.document_no '
+            'FROM ops_work_items w '
+            'LEFT JOIN ops_document_steps d ON d.branch_id=w.branch_id AND (d.record_uid=w.source_uid OR d.source_uid=w.source_uid) '
+            "WHERE w.branch_id=? AND w.source_kind IN ('PR','GRN','PURCHASE_INVOICE') "
+            "AND w.state IN ('APPROVED','REJECTED') AND w.deleted_at_ms IS NULL "
+            'ORDER BY COALESCE(w.decided_at_ms,w.modified_at_ms) DESC LIMIT 100',
+            [p.branchId],
+          )
+        : <Map<String, Object?>>[];
     final suppliers =
         suppliersPolicy.can('suppliers.supplier_directory.search_supplier') &&
             p.canAny([
@@ -151,9 +194,9 @@ class PurchaseService {
               PurchaseFunctionKeys.createGoodsReceipt,
             ])
         ? await txn.rawQuery(
-            'SELECT p.party_id,p.party_uid,p.party_name FROM mst_parties p WHERE ' +
-                ModuleFoundation.partyScope('SUPPLIER') +
-                ' AND p.is_active=1 ORDER BY p.party_name',
+            'SELECT p.party_id,p.party_uid,p.party_name FROM mst_parties p WHERE '
+            '${ModuleFoundation.partyScope('SUPPLIER')}'
+            ' AND p.is_active=1 ORDER BY p.party_name',
             ModuleFoundation.partyScopeArgs(p),
           )
         : <Map<String, Object?>>[];
@@ -164,16 +207,14 @@ class PurchaseService {
               PurchaseFunctionKeys.createPurchaseRequest,
             ])
         ? await txn.rawQuery(
-            'SELECT i.item_id,i.item_uid,i.item_name,bi.reorder_level_milli,' +
-                (inv.can(InventoryFunctionKeys.productsCostPrice)
-                    ? 'bi.cost_price_paise'
-                    : '0') +
-                ' AS cost_price_paise,'
-                    '(SELECT COALESCE(SUM(m.qty_delta_milli),0) FROM inv_stock_movements m '
-                    'WHERE m.branch_id=bi.branch_id AND m.item_id=i.item_id AND m.deleted_at_ms IS NULL) AS qty_milli '
-                    'FROM mst_items i JOIN mst_branch_items bi USING(item_id) WHERE bi.branch_id=? '
-                    'AND i.tenant_uid=? AND i.is_active=1 AND bi.is_available=1 AND i.deleted_at_ms IS NULL '
-                    'AND bi.deleted_at_ms IS NULL ORDER BY i.item_name',
+            'SELECT i.item_id,i.item_uid,i.item_name,bi.reorder_level_milli,'
+            '${inv.can(InventoryFunctionKeys.productsCostPrice) ? 'bi.cost_price_paise' : '0'}'
+            ' AS cost_price_paise,'
+            '(SELECT COALESCE(SUM(m.qty_delta_milli),0) FROM inv_stock_movements m '
+            'WHERE m.branch_id=bi.branch_id AND m.item_id=i.item_id AND m.deleted_at_ms IS NULL) AS qty_milli '
+            'FROM mst_items i JOIN mst_branch_items bi USING(item_id) WHERE bi.branch_id=? '
+            'AND i.tenant_uid=? AND i.is_active=1 AND bi.is_available=1 AND i.deleted_at_ms IS NULL '
+            'AND bi.deleted_at_ms IS NULL ORDER BY i.item_name',
             [p.branchId, p.tenantUid],
           )
         : <Map<String, Object?>>[];
@@ -189,7 +230,11 @@ class PurchaseService {
               )
               .toList()
         : <Map<String, Object?>>[];
-    final total = p.can(PurchaseFunctionKeys.supplierInvoiceHistory)
+    final total =
+        p.canAny([
+          PurchaseFunctionKeys.supplierInvoiceHistory,
+          PurchaseFunctionKeys.branchPurchaseStatus,
+        ])
         ? ModuleFoundation.number(
             (await txn.rawQuery(
               "SELECT COALESCE(SUM(total_paise),0) AS n FROM pos_purchases WHERE branch_id=? AND status='POSTED' AND deleted_at_ms IS NULL",
@@ -197,18 +242,221 @@ class PurchaseService {
             )).single['n'],
           )
         : 0;
+    final openOrderCount = p.can(PurchaseFunctionKeys.openOrderCount)
+        ? orders.where((r) {
+            final state = '${r['state'] ?? ''}'.toUpperCase();
+            return r['step_kind'] == 'PO' &&
+                (state == 'DRAFT' || state == 'AMENDED' || state == 'OPEN');
+          }).length
+        : 0;
+    final expectedReceiptsCount = p.can(PurchaseFunctionKeys.expectedReceipts)
+        ? orders.where((r) {
+            final state = '${r['state'] ?? ''}'.toUpperCase();
+            return (r['step_kind'] == 'GRN' && state == 'DRAFT') ||
+                (r['step_kind'] == 'PO' &&
+                    (state == 'DRAFT' || state == 'AMENDED'));
+          }).length
+        : 0;
+    final invoiceExceptionCount =
+        p.can(PurchaseFunctionKeys.invoiceExceptionCount)
+        ? purchases
+                  .where(
+                    (r) => '${r['status'] ?? ''}'.toUpperCase() == 'DRAFT',
+                  )
+                  .length +
+              orders.where((r) {
+                if (r['step_kind'] != 'GRN') return false;
+                final state = '${r['state'] ?? ''}'.toUpperCase();
+                final rejected = ModuleFoundation.number(r['rejected_milli']);
+                return state == 'REJECTED' || rejected > 0;
+              }).length
+        : 0;
     return PurchaseSnapshot(
       policy: p,
       purchases: purchases,
       orders: orders,
+      requests: requests,
+      approvalHistory: approvalHistory,
       suppliers: suppliers,
       items: items,
       lowStockItems: low,
       totalSpendPaise: total,
+      openOrderCount: openOrderCount,
+      expectedReceiptsCount: expectedReceiptsCount,
+      invoiceExceptionCount: invoiceExceptionCount,
     );
   });
 
-  Future<void> createPurchaseOrder({
+  /// Creates a branch purchase requisition (`purchase.planning.create_purchase_request`).
+  Future<String> createPurchaseRequest({
+    required int itemId,
+    required int qtyMilli,
+    required String reason,
+  }) async {
+    ModuleFoundation.positiveAmount(qtyMilli);
+    final note = ModuleFoundation.requiredNote(
+      reason,
+      label: 'Purchase request reason',
+    );
+    final uid = await foundation.newUid(await database.open(), 'pr');
+    final lineUid = 'line-$uid';
+    final now = DateTime.now().millisecondsSinceEpoch;
+    await foundation.commitEnvelope<void>(
+      canonicalKey: PurchaseFunctionKeys.createPurchaseRequest,
+      domain: 'purchase_document',
+      aggregateUid: uid,
+      auditAction: 'CREATE_PR_DRAFT',
+      commandBody: {
+        'action': 'create_pr_draft',
+        'fields': {
+          'record_uid': uid,
+          'line_uid': lineUid,
+          'item_id': itemId,
+          'qty_milli': qtyMilli,
+          'note': note,
+        },
+      },
+      writeLocal: (txn, p) async {
+        final item = await ModuleFoundation.requireItem(txn, p, itemId);
+        InventoryService.validateQtyForUnit(
+          qtyMilli,
+          ModuleFoundation.number(item['decimal_precision']),
+        );
+        final no = await foundation.nextCode(
+          txn,
+          table: 'ops_document_steps',
+          column: 'document_no',
+          prefix: 'PR',
+          branchId: p.branchId,
+        );
+        await txn.insert('ops_document_steps', {
+          'branch_id': p.branchId,
+          'record_uid': uid,
+          'step_kind': 'PR',
+          'state': 'DRAFT',
+          'document_no': no,
+          'request_key': 'pr:$uid',
+          'occurred_at_ms': now,
+          'note': note,
+          'record_version': 1,
+          'modified_at_ms': now,
+        });
+        await txn.insert('ops_step_lines', {
+          'branch_id': p.branchId,
+          'record_uid': lineUid,
+          'step_uid': uid,
+          'line_no': 1,
+          'item_uid': item['item_uid'],
+          'qty_milli': qtyMilli,
+          'unit_price_paise': ModuleFoundation.number(item['cost_price_paise']),
+          'line_state': 'DRAFT',
+          'record_version': 1,
+          'modified_at_ms': now,
+        });
+        await txn.insert('ops_work_items', {
+          'branch_id': p.branchId,
+          'record_uid': uid,
+          'source_kind': 'PR',
+          'source_uid': uid,
+          'action_code': 'REVIEW_PR',
+          'state': 'REQUESTED',
+          'requested_by': '${p.actorUserId}',
+          'request_key': 'pr-review:$uid',
+          'record_version': 1,
+          'modified_at_ms': now,
+        });
+      },
+    );
+    return uid;
+  }
+
+  /// Supervisor approval or rejection of a purchase requisition
+  /// (`purchase.planning.approve_or_reject_request`).
+  Future<void> reviewPurchaseRequest(
+    String uid, {
+    required int expectedVersion,
+    required bool approve,
+    required String reason,
+  }) async {
+    final note = ModuleFoundation.requiredNote(reason);
+    final now = DateTime.now().millisecondsSinceEpoch;
+    await foundation.commitEnvelope<void>(
+      canonicalKey: PurchaseFunctionKeys.approveOrRejectRequest,
+      domain: 'purchase_document',
+      aggregateUid: uid,
+      auditAction: approve ? 'APPROVE_PR' : 'REJECT_PR',
+      commandBody: {
+        'action': 'review_pr',
+        'fields': {
+          'record_uid': uid,
+          'expected_version': expectedVersion,
+          'approve': approve,
+          'reason': note,
+        },
+      },
+      writeLocal: (txn, p) async {
+        if (!p.isSupervisor) {
+          throw StateError('Supervisor purchase request approval required.');
+        }
+        final rows = await txn.rawQuery(
+          'SELECT d.*,w.requested_by,w.state AS review_state '
+          'FROM ops_document_steps d JOIN ops_work_items w ON w.branch_id=d.branch_id AND w.record_uid=d.record_uid '
+          "WHERE d.branch_id=? AND d.record_uid=? AND d.step_kind='PR' AND d.state='DRAFT' "
+          'AND d.record_version=? AND d.deleted_at_ms IS NULL AND w.deleted_at_ms IS NULL',
+          [p.branchId, uid, expectedVersion],
+        );
+        final isOwner = p.actorRoleCode.toUpperCase() == 'OWNER';
+        if (rows.length != 1 ||
+            (!isOwner && rows.single['requested_by'] == '${p.actorUserId}') ||
+            rows.single['review_state'] != 'REQUESTED') {
+          throw StateError(
+            'Another reviewer and unchanged purchase request are required.',
+          );
+        }
+        final nextState = approve ? 'APPROVED' : 'REJECTED';
+        await txn.update(
+          'ops_document_steps',
+          {
+            'state': nextState,
+            'completed_at_ms': now,
+            'record_version': expectedVersion + 1,
+            'modified_at_ms': now,
+          },
+          where: 'branch_id=? AND record_uid=?',
+          whereArgs: [p.branchId, uid],
+        );
+        await txn.update(
+          'ops_step_lines',
+          {
+            'line_state': nextState,
+            'record_version': 2,
+            'modified_at_ms': now,
+          },
+          where: 'branch_id=? AND step_uid=?',
+          whereArgs: [p.branchId, uid],
+        );
+        final decidedBy =
+            isOwner && rows.single['requested_by'] == '${p.actorUserId}'
+            ? '${p.actorUserId}:owner_approved'
+            : '${p.actorUserId}';
+        await txn.update(
+          'ops_work_items',
+          {
+            'state': nextState,
+            'decided_by': decidedBy,
+            'decided_at_ms': now,
+            'reason': note,
+            'record_version': 2,
+            'modified_at_ms': now,
+          },
+          where: 'branch_id=? AND record_uid=?',
+          whereArgs: [p.branchId, uid],
+        );
+      },
+    );
+  }
+
+  Future<String> createPurchaseOrder({
     required String supplierUid,
     required String notes,
   }) async {
@@ -254,9 +502,69 @@ class PurchaseService {
         });
       },
     );
+    return uid;
   }
 
-  Future<void> postPurchaseReceipt({
+  /// Amends notes or cancels an open purchase order
+  /// (`purchase.orders.amend_or_cancel_order`).
+  Future<void> amendOrCancelOrder(
+    String uid, {
+    required int expectedVersion,
+    required String reason,
+    String? updatedNote,
+    bool cancel = false,
+  }) async {
+    final note = ModuleFoundation.requiredNote(reason, label: 'Order reason');
+    final amendedNote = cancel
+        ? note
+        : ModuleFoundation.requiredNote(
+            updatedNote ?? '',
+            label: 'Amended purchase order details',
+          );
+    final now = DateTime.now().millisecondsSinceEpoch;
+    await foundation.commitEnvelope<void>(
+      canonicalKey: PurchaseFunctionKeys.amendOrCancelOrder,
+      domain: 'purchase_document',
+      aggregateUid: uid,
+      auditAction: cancel ? 'CANCEL_PO' : 'AMEND_PO',
+      commandBody: {
+        'action': cancel ? 'cancel_po' : 'amend_po',
+        'fields': {
+          'record_uid': uid,
+          'expected_version': expectedVersion,
+          'cancel': cancel,
+          'note': amendedNote,
+          'reason': note,
+        },
+      },
+      writeLocal: (txn, p) async {
+        final rows = await txn.query(
+          'ops_document_steps',
+          where:
+              "branch_id=? AND record_uid=? AND step_kind='PO' "
+              "AND state IN ('DRAFT','AMENDED','OPEN') AND record_version=? AND deleted_at_ms IS NULL",
+          whereArgs: [p.branchId, uid, expectedVersion],
+        );
+        if (rows.length != 1) {
+          throw StateError('An open, unchanged purchase order is required.');
+        }
+        await txn.update(
+          'ops_document_steps',
+          {
+            'state': cancel ? 'CANCELLED' : 'AMENDED',
+            'note': cancel ? '[CANCELLED] $note' : amendedNote,
+            if (cancel) 'completed_at_ms': now,
+            'record_version': expectedVersion + 1,
+            'modified_at_ms': now,
+          },
+          where: 'branch_id=? AND record_uid=?',
+          whereArgs: [p.branchId, uid],
+        );
+      },
+    );
+  }
+
+  Future<String> postPurchaseReceipt({
     required int supplierId,
     required int itemId,
     required int qtyMilli,
@@ -266,10 +574,11 @@ class PurchaseService {
   }) async {
     ModuleFoundation.positiveAmount(qtyMilli);
     ModuleFoundation.positiveAmount(unitCostPaise, allowZero: true);
-    if (createPayable)
+    if (createPayable) {
       throw StateError(
         'Payables originate from a separately reviewed supplier invoice.',
       );
+    }
     final p = await foundation.loadPolicy();
     final before = await database.transaction((txn) async {
       final parties = await txn.query(
@@ -323,8 +632,9 @@ class PurchaseService {
           'SUPPLIER',
         );
         final item = await ModuleFoundation.requireItem(txn, live, itemId);
-        if (item['item_uid'] != before.item['item_uid'])
+        if (item['item_uid'] != before.item['item_uid']) {
           throw StateError('Product changed before receipt.');
+        }
         final no = await foundation.nextCode(
           txn,
           table: 'ops_document_steps',
@@ -370,6 +680,7 @@ class PurchaseService {
         });
       },
     );
+    return uid;
   }
 
   Future<void> approveReceipt(
@@ -380,8 +691,9 @@ class PurchaseService {
     bool accept = true,
     int? acceptedMilli,
   }) async {
-    if (accept && !physicallyReceived)
+    if (accept && !physicallyReceived) {
       throw const FormatException('Physical receipt inspection is required.');
+    }
     final note = ModuleFoundation.requiredNote(reason);
     final now = DateTime.now().millisecondsSinceEpoch;
     await foundation.commitEnvelope<void>(
@@ -401,8 +713,9 @@ class PurchaseService {
         },
       },
       writeLocal: (txn, p) async {
-        if (!p.isSupervisor)
+        if (!p.isSupervisor) {
           throw StateError('Supervisor receipt approval required.');
+        }
         final rows = await txn.rawQuery(
           'SELECT d.*,w.requested_by,w.state AS review_state '
           'FROM ops_document_steps d JOIN ops_work_items w ON w.branch_id=d.branch_id AND w.record_uid=d.record_uid '
@@ -429,15 +742,22 @@ class PurchaseService {
           where: 'branch_id=? AND step_uid=? AND deleted_at_ms IS NULL',
           whereArgs: [p.branchId, uid],
         );
-        if (lines.length != 1)
+        if (lines.length != 1) {
           throw StateError(
             'This receipt editor requires one inspectable line.',
           );
+        }
         final line = lines.single;
         final qty = ModuleFoundation.number(line['qty_milli']);
         final accepted = accept ? (acceptedMilli ?? qty) : 0;
-        if (accepted < 0 || accepted > qty || (accept && accepted == 0))
+        if (accepted < 0 || accepted > qty || (accept && accepted == 0)) {
           throw const FormatException('Check accepted quantity.');
+        }
+        if (accept &&
+            accepted < qty &&
+            !p.can(PurchaseFunctionKeys.partialReceiptStatus)) {
+          throw StateError('Partial receipt acceptance is not enabled.');
+        }
         await txn.update(
           'ops_document_steps',
           {
@@ -479,7 +799,7 @@ class PurchaseService {
           where: 'branch_id=? AND record_uid=?',
           whereArgs: [p.branchId, uid],
         );
-        if (accept)
+        if (accept) {
           await InventoryService(
             database,
             controller: controller,
@@ -490,19 +810,24 @@ class PurchaseService {
             sourceLineUid: line['record_uid'] as String,
             saleReturn: false,
           );
+        }
       },
     );
   }
 
-  Future<void> captureInvoice(
+  Future<String> captureInvoice(
     String receiptUid, {
     required String supplierBillNumber,
+    int additionalChargesPaise = 0,
+    String? chargeNote,
   }) async {
     final bill = ModuleFoundation.requiredNote(
       supplierBillNumber,
       label: 'Supplier bill number',
       max: 100,
     );
+    ModuleFoundation.positiveAmount(additionalChargesPaise, allowZero: true);
+    final trimmedChargeNote = (chargeNote ?? '').trim();
     final uid = await foundation.newUid(await database.open(), 'pur');
     final now = DateTime.now().millisecondsSinceEpoch;
     await foundation.commitEnvelope<void>(
@@ -516,12 +841,21 @@ class PurchaseService {
           'purchase_uid': uid,
           'receipt_uid': receiptUid,
           'supplier_bill_number': bill,
+          'additional_charges_paise': additionalChargesPaise,
+          if (trimmedChargeNote.isNotEmpty) 'charge_note': trimmedChargeNote,
         },
       },
       writeLocal: (txn, p) async {
+        if (additionalChargesPaise > 0 &&
+            !p.can(PurchaseFunctionKeys.captureAdditionalCharges)) {
+          throw StateError(
+            'Capturing additional supplier charges is not enabled.',
+          );
+        }
         final receipts = await txn.query(
           'ops_document_steps',
-          where: "branch_id=? AND record_uid=? AND step_kind='GRN' AND state='ACCEPTED' AND deleted_at_ms IS NULL",
+          where:
+              "branch_id=? AND record_uid=? AND step_kind='GRN' AND state='ACCEPTED' AND deleted_at_ms IS NULL",
           whereArgs: [p.branchId, receiptUid],
         );
         if (receipts.length != 1) throw StateError('Accepted GRN required.');
@@ -546,23 +880,26 @@ class PurchaseService {
           ],
           limit: 1,
         );
-        if (duplicates.isNotEmpty)
+        if (duplicates.isNotEmpty) {
           throw StateError(
             'This receipt or supplier bill is already invoiced.',
           );
+        }
         final lines = await txn.rawQuery(
           'SELECT l.*,i.item_id FROM ops_step_lines l JOIN mst_items i USING(item_uid) '
           "WHERE l.branch_id=? AND l.step_uid=? AND l.line_state='ACCEPTED' AND l.deleted_at_ms IS NULL",
           [p.branchId, receiptUid],
         );
-        if (lines.length != 1)
+        if (lines.length != 1) {
           throw StateError('An accepted matched source line is required.');
+        }
         final line = lines.single;
         final qty = ModuleFoundation.number(line['accepted_milli']);
-        final total = ModuleFoundation.lineAmount(
+        final baseTotal = ModuleFoundation.lineAmount(
           qty,
           ModuleFoundation.number(line['unit_price_paise']),
         );
+        final total = baseTotal + additionalChargesPaise;
         ModuleFoundation.positiveAmount(total);
         final no = await foundation.nextCode(
           txn,
@@ -592,7 +929,7 @@ class PurchaseService {
           'qty_milli': qty,
           'unit_cost_paise': line['unit_price_paise'],
           'discount_paise': 0,
-          'tax_paise': 0,
+          'tax_paise': additionalChargesPaise,
           'line_total_paise': total,
           'last_updated': now,
           'row_version': 1,
@@ -607,6 +944,10 @@ class PurchaseService {
           'party_uid': receipt['party_uid'],
           'state': 'DRAFT',
           'document_no': bill,
+          if (additionalChargesPaise > 0)
+            'note': trimmedChargeNote.isEmpty
+                ? 'Additional charges: ${ModuleFoundation.rupees(additionalChargesPaise)}'
+                : 'Additional charges: ${ModuleFoundation.rupees(additionalChargesPaise)} ($trimmedChargeNote)',
           'request_key': 'invoice:$uid',
           'occurred_at_ms': now,
           'record_version': 1,
@@ -627,6 +968,7 @@ class PurchaseService {
         });
       },
     );
+    return uid;
   }
 
   Future<void> approveInvoice(
@@ -650,8 +992,9 @@ class PurchaseService {
         },
       },
       writeLocal: (txn, p) async {
-        if (!p.isSupervisor)
+        if (!p.isSupervisor) {
           throw StateError('Supervisor invoice approval required.');
+        }
         final rows = await txn.rawQuery(
           'SELECT d.*,w.requested_by,w.amount_paise AS review_amount,w.state AS review_state '
           'FROM pos_purchases d JOIN ops_work_items w ON w.branch_id=d.branch_id AND w.source_uid=d.purchase_uid '
@@ -670,15 +1013,16 @@ class PurchaseService {
           );
         }
         final matched = await txn.rawQuery(
-          "SELECT l.purchase_line_uid FROM pos_purchase_lines l "
-          "JOIN ops_document_steps d ON d.branch_id=? AND d.source_uid=? AND d.step_kind=\'SUPPLIER_INVOICE\' AND d.state=\'DRAFT\' AND d.deleted_at_ms IS NULL "
-          "JOIN ops_document_steps g ON g.branch_id=d.branch_id AND g.record_uid=d.previous_uid AND g.step_kind=\'GRN\' AND g.state=\'ACCEPTED\' AND g.deleted_at_ms IS NULL "
-          "JOIN ops_step_lines gl ON gl.branch_id=g.branch_id AND gl.step_uid=g.record_uid AND gl.line_state=\'ACCEPTED\' AND gl.deleted_at_ms IS NULL "
+          'SELECT l.purchase_line_uid,l.qty_milli,l.unit_cost_paise,l.tax_paise,l.line_total_paise '
+          'FROM pos_purchase_lines l '
+          "JOIN ops_document_steps d ON d.branch_id=? AND d.source_uid=? AND d.step_kind='SUPPLIER_INVOICE' AND d.state='DRAFT' AND d.deleted_at_ms IS NULL "
+          "JOIN ops_document_steps g ON g.branch_id=d.branch_id AND g.record_uid=d.previous_uid AND g.step_kind='GRN' AND g.state='ACCEPTED' AND g.deleted_at_ms IS NULL "
+          "JOIN ops_step_lines gl ON gl.branch_id=g.branch_id AND gl.step_uid=g.record_uid AND gl.line_state='ACCEPTED' AND gl.deleted_at_ms IS NULL "
           'JOIN mst_items i ON i.item_uid=gl.item_uid '
           'JOIN mst_parties supplier ON supplier.party_uid=g.party_uid '
           'WHERE l.purchase_id=? AND l.deleted_at_ms IS NULL AND l.item_id=i.item_id '
           'AND l.qty_milli=gl.accepted_milli AND l.unit_cost_paise=gl.unit_price_paise '
-          'AND l.discount_paise=0 AND l.tax_paise=0 AND l.line_total_paise=? AND supplier.party_id=? AND d.party_uid=g.party_uid',
+          'AND l.discount_paise=0 AND l.tax_paise>=0 AND l.line_total_paise=? AND supplier.party_id=? AND d.party_uid=g.party_uid',
           [
             p.branchId,
             uid,
@@ -693,10 +1037,23 @@ class PurchaseService {
           where: 'purchase_id=? AND deleted_at_ms IS NULL',
           whereArgs: [rows.single['purchase_id']],
         );
-        if (matched.length != 1 || actualLines.length != 1)
+        final baseTotal = matched.length == 1
+            ? ModuleFoundation.lineAmount(
+                ModuleFoundation.number(matched.single['qty_milli']),
+                ModuleFoundation.number(matched.single['unit_cost_paise']),
+              )
+            : -1;
+        final extraCharges = matched.length == 1
+            ? ModuleFoundation.number(matched.single['tax_paise'])
+            : -1;
+        final totalPaise = ModuleFoundation.number(rows.single['total_paise']);
+        if (matched.length != 1 ||
+            actualLines.length != 1 ||
+            baseTotal + extraCharges != totalPaise) {
           throw StateError(
             'Invoice and accepted receipt changed; reconcile before posting.',
           );
+        }
 
         await foundation.requireLegacyReady(txn, 'pos_purchases', uid);
         await txn.update(

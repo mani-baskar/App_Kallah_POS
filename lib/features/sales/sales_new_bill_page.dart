@@ -536,6 +536,10 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
 
   void _addProduct(_CatalogProduct product) {
     if (_busy || _restoring) return;
+    if (!widget.snapshot.policy.can(SalesFunctionKeys.billingAddCartItem)) {
+      _notice('Adding cart items is not enabled for your role.');
+      return;
+    }
     if (!product.available) {
       setState(() {
         _error =
@@ -1257,25 +1261,43 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
                             : const Color(0xFFD0D0D0),
                       ),
                     ),
-                    onPressed: editable ? () => _submitCheckout('HOLD') : null,
+                    onPressed: editable &&
+                            widget.snapshot.policy.can(
+                              SalesFunctionKeys.billingHold,
+                            )
+                        ? () => _submitCheckout('HOLD')
+                        : null,
                     child: const Text('Hold'),
                   ),
                   FilledButton(
                     key: const ValueKey('bill-cash'),
                     style: _SalesPaymentStyle.button(_SalesPaymentStyle.cash),
-                    onPressed: editable ? () => _submitCheckout('CASH') : null,
+                    onPressed: editable &&
+                            widget.snapshot.policy.can(
+                              SalesFunctionKeys.billingCheckoutCash,
+                            )
+                        ? () => _submitCheckout('CASH')
+                        : null,
                     child: const Text('Cash'),
                   ),
                   FilledButton(
                     key: const ValueKey('bill-upi'),
                     style: _SalesPaymentStyle.button(_SalesPaymentStyle.upi),
-                    onPressed: editable ? () => _submitCheckout('UPI') : null,
+                    onPressed: editable &&
+                            widget.snapshot.policy.can(
+                              SalesFunctionKeys.paymentsRecordPendingNonCash,
+                            )
+                        ? () => _submitCheckout('UPI')
+                        : null,
                     child: const Text('UPI'),
                   ),
                   FilledButton(
                     key: const ValueKey('bill-credit'),
                     style: _SalesPaymentStyle.button(_SalesPaymentStyle.credit),
-                    onPressed: editable
+                    onPressed: editable &&
+                            widget.snapshot.policy.can(
+                              SalesFunctionKeys.billingCreateCreditBill,
+                            )
                         ? () => _submitCheckout('CREDIT')
                         : null,
                     child: const Text('Credit'),

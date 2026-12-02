@@ -612,6 +612,51 @@ void main() {
     expect(find.text('Stock Value'), findsOneWidget);
     expect(find.text('₹25.00'), findsOneWidget);
     expect(tester.takeException(), isNull);
+
+    // When overviewPermissionFilteredCards is revoked, KPI cards are hidden.
+    final restrictedPolicy = InventoryPolicySnapshot(
+      branchId: 1,
+      branchUid: 'branch-inv',
+      branchName: 'Main Store',
+      branchCode: 'BR-1',
+      tenantUid: 'tenant-inv',
+      deviceLocked: false,
+      moduleEnabled: true,
+      actorRole: 'OWNER',
+      actorUserId: 101,
+      actorDisplayName: 'Owner',
+      hasCanonicalThreePartKeys: true,
+      featureFlags: {
+        for (final k in InventoryFunctionKeys.all)
+          k: k != InventoryFunctionKeys.overviewPermissionFilteredCards,
+      },
+      planName: 'Gold',
+      planLimits: const {},
+      stockPolicy: const InventoryStockPolicy(),
+      hasWriteLease: false,
+      writeLeaseExpired: false,
+      writeLeasePolicyRevision: null,
+      writeLeaseInstallationUid: null,
+      leaseFunctions: const {},
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: InventoryOverviewPage(
+            snapshot: InventorySnapshot(
+              products: _sample.products,
+              units: const [],
+              categories: const [],
+              movements: const [],
+              policy: restrictedPolicy,
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(find.text('Stock Value'), findsNothing);
+    expect(find.text('No overview KPI cards are granted for your role.'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('alerts suggest a top-up without recording a purchase', (tester) async {
@@ -620,7 +665,7 @@ void main() {
         home: Scaffold(body: InventoryReorderAlertsPage(snapshot: _sample)),
       ),
     );
-    expect(find.text('Reorder & Alerts'), findsOneWidget);
+    expect(find.text('All (2)'), findsOneWidget);
     expect(find.text('Tea'), findsOneWidget);
     expect(find.text('Bun'), findsOneWidget);
     expect(find.text('Not stocked'), findsNothing);

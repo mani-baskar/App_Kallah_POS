@@ -75,30 +75,42 @@ class _PurchasePageState extends State<PurchasePage> {
 
   List<UiItem<void>> _visibleTabs(ModulePolicySnapshot p) => [
     if (p.can(PurchaseFunctionKeys.overviewOpen)) _tabs[0],
-    if (p.can(PurchaseFunctionKeys.createPurchaseRequest)) _tabs[1],
+    if (p.canAny([
+      PurchaseFunctionKeys.createPurchaseRequest,
+      PurchaseFunctionKeys.approveOrRejectRequest,
+    ]))
+      _tabs[1],
     if (p.canAny([
       PurchaseFunctionKeys.createPurchaseOrder,
       PurchaseFunctionKeys.purchaseOrderDetail,
+      PurchaseFunctionKeys.amendOrCancelOrder,
+      PurchaseFunctionKeys.pendingSupplierOrders,
     ]))
       _tabs[2],
     if (p.canAny([
       PurchaseFunctionKeys.createGoodsReceipt,
+      PurchaseFunctionKeys.partialReceiptStatus,
       PurchaseFunctionKeys.approveOrRejectReceipt,
     ]))
       _tabs[3],
     if (p.canAny([
       PurchaseFunctionKeys.captureSupplierInvoice,
       PurchaseFunctionKeys.supplierInvoiceHistory,
+      PurchaseFunctionKeys.captureAdditionalCharges,
       PurchaseFunctionKeys.approveAndPostInvoice,
     ]))
       _tabs[4],
-    if (p.can(PurchaseFunctionKeys.historyOpen)) _tabs[5],
+    if (p.canAny([
+      PurchaseFunctionKeys.historyOpen,
+      PurchaseFunctionKeys.approvalHistory,
+    ]))
+      _tabs[5],
   ];
 
   Color _statusColor(ColorScheme colors, String status) => switch (status) {
     'POSTED' || 'ACCEPTED' || 'APPROVED' => const Color(0xFF15803D),
-    'DRAFT' || 'REQUESTED' => const Color(0xFFD97706),
-    'REJECTED' || 'VOID' => const Color(0xFFDC2626),
+    'DRAFT' || 'REQUESTED' || 'AMENDED' => const Color(0xFFD97706),
+    'REJECTED' || 'VOID' || 'CANCELLED' => const Color(0xFFDC2626),
     _ => colors.outline,
   };
 
@@ -146,10 +158,122 @@ class _PurchasePageState extends State<PurchasePage> {
     if (saved == true && mounted) _refresh();
   }
 
-  Future<void> _inspectGrn(
+  Future<void> _openPrDialog(
+    PurchaseSnapshot data, {
+    int? initialItemId,
+  }) async {
+    if (data.items.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Add an active product in Inventory first.'),
+        ),
+      );
+      return;
+    }
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (_) => _PrDialog(
+        items: data.items,
+        service: _service,
+        initialItemId: initialItemId,
+      ),
+    );
+    if (saved == true && mounted) _refresh();
+  }
+
+  Future<void> _reviewPr(
     Map<String, Object?> row, {
+    required bool approve,
+  }) async {
+    final decision = await showModuleDecision(
+      context,
+      title: approve ? 'Approve purchase request' : 'Reject purchase request',
+      confirmLabel: approve ? 'Approve request' : 'Reject request',
+    );
+    if (decision == null || !mounted) return;
+    try {
+      await _service.reviewPurchaseRequest(
+        row['record_uid'] as String,
+        expectedVersion: ModuleFoundation.number(row['record_version']),
+        approve: approve,
+        reason: decision.reason,
+      );
+      _refresh();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('$e')));
+      }
+    }
+  }
+
+  Future<void> _amendOrCancelPo(
+    Map<String, Object?> row, {
+    required bool cancel,
+  }) async {
+    final decision = await showModuleDecision(
+      context,
+      title: cancel ? 'Cancel purchase order' : 'Amend purchase order',
+      confirmLabel: cancel ? 'Cancel PO' : 'Save amendment',
+      fieldLabel: cancel ? 'Cancellation reason *' : 'Updated PO details *',
+    );
+    if (decision == null || !mounted) return;
+    try {
+      await _service.amendOrCancelOrder(
+        row['record_uid'] as String,
+        expectedVersion: ModuleFoundation.number(row['record_version']),
+        reason: decision.reason,
+        updatedNote: cancel ? null : decision.reason,
+        cancel: cancel,
+      );
+      _refresh();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('$e')));
+      }
+    }
+  }
+
+  Future<void> _inspectGrn(
+    Map<String, Object?> row,
+    ModulePolicySnapshot p, {
     bool accept = true,
   }) async {
+    final canPartial =
+        accept && p.can(PurchaseFunctionKeys.partialReceiptStatus);
+    if (canPartial) {
+      final qtyMilli = ModuleFoundation.number(row['qty_milli']);
+      final result = await showDialog<({bool verified, int acceptedMilli, String reason})>(
+        context: context,
+        builder: (_) => _InspectGrnDialog(
+          documentNo: '${row['document_no'] ?? row['record_uid']}',
+          orderedMilli: qtyMilli,
+        ),
+      );
+      if (result == null || !mounted) return;
+      try {
+        await _service.approveReceipt(
+          row['record_uid'] as String,
+          expectedVersion: ModuleFoundation.number(row['record_version']),
+          physicallyReceived: result.verified,
+          accept: true,
+          acceptedMilli: result.acceptedMilli,
+          reason: result.reason,
+        );
+        AppDataProvider.shared.notifyCatalogChanged();
+        _refresh();
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(
+            context,
+          ).showSnackBar(SnackBar(content: Text('$e')));
+        }
+      }
+      return;
+    }
     final decision = await showModuleDecision(
       context,
       title: accept ? 'Inspect received goods' : 'Reject receipt',
@@ -176,18 +300,25 @@ class _PurchasePageState extends State<PurchasePage> {
     }
   }
 
-  Future<void> _captureInvoice(Map<String, Object?> row) async {
-    final decision = await showModuleDecision(
-      context,
-      title: 'Capture supplier invoice',
-      confirmLabel: 'Save invoice draft',
-      fieldLabel: 'Supplier bill number *',
+  Future<void> _captureInvoice(
+    Map<String, Object?> row,
+    ModulePolicySnapshot p,
+  ) async {
+    final canCharges = p.can(PurchaseFunctionKeys.captureAdditionalCharges);
+    final result = await showDialog<({String bill, int chargesPaise, String note})>(
+      context: context,
+      builder: (_) => _CaptureInvoiceDialog(
+        documentNo: '${row['document_no'] ?? row['record_uid']}',
+        allowAdditionalCharges: canCharges,
+      ),
     );
-    if (decision == null || !mounted) return;
+    if (result == null || !mounted) return;
     try {
       await _service.captureInvoice(
         row['record_uid'] as String,
-        supplierBillNumber: decision.reason,
+        supplierBillNumber: result.bill,
+        additionalChargesPaise: result.chargesPaise,
+        chargeNote: result.note,
       );
       _refresh();
     } catch (e) {
@@ -290,51 +421,45 @@ class _PurchasePageState extends State<PurchasePage> {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final p = data.policy;
-    final pos = data.orders.where((r) => r['step_kind'] == 'PO').toList();
-    final grns = data.orders.where((r) => r['step_kind'] == 'GRN').toList();
-    final pendingGrns = grns.where((r) => r['state'] == 'DRAFT').length;
 
     final tiles = <(String, String, String, IconData, Color, String)>[
-      if (p.can(PurchaseFunctionKeys.supplierInvoiceHistory))
+      if (p.can(PurchaseFunctionKeys.branchPurchaseStatus))
         (
-          'Posted Spend',
+          'Branch Spend',
           ModuleFoundation.rupees(data.totalSpendPaise),
-          '${data.purchases.length} invoices',
+          '${p.branchName} · ${data.purchases.length} bills',
           Icons.shopping_bag_rounded,
           const Color(0xFF15803D),
           'invoices',
         ),
-      if (p.can(PurchaseFunctionKeys.purchaseOrderDetail))
+      if (p.can(PurchaseFunctionKeys.openOrderCount))
         (
-          'Purchase Orders',
-          '${pos.length}',
-          p.branchName,
+          'Open Orders',
+          '${data.openOrderCount}',
+          'Pending supplier POs',
           Icons.description_rounded,
           colors.primary,
           'orders',
         ),
-      if (p.canAny([
-        PurchaseFunctionKeys.createGoodsReceipt,
-        PurchaseFunctionKeys.approveOrRejectReceipt,
-      ]))
+      if (p.can(PurchaseFunctionKeys.expectedReceipts))
         (
-          'Goods Receipts',
-          '${grns.length}',
-          '$pendingGrns pending inspect',
+          'Expected Receipts',
+          '${data.expectedReceiptsCount}',
+          'Open POs & draft GRNs',
           Icons.inventory_2_rounded,
           const Color(0xFFD97706),
           'receipts',
         ),
-      if (p.can(PurchaseFunctionKeys.createPurchaseRequest))
+      if (p.can(PurchaseFunctionKeys.invoiceExceptionCount))
         (
-          'Reorder Needed',
-          '${data.lowStockItems.length}',
-          'Below min stock',
+          'Invoice Exceptions',
+          '${data.invoiceExceptionCount}',
+          'Draft bills & partial/rejected GRNs',
           Icons.warning_amber_rounded,
-          data.lowStockItems.isEmpty
+          data.invoiceExceptionCount == 0
               ? const Color(0xFF15803D)
               : const Color(0xFFDC2626),
-          'planning',
+          'invoices',
         ),
     ];
 
@@ -523,26 +648,41 @@ class _PurchasePageState extends State<PurchasePage> {
   Widget _buildPlanning(PurchaseSnapshot data) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final canGrn = data.policy.can(PurchaseFunctionKeys.createGoodsReceipt);
+    final p = data.policy;
+    final canGrn = p.can(PurchaseFunctionKeys.createGoodsReceipt);
+    final canCreatePr = p.can(PurchaseFunctionKeys.createPurchaseRequest);
+    final canReviewPr = p.can(PurchaseFunctionKeys.approveOrRejectRequest);
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
       children: [
         Row(
           children: [
-            Text(
-              'Reorder Suggestions',
-              style: theme.textTheme.titleLarge?.copyWith(
-                fontWeight: FontWeight.w800,
+            Expanded(
+              child: Row(
+                children: [
+                  Text(
+                    'Reorder Suggestions',
+                    style: theme.textTheme.titleLarge?.copyWith(
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  _CountBadge(
+                    label: '${data.lowStockItems.length}',
+                    color: data.lowStockItems.isEmpty
+                        ? const Color(0xFF15803D)
+                        : const Color(0xFFDC2626),
+                  ),
+                ],
               ),
             ),
-            const SizedBox(width: 8),
-            _CountBadge(
-              label: '${data.lowStockItems.length}',
-              color: data.lowStockItems.isEmpty
-                  ? const Color(0xFF15803D)
-                  : const Color(0xFFDC2626),
-            ),
+            if (canCreatePr)
+              FilledButton.icon(
+                onPressed: () => _openPrDialog(data),
+                icon: const Icon(Icons.add_rounded, size: 18),
+                label: const Text('New PR'),
+              ),
           ],
         ),
         const SizedBox(height: 12),
@@ -621,19 +761,137 @@ class _PurchasePageState extends State<PurchasePage> {
                           ],
                         ),
                       ),
-                      if (canGrn)
-                        FilledButton.tonal(
-                          onPressed: () => _openReceiptDialog(
-                            data,
-                            initialItemId: ModuleFoundation.number(
-                              item['item_id'],
+                      Wrap(
+                        spacing: 6,
+                        children: [
+                          if (canCreatePr)
+                            OutlinedButton(
+                              onPressed: () => _openPrDialog(
+                                data,
+                                initialItemId: ModuleFoundation.number(
+                                  item['item_id'],
+                                ),
+                              ),
+                              style: OutlinedButton.styleFrom(
+                                visualDensity: VisualDensity.compact,
+                              ),
+                              child: const Text('Request'),
+                            ),
+                          if (canGrn)
+                            FilledButton.tonal(
+                              onPressed: () => _openReceiptDialog(
+                                data,
+                                initialItemId: ModuleFoundation.number(
+                                  item['item_id'],
+                                ),
+                              ),
+                              style: FilledButton.styleFrom(
+                                visualDensity: VisualDensity.compact,
+                              ),
+                              child: const Text('Receive'),
+                            ),
+                        ],
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
+        const SizedBox(height: 18),
+        Row(
+          children: [
+            Text(
+              'Purchase Requests',
+              style: theme.textTheme.titleMedium?.copyWith(
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            const SizedBox(width: 8),
+            _CountBadge(label: '${data.requests.length}', color: colors.primary),
+          ],
+        ),
+        const SizedBox(height: 10),
+        if (data.requests.isEmpty)
+          const _EmptyCard(
+            icon: Icons.playlist_add_check_outlined,
+            title: 'No purchase requests yet',
+            subtitle: 'Submit a replenishment request for supervisor review.',
+          )
+        else
+          for (final pr in data.requests)
+            Builder(
+              builder: (_) {
+                final state = '${pr['state'] ?? 'DRAFT'}'.toUpperCase();
+                final color = _statusColor(colors, state);
+                final canAct =
+                    state == 'DRAFT' &&
+                    p.isSupervisor &&
+                    (p.actorRoleCode.toUpperCase() == 'OWNER' ||
+                        pr['requested_by'] != '${p.actorUserId}') &&
+                    canReviewPr;
+                return Container(
+                  margin: const EdgeInsets.only(bottom: 10),
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: colors.surfaceContainerLowest,
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(
+                      color: colors.outlineVariant.withValues(alpha: 0.6),
+                    ),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Text(
+                            '${pr['document_no'] ?? pr['record_uid']}',
+                            style: theme.textTheme.titleSmall?.copyWith(
+                              fontWeight: FontWeight.w800,
                             ),
                           ),
-                          style: FilledButton.styleFrom(
-                            visualDensity: VisualDensity.compact,
+                          const SizedBox(width: 8),
+                          _StatusPill(label: state, color: color),
+                          const Spacer(),
+                          Text(
+                            'Qty ${ModuleFoundation.quantity(ModuleFoundation.number(pr['qty_milli']))}',
+                            style: theme.textTheme.labelMedium?.copyWith(
+                              fontWeight: FontWeight.w700,
+                            ),
                           ),
-                          child: const Text('Receive'),
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        '${pr['item_name'] ?? 'Item'} · ${pr['note'] ?? ''}',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: colors.onSurfaceVariant,
                         ),
+                      ),
+                      if (canAct) ...[
+                        const SizedBox(height: 10),
+                        Wrap(
+                          spacing: 8,
+                          children: [
+                            FilledButton.icon(
+                              onPressed: () => _reviewPr(pr, approve: true),
+                              icon: const Icon(Icons.check_circle_outline, size: 16),
+                              label: const Text('Approve'),
+                              style: FilledButton.styleFrom(
+                                visualDensity: VisualDensity.compact,
+                              ),
+                            ),
+                            TextButton.icon(
+                              onPressed: () => _reviewPr(pr, approve: false),
+                              icon: Icon(Icons.cancel_outlined, size: 16, color: colors.error),
+                              label: Text('Reject', style: TextStyle(color: colors.error)),
+                              style: TextButton.styleFrom(
+                                visualDensity: VisualDensity.compact,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
                     ],
                   ),
                 );
@@ -685,10 +943,13 @@ class _PurchasePageState extends State<PurchasePage> {
           )
         else
           for (final o in pos)
-            Builder(
+              Builder(
               builder: (_) {
                 final state = '${o['state'] ?? 'DRAFT'}'.toUpperCase();
                 final color = _statusColor(colors, state);
+                final canAmendCancel =
+                    (state == 'DRAFT' || state == 'AMENDED' || state == 'OPEN') &&
+                    p.can(PurchaseFunctionKeys.amendOrCancelOrder);
                 return Container(
                   margin: const EdgeInsets.only(bottom: 10),
                   padding: const EdgeInsets.all(14),
@@ -699,50 +960,79 @@ class _PurchasePageState extends State<PurchasePage> {
                       color: colors.outlineVariant.withValues(alpha: 0.6),
                     ),
                   ),
-                  child: Row(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Container(
-                        width: 40,
-                        height: 40,
-                        decoration: BoxDecoration(
-                          color: color.withValues(alpha: 0.12),
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        child: Icon(
-                          Icons.description_rounded,
-                          color: color,
-                          size: 20,
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
+                      Row(
+                        children: [
+                          Container(
+                            width: 40,
+                            height: 40,
+                            decoration: BoxDecoration(
+                              color: color.withValues(alpha: 0.12),
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: Icon(
+                              Icons.description_rounded,
+                              color: color,
+                              size: 20,
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Text(
-                                  '${o['document_no'] ?? o['record_uid']}',
-                                  style: theme.textTheme.titleSmall?.copyWith(
-                                    fontWeight: FontWeight.w800,
-                                  ),
+                                Row(
+                                  children: [
+                                    Text(
+                                      '${o['document_no'] ?? o['record_uid']}',
+                                      style: theme.textTheme.titleSmall?.copyWith(
+                                        fontWeight: FontWeight.w800,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    _StatusPill(label: state, color: color),
+                                  ],
                                 ),
-                                const SizedBox(width: 8),
-                                _StatusPill(label: state, color: color),
+                                if ('${o['note'] ?? ''}'.isNotEmpty) ...[
+                                  const SizedBox(height: 3),
+                                  Text(
+                                    '${o['note']}',
+                                    style: theme.textTheme.bodySmall?.copyWith(
+                                      color: colors.onSurfaceVariant,
+                                    ),
+                                  ),
+                                ],
                               ],
                             ),
-                            if ('${o['note'] ?? ''}'.isNotEmpty) ...[
-                              const SizedBox(height: 3),
-                              Text(
-                                '${o['note']}',
-                                style: theme.textTheme.bodySmall?.copyWith(
-                                  color: colors.onSurfaceVariant,
-                                ),
+                          ),
+                        ],
+                      ),
+                      if (canAmendCancel) ...[
+                        const SizedBox(height: 10),
+                        Wrap(
+                          spacing: 8,
+                          children: [
+                            OutlinedButton.icon(
+                              onPressed: () => _amendOrCancelPo(o, cancel: false),
+                              icon: const Icon(Icons.edit_outlined, size: 16),
+                              label: const Text('Amend'),
+                              style: OutlinedButton.styleFrom(
+                                visualDensity: VisualDensity.compact,
                               ),
-                            ],
+                            ),
+                            TextButton.icon(
+                              onPressed: () => _amendOrCancelPo(o, cancel: true),
+                              icon: Icon(Icons.cancel_outlined, size: 16, color: colors.error),
+                              label: Text('Cancel PO', style: TextStyle(color: colors.error)),
+                              style: TextButton.styleFrom(
+                                visualDensity: VisualDensity.compact,
+                              ),
+                            ),
                           ],
                         ),
-                      ),
+                      ],
                     ],
                   ),
                 );
@@ -848,6 +1138,16 @@ class _PurchasePageState extends State<PurchasePage> {
                 final canCapture =
                     state == 'ACCEPTED' &&
                     p.can(PurchaseFunctionKeys.captureSupplierInvoice);
+                final acceptedMilli = ModuleFoundation.number(
+                  r['accepted_milli'],
+                );
+                final rejectedMilli = ModuleFoundation.number(
+                  r['rejected_milli'],
+                );
+                final isPartial =
+                    state == 'ACCEPTED' &&
+                    p.can(PurchaseFunctionKeys.partialReceiptStatus) &&
+                    rejectedMilli > 0;
 
                 return Container(
                   margin: const EdgeInsets.only(bottom: 10),
@@ -905,14 +1205,20 @@ class _PurchasePageState extends State<PurchasePage> {
                                               ),
                                               const SizedBox(width: 8),
                                               _StatusPill(
-                                                label: state,
-                                                color: color,
+                                                label: isPartial
+                                                    ? 'PARTIAL'
+                                                    : state,
+                                                color: isPartial
+                                                    ? const Color(0xFFD97706)
+                                                    : color,
                                               ),
                                             ],
                                           ),
                                           const SizedBox(height: 2),
                                           Text(
-                                            '${r['item_name'] ?? 'Item'} · Qty ${ModuleFoundation.quantity(qtyMilli)}',
+                                            isPartial
+                                                ? '${r['item_name'] ?? 'Item'} · Accepted ${ModuleFoundation.quantity(acceptedMilli)} / ${ModuleFoundation.quantity(qtyMilli)} (Rej ${ModuleFoundation.quantity(rejectedMilli)})'
+                                                : '${r['item_name'] ?? 'Item'} · Qty ${ModuleFoundation.quantity(qtyMilli)}',
                                             style: theme.textTheme.bodySmall
                                                 ?.copyWith(
                                                   color:
@@ -939,7 +1245,7 @@ class _PurchasePageState extends State<PurchasePage> {
                                     children: [
                                       if (canApprove) ...[
                                         FilledButton.icon(
-                                          onPressed: () => _inspectGrn(r),
+                                          onPressed: () => _inspectGrn(r, p),
                                           icon: const Icon(
                                             Icons.check_circle_outline_rounded,
                                             size: 17,
@@ -951,8 +1257,11 @@ class _PurchasePageState extends State<PurchasePage> {
                                           ),
                                         ),
                                         TextButton.icon(
-                                          onPressed: () =>
-                                              _inspectGrn(r, accept: false),
+                                          onPressed: () => _inspectGrn(
+                                            r,
+                                            p,
+                                            accept: false,
+                                          ),
                                           icon: Icon(
                                             Icons.cancel_outlined,
                                             size: 17,
@@ -972,7 +1281,8 @@ class _PurchasePageState extends State<PurchasePage> {
                                       ],
                                       if (canCapture)
                                         FilledButton.tonalIcon(
-                                          onPressed: () => _captureInvoice(r),
+                                          onPressed: () =>
+                                              _captureInvoice(r, p),
                                           icon: const Icon(
                                             Icons.receipt_long_outlined,
                                             size: 17,
@@ -1054,6 +1364,81 @@ class _PurchasePageState extends State<PurchasePage> {
           )
         else
           for (final r in filtered) _buildInvoiceCard(r, p),
+        if (isHistory && p.can(PurchaseFunctionKeys.approvalHistory)) ...[
+          const SizedBox(height: 20),
+          Row(
+            children: [
+              Text(
+                'Approval History',
+                style: theme.textTheme.titleMedium?.copyWith(
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              const SizedBox(width: 8),
+              _CountBadge(
+                label: '${data.approvalHistory.length}',
+                color: Theme.of(context).colorScheme.primary,
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          if (data.approvalHistory.isEmpty)
+            const _EmptyCard(
+              icon: Icons.verified_user_outlined,
+              title: 'No approval decisions yet',
+              subtitle: 'Approved and rejected PRs, GRNs, and invoices appear here.',
+            )
+          else
+            for (final h in data.approvalHistory)
+              Builder(
+                builder: (_) {
+                  final colors = Theme.of(context).colorScheme;
+                  final st = '${h['state'] ?? ''}'.toUpperCase();
+                  final color = _statusColor(colors, st);
+                  return Container(
+                    margin: const EdgeInsets.only(bottom: 8),
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: colors.surfaceContainerLowest,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(
+                        color: colors.outlineVariant.withValues(alpha: 0.6),
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Text(
+                                    '${h['source_kind']} · ${h['document_no'] ?? h['source_uid']}',
+                                    style: theme.textTheme.titleSmall?.copyWith(
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  _StatusPill(label: st, color: color),
+                                ],
+                              ),
+                              if ('${h['reason'] ?? ''}'.isNotEmpty)
+                                Text(
+                                  '${h['reason']} · By ${h['decided_by'] ?? '-'}',
+                                  style: theme.textTheme.bodySmall?.copyWith(
+                                    color: colors.onSurfaceVariant,
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+        ],
       ],
     );
   }
@@ -1589,4 +1974,330 @@ class _ReceiptDialogState extends State<_ReceiptDialog> {
       ],
     );
   }
+}
+
+class _PrDialog extends StatefulWidget {
+  const _PrDialog({
+    required this.items,
+    required this.service,
+    this.initialItemId,
+  });
+  final List<Map<String, Object?>> items;
+  final PurchaseService service;
+  final int? initialItemId;
+
+  @override
+  State<_PrDialog> createState() => _PrDialogState();
+}
+
+class _PrDialogState extends State<_PrDialog> {
+  late int _itemId =
+      widget.initialItemId ??
+      ModuleFoundation.number(widget.items.first['item_id']);
+  final _qty = TextEditingController(text: '10');
+  final _reason = TextEditingController();
+  bool _saving = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _qty.dispose();
+    _reason.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('New Purchase Request'),
+    content: SingleChildScrollView(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          DropdownButtonFormField<int>(
+            initialValue: _itemId,
+            isExpanded: true,
+            decoration: const InputDecoration(
+              labelText: 'Product *',
+              border: OutlineInputBorder(),
+            ),
+            items: [
+              for (final i in widget.items)
+                DropdownMenuItem(
+                  value: ModuleFoundation.number(i['item_id']),
+                  child: Text('${i['item_name']}'),
+                ),
+            ],
+            onChanged: (v) {
+              if (v != null) setState(() => _itemId = v);
+            },
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _qty,
+            keyboardType: TextInputType.number,
+            decoration: const InputDecoration(
+              labelText: 'Requested quantity *',
+              border: OutlineInputBorder(),
+            ),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _reason,
+            maxLines: 2,
+            decoration: const InputDecoration(
+              labelText: 'Reason *',
+              hintText: 'e.g. Low stock replenishment',
+              border: OutlineInputBorder(),
+            ),
+          ),
+          if (_error != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(
+                _error!,
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              ),
+            ),
+        ],
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: _saving ? null : () => Navigator.pop(context, false),
+        child: const Text('Cancel'),
+      ),
+      FilledButton(
+        onPressed: _saving
+            ? null
+            : () async {
+                setState(() {
+                  _saving = true;
+                  _error = null;
+                });
+                try {
+                  await widget.service.createPurchaseRequest(
+                    itemId: _itemId,
+                    qtyMilli: ModuleFoundation.parseMilli(_qty.text),
+                    reason: _reason.text,
+                  );
+                  if (context.mounted) Navigator.pop(context, true);
+                } catch (e) {
+                  if (mounted) {
+                    setState(() {
+                      _error = '$e';
+                      _saving = false;
+                    });
+                  }
+                }
+              },
+        child: Text(_saving ? 'Saving...' : 'Submit PR'),
+      ),
+    ],
+  );
+}
+
+class _InspectGrnDialog extends StatefulWidget {
+  const _InspectGrnDialog({
+    required this.documentNo,
+    required this.orderedMilli,
+  });
+  final String documentNo;
+  final int orderedMilli;
+
+  @override
+  State<_InspectGrnDialog> createState() => _InspectGrnDialogState();
+}
+
+class _InspectGrnDialogState extends State<_InspectGrnDialog> {
+  late final TextEditingController _accepted = TextEditingController(
+    text: ModuleFoundation.quantity(widget.orderedMilli),
+  );
+  final _reason = TextEditingController(text: 'Physically verified at counter');
+  bool _verified = true;
+  String? _error;
+
+  @override
+  void dispose() {
+    _accepted.dispose();
+    _reason.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: Text('Inspect ${widget.documentNo}'),
+    content: SingleChildScrollView(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          CheckboxListTile(
+            contentPadding: EdgeInsets.zero,
+            value: _verified,
+            onChanged: (v) => setState(() => _verified = v ?? false),
+            title: const Text('Goods physically inspected & verified'),
+          ),
+          TextField(
+            controller: _accepted,
+            keyboardType: TextInputType.number,
+            decoration: InputDecoration(
+              labelText:
+                  'Accepted qty (max ${ModuleFoundation.quantity(widget.orderedMilli)}) *',
+              helperText: 'Enter less than ordered for partial receipt',
+              border: const OutlineInputBorder(),
+            ),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _reason,
+            maxLines: 2,
+            decoration: const InputDecoration(
+              labelText: 'Inspection note *',
+              border: OutlineInputBorder(),
+            ),
+          ),
+          if (_error != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(
+                _error!,
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              ),
+            ),
+        ],
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Cancel'),
+      ),
+      FilledButton(
+        onPressed: () {
+          try {
+            final acceptedMilli = ModuleFoundation.parseMilli(_accepted.text);
+            if (acceptedMilli <= 0 || acceptedMilli > widget.orderedMilli) {
+              setState(() => _error = 'Accepted qty must be between 1 and ordered qty.');
+              return;
+            }
+            if (_reason.text.trim().isEmpty) {
+              setState(() => _error = 'Inspection note is required.');
+              return;
+            }
+            Navigator.pop(context, (
+              verified: _verified,
+              acceptedMilli: acceptedMilli,
+              reason: _reason.text.trim(),
+            ));
+          } catch (e) {
+            setState(() => _error = '$e');
+          }
+        },
+        child: const Text('Accept receipt'),
+      ),
+    ],
+  );
+}
+
+class _CaptureInvoiceDialog extends StatefulWidget {
+  const _CaptureInvoiceDialog({
+    required this.documentNo,
+    required this.allowAdditionalCharges,
+  });
+  final String documentNo;
+  final bool allowAdditionalCharges;
+
+  @override
+  State<_CaptureInvoiceDialog> createState() => _CaptureInvoiceDialogState();
+}
+
+class _CaptureInvoiceDialogState extends State<_CaptureInvoiceDialog> {
+  final _bill = TextEditingController();
+  final _charges = TextEditingController(text: '0');
+  final _chargeNote = TextEditingController();
+  String? _error;
+
+  @override
+  void dispose() {
+    _bill.dispose();
+    _charges.dispose();
+    _chargeNote.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: Text('Capture Invoice · ${widget.documentNo}'),
+    content: SingleChildScrollView(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          TextField(
+            controller: _bill,
+            autofocus: true,
+            decoration: const InputDecoration(
+              labelText: 'Supplier bill number *',
+              hintText: 'e.g. SUP-INV-2026-01',
+              border: OutlineInputBorder(),
+            ),
+          ),
+          if (widget.allowAdditionalCharges) ...[
+            const SizedBox(height: 12),
+            TextField(
+              controller: _charges,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(
+                labelText: 'Additional charges ₹ (freight/packing)',
+                border: OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _chargeNote,
+              decoration: const InputDecoration(
+                labelText: 'Charges note (optional)',
+                hintText: 'e.g. Auto transport fee',
+                border: OutlineInputBorder(),
+              ),
+            ),
+          ],
+          if (_error != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(
+                _error!,
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              ),
+            ),
+        ],
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Cancel'),
+      ),
+      FilledButton(
+        onPressed: () {
+          try {
+            if (_bill.text.trim().isEmpty) {
+              setState(() => _error = 'Supplier bill number is required.');
+              return;
+            }
+            final chargesPaise = widget.allowAdditionalCharges &&
+                    _charges.text.trim().isNotEmpty
+                ? ModuleFoundation.parsePaise(_charges.text)
+                : 0;
+            Navigator.pop(context, (
+              bill: _bill.text.trim(),
+              chargesPaise: chargesPaise,
+              note: _chargeNote.text.trim(),
+            ));
+          } catch (e) {
+            setState(() => _error = '$e');
+          }
+        },
+        child: const Text('Save invoice draft'),
+      ),
+    ],
+  );
 }

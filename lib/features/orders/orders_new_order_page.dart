@@ -30,7 +30,10 @@ class OrdersNewOrderPage extends StatefulWidget {
 class _OrdersNewOrderPageState extends State<OrdersNewOrderPage> {
   final Map<int, int> _quantities = {};
   final TextEditingController _search = TextEditingController();
+  final TextEditingController _instructions = TextEditingController();
+  final TextEditingController _deliveryAddress = TextEditingController();
   int? _tableId;
+  String _fulfillmentMode = 'PARCEL'; // 'DINE_IN' | 'PARCEL' | 'DELIVERY'
   bool _busy = false;
   bool _loading = false;
 
@@ -38,6 +41,7 @@ class _OrdersNewOrderPageState extends State<OrdersNewOrderPage> {
   void initState() {
     super.initState();
     _tableId = widget.editingTableId;
+    if (_tableId != null) _fulfillmentMode = 'DINE_IN';
     if (widget.editingOrderId != null) _loadExisting();
   }
 
@@ -63,6 +67,8 @@ class _OrdersNewOrderPageState extends State<OrdersNewOrderPage> {
   @override
   void dispose() {
     _search.dispose();
+    _instructions.dispose();
+    _deliveryAddress.dispose();
     super.dispose();
   }
 
@@ -71,6 +77,10 @@ class _OrdersNewOrderPageState extends State<OrdersNewOrderPage> {
   }
 
   void _change(int itemId, int deltaMilli) {
+    if (!widget.snapshot.policy.can(OrdersFunctionKeys.newOrderSelectProduct)) {
+      _message('Product selection is not enabled for your role.');
+      return;
+    }
     setState(() {
       final value = (_quantities[itemId] ?? 0) + deltaMilli;
       if (value <= 0) {
@@ -93,9 +103,16 @@ class _OrdersNewOrderPageState extends State<OrdersNewOrderPage> {
           for (final entry in _quantities.entries)
             OrderItemInput(itemId: entry.key, quantityMilli: entry.value),
         ],
-        tableId: _tableId,
+        tableId: _fulfillmentMode == 'DINE_IN' ? _tableId : null,
         orderId: widget.editingOrderId,
         expectedVersion: widget.editingVersion,
+        fulfillmentMode: _fulfillmentMode,
+        deliveryAddress: _fulfillmentMode == 'DELIVERY'
+            ? _deliveryAddress.text.trim()
+            : null,
+        orderInstructions: _instructions.text.trim().isEmpty
+            ? null
+            : _instructions.text.trim(),
       );
       if (!mounted) return;
       _message('Running order saved locally.');
@@ -185,7 +202,7 @@ class _OrdersNewOrderPageState extends State<OrdersNewOrderPage> {
                   ),
                 ),
 
-              // Horizontal Table / Parcel pills
+              // Horizontal Table / Parcel / Delivery pills
               SizedBox(
                 height: 40,
                 child: ListView(
@@ -195,44 +212,113 @@ class _OrdersNewOrderPageState extends State<OrdersNewOrderPage> {
                       avatar: Icon(
                         Icons.takeout_dining_outlined,
                         size: 16,
-                        color: _tableId == null
+                        color: _fulfillmentMode == 'PARCEL'
                             ? colors.onPrimaryContainer
                             : colors.onSurfaceVariant,
                       ),
                       label: const Text('Parcel'),
-                      selected: _tableId == null,
+                      selected: _fulfillmentMode == 'PARCEL',
                       onSelected: _busy
                           ? null
-                          : (_) => setState(() => _tableId = null),
+                          : (_) => setState(() {
+                              _tableId = null;
+                              _fulfillmentMode = 'PARCEL';
+                            }),
                     ),
-                    for (final table in availableTables) ...[
+                    if (widget.snapshot.policy.can(
+                      OrdersFunctionKeys.newOrderDeliveryFulfillment,
+                    )) ...[
                       const SizedBox(width: 8),
-                      Builder(
-                        builder: (_) {
-                          final id = OrdersService.number(table['resource_id']);
-                          final selected = _tableId == id;
-                          return ChoiceChip(
-                            avatar: Icon(
-                              Icons.table_restaurant_outlined,
-                              size: 16,
-                              color: selected
-                                  ? colors.onPrimaryContainer
-                                  : const Color(0xFF15803D),
-                            ),
-                            label: Text(
-                              '${table['resource_name']} (${OrdersService.tableCapacity(table)})',
-                            ),
-                            selected: selected,
-                            onSelected: _busy
-                                ? null
-                                : (_) => setState(() => _tableId = id),
-                          );
-                        },
+                      ChoiceChip(
+                        avatar: Icon(
+                          Icons.delivery_dining_outlined,
+                          size: 16,
+                          color: _fulfillmentMode == 'DELIVERY'
+                              ? colors.onPrimaryContainer
+                              : colors.primary,
+                        ),
+                        label: const Text('Delivery'),
+                        selected: _fulfillmentMode == 'DELIVERY',
+                        onSelected: _busy
+                            ? null
+                            : (_) => setState(() {
+                                _tableId = null;
+                                _fulfillmentMode = 'DELIVERY';
+                              }),
                       ),
                     ],
+                    if (widget.snapshot.policy.can(
+                      OrdersFunctionKeys.newOrderSelectTable,
+                    ))
+                      for (final table in availableTables) ...[
+                        const SizedBox(width: 8),
+                        Builder(
+                          builder: (_) {
+                            final id = OrdersService.number(
+                              table['resource_id'],
+                            );
+                            final selected =
+                                _fulfillmentMode == 'DINE_IN' && _tableId == id;
+                            return ChoiceChip(
+                              avatar: Icon(
+                                Icons.table_restaurant_outlined,
+                                size: 16,
+                                color: selected
+                                    ? colors.onPrimaryContainer
+                                    : const Color(0xFF15803D),
+                              ),
+                              label: Text(
+                                '${table['resource_name']} (${OrdersService.tableCapacity(table)})',
+                              ),
+                              selected: selected,
+                              onSelected: _busy
+                                  ? null
+                                  : (_) => setState(() {
+                                      _tableId = id;
+                                      _fulfillmentMode = 'DINE_IN';
+                                    }),
+                            );
+                          },
+                        ),
+                      ],
                   ],
                 ),
               ),
+              if (_fulfillmentMode == 'DELIVERY' &&
+                  widget.snapshot.policy.can(
+                    OrdersFunctionKeys.newOrderDeliveryFulfillment,
+                  )) ...[
+                const SizedBox(height: 8),
+                SizedBox(
+                  height: 40,
+                  child: TextField(
+                    controller: _deliveryAddress,
+                    decoration: const InputDecoration(
+                      hintText: 'Delivery address / phone note...',
+                      prefixIcon: Icon(Icons.location_on_outlined, size: 18),
+                      isDense: true,
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                ),
+              ],
+              if (widget.snapshot.policy.can(
+                OrdersFunctionKeys.newOrderItemInstructions,
+              )) ...[
+                const SizedBox(height: 8),
+                SizedBox(
+                  height: 40,
+                  child: TextField(
+                    controller: _instructions,
+                    decoration: const InputDecoration(
+                      hintText: 'Kitchen / item instructions (optional)...',
+                      prefixIcon: Icon(Icons.edit_note_outlined, size: 18),
+                      isDense: true,
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                ),
+              ],
               const SizedBox(height: 10),
 
               // Compact Search field

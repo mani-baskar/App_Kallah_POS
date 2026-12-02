@@ -23,46 +23,62 @@ class OrdersOverviewPage extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
+    final p = snapshot.policy;
     final total = snapshot.open.fold<int>(
       0,
       (sum, row) => sum + OrdersService.number(row['total_paise']),
     );
     final occupied = snapshot.occupiedTables;
     final available = (snapshot.activeTables - occupied).clamp(0, 999999);
+    final breakdown = snapshot.pendingBreakdown;
+    final delayed = snapshot.delayedOrders();
 
     final tiles = <(String, String, String, IconData, Color, String)>[
-      (
-        'Running orders',
-        snapshot.open.length.toString(),
-        'Active tickets',
-        Icons.receipt_long_rounded,
-        colors.primary,
-        'live',
-      ),
-      (
-        'Occupied tables',
-        occupied.toString(),
-        'Currently dining',
-        Icons.table_restaurant_rounded,
-        const Color(0xFFDC2626),
-        'tables',
-      ),
-      (
-        'Free tables',
-        available.toString(),
-        'Ready to seat',
-        Icons.event_seat_rounded,
-        const Color(0xFF15803D),
-        'tables',
-      ),
-      (
-        'Open value',
-        OrdersService.money(total),
-        'Unbilled total',
-        Icons.currency_rupee_rounded,
-        const Color(0xFFD97706),
-        'live',
-      ),
+      if (p.can(OrdersFunctionKeys.overviewOpen))
+        (
+          'Running orders',
+          snapshot.open.length.toString(),
+          'Active tickets',
+          Icons.receipt_long_rounded,
+          colors.primary,
+          'live',
+        ),
+      if (p.can(OrdersFunctionKeys.overviewOccupiedTables))
+        (
+          'Occupied tables',
+          occupied.toString(),
+          '$available free · dining now',
+          Icons.table_restaurant_rounded,
+          const Color(0xFFDC2626),
+          'tables',
+        ),
+      if (p.can(OrdersFunctionKeys.overviewPendingBreakdown))
+        (
+          'Pending KOTs',
+          '${(breakdown['NEW'] ?? 0) + (breakdown['PREPARING'] ?? 0)}',
+          'New ${breakdown['NEW'] ?? 0} · Prep ${breakdown['PREPARING'] ?? 0} · Ready ${breakdown['READY'] ?? 0}',
+          Icons.soup_kitchen_rounded,
+          const Color(0xFFD97706),
+          'kitchen',
+        ),
+      if (p.can(OrdersFunctionKeys.overviewDelayedAlert))
+        (
+          'Delayed alerts',
+          '${delayed.length}',
+          delayed.isEmpty ? 'All on time (<20m)' : 'Open >20m · Check KOT',
+          Icons.timer_outlined,
+          delayed.isEmpty ? const Color(0xFF15803D) : const Color(0xFFDC2626),
+          'kitchen',
+        )
+      else if (p.can(OrdersFunctionKeys.overviewOpen))
+        (
+          'Open value',
+          OrdersService.money(total),
+          'Unbilled total',
+          Icons.currency_rupee_rounded,
+          const Color(0xFFD97706),
+          'live',
+        ),
     ];
 
     return ListView(

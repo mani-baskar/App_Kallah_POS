@@ -90,15 +90,47 @@ class _OrdersPageState extends State<OrdersPage> {
       ];
 
   bool _tabAllowed(ModulePolicySnapshot p, String id) => switch (id) {
-        'overview' => p.can(OrdersFunctionKeys.overviewOpen),
-        'new' => p.can(OrdersFunctionKeys.newOrderCreate),
-        'live' => p.can(OrdersFunctionKeys.liveOrdersList),
-        'tables' => p.can(OrdersFunctionKeys.tablesList),
-        'kitchen' => p.can(OrdersFunctionKeys.kitchenList),
-        'management' => p.can(OrdersFunctionKeys.mgmtTransfer) ||
-            p.can(OrdersFunctionKeys.mgmtMerge) ||
-            p.can(OrdersFunctionKeys.mgmtCancel),
-        'history' => p.can(OrdersFunctionKeys.historyList),
+        'overview' => p.canAny([
+            OrdersFunctionKeys.overviewOpen,
+            OrdersFunctionKeys.overviewPendingBreakdown,
+            OrdersFunctionKeys.overviewDelayedAlert,
+            OrdersFunctionKeys.overviewOccupiedTables,
+          ]),
+        'new' => p.canAny([
+            OrdersFunctionKeys.newOrderCreate,
+            OrdersFunctionKeys.newOrderSelectProduct,
+            OrdersFunctionKeys.newOrderSelectTable,
+            OrdersFunctionKeys.newOrderDeliveryFulfillment,
+          ]),
+        'live' => p.canAny([
+            OrdersFunctionKeys.liveOrdersList,
+            OrdersFunctionKeys.liveOrdersSearchFilter,
+            OrdersFunctionKeys.liveOrdersHandoff,
+          ]),
+        'tables' => p.canAny([
+            OrdersFunctionKeys.tablesList,
+            OrdersFunctionKeys.tablesManage,
+            OrdersFunctionKeys.tablesFloorPlan,
+            OrdersFunctionKeys.tablesReservations,
+          ]),
+        'kitchen' => p.canAny([
+            OrdersFunctionKeys.kitchenList,
+            OrdersFunctionKeys.kitchenGenerateKot,
+            OrdersFunctionKeys.kitchenStage,
+          ]),
+        'management' => p.canAny([
+            OrdersFunctionKeys.mgmtTransfer,
+            OrdersFunctionKeys.mgmtMerge,
+            OrdersFunctionKeys.mgmtCancel,
+            OrdersFunctionKeys.mgmtWaiterAssignment,
+          ]),
+        'history' => p.canAny([
+            OrdersFunctionKeys.historyList,
+            OrdersFunctionKeys.historyCustomerOrders,
+            OrdersFunctionKeys.historyLifecycleTimeline,
+            OrdersFunctionKeys.historyReturnsHandoff,
+            OrdersFunctionKeys.historyReportsHandoff,
+          ]),
         _ => false,
       };
 

@@ -95,7 +95,7 @@ class _OrdersKitchenPageState extends State<OrdersKitchenPage> {
     setState(() => _busy = true);
     Future<void> authorize() async {
       final policy = await widget.service.foundation.loadPolicy();
-      if (!policy.can('orders.kitchen.generate_kot')) {
+      if (!policy.can(OrdersFunctionKeys.kitchenGenerateKot)) {
         throw StateError('Kitchen printing access denied');
       }
     }

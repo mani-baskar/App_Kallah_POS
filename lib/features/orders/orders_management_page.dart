@@ -168,6 +168,7 @@ class _OrdersManagementPageState extends State<OrdersManagementPage> {
     final canTransfer = p.can(OrdersFunctionKeys.mgmtTransfer);
     final canMerge = p.can(OrdersFunctionKeys.mgmtMerge);
     final canCancel = p.can(OrdersFunctionKeys.mgmtCancel);
+    final canAssignWaiter = p.can(OrdersFunctionKeys.mgmtWaiterAssignment);
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
@@ -253,7 +254,9 @@ class _OrdersManagementPageState extends State<OrdersManagementPage> {
                                 ),
                               ),
                               Text(
-                                tableLabel,
+                                widget.snapshot.waiterFor(order).isEmpty
+                                    ? tableLabel
+                                    : '$tableLabel · Waiter: ${widget.snapshot.waiterFor(order)}',
                                 style: theme.textTheme.bodySmall?.copyWith(
                                   color: colors.onSurfaceVariant,
                                 ),
@@ -276,6 +279,76 @@ class _OrdersManagementPageState extends State<OrdersManagementPage> {
                       spacing: 8,
                       runSpacing: 8,
                       children: [
+                        if (canAssignWaiter)
+                          OutlinedButton.icon(
+                            onPressed: _busy
+                                ? null
+                                : () async {
+                                    final messenger = ScaffoldMessenger.of(
+                                      context,
+                                    );
+                                    final ctrl = TextEditingController(
+                                      text: widget.snapshot.waiterFor(order),
+                                    );
+                                    final ok = await showDialog<bool>(
+                                      context: context,
+                                      builder: (ctx) => AlertDialog(
+                                        title: Text('Assign Waiter · $code'),
+                                        content: TextField(
+                                          controller: ctrl,
+                                          autofocus: true,
+                                          decoration: const InputDecoration(
+                                            labelText: 'Waiter / Server Name *',
+                                            border: OutlineInputBorder(),
+                                          ),
+                                        ),
+                                        actions: [
+                                          TextButton(
+                                            onPressed: () =>
+                                                Navigator.pop(ctx, false),
+                                            child: const Text('Cancel'),
+                                          ),
+                                          FilledButton(
+                                            onPressed: () =>
+                                                Navigator.pop(ctx, true),
+                                            child: const Text('Assign'),
+                                          ),
+                                        ],
+                                      ),
+                                    );
+                                    final name = ctrl.text.trim();
+                                    ctrl.dispose();
+                                    if (ok == true &&
+                                        name.isNotEmpty &&
+                                        mounted) {
+                                      setState(() => _busy = true);
+                                      try {
+                                        await widget.service.assignWaiter(
+                                          orderId: OrdersService.number(
+                                            order['sale_id'],
+                                          ),
+                                          waiterName: name,
+                                        );
+                                        widget.onChanged();
+                                      } catch (e) {
+                                        if (mounted) {
+                                          messenger.showSnackBar(
+                                            SnackBar(content: Text('$e')),
+                                          );
+                                        }
+                                      } finally {
+                                        if (mounted) {
+                                          setState(() => _busy = false);
+                                        }
+                                      }
+                                    }
+                                  },
+                            icon: const Icon(Icons.person_outline, size: 17),
+                            label: const Text('Assign Waiter'),
+                            style: OutlinedButton.styleFrom(
+                              visualDensity: VisualDensity.compact,
+                            ),
+                          ),
                         if (canTransfer)
                           OutlinedButton.icon(
                             onPressed: _busy ? null : () => _transfer(order),

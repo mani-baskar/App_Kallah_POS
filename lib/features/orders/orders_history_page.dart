@@ -34,6 +34,11 @@ class _OrdersHistoryPageState extends State<OrdersHistoryPage> {
     final total = OrdersService.money(
       OrdersService.number(row['total_paise']),
     );
+    final p = widget.snapshot.policy;
+    final canTimeline = p.can(OrdersFunctionKeys.historyLifecycleTimeline);
+    final canReturns =
+        p.can(OrdersFunctionKeys.historyReturnsHandoff) &&
+        '${row['status'] ?? ''}'.toUpperCase() == 'POSTED';
     await showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -52,10 +57,23 @@ class _OrdersHistoryPageState extends State<OrdersHistoryPage> {
         ),
         content: SizedBox(
           width: 450,
-          child: FutureBuilder<List<Map<String, Object?>>>(
-            future: widget.service.orderLines(
-              OrdersService.number(row['sale_id']),
-            ),
+          child: FutureBuilder<
+            ({
+              List<Map<String, Object?>> lines,
+              List<Map<String, Object?>> timeline,
+            })
+          >(
+            future: () async {
+              final lines = await widget.service.orderLines(
+                OrdersService.number(row['sale_id']),
+              );
+              final timeline = canTimeline
+                  ? await widget.service.orderLifecycleTimeline(
+                      '${row['sale_uid'] ?? ''}',
+                    )
+                  : const <Map<String, Object?>>[];
+              return (lines: lines, timeline: timeline);
+            }(),
             builder: (context, result) {
               if (result.hasError) return Text(result.error.toString());
               if (!result.hasData) {
@@ -64,35 +82,79 @@ class _OrdersHistoryPageState extends State<OrdersHistoryPage> {
                   child: Center(child: CircularProgressIndicator()),
                 );
               }
-              final lines = result.requireData;
-              return ListView.separated(
-                shrinkWrap: true,
-                itemCount: lines.length,
-                separatorBuilder: (_, _) => const Divider(height: 1),
-                itemBuilder: (_, i) {
-                  final line = lines[i];
-                  return ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: Text(
-                      '${line['item_name_snapshot']}',
-                      style: const TextStyle(fontWeight: FontWeight.w600),
-                    ),
-                    subtitle: Text(
-                      '${OrdersService.quantity(OrdersService.number(line['qty_milli']))} ${line['unit_code_snapshot'] ?? ''}',
-                    ),
-                    trailing: Text(
-                      OrdersService.money(
-                        OrdersService.number(line['line_total_paise']),
+              final lines = result.requireData.lines;
+              final timeline = result.requireData.timeline;
+              return SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    for (final line in lines)
+                      ListTile(
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(
+                          '${line['item_name_snapshot']}',
+                          style: const TextStyle(fontWeight: FontWeight.w600),
+                        ),
+                        subtitle: Text(
+                          '${OrdersService.quantity(OrdersService.number(line['qty_milli']))} ${line['unit_code_snapshot'] ?? ''}',
+                        ),
+                        trailing: Text(
+                          OrdersService.money(
+                            OrdersService.number(line['line_total_paise']),
+                          ),
+                          style: const TextStyle(fontWeight: FontWeight.w700),
+                        ),
                       ),
-                      style: const TextStyle(fontWeight: FontWeight.w700),
-                    ),
-                  );
-                },
+                    if (canTimeline && timeline.isNotEmpty) ...[
+                      const Divider(),
+                      const Text(
+                        'Lifecycle Timeline',
+                        style: TextStyle(fontWeight: FontWeight.w800),
+                      ),
+                      const SizedBox(height: 6),
+                      for (final step in timeline)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 4),
+                          child: Text(
+                            '• ${step['step_kind']} (${step['state']})'
+                            '${'${step['counterparty_ref'] ?? ''}'.isEmpty ? '' : ' · ${step['counterparty_ref']}'}',
+                            style: Theme.of(ctx).textTheme.bodySmall,
+                          ),
+                        ),
+                    ],
+                  ],
+                ),
               );
             },
           ),
         ),
         actions: [
+          if (canReturns)
+            OutlinedButton.icon(
+              onPressed: () async {
+                final nav = Navigator.of(ctx);
+                final messenger = ScaffoldMessenger.of(context);
+                try {
+                  final handoff = await widget.service.returnsHandoff(
+                    OrdersService.number(row['sale_id']),
+                  );
+                  nav.pop();
+                  messenger.showSnackBar(
+                    SnackBar(
+                      content: Text(
+                        'Returns handoff ready for $code (${handoff.lines.length} line(s)).',
+                      ),
+                    ),
+                  );
+                } catch (e) {
+                  messenger.showSnackBar(SnackBar(content: Text('$e')));
+                }
+              },
+              icon: const Icon(Icons.assignment_return_outlined, size: 16),
+              label: const Text('Returns Handoff'),
+            ),
           TextButton(
             onPressed: () => Navigator.pop(ctx),
             child: const Text('Close'),
@@ -122,11 +184,39 @@ class _OrdersHistoryPageState extends State<OrdersHistoryPage> {
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
       children: [
-        Text(
-          'Order History',
-          style: theme.textTheme.titleLarge?.copyWith(
-            fontWeight: FontWeight.w800,
-          ),
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                'Order History',
+                style: theme.textTheme.titleLarge?.copyWith(
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ),
+            if (widget.snapshot.policy.can(
+              OrdersFunctionKeys.historyReportsHandoff,
+            ))
+              OutlinedButton.icon(
+                onPressed: () async {
+                  final messenger = ScaffoldMessenger.of(context);
+                  try {
+                    final summary = await widget.service.reportsSummary();
+                    messenger.showSnackBar(
+                      SnackBar(
+                        content: Text(
+                          'Orders summary: ${summary['posted_count']} completed (${OrdersService.money(summary['posted_paise'] ?? 0)}) · ${summary['open_count']} open · ${summary['void_count']} void',
+                        ),
+                      ),
+                    );
+                  } catch (e) {
+                    messenger.showSnackBar(SnackBar(content: Text('$e')));
+                  }
+                },
+                icon: const Icon(Icons.bar_chart_outlined, size: 17),
+                label: const Text('Reports'),
+              ),
+          ],
         ),
         const SizedBox(height: 10),
         SingleChildScrollView(

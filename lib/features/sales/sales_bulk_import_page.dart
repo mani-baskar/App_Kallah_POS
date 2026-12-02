@@ -27,6 +27,8 @@ class _SalesBulkImportPageState extends State<SalesBulkImportPage> {
   int? _upiStatementBytes;
   bool _checking = true;
   bool _busy = false;
+  bool _canImport = false;
+  bool _canReconcile = false;
 
   @override
   void initState() {
@@ -36,15 +38,19 @@ class _SalesBulkImportPageState extends State<SalesBulkImportPage> {
 
   Future<void> _check() async {
     String? error;
+    var canImport = false;
+    var canReconcile = false;
     try {
       final policy = await widget.service.foundation.loadPolicy();
+      canImport = policy.can(SalesFunctionKeys.bulkImport);
+      canReconcile = policy.can(SalesFunctionKeys.importReconcilePayments);
       if (policy.deviceLocked) {
         error = 'This device is locked. Contact your owner/admin.';
       } else if (!policy.moduleEnabled) {
         error = 'Sales & Billing module is disabled for this branch.';
       } else if (policy.accessError != null) {
         error = policy.accessError;
-      } else if (!policy.can(SalesFunctionKeys.bulkImport)) {
+      } else if (!canImport && !canReconcile) {
         error = 'Bulk Sales Import is not enabled for your role or plan.';
       }
     } catch (e) {
@@ -53,6 +59,8 @@ class _SalesBulkImportPageState extends State<SalesBulkImportPage> {
     if (!mounted) return;
     setState(() {
       _checking = false;
+      _canImport = canImport;
+      _canReconcile = canReconcile;
       _accessProblem = error;
     });
   }
@@ -139,12 +147,13 @@ class _SalesBulkImportPageState extends State<SalesBulkImportPage> {
       if (!mounted) return;
       setState(() {
         _draft = null;
-        _message = 'Imported '+count.toString()+' historical invoices locally.';
+        _message = 'Imported $count historical invoices locally.';
       });
       widget.onSaved();
     } catch (error) {
-      if (mounted) setState(() => _message =
-          error.toString()+' · Transaction rolled back.');
+      if (mounted) {
+        setState(() => _message = '$error · Transaction rolled back.');
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -222,41 +231,42 @@ class _SalesBulkImportPageState extends State<SalesBulkImportPage> {
             ),
           ),
         ] else ...[
-          Row(
-            children: [
-              Expanded(
-                child: SizedBox(
-                  height: 44,
-                  child: OutlinedButton.icon(
-                    onPressed: _busy ? null : _sample,
-                    icon: const Icon(Icons.download_outlined, size: 18),
-                    label: const Text('CSV Sample'),
-                    style: OutlinedButton.styleFrom(
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(14),
+          if (_canImport)
+            Row(
+              children: [
+                Expanded(
+                  child: SizedBox(
+                    height: 44,
+                    child: OutlinedButton.icon(
+                      onPressed: _busy ? null : _sample,
+                      icon: const Icon(Icons.download_outlined, size: 18),
+                      label: const Text('CSV Sample'),
+                      style: OutlinedButton.styleFrom(
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
                       ),
                     ),
                   ),
                 ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: SizedBox(
-                  height: 44,
-                  child: FilledButton.icon(
-                    onPressed: _busy ? null : _upload,
-                    icon: const Icon(Icons.upload_file_outlined, size: 18),
-                    label: const Text('Upload CSV'),
-                    style: FilledButton.styleFrom(
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(14),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: SizedBox(
+                    height: 44,
+                    child: FilledButton.icon(
+                      onPressed: _busy ? null : _upload,
+                      icon: const Icon(Icons.upload_file_outlined, size: 18),
+                      label: const Text('Upload CSV'),
+                      style: FilledButton.styleFrom(
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
                       ),
                     ),
                   ),
                 ),
-              ),
-            ],
-          ),
+              ],
+            ),
           if (_busy)
             const Padding(
               padding: EdgeInsets.only(top: 10),
@@ -318,8 +328,9 @@ class _SalesBulkImportPageState extends State<SalesBulkImportPage> {
               ),
             ),
           ],
-          const SizedBox(height: 16),
-          Card(
+          if (_canReconcile) ...[
+            const SizedBox(height: 16),
+            Card(
             elevation: 0,
             color: colors.surfaceContainerLow,
             shape: RoundedRectangleBorder(
@@ -445,8 +456,9 @@ class _SalesBulkImportPageState extends State<SalesBulkImportPage> {
                   ],
                 ],
               ),
+              ),
             ),
-          ),
+          ],
         ],
         if (_message != null) ...[
           const SizedBox(height: 12),
