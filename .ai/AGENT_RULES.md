@@ -89,6 +89,20 @@ For future work, keep module-specific screens and functionality in the correspon
 - An approved table rename must update CREATE/ALTER SQL, foreign-key references, runtime SQL, triggers, indexes where their definitions reference the table, and queued `table_name` values. Preserve records and verify foreign keys; never use uninstall/reinstall or DROP/CREATE as a migration substitute.
 - Increment the SQLite schema version for a rename and support both fresh installation and in-place migration from the previous version.
 
+### 5.2 Sync v2 schema version & Hosting compatibility rule (mandatory — added 2026-12-02)
+
+- **Current SQLite schema version:** `DatabaseTables.version = 9` (`lib/core/database/database_tables.dart`).
+- **Why this rule exists:** `InfrastructureEngine.checkCompatibility()` (`lib/core/common/sync/infrastructure/infrastructure_engine.dart`) enforces `schema_min <= DatabaseTables.version <= schema_max` against Hosting `GET /api/v1/sync/v2/capabilities`. If `DatabaseTables.version` is bumped above Hosting's `V2_SCHEMA_MAX` (even for local-only tables such as notification tables), `checkCompatibility()` fails closed (`Contract: 2 · v2 Business Writes: Disabled · Enabled v2 Domains: None reported`) and **halts all v2 multi-device PUSH/PULL sync** across Owner, Manager, and Employee devices.
+- **Mandatory checklist whenever `DatabaseTables.version` is increased:**
+  1. **Coordinate Hosting `V2_SCHEMA_MAX`:** Update `V2_SCHEMA_MAX` in Hosting `api.kallah.in/Publish/app/modules/sync/service.py` to `>= DatabaseTables.version` (keep `V2_SCHEMA_MIN = 7` for backward compatibility unless explicitly deprecating older builds).
+  2. **Document in BOTH handbooks:** Record the schema bump (`vOld -> vNew`, date, and reason) in this section (`5.2`) AND in Hosting `api.kallah.in/Publish/.ai/ChatGPTHandBook.md`.
+  3. **Notify the user for Hosting deployment:** Explicitly remind the user to deploy `app/modules/sync/service.py` and restart Passenger on Hosting so live multi-device Sync v2 stays enabled.
+- **Sync v2 command payload contract rule:**
+  - Whenever any POS module writes a new `action` or `fields` shape to `syn_replica_commands` (`ModuleFoundation.commitEnvelope` / `saveBranchParty`), verify the corresponding `_v2_apply_<domain>` handler in Hosting `app/modules/sync/service.py` accepts that `action` and normalizes/validates the payload. A `REJECTED` receipt blocks all subsequent `local_seq` commands for that `(aggregate_kind, aggregate_uid)`.
+- **Schema version log:**
+  - `v7` (2026-11-22): Three-letter table naming standard + Sync v2 foundation.
+  - `v8–v9` (2026-11-26 / 2026-12-02): Local notification engine tables (Phase 1 & 2A); Hosting `V2_SCHEMA_MAX` updated `7 -> 9` + `_normalize_v2_customer_fields` added in `app/modules/sync/service.py`.
+
 ## 6. UI reuse and performance
 
 - Reuse common headers, theme tokens, widgets and navigation across features wherever applicable.
