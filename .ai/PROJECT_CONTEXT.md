@@ -2088,3 +2088,18 @@ Final APK/device verification for this update:
   final queue/transport inspection. Do not claim emulator queue convergence.
 - No Windows build or full regression suite was run for this follow-up; no
   R2 upload, release deployment, Hosting SQL or other repository edit occurred.
+
+Subsequent unlock / API approval checkpoint:
+
+- User unlocked the cold-booted emulator. Its updated app remains activated;
+  TLS now succeeds and v2 capabilities are compatible. Manual Sync truthfully
+  reports snapshot_blocked_by_local_work, legacy_reconciliation_required:54
+  and unresolved_commands. Database counts remain 54 legacy PENDING and
+  162 APPLIED / 36 CONFLICT / 10 PENDING commands; foreign-key check is clean.
+  Transport repair is verified; historical business reconciliation is not done.
+- User separately approved exactly three existing Publish files:
+  app/modules/sync/service.py, .ai/tests/test_operational_sync.py and
+  .ai/ChatGPTHandBook.md. API implementation continues under that scope. No
+  Hosting SQL, deployment, schema change or Admin modification was authorized.
+  Read the Publish handbook for incremental API progress; do not infer that
+  earlier proposed API work is finished or that pushed source is live.
