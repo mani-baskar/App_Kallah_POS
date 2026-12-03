@@ -2235,7 +2235,7 @@ void main() {
   });
 
   testWidgets(
-      'AdministrationPage preserves Template 04 with 7 fixed tabs and navigates cleanly',
+      'AdministrationPage uses compact text pills with 7 fixed tabs and navigates cleanly',
       (WidgetTester tester) async {
     final folder = Directory.systemTemp.createTempSync('kallah_admin_ui_');
     final database = AppDatabase(
@@ -2254,7 +2254,7 @@ void main() {
       final nav = tester.widget<UiSubModuleNavigation<void>>(
         find.byKey(const ValueKey('admin-submodule-navigation')),
       );
-      expect(nav.style, UiSubModuleStyle.underlinedTabs);
+      expect(nav.style, UiSubModuleStyle.compactPills);
       expect(nav.reorderable, isFalse);
       expect(nav.items.map((s) => s.id).toList(), [
         'overview',

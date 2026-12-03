@@ -1127,7 +1127,7 @@ class _DashboardPageState extends State<DashboardPage> {
       builder: (context, limits) => UiSubModuleNavigation<void>(
         key: const ValueKey('dashboard-submodules'),
         items: items,
-        style: UiSubModuleStyle.iconLabelTabs,
+        style: UiSubModuleStyle.compactPills,
         selectedId: activeId,
         reorderable: false,
         contentHeight: limits.maxHeight.isFinite

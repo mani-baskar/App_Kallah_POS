@@ -184,6 +184,7 @@ enum UiSubModuleStyle {
   cinematicPoster,
   centerHeadlinePoster,
   editorialStripPoster,
+  compactPills,
 }
 
 extension UiSubModuleStyleInfo on UiSubModuleStyle {
@@ -225,6 +226,7 @@ extension UiSubModuleStyleInfo on UiSubModuleStyle {
     UiSubModuleStyle.cinematicPoster => 'sub_cinematic_poster',
     UiSubModuleStyle.centerHeadlinePoster => 'sub_center_headline_poster',
     UiSubModuleStyle.editorialStripPoster => 'sub_editorial_strip_poster',
+    UiSubModuleStyle.compactPills => 'sub_compact_pills',
   };
 
   String get title => switch (this) {
@@ -245,5 +247,6 @@ extension UiSubModuleStyleInfo on UiSubModuleStyle {
     UiSubModuleStyle.cinematicPoster => 'Cinematic Poster',
     UiSubModuleStyle.centerHeadlinePoster => 'Center Headline Poster',
     UiSubModuleStyle.editorialStripPoster => 'Editorial Strip Poster',
+    UiSubModuleStyle.compactPills => 'Compact Text Pills (Justified)',
   };
 }

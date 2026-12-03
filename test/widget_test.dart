@@ -1469,10 +1469,12 @@ void main() {
   });
 
 
-  testWidgets('Administration uses Template 04 with seven fixed pages',
+  testWidgets('Administration uses compact text pills with seven fixed pages',
       (WidgetTester tester) async {
     sqfliteFfiInit();
-    final folder = await Directory.systemTemp.createTemp('kallah_admin_nav_');
+    final folder = (await tester.runAsync(
+      () => Directory.systemTemp.createTemp('kallah_admin_nav_'),
+    ))!;
     final database = AppDatabase(
       databaseFactory: databaseFactoryFfiNoIsolate,
       databasePath: path.join(folder.path, 'admin_nav.db'),
@@ -1488,7 +1490,7 @@ void main() {
       final navigation = tester.widget<UiSubModuleNavigation<void>>(
         find.byKey(const ValueKey('admin-submodule-navigation')),
       );
-      expect(navigation.style, UiSubModuleStyle.underlinedTabs);
+      expect(navigation.style, UiSubModuleStyle.compactPills);
       expect(navigation.reorderable, isFalse);
       expect(navigation.items.map((section) => section.id).toList(), [
         'overview',
@@ -1529,8 +1531,10 @@ void main() {
       expect(tester.takeException(), isNull);
     } finally {
       await tester.pumpWidget(const SizedBox.shrink());
-      await database.close();
-      await folder.delete(recursive: true);
+      await tester.runAsync(() async {
+        await database.close();
+        await folder.delete(recursive: true);
+      });
     }
   });
 

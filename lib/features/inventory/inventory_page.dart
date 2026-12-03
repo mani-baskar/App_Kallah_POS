@@ -310,7 +310,7 @@ class _InventoryPageState extends State<InventoryPage> {
           return UiSubModuleNavigation<void>(
             key: const ValueKey('inventory-submodules'),
             items: visibleTabs,
-            style: UiSubModuleStyle.iconLabelTabs,
+            style: UiSubModuleStyle.compactPills,
             selectedId: activeId,
             contentHeight: contentHeight,
             onChanged: (tab) => setState(() {

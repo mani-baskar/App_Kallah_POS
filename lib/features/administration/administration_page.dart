@@ -303,15 +303,15 @@ class _AdministrationPageState extends State<AdministrationPage> {
     if (visibleSections.isEmpty) return const SizedBox.shrink();
     return LayoutBuilder(
       builder: (context, constraints) {
-        // Template 04 uses a 56px tab strip. Give the rest to the real pages,
-        // rather than using the UI Kit's fixed-height gallery preview.
+        // Bounded module pages fill the space below the compact strip;
+        // contentHeight is only a fallback for unbounded previews.
         final available = constraints.maxHeight.isFinite
             ? constraints.maxHeight - 56.0
             : 500.0;
         return UiSubModuleNavigation<void>(
           key: const ValueKey('admin-submodule-navigation'),
           items: visibleSections,
-          style: UiSubModuleStyle.underlinedTabs, // Template 04
+          style: UiSubModuleStyle.compactPills,
           reorderable: false, // Overview must always be first.
           selectedId: _selectedId,
           contentHeight: available > 0 ? available : 1.0,

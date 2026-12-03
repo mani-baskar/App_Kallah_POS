@@ -599,7 +599,7 @@ class _SuppliersPageState extends State<SuppliersPage> {
         builder: (context, c) => UiSubModuleNavigation<void>(
           key: const ValueKey('suppliers-submodules'),
           items: visible,
-          style: UiSubModuleStyle.iconLabelTabs,
+          style: UiSubModuleStyle.compactPills,
           selectedId: activeId,
           contentHeight: c.maxHeight.isFinite
               ? (c.maxHeight - 56).clamp(1.0, 3000.0).toDouble()

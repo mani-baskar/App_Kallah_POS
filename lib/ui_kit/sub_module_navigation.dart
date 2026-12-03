@@ -53,6 +53,8 @@ class _UiSubModuleNavigationState<T> extends State<UiSubModuleNavigation<T>> {
   bool _tabsVisible = true;
   bool _draggingTab = false;
   int _activePointers = 0;
+  List<double> _compactWidths = const [];
+  double _compactHeight = 44;
 
   // All business modules share this rule. Never depend on a label, its
   // translation, or a caller's incoming order to locate Overview.
@@ -177,11 +179,17 @@ class _UiSubModuleNavigationState<T> extends State<UiSubModuleNavigation<T>> {
         }
         center += rowHeight(_selectedIndex) / 2;
       } else {
-        center = 12;
+        final compact = widget.style == UiSubModuleStyle.compactPills;
+        if (compact && _compactWidths.length != items.length) return;
+        final gap = compact ? 4.0 : 8.0;
+        double width(int i) => compact
+            ? _compactWidths[i]
+            : _horizontalWidth(context, items[i]);
+        center = compact ? 8 : 12;
         for (var i = 0; i < _selectedIndex; i++) {
-          center += _horizontalWidth(context, items[i]) + 8;
+          center += width(i) + gap;
         }
-        center += _horizontalWidth(context, items[_selectedIndex]) / 2;
+        center += width(_selectedIndex) / 2;
       }
 
       final target = (center - viewport / 2)
@@ -290,6 +298,7 @@ class _UiSubModuleNavigationState<T> extends State<UiSubModuleNavigation<T>> {
   );
 
   double get _horizontalHeight => switch (widget.style) {
+    UiSubModuleStyle.compactPills => _compactHeight,
     // Templates 02 and 05: taller portrait cards with prominent artwork.
     UiSubModuleStyle.segmentedCards ||
     UiSubModuleStyle.glassCards => 166,
@@ -335,6 +344,206 @@ class _UiSubModuleNavigationState<T> extends State<UiSubModuleNavigation<T>> {
         _ => 116,
       };
 
+  static const _compactLabelStyle = TextStyle(
+    fontSize: 13,
+    height: 1.2,
+    fontWeight: FontWeight.w600,
+  );
+
+  // A single highlight follows the real PageView position, including finger
+  // swipes. Text is measured at the user's font scale rather than truncated.
+  Widget _compactNavigation(List<UiItem<T>> items) => LayoutBuilder(
+    builder: (context, constraints) {
+      final widths = <double>[];
+      final labelStyle = DefaultTextStyle.of(context).style
+          .merge(_compactLabelStyle);
+      final maxLabelWidth = constraints.maxWidth.isFinite
+          ? (constraints.maxWidth - 40).clamp(1.0, double.infinity).toDouble()
+          : double.infinity;
+      var height = 44.0;
+      for (final item in items) {
+        final painter = TextPainter(
+          text: TextSpan(text: item.title, style: labelStyle),
+          textDirection: Directionality.of(context),
+          textScaler: MediaQuery.textScalerOf(context),
+        )..layout(maxWidth: maxLabelWidth);
+        widths.add(
+          (painter.width + 24)
+              .ceilToDouble()
+              .clamp(48.0, double.infinity)
+              .toDouble(),
+        );
+        height = height > painter.height + 16 ? height : painter.height + 16;
+        painter.dispose();
+      }
+      const gap = 4.0;
+      const inset = 8.0;
+      final naturalWidth =
+          widths.fold<double>(0, (sum, width) => sum + width) +
+          gap * (items.length - 1) +
+          inset * 2;
+      final extra =
+          constraints.maxWidth.isFinite && constraints.maxWidth > naturalWidth
+          ? (constraints.maxWidth - naturalWidth) / items.length
+          : 0.0;
+      final nextWidths = widths.map((width) => width + extra).toList();
+      final metricsChanged =
+          _compactWidths.length != nextWidths.length ||
+          List.generate(
+            nextWidths.length,
+            (i) => i,
+          ).any((i) => _compactWidths[i] != nextWidths[i]);
+      _compactWidths = nextWidths;
+      if (metricsChanged) _scheduleActiveTabScroll(jump: true);
+      _compactHeight = height.ceilToDouble();
+      final starts = <double>[];
+      var start = inset;
+      for (final width in _compactWidths) {
+        starts.add(start);
+        start += width + gap;
+      }
+      final colors = Theme.of(context).colorScheme;
+      double extent(int index) =>
+          _compactWidths[index] + (index == items.length - 1 ? 0 : gap);
+
+      Widget tab(int index) {
+        final item = items[index];
+        return SizedBox(
+          width: _compactWidths[index],
+          child: Semantics(
+            button: true,
+            selected: index == _selectedIndex,
+            label: item.title,
+            excludeSemantics: true,
+            onTap: () => _select(index),
+            child: Material(
+              color: Colors.transparent,
+              child: InkWell(
+                key: ValueKey('sub-module-tab-${widget.style.id}-${item.id}'),
+                borderRadius: BorderRadius.circular(_compactHeight / 2),
+                onTap: () => _select(index),
+                child: Center(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    child: AnimatedDefaultTextStyle(
+                      duration: const Duration(milliseconds: 120),
+                      style: labelStyle.copyWith(
+                        color: index == _selectedIndex
+                            ? colors.onPrimaryContainer
+                            : colors.onSurface,
+                      ),
+                      child: Text(item.title, textAlign: TextAlign.center),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      }
+
+      return SizedBox(
+        height: _compactHeight,
+        child: ClipRect(
+          child: SingleChildScrollView(
+            controller: _tabScrollController,
+            scrollDirection: Axis.horizontal,
+            child: SizedBox(
+              width: start - gap + inset,
+              height: _compactHeight,
+              child: AnimatedBuilder(
+                animation: _pageController,
+                builder: (context, _) {
+                  final page =
+                      _pageController.hasClients &&
+                          _pageController.position.hasContentDimensions
+                      ? (_pageController.page ?? _selectedIndex.toDouble())
+                            .clamp(0.0, items.length - 1.0)
+                      : _selectedIndex.toDouble();
+                  final first = page.floor();
+                  final last = page.ceil();
+                  final fraction = page - first;
+                  return Stack(
+                    children: [
+                      PositionedDirectional(
+                        start:
+                            starts[first] +
+                            (starts[last] - starts[first]) * fraction,
+                        width:
+                            _compactWidths[first] +
+                            (_compactWidths[last] - _compactWidths[first]) *
+                                fraction,
+                        top: 4,
+                        bottom: 4,
+                        child: IgnorePointer(
+                          child: DecoratedBox(
+                            key: const ValueKey('sub-module-active-pill'),
+                            decoration: BoxDecoration(
+                              color: colors.primaryContainer,
+                              borderRadius: BorderRadius.circular(
+                                _compactHeight / 2,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      if (widget.reorderable)
+                        ReorderableListView.builder(
+                          scrollDirection: Axis.horizontal,
+                          physics: const NeverScrollableScrollPhysics(),
+                          primary: false,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: inset,
+                          ),
+                          buildDefaultDragHandles: false,
+                          itemExtentBuilder: (index, _) => extent(index),
+                          onReorderStart: _beginTabDrag,
+                          onReorderEnd: _endTabDrag,
+                          onReorderItem: _reorder,
+                          proxyDecorator: (child, index, animation) => Material(
+                            type: MaterialType.transparency,
+                            child: child,
+                          ),
+                          itemCount: items.length,
+                          itemBuilder: (context, index) => Padding(
+                            key: ValueKey(items[index].id),
+                            padding: EdgeInsetsDirectional.only(
+                              end: index == items.length - 1 ? 0 : gap,
+                            ),
+                            child: ReorderableDelayedDragStartListener(
+                              index: index,
+                              enabled: items[index].id != 'overview',
+                              child: tab(index),
+                            ),
+                          ),
+                        )
+                      else
+                        Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: inset,
+                          ),
+                          child: Row(
+                            children: [
+                              for (var index = 0; index < items.length; index++)
+                                Padding(
+                                  padding: EdgeInsetsDirectional.only(
+                                    end: index == items.length - 1 ? 0 : gap,
+                                  ),
+                                  child: tab(index),
+                                ),
+                            ],
+                          ),
+                        ),
+                    ],
+                  );
+                },
+              ),
+            ),
+          ),
+        ),
+      );
+    },
+  );
 
   /// Image-backed poster tabs use the existing UiItem.image model. When an
   /// image is absent (e.g. offline Test previews), theme-based abstract artwork
@@ -724,6 +933,9 @@ class _UiSubModuleNavigationState<T> extends State<UiSubModuleNavigation<T>> {
   }
 
   Widget _horizontalNavigation(List<UiItem<T>> items) {
+    if (widget.style == UiSubModuleStyle.compactPills) {
+      return _compactNavigation(items);
+    }
     const padding = EdgeInsets.symmetric(horizontal: 12, vertical: 5);
     if (!widget.reorderable) {
       return SizedBox(
@@ -886,7 +1098,8 @@ class _UiSubModuleNavigationState<T> extends State<UiSubModuleNavigation<T>> {
           // smoothly into the space vacated by the sliding tab strip.
           // Gallery previews are unbounded, so retain their fixed page height.
           final fillHeight = constraints.maxHeight.isFinite &&
-              constraints.maxHeight >= widget.contentHeight + _horizontalHeight - 1;
+              (widget.style == UiSubModuleStyle.compactPills ||
+              constraints.maxHeight >= widget.contentHeight + _horizontalHeight - 1);
           return Column(
             mainAxisSize: fillHeight ? MainAxisSize.max : MainAxisSize.min,
             children: [

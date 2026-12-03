@@ -1791,3 +1791,54 @@ rows (460 current functions + 104 current parents + 362 disabled legacy keys).
   verification. No direct SQL cleanup, data reset, API/Admin edit, Hosting SQL
   or deployment was performed. Already-installed older apps need this corrected
   build and an online System Sync before their cached catalog is reconciled.
+
+## 2026-12-03 — Compact justified text-only submodule navigation
+
+Owner request: replace the oversized icon tabs across every business module
+with a compact YouTube-like text strip, theme-colored moving selection, and
+justified use of available width. Owner confirmed one horizontally swipeable
+row when labels cannot all fit; do not truncate full titles into ellipses.
+
+- ui_kit/core/ui_styles.dart: append compactPills/sub_compact_pills as template
+  18, preserving all 17 existing style IDs and the separate picker templates.
+  The existing developer template gallery discovers it through enum.values.
+- ui_kit/sub_module_navigation.dart: reuse the existing stable-ID selection,
+  PageController, Overview pinning, permissions, reorder callbacks and idle
+  visibility behavior. New strip is 44 logical pixels at normal text size;
+  text-only tabs have no icons, outlines or per-item accent colors. Distribute
+  spare width across the tabs. Measure full labels with inherited typography
+  and system text scaling; enlarge height only when needed for accessibility.
+  A title wider than the viewport can wrap within its single pill rather than
+  lose words. Use exact measured content width for scrolling so selected long
+  titles become fully visible. One primaryContainer/onPrimaryContainer pill
+  follows the real PageView fraction during taps and swipes. Bounded pages fill
+  the remaining space rather than retain the old 56-pixel strip reservation.
+- Switch the existing *_page.dart entry points in all 16 feature folders:
+  administration, assets, branches, cash, credit_dues, customers, dashboard,
+  employees, expenses, inventory, orders, purchase, reports, returns, sales,
+  suppliers. Existing content, routes and feature/role/branch gates are reused.
+- test/sub_module_navigation_test.dart: add five focused checks for justified
+  geometry/height/no icons and screen-reader activation, long labels at normal
+  and 1.8 text scale, moving
+  selection during animation/swipe, and light/dark theme colors. Register 18
+  stable styles. test/widget_test.dart and sqlite_system_sync_test.dart update
+  the existing Administration expectations; real temporary-directory creation
+  and database cleanup in the widget fixture now run outside fake async.
+
+Basic verification and limits
+
+- New compact checks: 5/5 pass. Administration integration selection: 2/2 pass.
+- Existing focused navigation file: 44 pass, 5 fail. All five failures were also
+  reproduced against committed baseline copies in a temporary harness: old
+  Template 04 distant-title scrolling; horizontal, vertical and accordion drag
+  reordering tests; developer Test-page gallery selection. No assertions were
+  weakened or disabled. This change does not claim those legacy tests pass.
+- Targeted analysis of the component, style registry, tests and 16 module pages:
+  zero errors/warnings; existing informational lints remain. Changed regions
+  formatted; git diff --check passed. No exhaustive business regression suite.
+- Connected Owner emulator: debug hot restart, Inventory overview and Categories
+  selection visually inspected; content swipe moved the active text pill to
+  Categories & Units. Shared source is applied to all modules; not every module
+  workflow was manually exercised. Debug preview is not a newly installed APK
+  or a Windows release build. No database/schema, API/Admin or Hosting changes,
+  dependency additions, R2 publication or deployment were part of this UI task.

@@ -310,7 +310,7 @@ class _OrdersPageState extends State<OrdersPage> {
               return UiSubModuleNavigation<void>(
                 key: const ValueKey('orders-submodules'),
                 items: visibleTabs,
-                style: UiSubModuleStyle.iconLabelTabs,
+                style: UiSubModuleStyle.compactPills,
                 selectedId: activeId,
                 contentHeight: height,
                 onChanged: (tab) => setState(() => _selected = tab.id),

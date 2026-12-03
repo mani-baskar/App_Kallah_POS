@@ -1,6 +1,7 @@
 import 'package:app_kallah_pos/core/common/test_page.dart';
 import 'package:app_kallah_pos/ui_kit/ui_kit.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 const _tabs = <UiItem<int>>[
@@ -30,7 +31,16 @@ Widget _host(
   bool reorderable = true,
   String? selectedId,
   Widget Function(BuildContext, UiItem<int>)? contentBuilder,
+  ThemeData? theme,
+  TextScaler? textScaler,
 }) => MaterialApp(
+  theme: theme,
+  builder: textScaler == null
+      ? null
+      : (context, child) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(textScaler: textScaler),
+          child: child!,
+        ),
   home: Scaffold(
     body: SingleChildScrollView(
       child: UiSubModuleNavigation<int>(
@@ -41,7 +51,8 @@ Widget _host(
         onReorder: onReorder,
         reorderable: reorderable,
         contentHeight: 260,
-        pageBuilder: contentBuilder ??
+        pageBuilder:
+            contentBuilder ??
             (_, item) => Center(child: Text('PAGE ' + item.id)),
       ),
     ),
@@ -62,11 +73,178 @@ Future<void> _longPressAndMove(
 }
 
 void main() {
-  test('sub-module styles have 17 stable unique IDs and preserve old styles', () {
-    expect(UiSubModuleStyle.values, hasLength(17));
+  testWidgets(
+    'Compact pills justify the full width without icons or extra height',
+    (tester) async {
+      final semantics = tester.ensureSemantics();
+      try {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        await tester.pumpWidget(_host(UiSubModuleStyle.compactPills));
+        await tester.pumpAndSettle();
+        final first = tester.getRect(
+          find.byKey(
+            const ValueKey('sub-module-tab-sub_compact_pills-overview'),
+          ),
+        );
+        final last = tester.getRect(
+          find.byKey(const ValueKey('sub-module-tab-sub_compact_pills-orders')),
+        );
+        expect(first.left, closeTo(8, 0.1));
+        expect(last.right, closeTo(382, 0.1));
+        expect(first.height, 44);
+        expect(
+          tester
+              .getSize(find.byKey(const ValueKey('sub-module-tab-strip')))
+              .height,
+          44,
+        );
+        expect(
+          find.descendant(
+            of: find.byKey(const ValueKey('sub-module-tab-strip')),
+            matching: find.byType(Icon),
+          ),
+          findsNothing,
+        );
+        final sales = tester.getSemantics(
+          find.byKey(const ValueKey('sub-module-tab-sub_compact_pills-sales')),
+        );
+        sales.owner!.performAction(
+          sales.id,
+          SemanticsAction.tap,
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('PAGE sales'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      } finally {
+        semantics.dispose();
+      }
+    },
+  );
+
+  for (final scale in [1.0, 1.8]) {
+    testWidgets(
+      'Compact pills show full selected long label at text scale $scale',
+      (tester) async {
+        tester.view.physicalSize = const Size(430, 844);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        await tester.pumpWidget(
+          _host(
+            UiSubModuleStyle.compactPills,
+            items: _adminTitles,
+            selectedId: 'system_maintenance',
+            textScaler: TextScaler.linear(scale),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final tab = find.byKey(
+          const ValueKey('sub-module-tab-sub_compact_pills-system_maintenance'),
+        );
+        final rect = tester.getRect(tab);
+        expect(rect.left, greaterThanOrEqualTo(0));
+        expect(rect.right, lessThanOrEqualTo(430));
+        final label = find.descendant(
+          of: tab,
+          matching: find.text('System & Maintenance'),
+        );
+        expect(
+          tester.renderObject<RenderParagraph>(label).didExceedMaxLines,
+          isFalse,
+        );
+        expect(
+          tester
+              .getRect(find.byKey(const ValueKey('sub-module-active-pill')))
+              .left,
+          closeTo(rect.left, 0.5),
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
+  testWidgets('Compact pill slides between tabs and follows a content swipe', (
+    tester,
+  ) async {
+    await tester.pumpWidget(_host(UiSubModuleStyle.compactPills));
+    await tester.pumpAndSettle();
+    final pill = find.byKey(const ValueKey('sub-module-active-pill'));
+    final before = tester.getRect(pill);
+    final sales = find.byKey(
+      const ValueKey('sub-module-tab-sub_compact_pills-sales'),
+    );
+    final target = tester.getRect(sales);
+    await tester.tap(sales);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 60));
+    final between = tester.getRect(pill);
+    expect(between.left, greaterThan(before.left));
+    expect(between.left, lessThan(target.left));
+    await tester.pumpAndSettle();
+    expect(tester.getRect(pill).left, closeTo(target.left, 0.5));
+    await tester.drag(find.byType(PageView), const Offset(-600, 0));
+    await tester.pumpAndSettle();
+    final orders = tester.getRect(
+      find.byKey(const ValueKey('sub-module-tab-sub_compact_pills-orders')),
+    );
+    expect(tester.getRect(pill).left, closeTo(orders.left, 0.5));
+    expect(find.text('PAGE orders'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'Compact pill follows theme colors and ignores item accent colors',
+    (tester) async {
+      for (final brightness in Brightness.values) {
+        final scheme = ColorScheme.fromSeed(
+          seedColor: Colors.teal,
+          brightness: brightness,
+        );
+        await tester.pumpWidget(
+          _host(
+            UiSubModuleStyle.compactPills,
+            theme: ThemeData(colorScheme: scheme),
+            items: [
+              const UiItem(
+                id: 'overview',
+                title: 'Overview',
+                color: Colors.red,
+              ),
+              _tabs[1],
+            ],
+          ),
+        );
+        await tester.pumpAndSettle();
+        final box = tester.widget<DecoratedBox>(
+          find.byKey(const ValueKey('sub-module-active-pill')),
+        );
+        expect(
+          (box.decoration as BoxDecoration).color,
+          scheme.primaryContainer,
+        );
+        final label = find.descendant(
+          of: find.byKey(
+            const ValueKey('sub-module-tab-sub_compact_pills-overview'),
+          ),
+          matching: find.byType(AnimatedDefaultTextStyle),
+        );
+        expect(
+          tester.widget<AnimatedDefaultTextStyle>(label).style.color,
+          scheme.onPrimaryContainer,
+        );
+        expect(tester.takeException(), isNull);
+      }
+    },
+  );
+
+  test('sub-module styles have 18 stable unique IDs and preserve old styles', () {
+    expect(UiSubModuleStyle.values, hasLength(18));
     expect(
       UiSubModuleStyle.values.map((style) => style.id).toSet(),
-      hasLength(17),
+      hasLength(18),
     );
     expect(UiSubModuleStyle.values.where((style) => style.isVertical),
         hasLength(7));

@@ -309,7 +309,7 @@ class _SalesPageState extends State<SalesPage> {
         builder: (context, box) => UiSubModuleNavigation<void>(
           key: const ValueKey('sales-submodules'),
           items: visibleTabs,
-          style: UiSubModuleStyle.iconLabelTabs,
+          style: UiSubModuleStyle.compactPills,
           contentHeight: box.maxHeight.isFinite
               ? (box.maxHeight - 56).clamp(160.0, 3000.0).toDouble()
               : 480.0,
