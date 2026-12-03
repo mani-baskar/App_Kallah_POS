@@ -1948,3 +1948,26 @@ Separate API scope remains pending
   a separately reviewed auth/service.py change; the POS does not weaken the
   server's replay protection or pretend a revoked session is still active.
 - API Publish/Admin, Hosting SQL, R2 publication and deployment were untouched.
+
+
+### Session fix final build verification ? 2026-12-03
+
+- Runtime source commit 425d31a was pushed to origin/v1.0.1. The existing clean
+  Windows checkout C:/WindowApp_Building/Windows - App_Kallah_POS was then
+  fast-forwarded to that commit.
+- flutter build windows --release --no-pub with the existing pinned public-key
+  define succeeded in 60.5 seconds. Output is
+  build/windows/x64/runner/Release/KALLAH_POS.exe in that Windows checkout.
+  The installer was not executed and the release was not uploaded to R2.
+- Android final source APK build and in-place RMX3360 installation succeeded.
+  Subsequent read-only UI inspection still shows Activation with the historical
+  server rejection. The user was asked to perform normal login on the patched
+  phone; credentials were not recovered or entered by the agent.
+- Existing emulator remains RUNNING_LOCKED at its Android PIN. No data wipe,
+  PIN reset, application reinstall or revocation bypass was performed on it.
+- Final targeted analysis has zero errors, one existing app.dart warning and
+  existing informational findings. The one newly introduced unnecessary test
+  assertion was removed. git diff --check passes. The 21 focused tests passed.
+- Fresh-login, prolonged session runtime and current emulator Sync acceptance
+  remain pending user unlock/login. No claim of complete live sync acceptance
+  or resolution of the separately documented API projection gaps is made.
