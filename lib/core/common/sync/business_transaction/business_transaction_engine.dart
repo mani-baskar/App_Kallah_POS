@@ -639,6 +639,14 @@ class BusinessTransactionEngine {
   // domain checks its signed write lease and business invariants in this
   // transaction and uses the supplied branch for all parent resolution.
   Future<void> commit(LocalBusinessCommand command) async {
+    await database.transaction((txn) => commitInTransaction(txn, command));
+  }
+
+  /// Reuses the verified command writer inside an owning bulk transaction.
+  Future<void> commitInTransaction(
+    Transaction txn,
+    LocalBusinessCommand command,
+  ) async {
     final adapter = replica;
     if (adapter == null ||
         !adapter.domains.contains(command.domain) ||
@@ -654,109 +662,107 @@ class BusinessTransactionEngine {
         !RegExp(r'^[0-9a-f]{64}$').hasMatch(command.sha256)) {
       throw StateError('Unsupported or incomplete business command');
     }
-    await database.transaction((txn) async {
-      final branch = await _branch(txn);
-      final authority = writeLeases;
-      if (authority == null || authority.installation != command.installation) {
-        throw StateError('Verified write lease required');
+    final branch = await _branch(txn);
+    final authority = writeLeases;
+    if (authority == null || authority.installation != command.installation) {
+      throw StateError('Verified write lease required');
+    }
+    final stored = (await txn.query(
+      'sys_policy_leases',
+      columns: ['signed_envelope'],
+      where: "branch_id=? AND installation_uid=? AND actor_uid=? AND purpose='business_write' AND deleted_at_ms IS NULL",
+      whereArgs: [branch, command.installation, command.actor],
+    )).single;
+    final lease = await authority.validate(
+      stored['signed_envelope'] as String,
+      database.tenantUid!,
+      database.branchUid!,
+      database.deviceId!.toString(),
+    );
+    if (lease.actor != command.actor ||
+        lease.revision != command.policyRevision ||
+        !lease.functions.contains(command.function)) {
+      throw StateError('Function outside verified write lease');
+    }
+    await command.requirePermission(txn, branch);
+    final previous = (await txn.query(
+      'syn_replica_commands',
+      where: 'branch_id=? AND record_uid=?',
+      whereArgs: [branch, command.operation],
+    )).firstOrNull;
+    if (previous != null) {
+      if (command is InventoryBusinessCommand) {
+        command.restoreCapturedBody(
+          previous['command_body'] as String,
+          previous['request_hash'] as String,
+        );
       }
-      final stored = (await txn.query(
-        'sys_policy_leases',
-        columns: ['signed_envelope'],
-        where: "branch_id=? AND installation_uid=? AND actor_uid=? AND purpose='business_write' AND deleted_at_ms IS NULL",
-        whereArgs: [branch, command.installation, command.actor],
-      )).single;
-      final lease = await authority.validate(
-        stored['signed_envelope'] as String,
-        database.tenantUid!,
-        database.branchUid!,
-        database.deviceId!.toString(),
-      );
-      if (lease.actor != command.actor ||
-          lease.revision != command.policyRevision ||
-          !lease.functions.contains(command.function)) {
-        throw StateError('Function outside verified write lease');
+      if (previous['installation_uid'] != command.installation ||
+          previous['request_hash'] != command.sha256 ||
+          previous['command_body'] != command.canonicalBody ||
+          previous['aggregate_kind'] != command.domain ||
+          previous['aggregate_uid'] != command.aggregate ||
+          previous['base_revision'] != command.baseRevision ||
+          previous['actor_uid'] != command.actor ||
+          previous['policy_revision'] != command.policyRevision ||
+          previous['function_key'] != command.function) {
+        throw StateError('Operation UID already belongs to another command');
       }
-      await command.requirePermission(txn, branch);
-      final previous = (await txn.query(
-        'syn_replica_commands',
-        where: 'branch_id=? AND record_uid=?',
-        whereArgs: [branch, command.operation],
-      )).firstOrNull;
-      if (previous != null) {
-        if (command is InventoryBusinessCommand) {
-          command.restoreCapturedBody(
-            previous['command_body'] as String,
-            previous['request_hash'] as String,
-          );
-        }
-        if (previous['installation_uid'] != command.installation ||
-            previous['request_hash'] != command.sha256 ||
-            previous['command_body'] != command.canonicalBody ||
-            previous['aggregate_kind'] != command.domain ||
-            previous['aggregate_uid'] != command.aggregate ||
-            previous['base_revision'] != command.baseRevision ||
-            previous['actor_uid'] != command.actor ||
-            previous['policy_revision'] != command.policyRevision ||
-            previous['function_key'] != command.function) {
-          throw StateError('Operation UID already belongs to another command');
-        }
-        return;
-      }
-      final expectedRevision = await nextCommandRevision(
-        txn,
-        branch: branch,
-        installation: command.installation,
-        domain: command.domain,
-        aggregate: command.aggregate,
-      );
-      if (command.baseRevision != expectedRevision) {
-        throw const ReplicaHold('aggregate_revision_changed_retry');
-      }
-      final next = (await txn.rawQuery(
-        'SELECT COALESCE(MAX(local_seq),0)+1 AS seq FROM syn_replica_commands '
-        'WHERE branch_id=? AND installation_uid=?',
-        [branch, command.installation],
-      )).single['seq'];
-      // Suppress legacy v1 syn_queue capture during v2 aggregate writes so a
-      // single business action emits only one immutable syn_replica_commands row.
-      final suppressMarker =
-          (await txn.rawQuery('SELECT lower(hex(randomblob(16))) AS uid'))
-                  .single['uid']
-              as String;
-      await txn.insert('syn_queue', {
-        'event_uid': suppressMarker,
-        'direction': 'PULL',
-        'table_name': 'syn_replica_commands',
-        'record_uid': command.operation,
-        'changes_json': '{}',
-        'device_uid': (database.deviceId ?? 0).toString(),
-        'branch_uid': database.branchUid ?? '',
-        'created_at': DateTime.now().toUtc().millisecondsSinceEpoch,
-        'status': 'APPLYING',
-      });
-      await command.writeAggregateAndAudit(txn, branch);
-      await txn.delete(
-        'syn_queue',
-        where: 'event_uid=?',
-        whereArgs: [suppressMarker],
-      );
-      await txn.insert('syn_replica_commands', {
-        'branch_id': branch,
-        'record_uid': command.operation,
-        'installation_uid': command.installation,
-        'local_seq': next,
-        'aggregate_kind': command.domain,
-        'aggregate_uid': command.aggregate,
-        'base_revision': command.baseRevision,
-        'actor_uid': command.actor,
-        'policy_revision': command.policyRevision,
-        'function_key': command.function,
-        'command_body': command.canonicalBody,
-        'request_hash': command.sha256,
-        'state': 'PENDING',
-        'modified_at_ms': DateTime.now().millisecondsSinceEpoch,
-      });
+      return;
+    }
+    final expectedRevision = await nextCommandRevision(
+      txn,
+      branch: branch,
+      installation: command.installation,
+      domain: command.domain,
+      aggregate: command.aggregate,
+    );
+    if (command.baseRevision != expectedRevision) {
+      throw const ReplicaHold('aggregate_revision_changed_retry');
+    }
+    final next = (await txn.rawQuery(
+      'SELECT COALESCE(MAX(local_seq),0)+1 AS seq FROM syn_replica_commands '
+      'WHERE branch_id=? AND installation_uid=?',
+      [branch, command.installation],
+    )).single['seq'];
+    // Suppress legacy v1 syn_queue capture during v2 aggregate writes so a
+    // single business action emits only one immutable syn_replica_commands row.
+    final suppressMarker =
+        (await txn.rawQuery('SELECT lower(hex(randomblob(16))) AS uid'))
+                .single['uid']
+            as String;
+    await txn.insert('syn_queue', {
+      'event_uid': suppressMarker,
+      'direction': 'PULL',
+      'table_name': 'syn_replica_commands',
+      'record_uid': command.operation,
+      'changes_json': '{}',
+      'device_uid': (database.deviceId ?? 0).toString(),
+      'branch_uid': database.branchUid ?? '',
+      'created_at': DateTime.now().toUtc().millisecondsSinceEpoch,
+      'status': 'APPLYING',
+    });
+    await command.writeAggregateAndAudit(txn, branch);
+    await txn.delete(
+      'syn_queue',
+      where: 'event_uid=?',
+      whereArgs: [suppressMarker],
+    );
+    await txn.insert('syn_replica_commands', {
+      'branch_id': branch,
+      'record_uid': command.operation,
+      'installation_uid': command.installation,
+      'local_seq': next,
+      'aggregate_kind': command.domain,
+      'aggregate_uid': command.aggregate,
+      'base_revision': command.baseRevision,
+      'actor_uid': command.actor,
+      'policy_revision': command.policyRevision,
+      'function_key': command.function,
+      'command_body': command.canonicalBody,
+      'request_hash': command.sha256,
+      'state': 'PENDING',
+      'modified_at_ms': DateTime.now().millisecondsSinceEpoch,
     });
   }
 

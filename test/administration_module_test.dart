@@ -5,6 +5,12 @@ import 'dart:typed_data';
 import 'package:app_kallah_pos/core/database/app_database.dart';
 import 'package:app_kallah_pos/features/administration/data_import_service.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:excel/excel.dart';
+import 'package:cryptography/cryptography.dart' show Ed25519;
+import 'package:app_kallah_pos/core/common/sync/sync_policy.dart';
+import 'package:app_kallah_pos/core/common/sync/infrastructure/infrastructure_engine.dart';
+import 'package:app_kallah_pos/core/common/sync/business_transaction/business_transaction_engine.dart';
+import 'package:app_kallah_pos/features/inventory/inventory_service.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
@@ -14,6 +20,7 @@ Future<({AppDatabase db, Database raw, Directory tempDir})> _seedAdminFixture({
   int deviceId = 91,
   int designatedOwnerDeviceId = 91,
   bool fileBacked = false,
+  bool seedImportDevicePolicy = true,
 }) async {
   sqfliteFfiInit();
   final tempDir = await Directory.systemTemp.createTemp('kallah_admin_test_');
@@ -126,12 +133,10 @@ Future<({AppDatabase db, Database raw, Directory tempDir})> _seedAdminFixture({
     'staff': 50,
     'categories': 100,
   });
-  await putSyncedSetting(DataImportService.devicePolicy, {
-    'device_users': {
-      '91': 1,
-      '92': 2,
-    },
-  });
+  if (seedImportDevicePolicy)
+    await putSyncedSetting(DataImportService.devicePolicy, {
+      'device_users': {'91': 1, '92': 2},
+    });
   await putSyncedSetting('security.owner_device_id', {
     'device_id': designatedOwnerDeviceId,
     'mode': 'single',
@@ -140,7 +145,328 @@ Future<({AppDatabase db, Database raw, Directory tempDir})> _seedAdminFixture({
   return (db: db, raw: raw, tempDir: tempDir);
 }
 
+Future<DataImportService> _onboardingImporter(AppDatabase db) async {
+  await db.applySystemCatalog(
+    modules: const [
+      {'module_key': 'administration', 'enabled': true},
+      {'module_key': 'inventory', 'enabled': true},
+    ],
+    features: [
+      for (final key in AdminFunctionKeys.all)
+        {'module_key': 'administration', 'feature_key': key, 'enabled': true},
+      for (final key in InventoryFunctionKeys.all)
+        {'module_key': 'inventory', 'feature_key': key, 'enabled': true},
+    ],
+    assetModules: const [],
+  );
+  final raw = await db.open();
+  await db.applySystemPlan(
+    plan: const {'code': 'diamond', 'name': 'Diamond', 'status': 'ACTIVE'},
+    limits: {
+      'units': 100,
+      'categories': 100,
+      'products': 500,
+      'customers': 500,
+    },
+  );
+  final signer = Ed25519();
+  final pair = await signer.newKeyPairFromSeed(
+    List.generate(32, (i) => i + 11),
+  );
+  final public = (await pair.extractPublicKey()).bytes
+      .map((b) => b.toRadixString(16).padLeft(2, '0'))
+      .join();
+  final now = DateTime.now().millisecondsSinceEpoch - 1000;
+  final claims = {
+    'v': 1,
+    'purpose': 'business_write',
+    'tenant_uid': 'T1',
+    'branch_uid': 'B1',
+    'device_uid': '91',
+    'installation_uid': 'import-test',
+    'actor_uid': '1',
+    'policy_revision': 'import-policy-1',
+    'key_id': 'import-test-key',
+    'issued_ms': now,
+    'server_time_ms': now,
+    'expires_ms': now + 3600000,
+    'functions': [...AdminFunctionKeys.all, ...InventoryFunctionKeys.all],
+  };
+  final payload = utf8.encode(jsonEncode(claims));
+  final signature = await signer.sign(payload, keyPair: pair);
+  final envelope =
+      'write1.${base64UrlEncode(payload)}.${base64UrlEncode(signature.bytes)}';
+  final authority = WriteLeaseAuthority.pinned(
+    installation: 'import-test',
+    verifier: SignedEnvelopeVerifier(publicKeyHex: public),
+  );
+  final lease = await authority.validate(envelope, 'T1', 'B1', '91');
+  final branch = (await raw.query('org_branches')).single['branch_id'] as int;
+  await db.transaction((txn) => authority.cache(txn, branch, envelope, lease));
+  final transport = BackendTransport();
+  addTearDown(transport.close);
+  final engine = BusinessTransactionEngine(
+    db,
+    () async => throw StateError('Network is not used by import'),
+    replica: HttpBusinessReplica.customerPilot(
+      transport: transport,
+      installation: 'import-test',
+    ),
+    writeLeases: authority,
+  );
+  return DataImportService(db, commandWriter: engine.commitInTransaction);
+}
+
+Uint8List _onboardingBytes() {
+  final book = Excel.decodeBytes(
+    File('.ai/KALLAH_Customer_Onboarding_v3.xlsx').readAsBytesSync(),
+  );
+  final masters = book['03_CATEGORIES_UNITS'];
+  // Replace the template's first rows with one real unit/category, retaining DEMO elsewhere.
+  masters.updateCell(CellIndex.indexByString('A2'), TextCellValue('UPSERT'));
+  masters.updateCell(CellIndex.indexByString('B2'), TextCellValue('UNIT'));
+  masters.updateCell(
+    CellIndex.indexByString('C2'),
+    TextCellValue('Test Piece'),
+  );
+  masters.updateCell(CellIndex.indexByString('D2'), TextCellValue(''));
+  masters.updateCell(CellIndex.indexByString('E2'), TextCellValue('TPCS'));
+  masters.updateCell(CellIndex.indexByString('F2'), TextCellValue('0'));
+  masters.updateCell(CellIndex.indexByString('A3'), TextCellValue('UPSERT'));
+  masters.updateCell(CellIndex.indexByString('B3'), TextCellValue('CATEGORY'));
+  masters.updateCell(
+    CellIndex.indexByString('C3'),
+    TextCellValue('Test Cakes'),
+  );
+  masters.updateCell(CellIndex.indexByString('D3'), TextCellValue(''));
+  masters.updateCell(CellIndex.indexByString('E3'), TextCellValue(''));
+  masters.updateCell(CellIndex.indexByString('F3'), TextCellValue(''));
+  final sheet = book['04_PRODUCTS_PRICING'];
+  final row = [
+    'UPSERT',
+    'Main Branch',
+    'Birthday Cake 225',
+    'PRODUCT',
+    'Test Cakes',
+    'Test Piece',
+    'cake-225',
+    '',
+    '',
+    '',
+    '',
+    '',
+    '225',
+    '',
+    '',
+    '',
+    '',
+    '',
+    'ACTIVE',
+    '',
+    '',
+  ];
+  for (var i = 0; i < row.length; i++) {
+    sheet.updateCell(
+      CellIndex.indexByColumnRow(columnIndex: i, rowIndex: 1),
+      TextCellValue(row[i]),
+    );
+  }
+  return Uint8List.fromList(book.save()!);
+}
+
 void main() {
+  test('Import Owner authorization reuses roster without legacy cache and denies revoked devices', () async {
+    final fx = await _seedAdminFixture(seedImportDevicePolicy: false);
+    final importer = DataImportService(fx.db);
+    expect(await importer.accessError(), isNull);
+    await fx.raw.update('org_devices', {
+      'status': 'disabled',
+    }, where: 'device_id=91');
+    expect(await importer.accessError(), contains('not active'));
+    await fx.raw.update('org_devices', {
+      'status': 'active',
+    }, where: 'device_id=91');
+    await fx.raw.update('org_user_branches', {
+      'role_code': 'EMPLOYEE',
+    }, where: 'user_id=1');
+    expect(await importer.accessError(), contains('Owner/Manager'));
+    await fx.raw.update('org_user_branches', {
+      'role_code': 'OWNER',
+    }, where: 'user_id=1');
+    await fx.raw.update(
+      'app_features',
+      {'enabled': 0},
+      where: 'feature_key=?',
+      whereArgs: [AdminFunctionKeys.dataManagementVerifyImportAccess],
+    );
+    expect(await importer.accessError(), isNotNull);
+  });
+
+  test('Onboarding preview rolls back, typed import repeats safely and failures stay atomic', () async {
+    final fx = await _seedAdminFixture(seedImportDevicePolicy: false);
+    final importer = await _onboardingImporter(fx.db);
+    final draft = await importer.validateImportFile(
+      'v3.xlsx',
+      _onboardingBytes(),
+    );
+    expect(draft.errors, isEmpty);
+    expect(draft.rows, hasLength(3));
+    final preview = await importer.preview(draft);
+    expect(preview.saved.added, 4); // unit, category, product, branch price
+    expect(preview.branchCode, 'B34');
+    for (final table in [
+      'mst_units',
+      'mst_categories',
+      'mst_items',
+      'mst_branch_items',
+      'syn_replica_commands',
+    ]) {
+      expect(
+        await fx.raw.query(table),
+        isEmpty,
+        reason: 'Preview must not persist $table',
+      );
+    }
+    await expectLater(importer.commit(draft), throwsStateError);
+    final saved = await importer.commit(
+      draft,
+      bindToActiveBranch: true,
+      expectedBranchUid: 'B1',
+    );
+    expect(saved.added, 4);
+    final firstCommands = await fx.raw.query('syn_replica_commands');
+    expect(firstCommands, hasLength(4));
+    expect(firstCommands.map((r) => r['aggregate_kind']).toList(), [
+      'inv_unit',
+      'inv_category',
+      'inv_product',
+      'inv_branch_item',
+    ]);
+    expect(
+      await fx.raw.query(
+        'syn_queue',
+        where: "direction='PUSH' AND status='PENDING'",
+      ),
+      isEmpty,
+    );
+    expect(await fx.raw.query('inv_stock_movements'), isEmpty);
+    await fx.raw.update('mst_branch_items', {
+      'cost_price_paise': 1234,
+      'reorder_level_milli': 5000,
+    });
+    final again = await importer.commit(
+      draft,
+      bindToActiveBranch: true,
+      expectedBranchUid: 'B1',
+    );
+    expect(again.added, 0);
+    expect(again.updated, 4);
+    expect(await fx.raw.query('mst_items'), hasLength(1));
+    expect(
+      (await fx.raw.query('mst_branch_items')).single['cost_price_paise'],
+      1234,
+    );
+    expect(
+      (await fx.raw.query('mst_branch_items')).single['reorder_level_milli'],
+      5000,
+    );
+    final before = (await fx.raw.query('syn_replica_commands')).length;
+    final brokenRows = draft.rows
+        .map(
+          (r) => r.type == ImportType.products
+              ? ImportRecord(r.type, r.line, {
+                  ...r.data,
+                  'selling_price_inr': '-1',
+                })
+              : r,
+        )
+        .toList();
+    await expectLater(
+      importer.commit(
+        ImportDraft('bad.xlsx', brokenRows, const [], onboarding: true),
+        bindToActiveBranch: true,
+        expectedBranchUid: 'B1',
+      ),
+      throwsFormatException,
+    );
+    expect(await fx.raw.query('syn_replica_commands'), hasLength(before));
+    expect(
+      (await fx.raw.query('mst_branch_items')).single['selling_price_paise'],
+      22500,
+    );
+    expect(await fx.raw.rawQuery('PRAGMA foreign_key_check'), isEmpty);
+    final denied = Excel.decodeBytes(_onboardingBytes());
+    denied['04_PRODUCTS_PRICING'].updateCell(
+      CellIndex.indexByString('I2'),
+      TextCellValue('1234'),
+    );
+    expect(
+      importer
+          .inspect('unmapped.xlsx', Uint8List.fromList(denied.save()!))
+          .errors
+          .join(),
+      contains('hsn_code'),
+    );
+    denied['01_SHOP_BRANCH'].updateCell(
+      CellIndex.indexByString('A2'),
+      TextCellValue('UPSERT'),
+    );
+    expect(
+      importer
+          .inspect('unsupported.xlsx', Uint8List.fromList(denied.save()!))
+          .errors
+          .join(),
+      contains('not mapped'),
+    );
+  });
+
+  final actualWorkbook = Platform.environment['KALLAH_ONBOARDING_TEST_FILE'];
+  if (actualWorkbook != null) {
+    test('Actual 121 product onboarding saves mapped local records and portable commands', () async {
+      final fx = await _seedAdminFixture(seedImportDevicePolicy: false);
+      final importer = await _onboardingImporter(fx.db);
+      final draft = await importer.validateImportFile(
+        'customer.xlsx',
+        File(actualWorkbook).readAsBytesSync(),
+      );
+      expect(draft.errors, isEmpty);
+      expect(draft.rows, hasLength(142));
+      expect(draft.skipped, 15);
+      final preview = await importer.preview(draft);
+      expect(preview.saved.added, 263);
+      expect(await fx.raw.query('mst_items'), isEmpty);
+      final saved = await importer.commit(
+        draft,
+        bindToActiveBranch: true,
+        expectedBranchUid: 'B1',
+      );
+      expect(saved.added, 263);
+      for (final entry in {
+        'mst_units': 5,
+        'mst_categories': 16,
+        'mst_items': 121,
+        'mst_branch_items': 121,
+        'syn_replica_commands': 263,
+      }.entries) {
+        expect(
+          await fx.raw.query(entry.key),
+          hasLength(entry.value),
+          reason: entry.key,
+        );
+      }
+      expect(await fx.raw.query('inv_stock_movements'), isEmpty);
+      final again = await importer.commit(
+        draft,
+        bindToActiveBranch: true,
+        expectedBranchUid: 'B1',
+      );
+      expect(again.added, 0);
+      expect(again.updated, 263);
+      expect(await fx.raw.query('mst_items'), hasLength(121));
+      expect(await fx.raw.rawQuery('PRAGMA foreign_key_check'), isEmpty);
+    }, timeout: const Timeout(Duration(minutes: 3)));
+  }
+
   test(
     'Administration full lifecycle covers all 7 submodules & 49 canonical keys',
     () async {

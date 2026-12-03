@@ -1,6 +1,9 @@
+
 import 'dart:async';
 import 'dart:developer' as developer;
 import 'dart:io';
+
+import 'package:sqflite_common/sqlite_api.dart';
 
 import 'package:http/http.dart' as http;
 
@@ -115,6 +118,15 @@ class ControllingEngine {
     await _business.commit(command);
     _resetPagePoll();
     request({SyncChannel.outbox});
+  }
+
+  /// The caller owns commit/rollback; the database commit event schedules upload.
+  Future<void> commitInTransaction(
+    Transaction txn,
+    LocalBusinessCommand command,
+  ) async {
+    if (_disposed || !_active) throw StateError('Inactive business session');
+    await _business.commitInTransaction(txn, command);
   }
 
   void _resetPagePoll() {

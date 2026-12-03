@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
+import '../../core/common/controlling/controlling_engine.dart';
 import '../../core/database/app_database.dart';
 import 'data_import_service.dart';
 
@@ -12,12 +13,14 @@ class DataImportPage extends StatefulWidget {
     super.key,
     required this.database,
     this.policy,
+    this.controller,
     this.recentJobs = const [],
     this.showRecentJobs = false,
     this.onViewHistory,
   });
 
   final AppDatabase database;
+  final ControllingEngine? controller;
   final AdminPolicySnapshot? policy;
   // Existing parent audit snapshot, passed for presentation only.
   final List<Map<String, Object?>> recentJobs;
@@ -37,11 +40,13 @@ class _DataImportPageState extends State<DataImportPage> {
   String? _accessProblem;
   String? _message;
   ImportDraft? _draft;
+  ImportPreview? _preview;
+  bool _confirmBranch = false;
 
   @override
   void initState() {
     super.initState();
-    _import = DataImportService(widget.database);
+    _import = DataImportService(widget.database, controller: widget.controller);
     _checkPermission();
   }
 
@@ -98,13 +103,22 @@ class _DataImportPageState extends State<DataImportPage> {
       throw StateError('File must be nonempty and smaller than 12 MB.');
     }
     final bytes = await selected.readAsBytes();
+    setState(() {
+      _draft = null;
+      _preview = null;
+      _confirmBranch = false;
+    });
     final draft = await _import.validateImportFile(
       selected.name,
       bytes,
       csvType: _bulk ? null : _selected,
     );
+    final preview = draft.valid && draft.onboarding
+        ? await _import.preview(draft)
+        : null;
     if (!mounted) return;
     setState(() {
+      _preview = preview;
       _draft = draft;
       _message = draft.valid
           ? 'File format is valid. Check the summary and confirm local save.'
@@ -115,13 +129,19 @@ class _DataImportPageState extends State<DataImportPage> {
   Future<void> _save() => _execute(() async {
     final draft = _draft;
     if (draft == null || !draft.valid) return;
-    final saved = await _import.commit(draft);
+    final saved = await _import.commit(
+      draft,
+      bindToActiveBranch: _confirmBranch,
+      expectedBranchUid: _preview?.branchUid,
+    );
     if (!mounted) return;
     setState(() {
       _draft = null;
+      _preview = null;
+      _confirmBranch = false;
       _message =
           'Saved locally: ${saved.added} inserted, ${saved.updated} updated. '
-          'Existing Sync Engine will send pending records to hosting when online.';
+          'Pending sync is queued. Check Backup & Sync for Hosting acceptance.';
     });
   });
 
@@ -565,9 +585,8 @@ class _DataImportPageState extends State<DataImportPage> {
             ),
             const SizedBox(height: 10),
             Text(
-              'Only devices linked to an active Owner or Manager in local '
-              'SQLite can import. Missing hourly-synced local device '
-              'permissions remain denied offline.',
+              'Import requires a locally verified active Owner or Manager, enabled '
+              'features and current branch/device permissions. Run System Sync if access is stale.',
               style: theme.textTheme.bodyMedium?.copyWith(
                 color: theme.colorScheme.onErrorContainer,
               ),
@@ -624,7 +643,8 @@ class _DataImportPageState extends State<DataImportPage> {
           Text(
             'One XLSX workbook with Units, Categories, Products, '
             'Stock & Prices, Customers, Suppliers, Employees and Staff sheets. '
-            'Clear unused sample rows.',
+            'Clear unused sample rows. Numbered v3 workbooks support categories, units, '
+            'products and branch prices; DEMO rows are skipped.',
             style: theme.textTheme.bodySmall?.copyWith(
               color: theme.colorScheme.onSurfaceVariant,
             ),
@@ -710,6 +730,50 @@ class _DataImportPageState extends State<DataImportPage> {
                 Text(
                   'Rows: ${_draft!.rows.length} · Errors: ${_draft!.errors.length}',
                 ),
+                if (_draft!.onboarding) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    'DEMO skipped: ${_draft!.skipped}. No opening stock is added by this import.',
+                  ),
+                  if (_preview != null) ...[
+                    Text(
+                      'Business records: ${_preview!.saved.added} new / '
+                      '${_preview!.saved.updated} updates (includes branch prices).',
+                    ),
+                    CheckboxListTile(
+                      contentPadding: EdgeInsets.zero,
+                      value: _confirmBranch,
+                      onChanged: _busy
+                          ? null
+                          : (value) =>
+                                setState(() => _confirmBranch = value == true),
+                      title: Text(
+                        'Map workbook branch to ${_preview!.branchName} (${_preview!.branchCode})',
+                      ),
+                      subtitle: Text(
+                        'Workbook: ${_draft!.rows.where((r) => r.type == ImportType.products).map((r) => r.data['branch_name']).toSet().join(', ')}. '
+                        'Only this activated branch receives prices; no branch is created.',
+                      ),
+                    ),
+                  ],
+                ],
+                if (_draft!.onboarding && _draft!.valid) ...[
+                  const SizedBox(height: 8),
+                  const Text('Product preview (first 20):'),
+                  for (final row
+                      in _draft!.rows
+                          .where((r) => r.type == ImportType.products)
+                          .take(20))
+                    ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(row.data['product_name']!),
+                      subtitle: Text(
+                        '${row.data['category_name']} / ${row.data['unit_name']}',
+                      ),
+                      trailing: Text('INR ${row.data['selling_price_inr']}'),
+                    ),
+                ],
                 for (final error in _draft!.errors.take(30))
                   Padding(
                     padding: const EdgeInsets.only(top: 5),
@@ -735,7 +799,13 @@ class _DataImportPageState extends State<DataImportPage> {
                           AdminFunctionKeys.dataManagementVerifyImportAccess,
                         )))
                   FilledButton.icon(
-                    onPressed: _busy || !_draft!.valid ? null : _save,
+                    onPressed:
+                        _busy ||
+                            !_draft!.valid ||
+                            (_draft!.onboarding &&
+                                (!_confirmBranch || _preview == null))
+                        ? null
+                        : _save,
                     icon: const Icon(Icons.check_circle_outline),
                     label: const Text('Confirm & Save to Local SQLite'),
                   ),

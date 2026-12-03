@@ -254,7 +254,10 @@ class _AdministrationPageState extends State<AdministrationPage> {
           notices: widget.notices,
           appVersion: widget.appVersion,
         ),
-        'data_management' => DataManagementPage(database: widget.database),
+        'data_management' => DataManagementPage(
+          database: widget.database,
+          controller: widget.controller,
+        ),
         'access_security' => AccessSecurityPage(
           database: widget.database,
           api: widget.api,

@@ -17,6 +17,8 @@ import '../../core/common/image_process/media_backup_bundle.dart';
 import '../../core/common/print/printer_models.dart';
 import '../../core/common/sync/infrastructure/infrastructure_engine.dart';
 import '../../core/common/sync/sync_policy.dart';
+import '../../core/common/sync/business_transaction/business_transaction_engine.dart';
+import '../inventory/inventory_service.dart';
 import '../../core/common/sync/system_sync/system_sync_engine.dart';
 import '../../core/database/app_database.dart';
 import '../../core/database/database_tables.dart';
@@ -77,7 +79,15 @@ class ImportRecord {
 }
 
 class ImportDraft {
-  const ImportDraft(this.name, this.rows, this.errors);
+  const ImportDraft(
+    this.name,
+    this.rows,
+    this.errors, {
+    this.onboarding = false,
+    this.skipped = 0,
+  });
+  final bool onboarding;
+  final int skipped;
   final String name;
   final List<ImportRecord> rows;
   final List<String> errors;
@@ -90,8 +100,26 @@ class ImportSaved {
   final int updated;
 }
 
+class ImportPreview {
+  const ImportPreview(
+    this.saved,
+    this.branchName,
+    this.branchCode,
+    this.branchUid,
+  );
+  final ImportSaved saved;
+  final String branchName, branchCode, branchUid;
+}
+
+class _ImportPreviewRollback implements Exception {
+  const _ImportPreviewRollback(this.preview);
+  final ImportPreview preview;
+}
+
 class DataImportService {
-  DataImportService(this.database);
+  DataImportService(this.database, {this.controller, this.commandWriter});
+  final ControllingEngine? controller;
+  final Future<void> Function(Transaction, LocalBusinessCommand)? commandWriter;
 
   final AppDatabase database;
   final Random _random = Random.secure();
@@ -160,35 +188,10 @@ class DataImportService {
       adminPolicy.requireFunction(fn, write: write);
     }
 
-    final policy = await txn.query('app_settings', columns: ['value_json'],
-      where: 'scope_type=? AND scope_uid=? AND setting_key=? '
-          'AND sync_status=? AND deleted_at_ms IS NULL',
-      whereArgs: ['BRANCH', branch, devicePolicy, 'SYNCED'], limit: 1);
-    if (policy.length != 1) {
-      throw StateError('Hourly synced device-to-user permission is not cached locally.');
-    }
-    final decoded = jsonDecode(policy.single['value_json'] as String);
-    if (decoded is! Map || decoded['device_users'] is! Map) {
-      throw StateError('Invalid local device permission.');
-    }
-    final user = (decoded['device_users'] as Map)[device.toString()];
-    if (user is! int || user <= 0) {
-      throw StateError('Only Owner/Manager linked devices can import.');
-    }
-    final now = DateTime.now().millisecondsSinceEpoch;
-    final eligible = await txn.rawQuery(
-      'SELECT ub.role_code FROM org_user_branches ub '
-      'JOIN org_users u ON u.user_id=ub.user_id '
-      'JOIN org_branches b ON b.branch_id=ub.branch_id '
-      'WHERE u.user_id=? AND u.tenant_uid=? AND u.status=? '
-      'AND u.user_uid LIKE ? AND u.deleted_at_ms IS NULL '
-      'AND ub.deleted_at_ms IS NULL AND b.branch_uid=? AND b.tenant_uid=? '
-      'AND (ub.valid_from_ms IS NULL OR ub.valid_from_ms<=?) '
-      'AND (ub.valid_to_ms IS NULL OR ub.valid_to_ms>=?)',
-      [user, tenant, 'ACTIVE', 'system:user:%', branch, tenant, now, now]);
-    if (eligible.length != 1 ||
-        !const {'OWNER', 'MANAGER'}.contains(eligible.single['role_code'])) {
-      throw StateError('This device has no locally verified Owner/Manager role.');
+    if (!adminPolicy.actor.isManagerOrOwner) {
+      throw StateError(
+        'This device has no locally verified Owner/Manager role.',
+      );
     }
   }
 
@@ -293,6 +296,11 @@ class DataImportService {
         _append(csvType, parsed, records, errors);
       } else if (filename.toLowerCase().endsWith('.xlsx') && csvType == null) {
         final book = Excel.decodeBytes(bytes);
+        if (book.tables.keys.any(
+          (title) => RegExp(r'^\d{2}_').hasMatch(title),
+        )) {
+          return _inspectOnboarding(filename, book);
+        }
         for (final title in book.tables.keys) {
           if (title == 'Sheet1' && book.tables[title]!.rows.isEmpty) continue;
           final matches = ImportType.values.where((e) => e.title == title);
@@ -316,8 +324,596 @@ class DataImportService {
       errors.add('File read failed: $error');
     }
     if (records.length > maxRows) errors.add('Maximum 10,000 data rows.');
-    if (records.isEmpty && errors.isEmpty) errors.add('No importable data rows.');
-    return ImportDraft(filename, List.unmodifiable(records), List.unmodifiable(errors));
+    if (records.isEmpty && errors.isEmpty)
+      errors.add('No importable data rows.');
+    return ImportDraft(
+      filename,
+      List.unmodifiable(records),
+      List.unmodifiable(errors),
+    );
+  }
+
+  static String _matchName(String value) =>
+      value.trim().replaceAll(RegExp(r'\s+'), ' ').toLowerCase();
+
+  static const _onboardingSheets = {
+    '01_SHOP_BRANCH',
+    '02_STAFF_TEAM',
+    '03_CATEGORIES_UNITS',
+    '04_PRODUCTS_PRICING',
+    '05_OPENING_STOCK',
+    '06_CUSTOMERS_GROUPS',
+    '07_SUPPLIERS',
+    '08_OPENING_DUES',
+    '09_TABLES_RESOURCES',
+    '10_CASH_EXPENSES',
+    '11_DISCOUNTS_OFFERS',
+    '12_ASSETS_EQUIPMENT',
+  };
+  static const _masterColumns = {
+    'row_action',
+    'record_type',
+    'display_name',
+    'parent_category_name',
+    'unit_symbol',
+    'quantity_decimals',
+    'active_status',
+    'existing_code',
+    'notes',
+  };
+  static const _productColumns = {
+    'row_action',
+    'branch_name',
+    'product_name',
+    'product_type',
+    'category_name',
+    'unit_name',
+    'sku',
+    'barcode',
+    'hsn_code',
+    'gst_rate_pct',
+    'track_stock',
+    'mrp_inr',
+    'selling_price_inr',
+    'cost_price_inr',
+    'reorder_qty',
+    'purchase_use',
+    'preferred_supplier_name',
+    'supplier_moq',
+    'active_status',
+    'existing_product_code',
+    'description',
+  };
+
+  ImportDraft _inspectOnboarding(String filename, Excel book) {
+    final errors = <String>[];
+    final records = <ImportRecord>[];
+    final keys = <String>{}, productNames = <String>{}, barcodes = <String>{};
+    final explicitCodes = <String>{}, skus = <String>{};
+    var skipped = 0, inputRows = 0;
+    for (final entry in book.tables.entries) {
+      if (entry.key == '00_START_HERE')
+        continue; // Instructions may contain formulas.
+      final rows = entry.value.rows;
+      if (rows.isEmpty) continue;
+      if (!_onboardingSheets.contains(entry.key)) {
+        errors.add('Unsupported Excel sheet: ${entry.key}');
+        continue;
+      }
+      final header = rows.first
+          .map(
+            (c) => (c?.value?.toString() ?? '')
+                .trim()
+                .toLowerCase()
+                .replaceFirst(RegExp(r'\*$'), ''),
+          )
+          .toList();
+      if (header.toSet().length != header.length ||
+          !header.contains('row_action')) {
+        errors.add(
+          '${entry.key}: unique columns including row_action are required.',
+        );
+        continue;
+      }
+      final master = entry.key == '03_CATEGORIES_UNITS';
+      final product = entry.key == '04_PRODUCTS_PRICING';
+      final expected = master
+          ? _masterColumns
+          : product
+          ? _productColumns
+          : null;
+      if (expected != null &&
+          (header.length != expected.length ||
+              !expected.every(header.contains))) {
+        errors.add('${entry.key}: columns do not match the v3 template.');
+        continue;
+      }
+      for (var i = 1; i < rows.length; i++) {
+        final cells = rows[i];
+        final values = cells
+            .map((c) => (c?.value?.toString() ?? '').trim())
+            .toList();
+        if (values.every((v) => v.isEmpty)) continue;
+        if (++inputRows > maxRows) {
+          errors.add('Maximum 10,000 input rows.');
+          return ImportDraft(
+            filename,
+            const [],
+            errors,
+            onboarding: true,
+            skipped: skipped,
+          );
+        }
+        final d = <String, String>{
+          for (var j = 0; j < header.length; j++)
+            header[j]: j < values.length ? values[j] : '',
+        };
+        final label = '${entry.key} row ${i + 1}';
+        if (d['row_action']?.toUpperCase() == 'DEMO') {
+          skipped++;
+          continue;
+        }
+        try {
+          if (d['row_action']?.toUpperCase() != 'UPSERT') {
+            throw const FormatException(
+              'Use UPSERT or DEMO for each nonempty row.',
+            );
+          }
+          if (!master && !product) {
+            throw const FormatException(
+              'This dataset is not mapped yet. No UPSERT rows can be saved from it.',
+            );
+          }
+          if (cells.any((c) => c?.value is FormulaCellValue)) {
+            throw const FormatException(
+              'Formula cells are not supported in UPSERT rows.',
+            );
+          }
+          if (values.skip(header.length).any((v) => v.isNotEmpty) ||
+              d.values.any((v) => v.length > 250)) {
+            throw const FormatException(
+              'Extra columns or a value longer than 250 characters.',
+            );
+          }
+          void requiredValue(String key, int max) {
+            if (d[key]!.isEmpty || d[key]!.length > max) {
+              throw FormatException(
+                '$key is required (maximum $max characters).',
+              );
+            }
+          }
+
+          if (d['active_status']!.isNotEmpty &&
+              d['active_status']!.toUpperCase() != 'ACTIVE') {
+            throw const FormatException(
+              'Only ACTIVE records are supported by this onboarding import.',
+            );
+          }
+          late ImportType type;
+          if (master) {
+            final kind = d['record_type']!.toUpperCase();
+            if (kind != 'CATEGORY' && kind != 'UNIT') {
+              throw const FormatException(
+                'record_type must be CATEGORY or UNIT.',
+              );
+            }
+            type = kind == 'UNIT' ? ImportType.units : ImportType.categories;
+            requiredValue('display_name', type == ImportType.units ? 60 : 120);
+            if (d['existing_code']!.length >
+                (type == ImportType.units ? 20 : 40)) {
+              throw const FormatException('existing_code is too long.');
+            }
+            if (type == ImportType.units) {
+              if (d['parent_category_name']!.isNotEmpty ||
+                  d['unit_symbol']!.length > 20 ||
+                  (d['quantity_decimals']!.isNotEmpty &&
+                      !RegExp(r'^[0-3]$').hasMatch(d['quantity_decimals']!))) {
+                throw const FormatException(
+                  'Invalid unit symbol, quantity_decimals (0–3), or category parent on a unit.',
+                );
+              }
+            } else if (d['unit_symbol']!.isNotEmpty ||
+                d['quantity_decimals']!.isNotEmpty) {
+              throw const FormatException(
+                'Unit fields cannot be set on a category.',
+              );
+            }
+            d[type.keyColumn] = d['existing_code']!.isEmpty
+                ? d['display_name']!
+                : d['existing_code']!;
+          } else {
+            type = ImportType.products;
+            for (final key in [
+              'branch_name',
+              'product_name',
+              'category_name',
+              'unit_name',
+            ]) {
+              requiredValue(key, key == 'product_name' ? 180 : 120);
+            }
+            if (d['product_type']!.toUpperCase() != 'PRODUCT') {
+              throw const FormatException(
+                'Only PRODUCT rows are supported by this onboarding import.',
+              );
+            }
+            if (d['sku']!.isEmpty && d['existing_product_code']!.isEmpty) {
+              throw const FormatException(
+                'sku or existing_product_code is required for safe repeat imports.',
+              );
+            }
+            if (d['sku']!.length > 100 ||
+                d['existing_product_code']!.length > 50 ||
+                d['barcode']!.length > 100) {
+              throw const FormatException(
+                'SKU, existing code or barcode is too long.',
+              );
+            }
+            for (final key in [
+              'hsn_code',
+              'gst_rate_pct',
+              'track_stock',
+              'mrp_inr',
+              'purchase_use',
+              'preferred_supplier_name',
+              'supplier_moq',
+            ]) {
+              if (d[key]!.isNotEmpty)
+                throw FormatException(
+                  '$key has no approved storage mapping. Clear it before importing.',
+                );
+            }
+            InventoryService.parsePaise(d['selling_price_inr']!);
+            if (d['cost_price_inr']!.isNotEmpty)
+              InventoryService.parsePaise(d['cost_price_inr']!);
+            if (d['reorder_qty']!.isNotEmpty)
+              InventoryService.parseMilli(d['reorder_qty']!);
+            if (!productNames.add(_matchName(d['product_name']!))) {
+              throw const FormatException(
+                'Duplicate product name; distinguish the variants.',
+              );
+            }
+            if (d['barcode']!.isNotEmpty && !barcodes.add(d['barcode']!)) {
+              throw const FormatException('Duplicate barcode.');
+            }
+            d['item_code'] = d['existing_product_code']!.isEmpty
+                ? d['sku']!
+                : d['existing_product_code']!;
+          }
+          final explicitCode = product
+              ? d['existing_product_code']!
+              : d['existing_code']!;
+          if (explicitCode.isNotEmpty &&
+              !explicitCodes.add('${type.name}:${_matchName(explicitCode)}')) {
+            throw const FormatException('Duplicate existing code.');
+          }
+          if (product && d['sku']!.isNotEmpty && !skus.add(d['sku']!)) {
+            throw const FormatException('Duplicate SKU.');
+          }
+          final key = product ? d['item_code']! : d['display_name']!;
+          if (!keys.add('${type.name}:${_matchName(key)}')) {
+            throw const FormatException('Duplicate import identity.');
+          }
+          records.add(ImportRecord(type, i + 1, Map.unmodifiable(d)));
+        } catch (error) {
+          errors.add('$label: $error');
+        }
+      }
+    }
+    if (records.isEmpty && errors.isEmpty)
+      errors.add('No UPSERT rows. DEMO examples are never imported.');
+    final branches = records
+        .where((r) => r.type == ImportType.products)
+        .map((r) => _matchName(r.data['branch_name']!))
+        .toSet();
+    if (branches.length > 1)
+      errors.add('One workbook can target only one activated branch.');
+    return ImportDraft(
+      filename,
+      List.unmodifiable(records),
+      List.unmodifiable(errors),
+      onboarding: true,
+      skipped: skipped,
+    );
+  }
+
+  String _sourceUid(String kind, String key) =>
+      'ob-$kind-${KallahCrypto.sha256Hex(utf8.encode(jsonEncode([database.tenantUid, kind, key]))).substring(0, 32)}';
+
+  Future<Map<String, Object?>?> _namedMaster(
+    Transaction txn,
+    ImportType type,
+    String name, {
+    String? code,
+  }) async {
+    final unit = type == ImportType.units;
+    final table = unit ? 'mst_units' : 'mst_categories';
+    final rows = await txn.query(
+      table,
+      where: unit
+          ? 'deleted_at_ms IS NULL'
+          : 'tenant_uid=? AND deleted_at_ms IS NULL',
+      whereArgs: unit ? null : [database.tenantUid],
+    );
+    final matches = rows
+        .where(
+          (r) => code?.isNotEmpty == true
+              ? _matchName('${r[unit ? 'unit_code' : 'category_code']}') ==
+                    _matchName(code!)
+              : _matchName('${r[unit ? 'unit_name' : 'name']}') ==
+                    _matchName(name),
+        )
+        .toList();
+    if (matches.length > 1)
+      throw StateError(
+        'Ambiguous ${type.title}: $name. Specify an existing code.',
+      );
+    if (code?.isNotEmpty == true && matches.isEmpty)
+      throw StateError('Unknown existing ${type.title} code: $code');
+    return matches.firstOrNull;
+  }
+
+  Future<ImportPreview> preview(ImportDraft draft) async {
+    if (!draft.onboarding) {
+      throw StateError('Preview is available for v3 onboarding workbooks.');
+    }
+    try {
+      await commit(draft, bindToActiveBranch: true, previewOnly: true);
+      throw StateError('Onboarding preview did not roll back.');
+    } on _ImportPreviewRollback catch (rollback) {
+      return rollback.preview;
+    }
+  }
+
+  Future<ImportSaved> _commitOnboarding(
+    ImportDraft draft, {
+    required bool bindToActiveBranch,
+    required String? expectedBranchUid,
+    required bool previewOnly,
+  }) async {
+    if (!draft.valid || draft.rows.length > maxRows)
+      throw StateError('Resolve file errors before importing.');
+    if (!bindToActiveBranch ||
+        (!previewOnly && expectedBranchUid != database.branchUid)) {
+      throw StateError(
+        'Review and confirm the workbook mapping to the activated branch.',
+      );
+    }
+    final writer = commandWriter ?? controller?.commitInTransaction;
+    if (writer == null)
+      throw StateError(
+        'Start an active business session and run System Sync before onboarding.',
+      );
+    return database.transaction((txn) async {
+      await _requireAccess(
+        txn,
+        requiredFunctions: const [
+          AdminFunctionKeys.dataManagementOpen,
+          AdminFunctionKeys.dataManagementVerifyImportAccess,
+          AdminFunctionKeys.dataManagementConfirmLocalImport,
+          AdminFunctionKeys.dataManagementDuplicateRecordCheck,
+        ],
+        write: true,
+      );
+      final limits = await _readLimits(txn);
+      final counts = <String, int>{};
+      var added = 0, updated = 0;
+      Future<void> quota(ImportType type, bool existing) async {
+        if (existing) {
+          updated++;
+          return;
+        }
+        final key = _quotaFor(type);
+        if (type != ImportType.prices) {
+          counts[key] ??= await _activeCount(txn, key);
+          final max = limits[key];
+          if (max == null || counts[key]! >= max)
+            throw StateError(
+              'Locally synced plan limit missing or reached: $key',
+            );
+          counts[key] = counts[key]! + 1;
+        }
+        added++;
+      }
+
+      final inventory = InventoryService.forImport(database, txn, writer);
+      final unitRows = draft.rows.where((r) => r.type == ImportType.units);
+      for (final row in unitRows) {
+        final d = row.data;
+        final old = await _namedMaster(
+          txn,
+          row.type,
+          d['display_name']!,
+          code: d['existing_code'],
+        );
+        if (old != null &&
+            d['unit_symbol']!.isNotEmpty &&
+            _matchName(d['unit_symbol']!) !=
+                _matchName('${old['unit_code']}')) {
+          throw StateError(
+            'Unit ${d['display_name']}: unit_symbol must match its existing unit code ${old['unit_code']}.',
+          );
+        }
+        await quota(row.type, old != null);
+        // Symbol is the existing unit code: the schema has no independent symbol column.
+        await inventory.saveUnit(
+          unitId: old?['unit_id'] as int?,
+          newRecordUid: _sourceUid('unit', _matchName(d['display_name']!)),
+          unitCode: old == null && d['unit_symbol']!.isNotEmpty
+              ? d['unit_symbol']
+              : null,
+          unitName: d['display_name']!,
+          decimalPrecision: d['quantity_decimals']!.isEmpty
+              ? (old?['decimal_precision'] as int? ?? 3)
+              : int.parse(d['quantity_decimals']!),
+        );
+      }
+      final remaining = draft.rows
+          .where((r) => r.type == ImportType.categories)
+          .toList();
+      while (remaining.isNotEmpty) {
+        var progressed = false;
+        for (final row in remaining.toList()) {
+          final d = row.data, parentName = row.data['parent_category_name']!;
+          if (parentName.isNotEmpty &&
+              remaining.any(
+                (r) =>
+                    _matchName(r.data['display_name']!) ==
+                    _matchName(parentName),
+              ))
+            continue;
+          final parent = parentName.isEmpty
+              ? null
+              : await _namedMaster(txn, row.type, parentName);
+          if (parentName.isNotEmpty && parent == null) {
+            throw StateError('Unknown parent category: $parentName');
+          }
+          final old = await _namedMaster(
+            txn,
+            row.type,
+            d['display_name']!,
+            code: d['existing_code'],
+          );
+          await quota(row.type, old != null);
+          await inventory.saveCategory(
+            categoryId: old?['category_id'] as int?,
+            newRecordUid: _sourceUid('cat', _matchName(d['display_name']!)),
+            name: d['display_name']!,
+            parentCategoryId: parent?['category_id'] as int?,
+          );
+          remaining.remove(row);
+          progressed = true;
+        }
+        if (!progressed)
+          throw StateError('Circular category parent references.');
+      }
+      final targetProducts = <String>{};
+      for (final row in draft.rows.where(
+        (r) => r.type == ImportType.products,
+      )) {
+        final d = row.data;
+        final unit = await _namedMaster(txn, ImportType.units, d['unit_name']!);
+        final category = await _namedMaster(
+          txn,
+          ImportType.categories,
+          d['category_name']!,
+        );
+        if (unit == null ||
+            category == null ||
+            unit['is_active'] != 1 ||
+            category['is_active'] != 1) {
+          throw StateError(
+            'Product row ${row.line}: active category/unit not found.',
+          );
+        }
+        final uid = _sourceUid('item', d['sku']!);
+        final code = d['existing_product_code']!;
+        final old = await _get(
+          txn,
+          'mst_items',
+          code.isEmpty
+              ? 'tenant_uid=? AND item_uid=?'
+              : 'tenant_uid=? AND item_code=?',
+          [database.tenantUid, code.isEmpty ? uid : code],
+        );
+        if (code.isNotEmpty && old == null) {
+          throw StateError('Unknown existing product code: $code');
+        }
+        if (!targetProducts.add((old?['item_uid'] as String?) ?? uid)) {
+          throw StateError(
+            'Product row ${row.line}: multiple rows resolve to the same product.',
+          );
+        }
+        if (old?['deleted_at_ms'] != null ||
+            (old != null && old['item_type'] != 'PRODUCT')) {
+          throw StateError(
+            'Product row ${row.line}: archived identity or incompatible product type.',
+          );
+        }
+        final sameName = await txn.query(
+          'mst_items',
+          where: 'tenant_uid=? AND lower(trim(item_name))=? AND deleted_at_ms IS NULL',
+          whereArgs: [
+            database.tenantUid,
+            d['product_name']!.trim().toLowerCase(),
+          ],
+        );
+        if (sameName.any((r) => r['item_id'] != old?['item_id'])) {
+          throw StateError(
+            'Product row ${row.line}: name already exists with another identity. Supply existing_product_code.',
+          );
+        }
+        await quota(ImportType.products, old != null);
+        final id = await inventory.saveProduct(
+          itemId: old?['item_id'] as int?,
+          newRecordUid: uid,
+          itemName: d['product_name']!,
+          unitCode: unit['unit_code']! as String,
+          categoryCode: category['category_code']! as String,
+          barcode: d['barcode']!.isEmpty
+              ? (old?['barcode'] as String?)
+              : d['barcode'],
+          description: d['description']!.isEmpty
+              ? (old?['description'] as String?)
+              : d['description'],
+        );
+        final branchId = await _branchId(txn);
+        final prior = await _get(
+          txn,
+          'mst_branch_items',
+          'branch_id=? AND item_id=?',
+          [branchId, id],
+        );
+        await quota(ImportType.prices, prior != null);
+        await inventory.saveBranchPricing(
+          itemId: id,
+          sellingPricePaise: InventoryService.parsePaise(
+            d['selling_price_inr']!,
+          ),
+          costPricePaise: d['cost_price_inr']!.isEmpty
+              ? null
+              : InventoryService.parsePaise(d['cost_price_inr']!),
+          reorderLevelMilli: d['reorder_qty']!.isEmpty
+              ? null
+              : InventoryService.parseMilli(d['reorder_qty']!),
+        );
+      }
+      final branch = (await txn.query(
+        'org_branches',
+        where: 'tenant_uid=? AND branch_uid=?',
+        whereArgs: [database.tenantUid, database.branchUid],
+      )).single;
+      final saved = ImportSaved(added, updated);
+      if (previewOnly) {
+        throw _ImportPreviewRollback(
+          ImportPreview(
+            saved,
+            branch['name'] as String,
+            branch['branch_code'] as String,
+            database.branchUid!,
+          ),
+        );
+      }
+      final policy = await AdministrationService(database).loadPolicy(txn);
+      await txn.insert('sys_audit_events', {
+        'audit_uid': 'admin:import:${_newUid()}',
+        'branch_id': branch['branch_id'],
+        'actor_user_id': policy.actor.userId,
+        'device_id': database.deviceId,
+        'entity_type': 'data_import',
+        'entity_uid': draft.name,
+        'action': 'IMPORT_COMMIT',
+        'event_at_ms': DateTime.now().millisecondsSinceEpoch,
+        'sync_status': 'SYNCED',
+        'details_json': jsonEncode({
+          'format': 'onboarding_v3',
+          'added': added,
+          'updated': updated,
+          'demo_skipped': draft.skipped,
+          'total_rows': draft.rows.length,
+        }),
+      });
+      return saved;
+    });
   }
 
   void _append(ImportType type, List<List<dynamic>> data,
@@ -474,7 +1070,20 @@ class DataImportService {
   String _profileUid(ImportRecord row) =>
       'import:${row.type.name}:${database.tenantUid!}:${row.key}';
 
-  Future<ImportSaved> commit(ImportDraft draft) async {
+  Future<ImportSaved> commit(
+    ImportDraft draft, {
+    bool bindToActiveBranch = false,
+    String? expectedBranchUid,
+    bool previewOnly = false,
+  }) async {
+    if (draft.onboarding) {
+      return _commitOnboarding(
+        draft,
+        bindToActiveBranch: bindToActiveBranch,
+        expectedBranchUid: expectedBranchUid,
+        previewOnly: previewOnly,
+      );
+    }
     if (!draft.valid) throw StateError('Resolve file errors before importing.');
     return database.transaction((txn) async {
       await _requireAccess(
@@ -2453,8 +3062,16 @@ class AdministrationService {
       policy.requireFunction(AdminFunctionKeys.dataManagementV2OnboardingMapping);
     }
     return {
-      'enabled': policy.canUse(AdminFunctionKeys.dataManagementV2OnboardingMapping),
-      'v2_domains': const ['customer'],
+      'enabled': policy.canUse(
+        AdminFunctionKeys.dataManagementV2OnboardingMapping,
+      ),
+      'v2_domains': const [
+        'inv_unit',
+        'inv_category',
+        'inv_product',
+        'inv_branch_item',
+      ],
+      'onboarding_sheets': const ['03_CATEGORIES_UNITS', '04_PRODUCTS_PRICING'],
       'v1_pipeline_datasets': ImportType.values.map((e) => e.name).toList(),
     };
   }

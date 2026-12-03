@@ -1,6 +1,7 @@
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
+import '../../core/common/controlling/controlling_engine.dart';
 import '../../core/database/app_database.dart';
 import 'data_import_page.dart';
 import 'data_import_service.dart';
@@ -13,7 +14,13 @@ enum _DataTab { importData, exportHistory, qualityReview, v2Onboarding }
 /// - Non-destructive Data Quality Review
 /// - v2 Onboarding Mapping status
 class DataManagementPage extends StatefulWidget {
-  const DataManagementPage({super.key, required this.database});
+  const DataManagementPage({
+    super.key,
+    required this.database,
+    this.controller,
+  });
+
+  final ControllingEngine? controller;
 
   final AppDatabase database;
 
@@ -174,29 +181,36 @@ class _DataManagementPageState extends State<DataManagementPage> {
         Expanded(
           child: switch (_tab) {
             _DataTab.importData => DataImportPage(
-                database: widget.database,
-                policy: _policy,
-                recentJobs: _policy?.canUse(
-                          AdminFunctionKeys.dataManagementExportBusinessData,
-                        ) == true
-                    ? _history
-                    : const [],
-                showRecentJobs: _policy?.canUse(
-                          AdminFunctionKeys.dataManagementExportBusinessData,
-                        ) == true,
-                onViewHistory: _policy?.canUse(
-                          AdminFunctionKeys.dataManagementExportBusinessData,
-                        ) == true
-                    ? () {
-                  setState(() {
-                    _tab = _DataTab.exportHistory;
-                    _error = null;
-                    _statusMessage = null;
-                  });
-                  _loadMeta();
-                }
-                    : null,
-              ),
+              database: widget.database,
+              controller: widget.controller,
+              policy: _policy,
+              recentJobs:
+                  _policy?.canUse(
+                        AdminFunctionKeys.dataManagementExportBusinessData,
+                      ) ==
+                      true
+                  ? _history
+                  : const [],
+              showRecentJobs:
+                  _policy?.canUse(
+                    AdminFunctionKeys.dataManagementExportBusinessData,
+                  ) ==
+                  true,
+              onViewHistory:
+                  _policy?.canUse(
+                        AdminFunctionKeys.dataManagementExportBusinessData,
+                      ) ==
+                      true
+                  ? () {
+                      setState(() {
+                        _tab = _DataTab.exportHistory;
+                        _error = null;
+                        _statusMessage = null;
+                      });
+                      _loadMeta();
+                    }
+                  : null,
+            ),
             _DataTab.exportHistory => _buildExportAndHistory(theme),
             _DataTab.qualityReview => _buildQualityReview(theme),
             _DataTab.v2Onboarding => _buildV2Onboarding(theme),
@@ -477,31 +491,29 @@ class _DataManagementPageState extends State<DataManagementPage> {
             ),
           )
         else
-        const Card(
-          child: Padding(
-            padding: EdgeInsets.all(14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Current Sync Pipeline (Verified)',
-                  style: TextStyle(fontWeight: FontWeight.w600),
-                ),
-                SizedBox(height: 6),
-                Text(
-                  '• Bulk Excel/CSV imports commit atomically to local SQLCipher '
-                  'tables with dynamic plan quota checks and syn_queue capture.\n'
-                  '• Business Sync v2 (syn_replica_commands) is currently '
-                  'enabled on Hosting for the customer aggregate domain.\n'
-                  '• Full v2 replica-command batch onboarding for products, '
-                  'prices, suppliers, and staff awaits Hosting v2 domain '
-                  'adapters and remains safely on the verified v1 pipeline '
-                  'until approved.',
-                ),
-              ],
+          const Card(
+            child: Padding(
+              padding: EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Supported Onboarding Mapping',
+                    style: TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                  SizedBox(height: 6),
+                  Text(
+                    'Legacy eight-sheet Excel/CSV remains supported.\n'
+                    'Numbered v3 onboarding supports categories, units, products and branch prices '
+                    'through existing Inventory v2 writers in one local transaction.\n'
+                    'DEMO rows are skipped. Other UPSERT datasets and populated unmapped fields '
+                    'block the import with a validation error.\n'
+                    'Local save queues pending commands; it does not confirm Hosting acceptance.',
+                  ),
+                ],
+              ),
             ),
           ),
-        ),
       ],
     );
   }

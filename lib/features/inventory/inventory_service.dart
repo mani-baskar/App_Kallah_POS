@@ -595,7 +595,23 @@ class InventorySnapshot {
 /// Complete offline-first, control-first Inventory & Stock service covering
 /// all 37 canonical `inventory.*` functions with Business Sync v2 integration.
 class InventoryService {
-  const InventoryService(this.database, {this.controller});
+  const InventoryService(this.database, {this.controller})
+    : _importTransaction = null,
+      _importCommit = null;
+
+  /// Uses the ordinary Inventory writers without nesting SQLite transactions.
+  InventoryService.forImport(
+    this.database,
+    Transaction transaction,
+    Future<void> Function(Transaction, LocalBusinessCommand) commit,
+  ) : controller = null,
+      _importTransaction = transaction,
+      _importCommit = commit;
+
+  final Transaction? _importTransaction;
+  final Future<void> Function(Transaction, LocalBusinessCommand)? _importCommit;
+  Future<DatabaseExecutor> _writeExecutor() async =>
+      _importTransaction ?? await database.open();
 
   final AppDatabase database;
   final ControllingEngine? controller;
@@ -686,6 +702,8 @@ class InventoryService {
     if (tenant == null || tenant.isEmpty || branch == null || branch.isEmpty) {
       throw StateError('Activate a tenant and branch to view Inventory.');
     }
+    final txn = _importTransaction;
+    if (txn != null) return _readPolicyInTxn(txn, tenant, branch);
     return database.transaction((txn) => _readPolicyInTxn(txn, tenant, branch));
   }
 
@@ -1316,10 +1334,64 @@ ORDER BY ds.occurred_at_ms DESC
     _assertWriteAllowed(policy, canonicalKey);
 
     final canonicalJson = _canonicalJsonEncode(commandBody);
-    final db = await database.open();
+    final db = await _writeExecutor();
     final opUid =
         explicitOperationUid ??
         'inv-${(await db.rawQuery('SELECT lower(hex(randomblob(16))) AS uid')).single['uid']}';
+
+    final bulkTxn = _importTransaction;
+    if (bulkTxn != null) {
+      final fn = policy.resolveLeaseFunction(canonicalKey, domain);
+      if (!policy.hasWriteLease ||
+          policy.writeLeaseExpired ||
+          policy.writeLeaseInstallationUid == null ||
+          policy.writeLeasePolicyRevision == null ||
+          policy.actorUserId == null ||
+          fn == null) {
+        throw StateError(
+          'A current signed Inventory write lease is required for onboarding. Run System Sync.',
+        );
+      }
+      final inst = policy.writeLeaseInstallationUid!;
+      final base = await BusinessTransactionEngine.nextCommandRevision(
+        bulkTxn,
+        branch: policy.branchId,
+        installation: inst,
+        domain: domain,
+        aggregate: aggregateUid,
+      );
+      late T output;
+      final command = InventoryBusinessCommand(
+        operation: opUid,
+        domain: domain,
+        aggregate: aggregateUid,
+        installation: inst,
+        actor: policy.actorUserId!.toString(),
+        policyRevision: policy.writeLeasePolicyRevision!,
+        function: fn,
+        baseRevision: base,
+        canonicalBody: canonicalJson,
+        onCheckPermission: (txn, branchId) async {
+          final live = await _readPolicyInTxn(txn, tenant, branch);
+          _assertWriteAllowed(live, canonicalKey);
+        },
+        onWrite: (txn, branchId) async {
+          final live = await _readPolicyInTxn(txn, tenant, branch);
+          output = await writeLocal(txn, live);
+          await _insertLocalAudit(
+            txn,
+            branchId: branchId,
+            actorUserId: live.actorUserId,
+            entityType: domain,
+            entityUid: aggregateUid,
+            action: auditAction,
+            details: {'operation_uid': opUid, 'function_key': canonicalKey},
+          );
+        },
+      );
+      await _importCommit!(bulkTxn, command);
+      return output;
+    }
 
     final activeController = controller;
     final canUseController =
@@ -1564,7 +1636,7 @@ ORDER BY ds.occurred_at_ms DESC
   /// Dynamically generates the next sequential code (e.g., `CAT001`, `PRD001`,
   /// `UNT001`) by scanning existing local rows so codes never collide.
   Future<String> _nextSequentialCode(
-    Database db, {
+    DatabaseExecutor db, {
     required String table,
     required String column,
     required String prefix,
@@ -1604,6 +1676,7 @@ ORDER BY ds.occurred_at_ms DESC
 
   /// Creates or updates a product (`inventory.products.create_product`).
   Future<int> saveProduct({
+    String? newRecordUid,
     int? itemId,
     String? itemCode,
     required String itemName,
@@ -1630,7 +1703,7 @@ ORDER BY ds.occurred_at_ms DESC
     }
 
     final tenant = database.tenantUid!;
-    final db = await database.open();
+    final db = await _writeExecutor();
     final List<Map<String, Object?>> existing;
     final String code;
     if (itemId != null) {
@@ -1666,7 +1739,8 @@ ORDER BY ds.occurred_at_ms DESC
     }
     final isNew = existing.isEmpty;
     final itemUid = isNew
-        ? 'item-${(await db.rawQuery('SELECT lower(hex(randomblob(16))) AS uid')).single['uid']}'
+        ? newRecordUid ??
+              'item-${(await db.rawQuery('SELECT lower(hex(randomblob(16))) AS uid')).single['uid']}'
         : existing.single['item_uid'] as String;
 
     // Resolve unit & category UIDs cleanly before creating canonical v2 envelope
@@ -1833,7 +1907,7 @@ ORDER BY ds.occurred_at_ms DESC
         : InventoryFunctionKeys.productsSellingPrice;
 
     final tenant = database.tenantUid!;
-    final db = await database.open();
+    final db = await _writeExecutor();
     final itemRows = await db.rawQuery(
       'SELECT i.item_id, i.item_uid, i.item_code, u.decimal_precision '
       'FROM mst_items i JOIN mst_units u ON u.unit_id=i.unit_id '
@@ -2257,6 +2331,7 @@ ORDER BY ds.occurred_at_ms DESC
   /// Creates or updates a category including cycle-safe parent hierarchy
   /// (`inventory.categories_units.list_categories`).
   Future<int> saveCategory({
+    String? newRecordUid,
     int? categoryId,
     String? categoryCode,
     required String name,
@@ -2277,7 +2352,7 @@ ORDER BY ds.occurred_at_ms DESC
     }
 
     final tenant = database.tenantUid!;
-    final db = await database.open();
+    final db = await _writeExecutor();
     final List<Map<String, Object?>> existing;
     final String code;
     if (categoryId != null) {
@@ -2327,7 +2402,8 @@ ORDER BY ds.occurred_at_ms DESC
     }
     final selfId = isNew ? null : existing.single['category_id'] as int;
     final catUid = isNew
-        ? 'cat-${(await db.rawQuery('SELECT lower(hex(randomblob(16))) AS uid')).single['uid']}'
+        ? newRecordUid ??
+              'cat-${(await db.rawQuery('SELECT lower(hex(randomblob(16))) AS uid')).single['uid']}'
         : existing.single['category_uid'] as String;
 
     String? parentUid;
@@ -2432,6 +2508,7 @@ ORDER BY ds.occurred_at_ms DESC
 
   /// Creates or updates a measurement unit (`inventory.categories_units.list_units`).
   Future<int> saveUnit({
+    String? newRecordUid,
     int? unitId,
     String? unitCode,
     required String unitName,
@@ -2450,7 +2527,7 @@ ORDER BY ds.occurred_at_ms DESC
       throw const FormatException('Decimal precision must be between 0 and 3.');
     }
 
-    final db = await database.open();
+    final db = await _writeExecutor();
     final List<Map<String, Object?>> existing;
     final String code;
     if (unitId != null) {
@@ -2485,7 +2562,8 @@ ORDER BY ds.occurred_at_ms DESC
     }
     final isNew = existing.isEmpty;
     final unitUid = isNew
-        ? 'unit-${(await db.rawQuery('SELECT lower(hex(randomblob(16))) AS uid')).single['uid']}'
+        ? newRecordUid ??
+              'unit-${(await db.rawQuery('SELECT lower(hex(randomblob(16))) AS uid')).single['uid']}'
         : existing.single['unit_uid'] as String;
 
     return _commitEnvelope<int>(

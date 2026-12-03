@@ -2213,3 +2213,85 @@ for sources whose writer is unfinished, not blanket business persistence.
 No new APK/Windows build/install was performed for this graph source phase.
 The last installed devices still have POS runtime 136f122; their preserved
 54 legacy / 36 CONFLICT / 10 PENDING emulator records have not been resolved.
+
+### Approved Owner import and v3 inventory onboarding - 2026-12-03
+
+The user approved the preceding exact-path proposal and asked for autonomous
+completion without waiting for chat replies. Emulator phone is the Owner;
+Pixel Tablet is a different device. Scope is the proposed v3 inventory phase,
+not an authorization to invent mappings for every workbook sheet or deploy API.
+
+Root causes and implementation:
+- DataImportService required the legacy security.import_device_users setting
+  even after AdministrationService had verified the actor using the current
+  roster/session/lease policy. It now reuses that verified Owner/Manager actor
+  and keeps active branch/device, module, feature and confirmation checks.
+  No Owner bypass, fabricated cache, new grant or revoked-session recovery.
+- The old importer rejected all 13 numbered sheets in both supplied workbooks.
+  Numbered v3 parsing now supports 03_CATEGORIES_UNITS and 04_PRODUCTS_PRICING.
+  Instruction formulas are ignored; DEMO rows are skipped. Any UPSERT in an
+  unmapped dataset, populated unmapped product field, active-row formula,
+  duplicate identity/name/barcode, invalid amount or missing reference blocks
+  the whole import. Legacy eight-sheet XLSX and CSV remain supported.
+- v3 product identity uses tenant + SKU in a bounded deterministic UID; explicit
+  existing_product_code resolves an existing product. Ambiguous name-only
+  product merges are refused. Master name lookup is scoped/ambiguity checked.
+  Existing Inventory sequential code allocation is reused inside the writer
+  transaction. Unit symbol maps to the existing unit code; there is no new SKU,
+  symbol, HSN, GST, MRP or track_stock column. Populated unmapped fields fail.
+- InventoryService.forImport binds its existing saveUnit/saveCategory/
+  saveProduct/saveBranchPricing writers to the owning transaction. The shared
+  BusinessTransactionEngine.commitInTransaction retains signature, current
+  lease/function/scope, causal revision, immutable hash/body and replay checks.
+  Inventory facts, per-record audit and typed v2 outbox commands commit or
+  roll back together. Legacy v1 capture is suppressed only by the existing
+  shared v2 writer. No nested transaction or duplicate importer write logic.
+- AdministrationPage -> DataManagementPage -> DataImportPage passes the existing
+  controller. Preview runs the real writer with forced rollback, so references,
+  permissions, quotas and conflicts are checked without persistent changes or
+  waking uploads. UI displays new/update/DEMO counts, product samples and an
+  explicit workbook-to-activated-branch confirmation. Only that branch receives
+  prices; no branch is created or switched. Save rechecks current authorization.
+- Blank costs/reorder/barcodes/descriptions preserve existing values. No opening
+  stock, tax, financial transactions, DEMO people or login accounts are invented.
+  The saved summary reports pending sync, not Hosting acceptance. The mapping
+  status screen no longer claims all onboarding has a verified live v1/v2 path.
+
+Modified existing files in this phase:
+lib/features/administration/administration_page.dart
+lib/features/administration/data_management_page.dart
+lib/features/administration/data_import_page.dart
+lib/features/administration/data_import_service.dart
+lib/features/inventory/inventory_service.dart
+lib/core/common/controlling/controlling_engine.dart
+lib/core/common/sync/business_transaction/business_transaction_engine.dart
+test/administration_module_test.dart
+.ai/PROJECT_CONTEXT.md
+
+Basic checks actually run:
+- Three focused import checks pass: Owner without legacy cache; disabled device,
+  employee and disabled feature denial; real preview rollback/atomic failure/
+  typed outbox/reimport; supplied 121-product workbook round trip in a disposable
+  SQLCipher-compatible SQLite fixture. Actual input has 142 UPSERT rows and 15
+  DEMO rows. Initial save creates 5 units, 16 categories, 121 items and 121 branch
+  prices, with 263 immutable typed commands, no stock movements and clean FKs.
+  Repeat import updates the same records, creates no duplicate products and
+  retains populated cost/reorder values when workbook fields are blank.
+  Run the optional real-file test with KALLAH_ONBOARDING_TEST_FILE set to its
+  local absolute path; the file is not committed or rewritten.
+- Two existing Administration lifecycle/employee tests, two existing Inventory
+  quota/code-generation tests and three existing canonical sync writer tests
+  pass (10 focused checks total). No exhaustive regression suite was run.
+- Changed regions formatted; targeted analysis of eight Dart files reports
+  zero errors/warnings, 44 informational style findings. git diff --check passes.
+- Native build/device acceptance is recorded in the follow-up below. Initial
+  Windows build in D: fails at the known cross-drive plugin symlink limitation,
+  before compilation. Use the existing clean C: Windows build checkout.
+- Computer Use selection of the Owner emulator window timed out awaiting app
+  approval. No UI screen acceptance or device import is claimed from that call.
+  Android build/CLI diagnostics continue without resetting either device.
+
+No new source files/folders/dependencies/schema, Hosting SQL, deployment, R2
+publication, API Publish or Admin changes. Other v3 datasets remain explicitly
+unmapped, not silently imported. Existing historical business sync holds from
+previous phases remain separate; this phase does not ACK or clear those queues.
