@@ -1744,6 +1744,9 @@ Update button in POS source. Baseline: 527247f on v1.0.1; clean working tree.
   Output: build/windows/x64/runner/Release/KALLAH_POS.exe (170 seconds).
   Source baseline: 5f61924. The pending catalog changes were preserved in the
   main workspace; that first Windows validation contained only the CMake fix.
+- Final Windows worktree was fast-forwarded to c223fe8, including both the
+  Windows and catalog fixes. A second build of that final committed runtime
+  source passed in 152.6 seconds with the same release EXE output path.
 - No R2 publication, installer execution, version bump, Hosting SQL or API/Admin
   changes. The package update notices and Nuget cache message were not the
   reported fatal error.
