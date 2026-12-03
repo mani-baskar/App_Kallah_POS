@@ -259,6 +259,200 @@ void main() {
   setUpAll(sqfliteFfiInit);
 
   test(
+    'Repeated offline edits reserve revisions without advancing pull identity',
+    () async {
+      final folder = Directory.systemTemp.createTempSync(
+        'kallah_causal_queue_',
+      );
+      final database = await _createDatabase(folder);
+      addTearDown(() async {
+        await database.close();
+        folder.deleteSync(recursive: true);
+      });
+      final db = await database.open();
+      final branch =
+          (await db.query('org_branches')).single['branch_id'] as int;
+      await db.insert('syn_replica_identity', {
+        'branch_id': branch,
+        'record_uid': 'identity',
+        'entity_kind': 'customer',
+        'entity_uid': 'customer',
+        'server_revision': 1,
+        'modified_at_ms': 1,
+      });
+      Future<int> next({
+        String installation = 'installation',
+        String domain = 'customer',
+      }) => BusinessTransactionEngine.nextCommandRevision(
+        db,
+        branch: branch,
+        installation: installation,
+        domain: domain,
+        aggregate: 'customer',
+      );
+      Future<void> queue(int sequence, int base, String state) async {
+        await db.insert('syn_replica_commands', {
+          'branch_id': branch,
+          'record_uid': 'operation-$sequence',
+          'installation_uid': 'installation',
+          'local_seq': sequence,
+          'aggregate_kind': 'customer',
+          'aggregate_uid': 'customer',
+          'base_revision': base,
+          'actor_uid': '101',
+          'policy_revision': 'policy',
+          'function_key': 'customers.directory.edit',
+          'command_body': '{}',
+          'request_hash': 'hash-$sequence',
+          'state': state,
+          'modified_at_ms': sequence,
+        });
+      }
+
+      await queue(1, 0, 'APPLIED');
+      expect(await next(), 1);
+      await queue(2, await next(), 'PENDING');
+      expect(await next(), 2);
+      await queue(3, await next(), 'PENDING');
+      expect(await next(), 3);
+      expect(
+        (await db.query('syn_replica_identity')).single['server_revision'],
+        1,
+      );
+      expect(await db.query('syn_replica_checkpoints'), isEmpty);
+      expect(await next(domain: 'supplier'), 0);
+      await expectLater(
+        next(installation: 'another-installation'),
+        throwsA(isA<ReplicaHold>()),
+      );
+      await db.update('syn_replica_commands', {
+        'state': 'APPLIED',
+      }, where: 'local_seq=2');
+      expect(await next(), 3);
+      await db.update('syn_replica_commands', {
+        'state': 'CONFLICT',
+      }, where: 'local_seq=3');
+      await expectLater(
+        next(),
+        throwsA(
+          isA<ReplicaHold>().having(
+            (e) => e.reason,
+            'reason',
+            'aggregate_reconciliation_required',
+          ),
+        ),
+      );
+      expect(await db.query('syn_replica_commands'), hasLength(3));
+    },
+  );
+
+  test(
+    'System Sync retains TLS failure without rejecting activation',
+    () async {
+      SharedPreferencesAsyncPlatform.instance =
+          InMemorySharedPreferencesAsync.empty();
+      final folder = Directory.systemTemp.createTempSync('kallah_sync_tls_');
+      final database = await _createDatabase(folder);
+      addTearDown(() async {
+        await database.close();
+        folder.deleteSync(recursive: true);
+      });
+      var reject = false;
+      final session = ActivationSession(
+        username: 'fixture',
+        licenseKey: 'fixture',
+        deviceKey: 'fixture',
+        databaseKey: 'fixture',
+        tenantUid: 'test-tenant',
+        branchUid: 'test-branch',
+        deviceUid: '42',
+        accessToken: 'fixture',
+        expiresAt: DateTime.now().add(const Duration(days: 1)),
+      );
+      final worker = SystemSyncEngine(
+        database: database,
+        initialSession: session,
+        sessionProvider: () async => session,
+        provider: AppDataProvider.shared,
+        onState: (_, _) {},
+        onCatalogChanged: () async {},
+        onSessionRejected: () => reject = true,
+        installedVersionOverride: '1.1.0',
+        installedBuildNumberOverride: 4,
+        client: MockClient(
+          (_) async =>
+              throw const HandshakeException('CERTIFICATE_VERIFY_FAILED'),
+        ),
+      );
+      addTearDown(worker.dispose);
+      worker.activate();
+      expect(await worker.syncNow(), isFalse);
+      expect(worker.lastFailure, 'tls_certificate_or_handshake_failed');
+      expect(reject, isFalse);
+      expect(worker.lastCheckedAt, isNull);
+    },
+  );
+
+  test(
+    'Legacy sync counts retain history and expose unresolved branch work',
+    () async {
+      final folder = Directory.systemTemp.createTempSync(
+        'kallah_legacy_health_',
+      );
+      final database = await _createDatabase(folder);
+      addTearDown(() async {
+        await database.close();
+        folder.deleteSync(recursive: true);
+      });
+      final db = await database.open();
+      var id = 0;
+      for (final row in [
+        ('PUSH', 'PENDING', '42', 'test-branch'),
+        ('PUSH', 'CONFLICT', '42', 'test-branch'),
+        ('PUSH', 'PENDING', 'previous-device', 'test-branch'),
+        ('PUSH', 'SYNCED', '42', 'test-branch'),
+        ('PULL', 'APPLYING', '42', 'test-branch'),
+        ('PUSH', 'PENDING', '42', 'another-branch'),
+      ]) {
+        await db.insert('syn_queue', {
+          'event_uid': 'health-${++id}',
+          'record_uid': 'health-$id',
+          'direction': row.$1,
+          'status': row.$2,
+          'device_uid': row.$3,
+          'branch_uid': row.$4,
+          'table_name': 'mst_parties',
+          'changes_json': '{}',
+          'created_at': id,
+        });
+      }
+      final session = ActivationSession(
+        username: 'fixture',
+        licenseKey: 'fixture',
+        deviceKey: 'fixture',
+        databaseKey: 'fixture',
+        expiresAt: DateTime.now().add(const Duration(days: 1)),
+      );
+      final engine = InfrastructureEngine(database, () async => session);
+      addTearDown(engine.dispose);
+      await engine.refreshCounts();
+      expect(engine.pendingLegacyRows, 1);
+      expect(engine.unresolvedLegacyRows, 3);
+      expect(engine.oldestPendingMs, 1);
+      await db.update(
+        'syn_queue',
+        {'status': 'SYNCED'},
+        where: "branch_uid=? AND direction='PUSH' AND status!='SYNCED'",
+        whereArgs: ['test-branch'],
+      );
+      await engine.refreshCounts();
+      expect(engine.pendingLegacyRows, 0);
+      expect(engine.unresolvedLegacyRows, 0);
+      expect(engine.oldestPendingMs, isNull);
+      expect((await db.query('syn_queue')).length, 6);
+    },
+  );
+  test(
     'Backend transport renews a rejected token once with the same command body',
     () async {
       final session = ActivationSession(

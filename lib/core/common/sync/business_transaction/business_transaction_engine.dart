@@ -34,7 +34,13 @@ class ReplicaHold implements Exception {
   final String reason;
 
   @override
-  String toString() => 'ReplicaHold($reason)';
+  String toString() => switch (reason) {
+    'aggregate_reconciliation_required' =>
+      'This record has unresolved sync changes. Reconcile them before editing again.',
+    'aggregate_revision_changed_retry' =>
+      'This record changed while saving. Please try again.',
+    _ => 'ReplicaHold($reason)',
+  };
 }
 
 typedef AggregateApplier = Future<void> Function(
@@ -539,6 +545,52 @@ class BusinessTransactionEngine {
 
   bool get compatible => replica?.domains.isNotEmpty == true;
 
+  /// Reserve the next causal revision without advancing the applied pull cursor.
+  /// An APPLIED command or an earlier offline command consumes one revision;
+  /// a conflict needs reconciliation before another edit can be queued.
+  static Future<int> nextCommandRevision(
+    DatabaseExecutor db, {
+    required int branch,
+    required String installation,
+    required String domain,
+    required String aggregate,
+  }) async {
+    final identity = await db.query(
+      'syn_replica_identity',
+      columns: ['server_revision'],
+      where: 'branch_id=? AND entity_kind=? AND entity_uid=?',
+      whereArgs: [branch, domain, aggregate],
+      limit: 1,
+    );
+    var revision = identity.firstOrNull?['server_revision'] as int? ?? 0;
+    final commands = await db.query(
+      'syn_replica_commands',
+      columns: ['installation_uid', 'base_revision', 'state'],
+      where:
+          'branch_id=? AND aggregate_kind=? AND aggregate_uid=? '
+          'AND deleted_at_ms IS NULL',
+      whereArgs: [branch, domain, aggregate],
+      orderBy: 'base_revision, local_seq',
+    );
+    for (final command in commands) {
+      if (command['state'] != 'APPLIED' && command['state'] != 'PENDING') {
+        throw const ReplicaHold('aggregate_reconciliation_required');
+      }
+      if (command['state'] == 'APPLIED') {
+        final next = (command['base_revision'] as int) + 1;
+        if (next > revision) revision = next;
+      }
+    }
+    for (final command in commands.where((c) => c['state'] == 'PENDING')) {
+      if (command['installation_uid'] != installation ||
+          command['base_revision'] != revision) {
+        throw const ReplicaHold('aggregate_reconciliation_required');
+      }
+      revision++;
+    }
+    return revision;
+  }
+
   // A module with an approved command adapter can save while offline. The
   // domain checks its signed write lease and business invariants in this
   // transaction and uses the supplied branch for all parent resolution.
@@ -600,6 +652,16 @@ class BusinessTransactionEngine {
           throw StateError('Operation UID already belongs to another command');
         }
         return;
+      }
+      final expectedRevision = await nextCommandRevision(
+        txn,
+        branch: branch,
+        installation: command.installation,
+        domain: command.domain,
+        aggregate: command.aggregate,
+      );
+      if (command.baseRevision != expectedRevision) {
+        throw const ReplicaHold('aggregate_revision_changed_retry');
       }
       final next = (await txn.rawQuery(
         'SELECT COALESCE(MAX(local_seq),0)+1 AS seq FROM syn_replica_commands '

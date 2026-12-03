@@ -179,6 +179,7 @@ class InfrastructureEngine {
   ApiReadiness readiness = ApiReadiness.unknown;
   DateTime? lastHeartbeat, lastGeneralRecovery, lastPageSync;
   int pendingLegacyRows = 0;
+  int unresolvedLegacyRows = 0;
   int get schema => DatabaseTables.version;
   int _failures = 0;
 
@@ -287,11 +288,21 @@ class InfrastructureEngine {
   Future<void> refreshCounts() async {
     final db = await database.open();
     final stats = (await db.rawQuery(
-      "SELECT count(*) AS pending, min(created_at) AS oldest FROM syn_queue "
-      "WHERE branch_uid=? AND device_uid=? AND direction='PUSH' AND status='PENDING'",
-      [database.branchUid, database.deviceId?.toString()],
+      "SELECT coalesce(sum(CASE WHEN status='PENDING' AND device_uid=? "
+      'THEN 1 ELSE 0 END),0) AS pending, '
+      "min(CASE WHEN status='PENDING' AND device_uid=? THEN created_at END) AS oldest, "
+      'count(*) AS unresolved FROM syn_queue '
+      "WHERE branch_uid=? AND direction='PUSH' AND status!='SYNCED'",
+      [
+        database.deviceId?.toString(),
+        database.deviceId?.toString(),
+        database.branchUid,
+      ],
     )).single;
     pendingLegacyRows = stats['pending'] as int;
+    // Snapshot recovery waits for all unresolved branch work, including a
+    // conflict or a record retained from an earlier installation identity.
+    unresolvedLegacyRows = stats['unresolved'] as int;
     oldestPendingMs = stats['oldest'] as int?;
     pendingCommands =
         (await db.rawQuery(
@@ -308,4 +319,5 @@ class InfrastructureEngine {
             )).single['n']
             as int;
   }
+
 }

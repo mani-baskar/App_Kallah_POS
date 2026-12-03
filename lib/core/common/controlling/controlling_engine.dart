@@ -240,6 +240,8 @@ class ControllingEngine {
     return _pending.isEmpty &&
         _retry?.isActive != true &&
         _businessHolds.isEmpty &&
+        infrastructure.unresolvedLegacyRows == 0 &&
+        infrastructure.unresolvedCommands == 0 &&
         infrastructure.lastHold == null;
   }
 
@@ -350,6 +352,8 @@ class ControllingEngine {
       final work = Set.of(_pending);
       _pending.clear();
       try {
+        // Local queue visibility must not depend on a successful network call.
+        await infrastructure.refreshCounts();
         // Control-plane catalog, license, plan, feature and roster updates
         // always complete before any Controlling Engine data work starts.
         if (work.contains(SyncChannel.system) ||
@@ -357,12 +361,14 @@ class ControllingEngine {
           final ok = await _system.syncNow();
           if (!active()) return;
           infrastructure.heartbeat(ok);
-          if (!ok) throw StateError('Control check unavailable');
+          if (!ok) {
+            _businessHolds['control'] =
+                _system.lastFailure ?? 'system_sync_unavailable';
+            infrastructure.lastHold = _businessHolds['control'];
+            throw StateError('Control check unavailable');
+          }
         }
         if (!active()) return;
-        if (work.contains(SyncChannel.health)) {
-          await infrastructure.refreshCounts();
-        }
         if (active() && work.contains(SyncChannel.health)) {
           await infrastructure.checkCompatibility(
             negotiation: _business.compatible || _requests.channel != null,
@@ -464,6 +470,12 @@ class ControllingEngine {
           }
         }
         await infrastructure.refreshCounts();
+        if (infrastructure.unresolvedLegacyRows > 0) {
+          _businessHolds['legacy_rows'] =
+              'legacy_reconciliation_required:${infrastructure.unresolvedLegacyRows}';
+        } else {
+          _businessHolds.remove('legacy_rows');
+        }
         if (infrastructure.unresolvedCommands > 0) {
           _businessHolds['outbox_records'] = 'unresolved_commands';
         } else {

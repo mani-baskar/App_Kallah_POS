@@ -891,16 +891,15 @@ class ModuleFoundation {
           activeController.replicaInstallationUid ??
           policy.writeLeaseInstallationUid ??
           '';
-      final baseRev = await database.transaction((txn) async {
-        final rows = await txn.query(
-          'syn_replica_identity',
-          columns: ['server_revision'],
-          where: 'branch_id=? AND entity_kind=? AND entity_uid=?',
-          whereArgs: [policy.branchId, domain, aggregateUid],
-          limit: 1,
-        );
-        return rows.isEmpty ? 0 : number(rows.single['server_revision']);
-      });
+      final baseRev = await database.transaction(
+        (txn) => BusinessTransactionEngine.nextCommandRevision(
+          txn,
+          branch: policy.branchId,
+          installation: instUid,
+          domain: domain,
+          aggregate: aggregateUid,
+        ),
+      );
       final opUid = await database.transaction((txn) => newUid(txn, 'op'));
       late T output;
       final cmd = InventoryBusinessCommand(

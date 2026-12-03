@@ -131,6 +131,7 @@ class SystemSyncEngine {
   String? _updateStatus;
   String? _updateError;
   DateTime? _lastCheckedAt;
+  String? lastFailure;
   String? _catalogRevision, _noticesRevision, _lastExpiry;
   String _installedVersion = '1.0.0';
   int _installedBuildNumber = 0;
@@ -535,6 +536,7 @@ class SystemSyncEngine {
 
   Future<bool> syncNow() async {
     if (!_active || _disposed || _inFlight) return false;
+    lastFailure = null;
     final generation = _generation;
     bool active() => _active && !_disposed && generation == _generation;
     _inFlight = true;
@@ -596,6 +598,7 @@ class SystemSyncEngine {
           )
           .timeout(_timeout);
       if (reply.statusCode == 401 || reply.statusCode == 403) {
+        lastFailure = 'http_${reply.statusCode}';
         if (active()) onSessionRejected();
         return false;
       }
@@ -839,6 +842,15 @@ class SystemSyncEngine {
       _emit(true);
       return true;
     } catch (error) {
+      lastFailure = error is ActivationException && error.requiresActivation
+          ? 'authentication_required'
+          : error is TlsException
+          ? 'tls_certificate_or_handshake_failed'
+          : error is SocketException || error is http.ClientException
+          ? 'network_unavailable'
+          : error is TimeoutException
+          ? 'network_timeout'
+          : 'system_sync_unavailable';
       developer.log(
         'System Sync skipped: $error',
         name: 'Kallah.SystemSyncEngine',

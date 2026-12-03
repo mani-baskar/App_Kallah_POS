@@ -1971,3 +1971,120 @@ Separate API scope remains pending
 - Fresh-login, prolonged session runtime and current emulator Sync acceptance
   remain pending user unlock/login. No claim of complete live sync acceptance
   or resolution of the separately documented API projection gaps is made.
+
+### Connected phone and unlocked emulator sync diagnosis - 2026-12-03
+
+The user confirmed the existing emulator was unlocked and the physical phone
+completed normal fresh login. Read-only runtime inspection and encrypted local
+database snapshots then established the following (no credentials or business
+payloads are recorded here):
+
+- RMX3360 is activated, with no activation error, zero legacy PUSH rows, zero
+  command outbox rows and a clean foreign-key check. A normal access-token
+  refresh succeeded; the returned token expiry matched the securely saved
+  expiry. The earlier rejected session was not restored or bypassed.
+- Phone capability negotiation succeeds. Manual Sync remains incomplete because
+  the server snapshot includes unsupported/incomplete asset, cash, credit, CRM,
+  order, sales and staff projections. General/dashboard checkpoints remain
+  held; the inventory checkpoint is 217. Successful control sync does not mean
+  all business domains converged.
+- The unlocked Medium_Phone emulator contains 54 legacy PUSH/PENDING rows:
+  resources 4, payments 4, stock movements 8, categories 4, items 4, units 3,
+  sale lines 18 and sale headers 9. All belong to its current device/branch.
+  These are pending work, not retained SYNCED history.
+- Its v2 command outbox contains 162 APPLIED, 36 CONFLICT and 10 PENDING.
+  Every conflict has an earlier APPLIED command for the same aggregate and
+  base revision. The ten PENDING commands have unresolved predecessors.
+  This is not resolved by retrying the conflicting immutable operation UID.
+- Emulator Manual Sync reproducibly fails before the API request completes:
+  HandshakeException / CERTIFICATE_VERIFY_FAILED, unable to get local issuer.
+  A normally verified host TLS connection reports Norton Web/Mail Shield Root
+  as the API certificate issuer. This is consistent with local HTTPS inspection
+  not trusted by the Android emulator. No trust-all callback, insecure HTTP,
+  embedded antivirus CA, device data reset or security-setting change was made.
+  The user subsequently added the API Safe Web exclusion using the supplied
+  official instructions. A normally verified host connection now reports
+  Let's Encrypt YR2 instead of Norton. Emulator transport acceptance follows
+  after its Android system recovers and its PIN is unlocked.
+
+POS changes in existing files:
+
+- business_transaction_engine.dart adds one shared nextCommandRevision reader.
+  It considers applied identities, acknowledged local commands and ordered
+  same-installation pending predecessors. The existing writers previously used
+  only the last pulled identity, so repeated edits reused an old base revision
+  whenever pull/snapshot recovery was held. Conflict/rejected/held commands,
+  other-installation pending work and broken predecessor chains now require
+  reconciliation. The writer rechecks the proposed revision inside its SQLite
+  transaction before business effects. Existing idempotent operation replays
+  still return without modifying their body/hash. Pull identity/checkpoints
+  are never advanced from an upload receipt or speculative local revision.
+- module_foundation.dart and inventory_service.dart reuse that calculation;
+  the duplicate inventory revision reader is removed. Inventory's existing
+  verified local fallback uses the same rule. No stored command is rebased,
+  deleted, changed to APPLIED or resent with a different immutable body.
+- infrastructure_engine.dart counts every unresolved branch legacy PUSH row,
+  separately retaining the current-device PENDING/oldest counters. SYNCED
+  history and inbound apply markers are excluded.
+- controlling_engine.dart reads local counts before network access, exposes
+  the actual system failure, and refuses manual-sync success while legacy or
+  command work remains unresolved. Existing server authorization/revocation,
+  signed leases, scope checks, retry bounds and recovery holds remain enforced.
+- system_sync_engine.dart retains a safe failure category for TLS, network,
+  timeout and actual HTTP/auth failures. A TLS error does not become an
+  activation rejection. No transport security or certificate check is weakened.
+- test/sqlite_system_sync_test.dart extends the existing focused tests for
+  repeated offline revisions with an already-pulled identity, unchanged pull
+  checkpoints, pending predecessors, conflict/installation holds, retained
+  legacy history and TLS failure without activation rejection.
+
+Basic verification: five selected tests passed (new causal revision, TLS and
+legacy count checks plus existing durable replay/scoped checkpoints and
+incomplete-invoice recovery). Targeted analysis of seven changed Dart files
+reports zero errors, zero warnings and 38 pre-existing informational findings.
+Changed regions formatted; git diff --check passes. Device APK build/install
+verification is recorded separately after completion; do not infer successful
+emulator convergence from passing unit tests.
+
+Required API work for separate approval (not implemented or deployed):
+
+1. Publish/app/modules/sync/service.py: replace the generic module-domain
+   echo/identity-only handler with validated, transactional canonical graph
+   persistence and complete recoverable projections for the affected domains.
+   Preserve v1 routes, branch/actor authorization and immutable operation
+   receipts. Provide receipt/revision inspection and an authorized conflict
+   reconciliation workflow before creating replacement operations; an existing
+   CONFLICT receipt must not silently become APPLIED on replay.
+2. The same service needs a reviewed legacy reconciliation/compatibility path
+   for the 54 queued historical records, including sale children, payments,
+   stock effects and stable parent identities. The current POS v1 envelope
+   and published v1 contract differ. Never bulk-ACK the legacy queue, guess
+   invoice totals or overwrite newer authoritative server data.
+3. Publish/.ai/tests/test_operational_sync.py: focused canonical graph,
+   receipt/replay, same-record revision conflict and legacy reconciliation
+   checks. Publish/.ai/ChatGPTHandBook.md: record the negotiated contracts and
+   deployment prerequisites. These files/repository remain untouched.
+
+The user previously prohibited API/Admin edits, live Hosting SQL and deployment.
+Those boundaries still apply. Full business sync and historical reconciliation
+remain blocked by the above API work and emulator transport prerequisite.
+
+Final APK/device verification for this update:
+
+- Android debug APK (ARM64 and x86_64) compiled; final incremental Gradle build
+  reported success in 59.8 seconds. The shell wrapper returned exit code 1
+  despite the successful build output; the produced APK was independently
+  inspected for both ABIs and final source markers, then installed in place
+  successfully on both devices. SHA-256:
+  2b83177000249c077e2545c79a735c1b28e132a68ebb74745c7b70c9cda4df7f.
+- Updated RMX3360 runtime confirms the new unresolved-legacy counter is present,
+  activation survives the update and Manual Sync reports the real incomplete
+  server snapshot hold with zero local legacy/command outbox records.
+- During emulator recheck its Android system_server/Activity service was absent
+  and the screen was black. Normal reboot did not complete. Cold-started the
+  same existing AVD without loading/saving a snapshot, without wiping userdata;
+  system_server returned. Updated APK in-place installation succeeded. Android
+  is RUNNING_LOCKED and the user has been asked to unlock the PIN again before
+  final queue/transport inspection. Do not claim emulator queue convergence.
+- No Windows build or full regression suite was run for this follow-up; no
+  R2 upload, release deployment, Hosting SQL or other repository edit occurred.

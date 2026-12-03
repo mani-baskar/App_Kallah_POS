@@ -1274,29 +1274,6 @@ ORDER BY ds.occurred_at_ms DESC
     return '$prefix-$hex';
   }
 
-  Future<int> _currentServerRevision(
-    Transaction txn,
-    int branchId,
-    String domain,
-    String aggregateUid,
-  ) async {
-    final rows = await txn.query(
-      'syn_replica_identity',
-      columns: ['server_revision'],
-      where: 'branch_id=? AND entity_kind=? AND entity_uid=?',
-      whereArgs: [branchId, domain, aggregateUid],
-      limit: 1,
-    );
-    if (rows.isNotEmpty) return number(rows.single['server_revision']);
-    final pending = await txn.rawQuery(
-      'SELECT COUNT(1) AS cnt FROM syn_replica_commands '
-      'WHERE branch_id=? AND aggregate_kind=? AND aggregate_uid=? '
-      "AND state IN ('PENDING','APPLIED')",
-      [branchId, domain, aggregateUid],
-    );
-    return number(pending.single['cnt']);
-  }
-
   void _assertWriteAllowed(
     InventoryPolicySnapshot policy,
     String canonicalKey,
@@ -1365,8 +1342,13 @@ ORDER BY ds.occurred_at_ms DESC
           policy.writeLeaseInstallationUid ??
           '';
       final baseRev = await database.transaction(
-        (txn) =>
-            _currentServerRevision(txn, policy.branchId, domain, aggregateUid),
+        (txn) => BusinessTransactionEngine.nextCommandRevision(
+          txn,
+          branch: policy.branchId,
+          installation: instUid,
+          domain: domain,
+          aggregate: aggregateUid,
+        ),
       );
       late T output;
       final cmd = InventoryBusinessCommand(
@@ -1454,11 +1436,12 @@ ORDER BY ds.occurred_at_ms DESC
           live.actorUserId != null) {
         final leaseFn = live.resolveLeaseFunction(canonicalKey, domain);
         if (leaseFn != null) {
-          final baseRev = await _currentServerRevision(
+          final baseRev = await BusinessTransactionEngine.nextCommandRevision(
             txn,
-            live.branchId,
-            domain,
-            aggregateUid,
+            branch: live.branchId,
+            installation: live.writeLeaseInstallationUid!,
+            domain: domain,
+            aggregate: aggregateUid,
           );
           final nextSeq = number(
             (await txn.rawQuery(
