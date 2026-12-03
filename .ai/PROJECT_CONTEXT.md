@@ -2103,3 +2103,53 @@ Subsequent unlock / API approval checkpoint:
   Hosting SQL, deployment, schema change or Admin modification was authorized.
   Read the Publish handbook for incremental API progress; do not infer that
   earlier proposed API work is finished or that pushed source is live.
+
+### Proposed next POS producer scope for complete business graphs
+
+The approved API phase alone cannot reconstruct fields omitted by the POS.
+For example sales_service.dart currently queues only sale UID/number/status/
+timestamps while writing totals, lines, stock and payment effects locally.
+Several other modules similarly queue action parameters without their complete
+post-transaction source graph. Historical missing facts must not be invented.
+
+Proposed MODIFICATIONS to existing files only, requiring approval for the
+additional feature-service paths below (no new file/folder/schema/dependency):
+
+- lib/core/common/module_foundation/module_foundation.dart and
+  lib/core/common/sync/business_transaction/business_transaction_engine.dart:
+  capture a bounded canonical owner graph inside the same SQLite transaction
+  after the domain writer succeeds; hash/persist the exact immutable envelope.
+  Preserve intent/body binding for operation replay and reject changed content.
+  Apply complete incoming graph rows atomically using the existing registered
+  owner codecs, stable references and protected posted-ledger invariants.
+- lib/features/sales/sales_service.dart
+- lib/features/orders/orders_service.dart
+- lib/features/purchase/purchase_service.dart
+- lib/features/returns/returns_service.dart
+- lib/features/cash/cash_service.dart
+- lib/features/credit_dues/credit_dues_service.dart
+- lib/features/employees/employees_service.dart
+- lib/features/expenses/expenses_service.dart
+- lib/features/assets/assets_service.dart
+- lib/features/branches/branches_service.dart
+- lib/features/customers/customers_service.dart
+- lib/features/suppliers/suppliers_service.dart
+- lib/features/reports/reports_service.dart
+
+Each producer supplies its real saved parent/child, approval and source records,
+with local integer IDs converted to stable UIDs. Financial source graphs include
+actual totals, lines, payment evidence and inventory/cash/credit legs where the
+action owns them; configuration never masquerades as a financial posting.
+Reuse existing domain writers and source readers instead of duplicating logic.
+Do not transport credentials, device-local paths, printer bindings or unrelated
+staff/customer records. Independent Inventory typed contracts and derived
+Dashboard behavior remain in their existing owners.
+
+Verification scope: extend existing test/sqlite_system_sync_test.dart and
+essential existing module tests for immutable capture/replay, failed-write
+rollback, atomic graph apply, portable parent references and one bounded
+transaction per owner family. Formatting and targeted static analysis only;
+no exhaustive suite, live Hosting SQL or deployment. The three already-approved
+API files implement matching validation, canonical persistence and recovery.
+Device historical reconciliation still needs authoritative source comparison;
+an old CONFLICT/APPLIED receipt is never relabelled to empty the queue.
