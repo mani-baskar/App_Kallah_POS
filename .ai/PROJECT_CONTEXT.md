@@ -2295,3 +2295,62 @@ No new source files/folders/dependencies/schema, Hosting SQL, deployment, R2
 publication, API Publish or Admin changes. Other v3 datasets remain explicitly
 unmapped, not silently imported. Existing historical business sync holds from
 previous phases remain separate; this phase does not ACK or clear those queues.
+
+### Native/device verification and authoritative quota blocker - 2026-12-04
+
+Implementation source f099495 was pushed to origin/v1.0.1. Basic verification
+continued autonomously as requested; no live Hosting SQL/deployment was done.
+
+- Android default multi-ABI debug APK compiled successfully (Gradle 576.3s),
+  SHA256 eca21d3a69b2f0ab35cc13d7690cd306569ab052dad59c4145a6a5c9c0d74ddf.
+  adb install -r -t succeeded on emulator-5554 (phone) and emulator-5556
+  (Pixel Tablet). Existing app data and activation were preserved; no wipe.
+- Clean C:/WindowApp_Building/Windows - App_Kallah_POS, branch v1.0.1, was
+  fast-forwarded to f099495. Local Windows release build passed in 243.1s:
+  build/windows/x64/runner/Release/KALLAH_POS.exe. D: cross-drive symlink failure
+  was a build-location limitation, not a Dart import failure. No installer or
+  R2 release was executed/published and the installed Windows app was not
+  silently replaced. Final message/isolate follow-up build is recorded below.
+- Read-only Flutter VM diagnostics confirmed phone is activated, database open,
+  role OWNER and DataImportService.accessError() returns null. Tablet is
+  activated, role EMPLOYEE and returns Administration module disabled, matching
+  its effective permissions. The Owner legacy-cache restriction is repaired;
+  the Employee tablet was not promoted or given import permission.
+- Phone cached plan.import_limits is SYNCED but contains only {devices:12}.
+  Tablet has the same limit snapshot. At observation, phone had 6 active
+  products / 46 unresolved commands; tablet had 6 / 0. Existing historical
+  commands were not ACKed, deleted, rebased or relabelled by this import work.
+- Read-only Publish/app/modules/devices/system_sync.py _current_plan confirms
+  the server intentionally exposes only org_plans.device_limit. Its contract
+  explicitly says absent employee/product quotas are unknown, NOT zero and NOT
+  unlimited. No authoritative units/categories/products import limits exist
+  in this runtime snapshot. This is an external control-policy blocker to
+  adding the dummy catalogue. Do not invent limits or weaken checks to claim
+  a successful live import; the server policy/schema/contract needs a separate
+  approved decision and rollout. That file/repository was not modified.
+- The supplied dummy workbook was copied to Owner emulator Downloads for later
+  authorized selection. No device import commit was invoked. Attempts to use
+  debugger-evaluated asynchronous workbook preview were inconclusive when the
+  attach compilation service detached; they are not live import acceptance.
+  Full file validation/save/reimport is proven only in the disposable fixture.
+  Computer Use window approval timed out; no visual UI acceptance is claimed.
+
+Follow-up in the same approved files:
+- data_import_service.dart distinguishes missing authoritative import quotas
+  from an exhausted quota and names missing datasets plus System Sync/Hosting
+  action. It keeps unknown quotas fail-closed and writes nothing on that error.
+  Pure XLSX/CSV parsing runs in Isolate.run, capturing only filename/bytes/type;
+  SQLCipher, role checks and writes stay on the existing owning connection.
+  Public synchronous inspect remains compatible for existing callers.
+- administration_module_test.dart adds the actual devices-only Hosting snapshot
+  case: Owner access succeeds but onboarding preview is held and no inventory
+  records or commands persist. Four focused import checks plus the existing
+  Administration lifecycle pass after background parsing (5 in the final run;
+  11 distinct focused checks across this task). No exhaustive QA/regression.
+
+The proposed POS inventory onboarding phase is implemented. Remaining blockers:
+Hosting must supply explicit authoritative import quotas before the live Owner
+can add new units/categories/products. Other v3 UPSERT datasets remain unmapped
+and are clearly rejected; existing eight-sheet imports remain supported.
+Prior multi-module canonical graph and historical sync reconciliation phases
+are still separate unfinished work; no blanket full-sync completion claim.

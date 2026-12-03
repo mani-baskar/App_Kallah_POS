@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:math';
 import 'dart:typed_data';
 
@@ -24,7 +25,7 @@ import '../../core/database/app_database.dart';
 import '../../core/database/database_tables.dart';
 
 // No HTTP here: all checks and all writes use the activated SQLCipher DB.
-// Existing SQLite triggers capture changes for the existing sync_queue.
+// Legacy datasets retain trigger capture; v3 inventory reuses typed v2 writers.
 enum ImportType {
   units, categories, products, prices, customers, suppliers, employees, staff;
 
@@ -231,7 +232,10 @@ class DataImportService {
         ],
       ),
     );
-    return inspect(fileName, bytes, csvType: csvType);
+    // Excel XML/ZIP parsing is CPU work; keep file validation off the UI isolate.
+    return Isolate.run(
+      () => DataImportService._inspectBytes(fileName, bytes, csvType: csvType),
+    );
   }
 
   Future<Map<String, int>> _readLimits(Transaction txn) async {
@@ -277,7 +281,14 @@ class DataImportService {
     return Uint8List.fromList(result);
   }
 
-  ImportDraft inspect(String filename, Uint8List bytes, {ImportType? csvType}) {
+  ImportDraft inspect(String filename, Uint8List bytes, {ImportType? csvType}) =>
+      _inspectBytes(filename, bytes, csvType: csvType);
+
+  static ImportDraft _inspectBytes(
+    String filename,
+    Uint8List bytes, {
+    ImportType? csvType,
+  }) {
     final errors = <String>[], records = <ImportRecord>[];
     if (bytes.isEmpty || bytes.length > maxBytes) {
       return ImportDraft(filename, const [], const ['File exceeds 12 MB or is empty.']);
@@ -385,7 +396,7 @@ class DataImportService {
     'description',
   };
 
-  ImportDraft _inspectOnboarding(String filename, Excel book) {
+  static ImportDraft _inspectOnboarding(String filename, Excel book) {
     final errors = <String>[];
     final records = <ImportRecord>[];
     final keys = <String>{}, productNames = <String>{}, barcodes = <String>{};
@@ -706,10 +717,23 @@ class DataImportService {
         if (type != ImportType.prices) {
           counts[key] ??= await _activeCount(txn, key);
           final max = limits[key];
-          if (max == null || counts[key]! >= max)
+          if (max == null) {
+            final missing = draft.rows
+                .where((r) => r.type != ImportType.prices)
+                .map((r) => _quotaFor(r.type))
+                .toSet()
+                .where((quota) => !limits.containsKey(quota))
+                .toList()..sort();
             throw StateError(
-              'Locally synced plan limit missing or reached: $key',
+              'Hosting has not supplied the $key import limit. '
+              'Missing limits for this workbook: ${missing.join(', ')}. '
+              'Run System Sync; if unchanged, Hosting must supply these quotas. '
+              'No rows have been saved.',
             );
+          }
+          if (counts[key]! >= max) {
+            throw StateError('Local plan limit reached: $key (${counts[key]}/$max). No rows have been saved.');
+          }
           counts[key] = counts[key]! + 1;
         }
         added++;
@@ -916,7 +940,7 @@ class DataImportService {
     });
   }
 
-  void _append(ImportType type, List<List<dynamic>> data,
+  static void _append(ImportType type, List<List<dynamic>> data,
       List<ImportRecord> out, List<String> errors) {
     if (data.isEmpty) return;
     final header = data.first.map((e) => e.toString().trim().toLowerCase()).toList();

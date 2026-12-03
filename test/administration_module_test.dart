@@ -302,6 +302,20 @@ void main() {
     expect(await importer.accessError(), isNotNull);
   });
 
+  test('Onboarding holds unknown Hosting quotas without inventing unlimited access', () async {
+    final fx = await _seedAdminFixture(seedImportDevicePolicy: false);
+    final importer = await _onboardingImporter(fx.db);
+    await fx.db.applySystemPlan(limits: {'devices': 12});
+    expect(await importer.accessError(), isNull);
+    final draft = await importer.validateImportFile('v3.xlsx', _onboardingBytes());
+    await expectLater(importer.preview(draft), throwsA(isA<StateError>().having(
+      (e) => e.message, 'message', allOf(contains('Hosting has not supplied'),
+        contains('categories, products, units'), contains('No rows have been saved')))));
+    for (final table in ['mst_units', 'mst_categories', 'mst_items', 'mst_branch_items', 'syn_replica_commands']) {
+      expect(await fx.raw.query(table), isEmpty, reason: 'Missing quota must not persist $table');
+    }
+  });
+
   test('Onboarding preview rolls back, typed import repeats safely and failures stay atomic', () async {
     final fx = await _seedAdminFixture(seedImportDevicePolicy: false);
     final importer = await _onboardingImporter(fx.db);
