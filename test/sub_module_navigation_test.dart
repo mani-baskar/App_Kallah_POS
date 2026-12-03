@@ -94,13 +94,26 @@ void main() {
         );
         expect(first.left, closeTo(8, 0.1));
         expect(last.right, closeTo(382, 0.1));
-        expect(first.height, 44);
+        expect(first.height, 32);
         expect(
           tester
               .getSize(find.byKey(const ValueKey('sub-module-tab-strip')))
               .height,
-          44,
+          32,
         );
+        final pill = tester.getRect(
+          find.byKey(const ValueKey('sub-module-active-pill')),
+        );
+        final label = tester.getRect(
+          find.descendant(
+            of: find.byKey(
+              const ValueKey('sub-module-tab-sub_compact_pills-overview'),
+            ),
+            matching: find.text('Overview'),
+          ),
+        );
+        expect(pill.height - label.height, closeTo(6, 1));
+        expect(pill.height, lessThanOrEqualTo(23));
         expect(
           find.descendant(
             of: find.byKey(const ValueKey('sub-module-tab-strip')),
@@ -111,10 +124,7 @@ void main() {
         final sales = tester.getSemantics(
           find.byKey(const ValueKey('sub-module-tab-sub_compact_pills-sales')),
         );
-        sales.owner!.performAction(
-          sales.id,
-          SemanticsAction.tap,
-        );
+        sales.owner!.performAction(sales.id, SemanticsAction.tap);
         await tester.pumpAndSettle();
         expect(find.text('PAGE sales'), findsOneWidget);
         expect(tester.takeException(), isNull);

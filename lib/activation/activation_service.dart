@@ -8,15 +8,19 @@ import '../core/config/app_environment.dart';
 import 'secure_device_store.dart';
 
 class ActivationException implements Exception {
-  const ActivationException(this.message, {this.statusCode});
+  const ActivationException(
+    this.message, {
+    this.statusCode,
+    this.requiresActivation = true,
+  });
 
   final String message;
   final int? statusCode;
+  final bool requiresActivation;
 
   @override
   String toString() => message;
 }
-
 // Server-verified branch metadata is only held in memory until SQLite stores it.
 // Device credentials, access tokens and the encryption key remain in Secure Storage.
 class HostedBranchDetails {
@@ -64,8 +68,19 @@ class ActivationService {
   final SecureDeviceStore _secureStore;
   final http.Client _client;
   final Uri _baseUri;
-  Future<ActivationSession>? _refreshInFlight;
+  Future<void> _sessionOperation = Future<void>.value();
   HostedBranchDetails? _verifiedBranchDetails;
+
+  // A status response contains the credentials it started with. Serialize all
+  // credential reads/rotation/persistence so it cannot overwrite a newer token.
+  Future<T> _withSession<T>(Future<T> Function() operation) {
+    final result = _sessionOperation.then((_) => operation());
+    _sessionOperation = result.then<void>(
+      (_) {},
+      onError: (Object _, StackTrace _) {},
+    );
+    return result;
+  }
 
   // Null means the session was restored offline; use the existing local row.
   HostedBranchDetails? get verifiedBranchDetails => _verifiedBranchDetails;
@@ -255,18 +270,50 @@ class ActivationService {
 
 
   Future<void> persistSession(ActivationSession session) =>
-      _secureStore.saveActivation(session);
+      _withSession(() => _secureStore.saveActivation(session));
 
   // Keep sync requests on the current verified/rotated bearer token.
   // The worker never stores activation secrets in SQLite.
   Future<ActivationSession> sessionForSync() =>
-      _sessionWithFreshAccessToken();
+      _withSession(() => _sessionWithFreshAccessToken());
+
+  // A long-running replica batch may receive a late 401 for a token that another
+  // request already rotated. Reuse the current credentials before rotating once.
+  Future<ActivationSession> refreshSessionAfterRejection(
+    ActivationSession rejected,
+  ) => _withSession(() async {
+    final current = await _sessionWithFreshAccessToken();
+    if (current.tenantUid != rejected.tenantUid ||
+        current.branchUid != rejected.branchUid ||
+        current.deviceUid != rejected.deviceUid ||
+        current.userId != rejected.userId ||
+        current.databaseKey != rejected.databaseKey) {
+      throw const ActivationException(
+        'Authenticated session identity changed.',
+      );
+    }
+    if (current.accessToken != rejected.accessToken ||
+        current.refreshToken != rejected.refreshToken) {
+      return current;
+    }
+    return _refreshAccessToken(current);
+  });
 
   // App startup / resume / periodic check: Hosting remains the authority for
   // device, tenant, branch, license and current session status.
   Future<ActivationSession> validateDeviceSession(
     ActivationSession session, {
     bool preferStoredSession = true,
+  }) => _withSession(
+    () => _validateDeviceSession(
+      session,
+      preferStoredSession: preferStoredSession,
+    ),
+  );
+
+  Future<ActivationSession> _validateDeviceSession(
+    ActivationSession session, {
+    required bool preferStoredSession,
   }) async {
     // Do not reuse a previous online response after an offline/failed check.
     _verifiedBranchDetails = null;
@@ -288,6 +335,7 @@ class ActivationService {
       var current = await _sessionWithFreshAccessToken(
         startingSession: latest,
       );
+      latest = current;
       http.Response response;
       Map<String, dynamic> data;
       try {
@@ -296,6 +344,7 @@ class ActivationService {
       } on ActivationException catch (error) {
         if (error.statusCode != 401) rethrow;
         current = await _refreshAccessToken(current);
+        latest = current;
         response = await _getDeviceStatus(current);
         data = _responseData(response, 'Device status');
       }
@@ -427,7 +476,8 @@ class ActivationService {
       return _useCachedOfflineLease(latest);
     } on ActivationException catch (error) {
       final code = error.statusCode;
-      if (code != null && (code >= 500 || code == 429)) {
+      if (!error.requiresActivation ||
+          (code != null && (code >= 500 || code == 408 || code == 429))) {
         return _useCachedOfflineLease(latest);
       }
       rethrow;
@@ -470,21 +520,6 @@ class ActivationService {
   }
 
   Future<ActivationSession> _refreshAccessToken(
-    ActivationSession session,
-  ) {
-    final inFlight = _refreshInFlight;
-    if (inFlight != null) return inFlight;
-
-    final future = _performRefreshAccessToken(session);
-    _refreshInFlight = future;
-    return future.whenComplete(() {
-      if (identical(_refreshInFlight, future)) {
-        _refreshInFlight = null;
-      }
-    });
-  }
-
-  Future<ActivationSession> _performRefreshAccessToken(
     ActivationSession session,
   ) async {
     final deviceId = int.tryParse(session.deviceUid ?? '') ??
@@ -557,7 +592,7 @@ class ActivationService {
   Future<({ActivationSession session, String? instanceId})>
   _secretAccessIdentity(bool recovery) async {
     if (!recovery) {
-      return (session: await _sessionWithFreshAccessToken(), instanceId: null);
+      return (session: await sessionForSync(), instanceId: null);
     }
     // A historical signed token identifies this installation only. The recovery
     // API still requires fresh Admin approval and OTP; it issues no login token.
@@ -656,6 +691,22 @@ class ActivationService {
     Map<String, String>? query,
     Map<String, Object?>? body,
     String operation = 'Hosting API request',
+  }) => _withSession(
+    () => _authenticatedJson(
+      method,
+      path,
+      query: query,
+      body: body,
+      operation: operation,
+    ),
+  );
+
+  Future<Map<String, dynamic>> _authenticatedJson(
+    String method,
+    String path, {
+    Map<String, String>? query,
+    Map<String, Object?>? body,
+    required String operation,
   }) async {
     var session = await _sessionWithFreshAccessToken();
 
@@ -739,10 +790,7 @@ class ActivationService {
     return _refreshAccessToken(session);
   }
 
-  Map<String, dynamic> _responseData(
-    http.Response response,
-    String operation,
-  ) {
+  Map<String, dynamic> _responseData(http.Response response, String operation) {
     Map<String, dynamic> root;
     try {
       final decoded = jsonDecode(response.body);
@@ -752,13 +800,17 @@ class ActivationService {
       throw ActivationException(
         '$operation: Hosting API சரியான JSON response தரவில்லை '
         '(HTTP ${response.statusCode}).',
+        statusCode: response.statusCode,
+        requiresActivation:
+            response.statusCode == 401 || response.statusCode == 403,
       );
     }
 
     final nested = root['data'] ?? root['result'] ?? root['activation'];
     final data = nested is Map ? Map<String, dynamic>.from(nested) : root;
-    final statusText =
-        (data['status'] ?? root['status'] ?? '').toString().toLowerCase();
+    final statusText = (data['status'] ?? root['status'] ?? '')
+        .toString()
+        .toLowerCase();
     final successFlag = data['success'] ?? root['success'];
     final rejectedStatus = const {
       'failed',
@@ -777,6 +829,8 @@ class ActivationService {
       throw ActivationException(
         _serverMessage(root, data),
         statusCode: response.statusCode,
+        requiresActivation:
+            response.statusCode == 401 || response.statusCode == 403,
       );
     }
     return data;

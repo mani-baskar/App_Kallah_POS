@@ -20,13 +20,19 @@ typedef InstallationProof = Future<Map<String, String>> Function(
 );
 
 class BackendTransport {
-  BackendTransport({http.Client? client, Uri? base})
-    : _client = client ?? http.Client(),
-      _ownsClient = client == null,
-      base = base ?? AppEnvironment.apiBaseUri;
+  BackendTransport({
+    http.Client? client,
+    Uri? base,
+    this.sessionProvider,
+    this.refreshSession,
+  }) : _client = client ?? http.Client(),
+       _ownsClient = client == null,
+       base = base ?? AppEnvironment.apiBaseUri;
   final http.Client _client;
   final bool _ownsClient;
   final Uri base;
+  final Future<ActivationSession> Function()? sessionProvider;
+  final Future<ActivationSession> Function(ActivationSession)? refreshSession;
 
   Future<Map<String, Object?>> exchange(
     ActivationSession session,
@@ -36,6 +42,55 @@ class BackendTransport {
     Map<String, Object?>? payload,
     InstallationProof? proof,
     int maxBytes = 16384,
+  }) async {
+    var current = await sessionProvider?.call() ?? session;
+    void verifySession() {
+      if (current.tenantUid != session.tenantUid ||
+          current.branchUid != session.branchUid ||
+          current.deviceUid != session.deviceUid ||
+          current.userId != session.userId ||
+          current.databaseKey != session.databaseKey) {
+        throw StateError('Authenticated exchange identity changed');
+      }
+    }
+
+    verifySession();
+    try {
+      return await _exchange(
+        current,
+        method,
+        path,
+        query: query,
+        payload: payload,
+        proof: proof,
+        maxBytes: maxBytes,
+      );
+    } on BackendHttpError catch (error) {
+      if (error.status != 401 || refreshSession == null) rethrow;
+      current = await refreshSession!(current);
+      verifySession();
+      // Authentication rejected the request before handling it. Keep its exact
+      // operation/body and regenerate proof for this single authenticated retry.
+      return _exchange(
+        current,
+        method,
+        path,
+        query: query,
+        payload: payload,
+        proof: proof,
+        maxBytes: maxBytes,
+      );
+    }
+  }
+
+  Future<Map<String, Object?>> _exchange(
+    ActivationSession session,
+    String method,
+    String path, {
+    Map<String, String>? query,
+    Map<String, Object?>? payload,
+    InstallationProof? proof,
+    required int maxBytes,
   }) async {
     final uri = base.resolve(path).replace(queryParameters: query);
     if (uri.scheme != 'https' ||
@@ -91,7 +146,6 @@ class BackendTransport {
     if (_ownsClient) _client.close();
   }
 }
-
 class BackendHttpError implements Exception {
   const BackendHttpError(this.status);
   final int status;

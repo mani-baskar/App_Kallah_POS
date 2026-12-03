@@ -668,7 +668,12 @@ class _KallahAppState extends State<KallahApp>
   }) {
     _provider.bindDatabase(database);
     final verifier = SignedEnvelopeVerifier();
-    final transport = verifier.configured ? BackendTransport() : null;
+    final transport = verifier.configured
+        ? BackendTransport(
+            sessionProvider: _activationService.sessionForSync,
+            refreshSession: _activationService.refreshSessionAfterRejection,
+          )
+        : null;
     _v2Transport = transport;
     final writeLeases = verifier.configured
         ? WriteLeaseAuthority.pinned(
@@ -819,7 +824,6 @@ class _KallahAppState extends State<KallahApp>
         installationUid = await _activationService.installationInstanceId();
         database = await _openEncryptedDatabase(session);
         await _ensureHostedBranch(database, session);
-        await _activationService.persistSession(session);
       }
       if (!mounted) {
         await database?.close();
@@ -860,8 +864,6 @@ class _KallahAppState extends State<KallahApp>
     final database = await _openEncryptedDatabase(verifiedSession);
     try {
       await _ensureHostedBranch(database, verifiedSession);
-      // Existing SQLCipher key-ஐ மாற்றாமல் verified session-ஐ மட்டும் சேமி.
-      await _activationService.persistSession(verifiedSession);
     } catch (_) {
       await database.close();
       rethrow;
@@ -912,10 +914,17 @@ class _KallahAppState extends State<KallahApp>
         throw StateError('Encrypted database is not open');
       }
       await _ensureHostedBranch(database, verified);
-      await _activationService.persistSession(verified);
       if (!mounted) return;
       setState(() => _activationSession = verified);
     } catch (error) {
+      if (error is! ActivationException || !error.requiresActivation) {
+        if (mounted) {
+          _scaffoldMessengerKey.currentState?.showSnackBar(
+            SnackBar(content: Text('Device check could not finish. $error')),
+          );
+        }
+        return;
+      }
       _activationExpiryTimer?.cancel();
       await _stopController(revokeNative: true);
       final database = _database;

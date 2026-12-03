@@ -1842,3 +1842,109 @@ Basic verification and limits
   workflow was manually exercised. Debug preview is not a newly installed APK
   or a Windows release build. No database/schema, API/Admin or Hosting changes,
   dependency additions, R2 publication or deployment were part of this UI task.
+
+
+## 2026-12-03 ? Session rotation race, authenticated sync and smaller tab highlights
+
+Owner request: reduce the remaining vertical highlight space, investigate
+Windows/Android returning to Activation during use, inspect the emulator sync
+error, and inspect the connected phone that lost yesterday's login.
+Baseline db4967a on v1.0.1; both POS worktrees were clean.
+
+Observed evidence and cause
+
+- Connected RMX3360 (9ed1c707), debug 1.1.0+4, displayed "Session is inactive
+  or invalid". License expiry was 2027-02-20, cached offline lease expiry
+  2026-12-04, and saved access token expiry 2026-12-03. This was not evidence
+  of an expired product license. A read-only status request returned HTTP 401
+  INVALID_TOKEN. No Hosting SQL, server session repair or revocation bypass
+  was performed. The server's generic refresh rejection does not reveal which
+  server-side eligibility/revocation check failed on this historical session.
+- Reproduced a concrete client credential-loss race before the fix. While
+  device-status validation awaited its response, background sync rotated the
+  refresh token. Validation then saved its older credential snapshot over the
+  latest token. The new regression failed with refresh-1 instead of refresh-2.
+  Publish auth/service.py refresh_session revokes a session when an already
+  consumed refresh token is reused. The app shell also wrote the returned
+  validation snapshot a second time, reopening the same race after validation.
+- The copied local encrypted phone DB had no pending replica commands or
+  legacy queue rows and no FK violations. Its general/dashboard/inventory
+  checkpoints were 50/65/217. No device data was cleared or directly repaired.
+- Long replica batches reused their starting bearer across requests, and the
+  System Sync HTTP request omitted X-Kallah-Env. Network ClientException was
+  incorrectly classified as local_apply_failed without normal bounded retry.
+
+Existing-file implementation
+
+- lib/activation/activation_service.dart serializes credential operations,
+  including validation, refresh and authenticated management requests. Sync
+  readers load the last saved rotation after preceding operations. Late 401
+  recovery reuses newer credentials, verifies the original user/device/branch/
+  tenant/key, and rotates only when still necessary. Errors retain HTTP status
+  and distinguish transient refresh/protocol failures from required activation.
+  HTML 5xx/408/429 outages can use an existing unexpired cached offline lease;
+  explicit 401/403 and expired leases remain denied. A completed refresh stays
+  current even if the following status request fails offline.
+- lib/app.dart removes all three redundant credential saves after validation,
+  uses the existing service for BackendTransport token resolution/recovery,
+  and keeps local/database failures from being labelled invalid activation.
+  Real activation/session rejection still stops the worker and closes the DB.
+- lib/core/common/sync/infrastructure/infrastructure_engine.dart resolves a
+  current session for each authenticated exchange, checks its identity, and
+  retries one rejected 401 after recovery. The operation/body remains stable,
+  installation proof is regenerated, and redirect/body/timeout limits remain.
+  403 and repeated 401 responses are not retried indefinitely.
+- lib/core/common/sync/system_sync/system_sync_engine.dart sends the selected
+  environment header and routes credential-provider rejection to the existing
+  activation validator. Transient sync failure remains a failed sync.
+- lib/core/common/controlling/controlling_engine.dart distinguishes actual
+  authentication rejection, refresh unavailability, HTTP failures, network
+  ClientException/SocketException/HttpException/TLS and malformed projections.
+  Network failures use bounded retry; real session rejection invokes the
+  existing validator. No checkpoint, financial hold or command is discarded.
+- lib/ui_kit/sub_module_navigation.dart measures the text height plus 6 pixels
+  for the visible pill (about 22 instead of 36 at default scale), within a
+  32-pixel strip. Font scaling, full labels, justification, theme colors and
+  the existing moving indicator remain shared across all 16 modules.
+- test/secret_recovery_test.dart adds six focused auth regressions while
+  preserving the six existing recovery/reactivation cases.
+- test/sqlite_system_sync_test.dart covers current token use, one 401 retry,
+  unchanged command body, renewed proof, 403/repeated-401 bounds and changed
+  scope rejection. Existing catalog retry fixture now verifies TST headers
+  and real versus transient credential rejection callbacks.
+- test/sub_module_navigation_test.dart verifies the smaller visual pill and
+  strip in the existing five compact layout/label/theme/animation checks.
+
+Basic checks and remaining verification
+
+- Essential selected tests: 21/21 pass, including the existing incomplete
+  invoice recovery test. No full regression or exhaustive QA was run.
+- Targeted analysis: zero errors. Existing DashboardPage.testing warning in
+  app.dart and existing informational lints remain. Changed regions formatted;
+  git diff --check passes. No new dependency, table, migration or source file.
+- Final Android ARM64 debug APK build passed (55.2 seconds), then adb install
+  -r succeeded on RMX3360, preserving local app data. It is a local 1.1.0+4
+  debug update, not an R2 release. Windows build verification follows below.
+- Started the existing Medium_Phone_API_37.0 emulator without wiping it. It is
+  waiting on its Android PIN before app data/runtime inspection is possible.
+  User was asked to unlock it. Do not claim its current Sync error reproduced.
+- Already-invalid server sessions require one normal fresh activation. Source
+  fixes cannot restore revoked tokens. Fresh-login plus prolonged runtime
+  acceptance is still required on the affected Windows/Android sessions.
+
+Separate API scope remains pending
+
+- Read-only Publish source inspection still finds _v2_apply_module_domain in
+  app/modules/sync/service.py advancing replica identity and echoing action/
+  fields without constructing complete canonical business graphs. The earlier
+  dated audit in Database Sync & Control Architecture.md remains applicable.
+  Incomplete sales/order/asset/cash/credit/CRM/staff projections must stay held.
+- API approval would be needed for app/modules/sync/service.py, its existing
+  .ai/tests/test_operational_sync.py and .ai/ChatGPTHandBook.md to implement
+  validated domain writes and complete recoverable projections. Historical
+  thin financial rows require authoritative recovery, not invented totals.
+- A refresh reply lost after server rotation is an additional protocol limit.
+  Safe refresh replay/idempotency or a bounded server grace mechanism requires
+  a separately reviewed auth/service.py change; the POS does not weaken the
+  server's replay protection or pretend a revoked session is still active.
+- API Publish/Admin, Hosting SQL, R2 publication and deployment were untouched.

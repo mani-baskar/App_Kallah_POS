@@ -1,9 +1,11 @@
 import 'package:app_kallah_pos/core/common/sync/infrastructure/infrastructure_engine.dart';
+import 'package:app_kallah_pos/core/config/app_environment.dart';
 import 'package:app_kallah_pos/core/common/notification/notification_engine.dart';
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:app_kallah_pos/activation/secure_device_store.dart';
+import 'package:app_kallah_pos/activation/activation_service.dart';
 import 'package:app_kallah_pos/core/common/sync/business_transaction/business_transaction_engine.dart';
 import 'package:app_kallah_pos/core/common/sync/sync_policy.dart';
 import 'package:app_kallah_pos/core/common/app_data_provider.dart';
@@ -255,6 +257,115 @@ class _RecoveryReplica extends _TestReplica implements SnapshotRecovery {
 
 void main() {
   setUpAll(sqfliteFfiInit);
+
+  test(
+    'Backend transport renews a rejected token once with the same command body',
+    () async {
+      final session = ActivationSession(
+        username: 'fixture',
+        licenseKey: 'fixture',
+        deviceKey: 'fixture',
+        databaseKey: 'fixture',
+        tenantUid: 'tenant',
+        branchUid: 'branch',
+        deviceUid: '42',
+        accessToken: 'old',
+        expiresAt: DateTime.now().add(const Duration(days: 1)),
+      );
+      var requests = 0, refreshes = 0, proofs = 0;
+      final bodies = <String>[];
+      final transport = BackendTransport(
+        sessionProvider: () async => session.copyWith(accessToken: 'current'),
+        refreshSession: (rejected) async {
+          refreshes++;
+          expect(rejected.accessToken, 'current');
+          return session.copyWith(accessToken: 'renewed');
+        },
+        client: MockClient((request) async {
+          requests++;
+          bodies.add(request.body);
+          expect(
+            request.headers['Authorization'],
+            requests == 1 ? 'Bearer current' : 'Bearer renewed',
+          );
+          expect(request.headers['X-Kallah-Env'], isNotEmpty);
+          expect(request.headers['X-Proof'], '$requests');
+          return http.Response(
+            requests == 1 ? '{}' : '{"success":true,"data":{"applied":true}}',
+            requests == 1 ? 401 : 200,
+          );
+        }),
+      );
+      addTearDown(transport.close);
+      final result = await transport.exchange(
+        session,
+        'POST',
+        '/command',
+        payload: {'operation_uid': 'stable-id'},
+        proof: (_, _, _) async => {'X-Proof': '${++proofs}'},
+      );
+      expect(result['applied'], isTrue);
+      expect(refreshes, 1);
+      expect(bodies[0], bodies[1]);
+      expect(proofs, 2);
+    },
+  );
+
+  test(
+    'Backend transport stops repeated auth rejection and rejects changed scope',
+    () async {
+      final session = ActivationSession(
+        username: 'fixture',
+        licenseKey: 'fixture',
+        deviceKey: 'fixture',
+        databaseKey: 'fixture',
+        tenantUid: 'tenant',
+        branchUid: 'branch',
+        deviceUid: '42',
+        accessToken: 'old',
+        expiresAt: DateTime.now().add(const Duration(days: 1)),
+      );
+      for (final status in [401, 403]) {
+        var requests = 0, refreshes = 0;
+        final transport = BackendTransport(
+          refreshSession: (s) async {
+            refreshes++;
+            return s.copyWith(accessToken: 'new');
+          },
+          client: MockClient((_) async {
+            requests++;
+            return http.Response('{}', status);
+          }),
+        );
+        try {
+          await expectLater(
+            transport.exchange(session, 'GET', '/data'),
+            throwsA(
+              isA<BackendHttpError>().having((e) => e.status, 'status', status),
+            ),
+          );
+          expect(requests, status == 401 ? 2 : 1);
+          expect(refreshes, status == 401 ? 1 : 0);
+        } finally {
+          transport.close();
+        }
+      }
+      var calls = 0;
+      final transport = BackendTransport(
+        sessionProvider: () async => session.copyWith(branchUid: 'other'),
+        client: MockClient((_) async {
+          calls++;
+          return http.Response('{}', 200);
+        }),
+      );
+      addTearDown(transport.close);
+      await expectLater(
+        transport.exchange(session, 'GET', '/data'),
+        throwsStateError,
+      );
+      expect(calls, 0);
+    },
+  );
 
   test('Compatibility reports schema mismatch and clears stale negotiation',() async {
     final folder=Directory.systemTemp.createTempSync('kallah_capability_guard_');
@@ -1084,6 +1195,9 @@ void main() {
   });
 
   test('Exact catalog cache refetches old installations and advances only after commit', () async {
+    final previousEnv = AppEnvironment.current.value;
+    AppEnvironment.current.value = KallahDbEnv.tst;
+    addTearDown(() => AppEnvironment.current.value = previousEnv);
     SharedPreferencesAsyncPlatform.instance =
         InMemorySharedPreferencesAsync.empty();
     final folder = await Directory.systemTemp.createTemp(
@@ -1110,11 +1224,14 @@ void main() {
       roleCode: 'owner',
     );
     var invalid = true;
+    ActivationException? sessionError;
+    var sessionRejections = 0;
     final revisions = <String?>[];
     final client = MockClient((request) async {
       if (!request.url.path.endsWith('/devices/system-sync')) {
         return http.Response('{}', 404);
       }
+      expect(request.headers['X-Kallah-Env'], 'tst');
       revisions.add(request.url.queryParameters['catalog_revision']);
       return http.Response(
         jsonEncode({
@@ -1145,11 +1262,14 @@ void main() {
     SystemSyncEngine worker() => SystemSyncEngine(
       database: db,
       initialSession: session,
-      sessionProvider: () async => session,
+      sessionProvider: () async {
+        if (sessionError != null) throw sessionError;
+        return session;
+      },
       provider: AppDataProvider()..bindDatabase(db),
       onState: (_, _) {},
       onCatalogChanged: () async {},
-      onSessionRejected: () {},
+      onSessionRejected: () => sessionRejections++,
       installedVersionOverride: '1.1.0',
       installedBuildNumberOverride: 4,
       client: client,
@@ -1168,6 +1288,18 @@ void main() {
     addTearDown(next.dispose);
     expect(await next.syncNow(), isTrue);
     expect(revisions, [null, null, 'exact-revision']);
+    sessionError = const ActivationException(
+      'Refresh unavailable',
+      requiresActivation: false,
+    );
+    expect(await next.syncNow(), isFalse);
+    expect(sessionRejections, 0);
+    sessionError = const ActivationException(
+      'Session revoked',
+      statusCode: 401,
+    );
+    expect(await next.syncNow(), isFalse);
+    expect(sessionRejections, 1);
   });
 
   test('SQLite module title, order and visibility survive catalog refresh',

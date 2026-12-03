@@ -54,7 +54,7 @@ class _UiSubModuleNavigationState<T> extends State<UiSubModuleNavigation<T>> {
   bool _draggingTab = false;
   int _activePointers = 0;
   List<double> _compactWidths = const [];
-  double _compactHeight = 44;
+  double _compactHeight = 32;
 
   // All business modules share this rule. Never depend on a label, its
   // translation, or a caller's incoming order to locate Overview.
@@ -360,7 +360,7 @@ class _UiSubModuleNavigationState<T> extends State<UiSubModuleNavigation<T>> {
       final maxLabelWidth = constraints.maxWidth.isFinite
           ? (constraints.maxWidth - 40).clamp(1.0, double.infinity).toDouble()
           : double.infinity;
-      var height = 44.0;
+      var labelHeight = 0.0;
       for (final item in items) {
         final painter = TextPainter(
           text: TextSpan(text: item.title, style: labelStyle),
@@ -373,7 +373,9 @@ class _UiSubModuleNavigationState<T> extends State<UiSubModuleNavigation<T>> {
               .clamp(48.0, double.infinity)
               .toDouble(),
         );
-        height = height > painter.height + 16 ? height : painter.height + 16;
+        labelHeight = labelHeight > painter.height
+            ? labelHeight
+            : painter.height;
         painter.dispose();
       }
       const gap = 4.0;
@@ -395,7 +397,8 @@ class _UiSubModuleNavigationState<T> extends State<UiSubModuleNavigation<T>> {
           ).any((i) => _compactWidths[i] != nextWidths[i]);
       _compactWidths = nextWidths;
       if (metricsChanged) _scheduleActiveTabScroll(jump: true);
-      _compactHeight = height.ceilToDouble();
+      final pillHeight = (labelHeight + 6).ceilToDouble();
+      _compactHeight = (pillHeight + 4).clamp(32.0, double.infinity).toDouble();
       final starts = <double>[];
       var start = inset;
       for (final width in _compactWidths) {
@@ -473,8 +476,8 @@ class _UiSubModuleNavigationState<T> extends State<UiSubModuleNavigation<T>> {
                             _compactWidths[first] +
                             (_compactWidths[last] - _compactWidths[first]) *
                                 fraction,
-                        top: 4,
-                        bottom: 4,
+                        top: (_compactHeight - pillHeight) / 2,
+                        height: pillHeight,
                         child: IgnorePointer(
                           child: DecoratedBox(
                             key: const ValueKey('sub-module-active-pill'),

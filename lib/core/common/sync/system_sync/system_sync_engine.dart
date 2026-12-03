@@ -14,6 +14,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../../activation/secure_device_store.dart';
+import '../../../../activation/activation_service.dart';
 import '../../../config/app_environment.dart';
 import '../../app_data_provider.dart';
 import '../../notification/notification_models.dart';
@@ -590,6 +591,7 @@ class SystemSyncEngine {
             headers: {
               'Accept': 'application/json',
               'Authorization': 'Bearer $token',
+              ...AppEnvironment.envHeader,
             },
           )
           .timeout(_timeout);
@@ -841,6 +843,9 @@ class SystemSyncEngine {
         'System Sync skipped: $error',
         name: 'Kallah.SystemSyncEngine',
       );
+      if (error is ActivationException && error.requiresActivation && active()) {
+        onSessionRejected();
+      }
       // Offline, missing endpoint and optional notices never block billing.
       try {
         await _prefs.setString(

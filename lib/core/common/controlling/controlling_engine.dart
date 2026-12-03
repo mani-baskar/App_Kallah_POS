@@ -2,6 +2,9 @@ import 'dart:async';
 import 'dart:developer' as developer;
 import 'dart:io';
 
+import 'package:http/http.dart' as http;
+
+import '../../../activation/activation_service.dart';
 import '../../../activation/secure_device_store.dart';
 import '../../database/app_database.dart';
 import '../app_data_provider.dart';
@@ -28,7 +31,8 @@ class ControllingEngine {
     WriteLeaseAuthority? writeLeases,
     DeviceCommandChannel? commandChannel,
     this.notifications,
-  }) : _system = SystemSyncEngine(
+  }) : _onSessionRejected = onSessionRejected,
+       _system = SystemSyncEngine(
          database: database,
          initialSession: initialSession,
          writeLeases: writeLeases,
@@ -85,6 +89,7 @@ class ControllingEngine {
   final SystemSyncEngine _system;
   final BusinessTransactionEngine _business;
   final InfrastructureEngine infrastructure;
+  final void Function() _onSessionRejected;
   final DeviceDataRequestEngine _requests;
   late final StreamSubscription<void> _subscription;
   final _pending = <SyncChannel>{};
@@ -279,11 +284,22 @@ class ControllingEngine {
                 .join('; ');
       return more;
     } catch (error) {
+      if ((error is ActivationException && error.requiresActivation) ||
+          (error is BackendHttpError && error.status == 401)) {
+        if (active()) _onSessionRejected();
+      }
       final reason = error is ReplicaHold
           ? error.reason
+          : error is ActivationException
+          ? error.requiresActivation
+                ? 'authentication_required'
+                : 'session_refresh_unavailable'
           : error is BackendHttpError
           ? 'http_' + error.status.toString()
-          : error is SocketException
+          : error is SocketException ||
+                error is http.ClientException ||
+                error is HttpException ||
+                error is TlsException
           ? 'network_unavailable'
           : error is TimeoutException
           ? 'network_timeout'
@@ -300,7 +316,11 @@ class ControllingEngine {
       );
       final transient =
           error is SocketException ||
+          error is http.ClientException ||
+          error is HttpException ||
+          error is TlsException ||
           error is TimeoutException ||
+          (error is ActivationException && !error.requiresActivation) ||
           (error is BackendHttpError &&
               (error.status >= 500 ||
                   error.status == 408 ||
@@ -457,6 +477,12 @@ class ControllingEngine {
                   .join('; ');
         infrastructure.recovered();
       } catch (error) {
+        if (error is ActivationException && error.requiresActivation) {
+          infrastructure.lastHold = 'authentication_required';
+          _businessHolds['control'] = 'authentication_required';
+          if (active()) _onSessionRejected();
+          continue;
+        }
         if (error is FormatException ||
             error is ReplicaHold ||
             (error is BackendHttpError &&
