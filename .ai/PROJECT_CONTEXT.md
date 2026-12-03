@@ -1726,3 +1726,24 @@ Update button in POS source. Baseline: 527247f on v1.0.1; clean working tree.
   This is a local debug APK, not a new published R2 release. Other devices on
   affected older builds still need a separately distributed corrected build;
   a source commit cannot repair their already-installed update callback.
+
+## 2026-12-03 — Windows notification plugin MSVC STL1011 build fix
+
+- User's Windows release failed in flutter_local_notifications_windows 3.0.0
+  on MSVC 14.52/Visual Studio 2026: experimental/coroutine now raises STL1011.
+  windows/CMakeLists.txt already silenced this error for local_auth_windows,
+  but the notification FFI target was missing the same compatibility setting.
+- Extend the existing target-private definition to both native targets after
+  generated plugin inclusion, guarded by MSVC and target existence. No package
+  upgrade, generated-file/cache edit, language-standard change or global
+  warning suppression. This supports the current dependency versions; it does
+  not migrate their legacy coroutine implementation to the modern standard.
+- Verified the generated notification vcxproj includes the definition, then
+  flutter build windows --release --no-pub succeeded in the existing clean
+  Windows build worktree C:/WindowApp_Building/Windows - App_Kallah_POS.
+  Output: build/windows/x64/runner/Release/KALLAH_POS.exe (170 seconds).
+  Source baseline: 5f61924. The pending catalog changes were preserved in the
+  main workspace; that first Windows validation contained only the CMake fix.
+- No R2 publication, installer execution, version bump, Hosting SQL or API/Admin
+  changes. The package update notices and Nuget cache message were not the
+  reported fatal error.

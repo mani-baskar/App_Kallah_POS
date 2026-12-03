@@ -57,11 +57,17 @@ add_subdirectory("runner")
 # them to the application.
 include(flutter/generated_plugins.cmake)
 
-# MSVC 14.52+ turns <experimental/coroutine> used by local_auth_windows into
-# error STL1011 unless explicitly silenced on that plugin target.
-if(TARGET local_auth_windows_plugin)
-  target_compile_definitions(local_auth_windows_plugin PRIVATE
-    _SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS)
+# MSVC 14.52+ rejects the legacy coroutine header used by these plugins.
+# Keep the compatibility definition private to the affected native targets.
+if(MSVC)
+  foreach(coroutine_target IN ITEMS
+      local_auth_windows_plugin
+      flutter_local_notifications_windows)
+    if(TARGET ${coroutine_target})
+      target_compile_definitions(${coroutine_target} PRIVATE
+        _SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS)
+    endif()
+  endforeach()
 endif()
 
 
