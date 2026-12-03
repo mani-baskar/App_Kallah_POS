@@ -1844,7 +1844,7 @@ Basic verification and limits
   dependency additions, R2 publication or deployment were part of this UI task.
 
 
-## 2026-12-03 ? Session rotation race, authenticated sync and smaller tab highlights
+## 2026-12-03 - Session rotation race, authenticated sync and smaller tab highlights
 
 Owner request: reduce the remaining vertical highlight space, investigate
 Windows/Android returning to Activation during use, inspect the emulator sync
@@ -1950,7 +1950,7 @@ Separate API scope remains pending
 - API Publish/Admin, Hosting SQL, R2 publication and deployment were untouched.
 
 
-### Session fix final build verification ? 2026-12-03
+### Session fix final build verification - 2026-12-03
 
 - Runtime source commit 425d31a was pushed to origin/v1.0.1. The existing clean
   Windows checkout C:/WindowApp_Building/Windows - App_Kallah_POS was then
