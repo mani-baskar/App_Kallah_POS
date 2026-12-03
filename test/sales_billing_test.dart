@@ -411,6 +411,7 @@ void main() {
             'enabled': true,
           },
           {'module_key': 'customers', 'title': 'Customers', 'enabled': true},
+          {'module_key': 'administration', 'title': 'Administration', 'enabled': true},
         ],
         features: [
           for (final k in SalesFunctionKeys.all.toSet())
@@ -423,6 +424,8 @@ void main() {
             {'module_key': 'credit', 'feature_key': k, 'enabled': true},
           for (final k in CustomersFunctionKeys.all.toSet())
             {'module_key': 'customers', 'feature_key': k, 'enabled': true},
+          for (final k in [AdminFunctionKeys.dataManagementOpen, AdminFunctionKeys.dataManagementVerifyImportAccess])
+            {'module_key': 'administration', 'feature_key': k, 'enabled': true},
         ],
         assetModules: const [
           {
@@ -432,6 +435,8 @@ void main() {
             'icon': 'point_of_sale',
             'order': 1,
           },
+          {'id': 'administration', 'title': 'Administration', 'group': 'BUSINESS MANAGEMENT',
+            'icon': 'admin_panel_settings', 'order': 14},
           {
             'id': 'inventory',
             'title': 'Inventory & Stock',
@@ -570,6 +575,48 @@ void main() {
       expect((await cashService.load()).drawerBalancePaise, 150000);
       expect((await salesService.load()).outstanding, 0);
 
+      final graphDb = await db.open();
+      final commands = await graphDb.query(
+        'syn_replica_commands',
+        where: "aggregate_kind='sales_document'",
+        orderBy: 'local_seq',
+      );
+      expect(commands, isNotEmpty);
+      for (final command in commands) {
+        final body = jsonDecode(command['command_body'] as String) as Map;
+        final graph = body['canonical_graph'] as Map;
+        expect(graph['version'], 1);
+        final rows = graph['rows'] as List;
+        expect(rows, isNotEmpty);
+        for (final entry in rows) {
+          final row = entry['row'] as Map;
+          expect(row.containsKey('branch_id'), isFalse);
+          expect(row.keys.where((k) => (k as String).endsWith('_id')), isEmpty);
+        }
+      }
+      final collected = jsonDecode(commands.last['command_body'] as String) as Map;
+      final collectedRows = collected['canonical_graph']['rows'] as List;
+      final invoice =
+          collectedRows.singleWhere((e) => e['table'] == 'pos_sales')['row'] as Map;
+      expect(invoice['total_paise'], 60000);
+      expect(invoice['customer_uid'], isNotEmpty);
+      expect(
+        collectedRows.where((e) => e['table'] == 'pos_sale_lines'),
+        hasLength(1),
+      );
+      expect(
+        collectedRows.where((e) => e['table'] == 'inv_stock_movements'),
+        hasLength(1),
+      );
+      expect(
+        collectedRows.where((e) => e['table'] == 'crd_obligations'),
+        hasLength(1),
+      );
+      expect(
+        collectedRows.where((e) => e['table'] == 'crd_allocations'),
+        hasLength(1),
+      );
+
       // 6. Customer purchase history, returns handoff, and imported payment reconciliation
       final custHist = await salesService.customerPurchaseHistory(customerId);
       expect(custHist, hasLength(1));
@@ -588,6 +635,65 @@ void main() {
       expect((await salesService.load()).pendingPayments, isEmpty);
 
       final raw = await db.open();
+      await raw.insert('app_settings', {
+        'setting_uid': 'fixture-import-access',
+        'scope_type': 'BRANCH',
+        'scope_uid': 'branch-sales',
+        'setting_key': DataImportService.devicePolicy,
+        'value_json': jsonEncode({
+          'device_users': {'11': 21},
+        }),
+        'sync_status': 'SYNCED',
+      });
+      final code =
+          (await raw.query(
+                'mst_items',
+                columns: ['item_code'],
+                where: 'item_id=?',
+                whereArgs: [itemId],
+              )).single['item_code']
+              as String;
+      final parser = DataImportService(db);
+      final history = parser.inspectSalesHistory(
+        'history.csv',
+        Uint8List.fromList(
+          utf8.encode(
+            utf8
+                .decode(parser.salesHistoryCsvSample())
+                .replaceAll('SAMPLE_PRODUCT', code),
+          ),
+        ),
+      );
+      final beforeStock =
+          (await salesService.load()).products.single['stock_milli'];
+      final beforeCash = (await cashService.load()).drawerBalancePaise;
+      expect(await salesService.importHistory(history), 1);
+      expect(
+        (await salesService.load()).products.single['stock_milli'],
+        beforeStock,
+      );
+      expect((await cashService.load()).drawerBalancePaise, beforeCash);
+      final historicalCommand = (await raw.query(
+        'syn_replica_commands',
+        where: "aggregate_kind='sales_document'",
+        orderBy: 'local_seq DESC',
+        limit: 1,
+      )).single;
+      final historicalBody =
+          jsonDecode(historicalCommand['command_body'] as String) as Map;
+      expect(historicalBody['action'], 'import_history');
+      final historyRows = historicalBody['canonical_graph']['rows'] as List;
+      expect(
+        historyRows.where((e) => e['table'] == 'inv_stock_movements'),
+        isEmpty,
+      );
+      expect(
+        historyRows.singleWhere(
+          (e) => e['table'] == 'fin_payments',
+        )['row']['cash_session_uid'],
+        isNull,
+      );
+
       expect(await raw.rawQuery('PRAGMA foreign_key_check'), isEmpty);
     },
   );

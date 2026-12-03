@@ -98,8 +98,9 @@ class ModulePolicySnapshot {
     // Legacy catalog fallback ONLY when canonical 3-part keys haven't been seeded
     // for this module yet on Hosting; still respects explicit disables above.
     if (!hasCanonicalKeysSeeded) {
-      final effectiveCode =
-          moduleCode == 'credit_dues' ? 'credit' : moduleCode.toLowerCase();
+      final effectiveCode = moduleCode == 'credit_dues'
+          ? 'credit'
+          : moduleCode.toLowerCase();
       if (enabledFeatures.contains('$effectiveCode.manage') ||
           enabledFeatures.contains('$effectiveCode.view') ||
           enabledFeatures.contains(effectiveCode)) {
@@ -857,6 +858,11 @@ class ModuleFoundation {
     required Map<String, Object?> commandBody,
     required Future<T> Function(Transaction txn, ModulePolicySnapshot policy)
     writeLocal,
+    Future<List<Map<String, Object?>>> Function(
+      Transaction txn,
+      ModulePolicySnapshot policy,
+    )?
+    captureLocal,
   }) async {
     final policy = await loadPolicy();
     if (policy.deviceLocked) {
@@ -912,6 +918,10 @@ class ModuleFoundation {
         function: leaseFn,
         policyRevision: policy.writeLeasePolicyRevision!,
         canonicalBody: jsonEncode(commandBody),
+        onCapture: captureLocal == null
+            ? null
+            : (txn, branch) async =>
+                  captureLocal(txn, await loadPolicyInTransaction(txn)),
         onCheckPermission: (txn, branchId) async {
           final live = await loadPolicyInTransaction(txn);
           if (live.branchId != branchId ||
@@ -985,7 +995,12 @@ class ModuleFoundation {
         'WHERE branch_id=? AND installation_uid=?',
         [live.branchId, 'local-unverified'],
       )).single['seq'];
-      final body = jsonEncode(commandBody);
+      final body = captureLocal == null
+          ? jsonEncode(commandBody)
+          : InventoryBusinessCommand.capturedBody(
+              jsonEncode(commandBody),
+              await captureLocal(txn, live),
+            );
       await txn.insert('syn_replica_commands', {
         'branch_id': live.branchId,
         'record_uid': uid,

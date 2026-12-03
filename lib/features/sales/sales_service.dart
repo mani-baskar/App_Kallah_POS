@@ -6,6 +6,7 @@ import 'package:sqflite_common/sqlite_api.dart';
 import '../../core/common/app_data_provider.dart';
 import '../../core/common/controlling/controlling_engine.dart';
 import '../../core/common/module_foundation/module_foundation.dart';
+import '../../core/common/sync/business_transaction/business_transaction_engine.dart';
 import '../../core/database/app_database.dart';
 import '../administration/data_import_service.dart';
 import '../inventory/inventory_service.dart';
@@ -211,10 +212,7 @@ class SalesService {
   /// Formats a memorable max-5-character display code for a bill or held draft
   /// (e.g. `B0001` for posted bills, `H0001` for held drafts), while keeping
   /// the full unique technical `sale_no` / `sale_uid` intact for sync & DB.
-  static String shortBillCode(
-    Map<String, Object?> row, {
-    bool? draft,
-  }) {
+  static String shortBillCode(Map<String, Object?> row, {bool? draft}) {
     final isDraft =
         draft ?? ((row['status']?.toString().toUpperCase() ?? '') == 'DRAFT');
     final prefix = isDraft ? 'H' : 'B';
@@ -246,9 +244,7 @@ class SalesService {
       if (numVal > 0 && numVal <= 9999) {
         return '$prefix${numVal.toString().padLeft(4, '0')}';
       }
-      return digits.length <= 5
-          ? digits
-          : digits.substring(digits.length - 5);
+      return digits.length <= 5 ? digits : digits.substring(digits.length - 5);
     }
     final id = integer(doc['step_id']);
     if (id > 0) {
@@ -660,12 +656,18 @@ class SalesService {
     final key = post
         ? SalesFunctionKeys.billingCreate
         : SalesFunctionKeys.billingHold;
+    String? createdTermUid;
 
     final savedSaleId = await foundation.commitEnvelope<int>(
       canonicalKey: key,
       domain: 'sales_document',
       aggregateUid: targetSaleUid,
       auditAction: post ? 'POST_SALE_BILL' : 'HOLD_SALE_DRAFT',
+      captureLocal: (txn, p) async => [
+        if (createdTermUid != null)
+          ...await _captureSource(txn, p, 'mst_party_terms', createdTermUid!),
+        ...await _captureSaleGraph(txn, p, saleUid: targetSaleUid),
+      ],
       commandBody: {
         'action': post ? 'post' : 'upsert',
         'fields': {
@@ -767,7 +769,9 @@ class SalesService {
             confirmedPaid += payment.amountPaise;
           } else if (post &&
               !policy.can(SalesFunctionKeys.paymentsRecordPendingNonCash)) {
-            throw StateError('Recording pending non-cash payments is not enabled.');
+            throw StateError(
+              'Recording pending non-cash payments is not enabled.',
+            );
           }
         }
         if (paymentTotal > grandTotal) {
@@ -824,9 +828,10 @@ class SalesService {
             }
           } else if (customerRow['branch_id'] == null) {
             // Ensure tenant-wide customer has an active branch relationship so Credit & Dues lists it.
+            createdTermUid = _uid();
             await txn.insert('mst_party_terms', {
               'branch_id': branchId,
-              'record_uid': _uid(),
+              'record_uid': createdTermUid,
               'party_uid': partyUid,
               'side': 'CUSTOMER',
               'valid_from_ms': now,
@@ -1009,10 +1014,11 @@ class SalesService {
     int branchId,
     int saleId,
     int atMs,
-    SalesPaymentInput payment,
-  ) async {
+    SalesPaymentInput payment, {
+    bool linkCashSession = true,
+  }) async {
     final payUid = _uid();
-    final cashSessionId = payment.method == 'CASH'
+    final cashSessionId = payment.method == 'CASH' && linkCashSession
         ? await _activeCashSessionId(txn, branchId)
         : null;
     await txn.insert('fin_payments', {
@@ -1042,6 +1048,7 @@ class SalesService {
       domain: 'sales_document',
       aggregateUid: payUid,
       auditAction: 'COLLECT_SALE_PAYMENT',
+      captureLocal: (txn, p) => _captureSaleGraph(txn, p, saleId: saleId),
       commandBody: {
         'action': 'post',
         'fields': {
@@ -1135,6 +1142,7 @@ class SalesService {
       domain: 'sales_document',
       aggregateUid: payUid,
       auditAction: 'CONFIRM_SALE_PAYMENT',
+      captureLocal: (txn, p) => _captureSaleGraph(txn, p, paymentUid: payUid),
       commandBody: {
         'action': 'upsert',
         'fields': {
@@ -1206,6 +1214,7 @@ class SalesService {
       domain: 'sales_document',
       aggregateUid: payUid,
       auditAction: 'CANCEL_PENDING_SALE_PAYMENT',
+      captureLocal: (txn, p) => _captureSaleGraph(txn, p, paymentUid: payUid),
       commandBody: {
         'action': 'upsert',
         'fields': {
@@ -1263,6 +1272,7 @@ class SalesService {
       domain: 'sales_document',
       aggregateUid: saleUid,
       auditAction: 'VOID_SALE_DRAFT',
+      captureLocal: (txn, p) => _captureSaleGraph(txn, p, saleUid: saleUid),
       commandBody: {
         'action': 'void',
         'fields': {
@@ -1325,10 +1335,7 @@ class SalesService {
     final dueMs = now + validDays.clamp(1, 365) * 86400000;
     final encodedNote = lines.isEmpty
         ? notes.trim()
-        : jsonEncode(<String, Object?>{
-            'note': notes.trim(),
-            'lines': lines,
-          });
+        : jsonEncode(<String, Object?>{'note': notes.trim(), 'lines': lines});
     final row = <String, Object?>{
       'branch_id': policy.branchId,
       'record_uid': uid,
@@ -1352,6 +1359,8 @@ class SalesService {
       domain: 'sales_document',
       aggregateUid: uid,
       auditAction: 'CREATE_$cleanKind',
+      captureLocal: (txn, p) =>
+          _captureSource(txn, p, 'ops_document_steps', uid),
       commandBody: {
         'action': 'upsert',
         'fields': {
@@ -1379,6 +1388,8 @@ class SalesService {
       domain: 'sales_document',
       aggregateUid: recordUid,
       auditAction: 'QUOTATION_$clean',
+      captureLocal: (txn, p) =>
+          _captureSource(txn, p, 'ops_document_steps', recordUid),
       commandBody: {
         'action': 'upsert',
         'fields': {
@@ -1453,6 +1464,7 @@ class SalesService {
       domain: 'sales_document',
       aggregateUid: uid,
       auditAction: 'CREATE_RECURRING_BILL',
+      captureLocal: (txn, p) => _captureSource(txn, p, 'ops_schedules', uid),
       commandBody: {
         'action': 'upsert',
         'fields': {
@@ -1480,6 +1492,8 @@ class SalesService {
       domain: 'sales_document',
       aggregateUid: recordUid,
       auditAction: active ? 'RESUME_RECURRING_BILL' : 'PAUSE_RECURRING_BILL',
+      captureLocal: (txn, p) =>
+          _captureSource(txn, p, 'ops_schedules', recordUid),
       commandBody: {
         'action': 'upsert',
         'fields': {
@@ -1505,26 +1519,25 @@ class SalesService {
   }
 
   /// Customer purchase history lookup (`sales.history.customer_purchase_history`).
-  Future<List<Map<String, Object?>>> customerPurchaseHistory(
-    int customerId,
-  ) => database.transaction((txn) async {
-    final policy = await foundation.loadPolicyInTransaction(txn);
-    if (!policy.can(SalesFunctionKeys.historyCustomerPurchaseHistory)) {
-      throw StateError('Customer purchase history is not enabled.');
-    }
-    await _customerRecord(txn, customerId, policy.branchId);
-    return txn.rawQuery(
-      'SELECT s.sale_id, s.sale_uid, s.sale_no, s.status, s.total_paise, '
-      's.posted_at_ms, s.created_at_ms, '
-      '(SELECT COALESCE(SUM(p.amount_paise),0) FROM fin_payments p '
-      "WHERE p.sale_id=s.sale_id AND p.payment_status='CONFIRMED' "
-      "AND p.direction='IN' AND p.deleted_at_ms IS NULL) AS paid_paise "
-      'FROM pos_sales s '
-      "WHERE s.branch_id=? AND s.customer_id=? AND s.status='POSTED' "
-      'AND s.deleted_at_ms IS NULL ORDER BY s.posted_at_ms DESC LIMIT 200',
-      [policy.branchId, customerId],
-    );
-  });
+  Future<List<Map<String, Object?>>> customerPurchaseHistory(int customerId) =>
+      database.transaction((txn) async {
+        final policy = await foundation.loadPolicyInTransaction(txn);
+        if (!policy.can(SalesFunctionKeys.historyCustomerPurchaseHistory)) {
+          throw StateError('Customer purchase history is not enabled.');
+        }
+        await _customerRecord(txn, customerId, policy.branchId);
+        return txn.rawQuery(
+          'SELECT s.sale_id, s.sale_uid, s.sale_no, s.status, s.total_paise, '
+          's.posted_at_ms, s.created_at_ms, '
+          '(SELECT COALESCE(SUM(p.amount_paise),0) FROM fin_payments p '
+          "WHERE p.sale_id=s.sale_id AND p.payment_status='CONFIRMED' "
+          "AND p.direction='IN' AND p.deleted_at_ms IS NULL) AS paid_paise "
+          'FROM pos_sales s '
+          "WHERE s.branch_id=? AND s.customer_id=? AND s.status='POSTED' "
+          'AND s.deleted_at_ms IS NULL ORDER BY s.posted_at_ms DESC LIMIT 200',
+          [policy.branchId, customerId],
+        );
+      });
 
   /// Builds a verified returns handoff payload for a posted invoice
   /// (`sales.history.open_returns_for_invoice`).
@@ -1547,6 +1560,92 @@ class SalesService {
     return (sale: sale, lines: lines);
   });
 
+  Future<List<Map<String, Object?>>> _captureSource(
+    Transaction txn,
+    ModulePolicySnapshot policy,
+    String table,
+    String uid,
+  ) => ModuleDomainAdapter.captureRows(
+    txn,
+    branch: policy.branchId,
+    tenantUid: policy.tenantUid,
+    domain: 'sales_document',
+    table: table,
+    where: 'branch_id=? AND record_uid=?',
+    whereArgs: [policy.branchId, uid],
+  );
+
+  Future<List<Map<String, Object?>>> _captureSaleGraph(
+    Transaction txn,
+    ModulePolicySnapshot policy, {
+    String? saleUid,
+    int? saleId,
+    String? paymentUid,
+  }) async {
+    final branch = policy.branchId;
+    if (paymentUid != null) {
+      final payment = await txn.query(
+        'fin_payments',
+        columns: ['sale_id'],
+        where: 'branch_id=? AND payment_uid=?',
+        whereArgs: [branch, paymentUid],
+        limit: 1,
+      );
+      if (payment.length != 1)
+        throw StateError('Saved payment source missing.');
+      saleId = payment.single['sale_id'] as int;
+    }
+    final sales = await txn.query(
+      'pos_sales',
+      where: saleId != null
+          ? 'branch_id=? AND sale_id=?'
+          : 'branch_id=? AND sale_uid=?',
+      whereArgs: [branch, saleId ?? saleUid],
+      limit: 1,
+    );
+    if (sales.length != 1) throw StateError('Saved sale source missing.');
+    final sale = sales.single;
+    final id = sale['sale_id'] as int;
+    final uid = sale['sale_uid'] as String;
+    Future<List<Map<String, Object?>>> read(
+      String table,
+      String where,
+      List<Object?> args,
+    ) => ModuleDomainAdapter.captureRows(
+      txn,
+      branch: branch,
+      tenantUid: policy.tenantUid,
+      domain: 'sales_document',
+      table: table,
+      where: where,
+      whereArgs: args,
+    );
+    // Parent first, then complete saved lines/payment evidence and their
+    // immutable stock/receivable legs. Tombstoned draft lines stay explicit.
+    return [
+      ...await read('pos_sales', 'branch_id=? AND sale_id=?', [branch, id]),
+      ...await read('pos_sale_lines', 'sale_id=?', [id]),
+      ...await read('fin_payments', 'branch_id=? AND sale_id=?', [branch, id]),
+      ...await read(
+        'inv_stock_movements',
+        'branch_id=? AND sale_line_id IN '
+            '(SELECT sale_line_id FROM pos_sale_lines WHERE sale_id=?)',
+        [branch, id],
+      ),
+      ...await read(
+        'crd_obligations',
+        "branch_id=? AND source_kind='SALE' AND source_uid=?",
+        [branch, uid],
+      ),
+      ...await read(
+        'crd_allocations',
+        'branch_id=? AND obligation_uid IN (SELECT record_uid FROM crd_obligations '
+            "WHERE branch_id=? AND source_kind='SALE' AND source_uid=?)",
+        [branch, branch, uid],
+      ),
+    ];
+  }
+
   /// Reconciles imported external statement rows against pending non-cash
   /// payments (`sales.import.reconcile_imported_payments`).
   Future<int> reconcileImportedPayments(
@@ -1555,17 +1654,20 @@ class SalesService {
     if (entries.isEmpty) return 0;
     final now = DateTime.now().toUtc().millisecondsSinceEpoch;
     final batchUid = 'rec-pay-${_uid().substring(0, 12)}';
+    final changedSaleUids = <String>{};
     final matchedCount = await foundation.commitEnvelope<int>(
       canonicalKey: SalesFunctionKeys.importReconcilePayments,
       domain: 'sales_document',
       aggregateUid: batchUid,
       auditAction: 'RECONCILE_IMPORTED_PAYMENTS',
+      captureLocal: (txn, p) async => [
+        ...await _captureSource(txn, p, 'ops_document_steps', batchUid),
+        for (final uid in changedSaleUids)
+          ...await _captureSaleGraph(txn, p, saleUid: uid),
+      ],
       commandBody: {
         'action': 'reconcile_payments',
-        'fields': {
-          'batch_uid': batchUid,
-          'entry_count': entries.length,
-        },
+        'fields': {'batch_uid': batchUid, 'entry_count': entries.length},
       },
       writeLocal: (txn, policy) async {
         final branchId = policy.branchId;
@@ -1600,7 +1702,23 @@ class SalesService {
             effectiveMs: now,
           );
           matched++;
+          changedSaleUids.add(sale['sale_uid'] as String);
         }
+        await txn.insert('ops_document_steps', {
+          'branch_id': branchId,
+          'record_uid': batchUid,
+          'request_key': batchUid,
+          'step_kind': 'PAYMENT_RECONCILIATION',
+          'state': 'DONE',
+          'occurred_at_ms': now,
+          'completed_at_ms': now,
+          'note': jsonEncode({
+            'entry_count': entries.length,
+            'matched': matched,
+          }),
+          'record_version': 1,
+          'modified_at_ms': now,
+        });
         return matched;
       },
     );
@@ -1622,149 +1740,196 @@ class SalesService {
     for (final row in draft.rows) {
       groups.putIfAbsent(row['sale_no']!, () => []).add(row);
     }
-    return database.transaction((txn) async {
-      final branchId = await _branchId(txn);
-      final now = DateTime.now().toUtc().millisecondsSinceEpoch;
-      for (final entry in groups.entries) {
-        final exists = await txn.query(
-          'pos_sales',
-          columns: ['sale_id'],
-          where: 'branch_id=? AND sale_no=?',
-          whereArgs: [branchId, entry.key],
-          limit: 1,
+    final batchUid = 'history-${_uid()}';
+    final savedSaleIds = <int>[];
+    final now = DateTime.now().toUtc().millisecondsSinceEpoch;
+    return foundation.commitEnvelope<int>(
+      canonicalKey: SalesFunctionKeys.bulkImport,
+      domain: 'sales_document',
+      aggregateUid: batchUid,
+      auditAction: 'IMPORT_SALES_HISTORY',
+      commandBody: {
+        'action': 'import_history',
+        'fields': {'batch_uid': batchUid},
+      },
+      captureLocal: (txn, p) async => [
+        ...await _captureSource(txn, p, 'ops_document_steps', batchUid),
+        for (final id in savedSaleIds)
+          ...await _captureSaleGraph(txn, p, saleId: id),
+      ],
+      writeLocal: (txn, live) async {
+        final branchId = live.branchId;
+        final admin = await AdministrationService(database).loadPolicy(txn);
+        admin.requireFunction(AdminFunctionKeys.dataManagementOpen);
+        admin.requireFunction(
+          AdminFunctionKeys.dataManagementVerifyImportAccess,
         );
-        if (exists.isNotEmpty) {
-          throw StateError('Duplicate bill number: ${entry.key}');
+        if (!live.isSupervisor) {
+          throw StateError('Only Owner/Manager can import sales history.');
         }
-        final rows = entry.value;
-        final dateText = rows.first['posted_date']!;
-        final parts = dateText.split('-').map(int.parse).toList();
-        final date = DateTime.utc(parts[0], parts[1], parts[2], 6, 30);
-        if (date.year != parts[0] ||
-            date.month != parts[1] ||
-            date.day != parts[2] ||
-            date.millisecondsSinceEpoch > now) {
-          throw StateError('Invalid historical invoice date: $dateText');
-        }
-        final phone = rows.first['customer_phone']!.trim();
-        int? customerId;
-        if (phone.isNotEmpty) {
-          final matches = await txn.query(
-            'mst_parties',
-            columns: ['party_id'],
-            where:
-                "tenant_uid=? AND phone=? AND party_type IN ('CUSTOMER','BOTH') "
-                'AND (branch_id IS NULL OR branch_id=?) '
-                'AND deleted_at_ms IS NULL',
-            whereArgs: [database.tenantUid, phone, branchId],
-            limit: 2,
+        for (final entry in groups.entries) {
+          final exists = await txn.query(
+            'pos_sales',
+            columns: ['sale_id'],
+            where: 'branch_id=? AND sale_no=?',
+            whereArgs: [branchId, entry.key],
+            limit: 1,
           );
-          if (matches.length != 1) {
-            throw StateError('Unknown or ambiguous customer phone: $phone');
+          if (exists.isNotEmpty) {
+            throw StateError('Duplicate bill number: ${entry.key}');
           }
-          customerId = matches.single['party_id'] as int;
-        }
-        var subtotal = 0, discount = 0, tax = 0, paid = 0;
-        final resolved = <Map<String, Object?>>[];
-        final paymentRows = <SalesPaymentInput>[];
-        for (final row in rows) {
-          if (row['posted_date'] != dateText ||
-              row['customer_phone']!.trim() != phone) {
-            throw StateError('Inconsistent date/customer on bill ${entry.key}');
+          final rows = entry.value;
+          final dateText = rows.first['posted_date']!;
+          final parts = dateText.split('-').map(int.parse).toList();
+          final date = DateTime.utc(parts[0], parts[1], parts[2], 6, 30);
+          if (date.year != parts[0] ||
+              date.month != parts[1] ||
+              date.day != parts[2] ||
+              date.millisecondsSinceEpoch > now) {
+            throw StateError('Invalid historical invoice date: $dateText');
           }
-          final product = await txn.rawQuery(
-            'SELECT i.item_id,i.item_name,u.unit_code FROM mst_items i '
-            'JOIN mst_units u ON u.unit_id=i.unit_id '
-            'WHERE i.tenant_uid=? AND i.item_code=? AND i.deleted_at_ms IS NULL '
-            'LIMIT 1',
-            [database.tenantUid, row['item_code']],
-          );
-          if (product.length != 1) {
-            throw StateError('Unknown product ${row['item_code']}');
-          }
-          final q = parseQty(row['qty']!);
-          if (q <= 0) {
-            throw StateError('Historical quantity must be greater than zero.');
-          }
-          final unit = parsePaise(row['unit_price']!);
-          final off = parsePaise(
-            row['discount']!.isEmpty ? '0' : row['discount']!,
-          );
-          final gst = parsePaise(row['tax']!.isEmpty ? '0' : row['tax']!);
-          final base = lineBase(q, unit);
-          if (off > base) {
-            throw StateError('Historical discount exceeds line amount.');
-          }
-          subtotal += base;
-          discount += off;
-          tax += gst;
-          resolved.add({
-            'item_id': product.single['item_id'],
-            'item_name_snapshot': product.single['item_name'],
-            'unit_code_snapshot': product.single['unit_code'],
-            'qty_milli': q,
-            'unit_price_paise': unit,
-            'discount_paise': off,
-            'tax_paise': gst,
-            'line_total_paise': base - off + gst,
-          });
-          final method = row['payment_method']!.toUpperCase();
-          final amountText = row['paid_amount']!;
-          if (method.isNotEmpty || amountText.isNotEmpty) {
-            final payment = SalesPaymentInput(
-              method: method,
-              amountPaise: parsePaise(amountText),
+          final phone = rows.first['customer_phone']!.trim();
+          int? customerId;
+          if (phone.isNotEmpty) {
+            final matches = await txn.query(
+              'mst_parties',
+              columns: ['party_id'],
+              where:
+                  "tenant_uid=? AND phone=? AND party_type IN ('CUSTOMER','BOTH') "
+                  'AND (branch_id IS NULL OR branch_id=?) '
+                  'AND deleted_at_ms IS NULL',
+              whereArgs: [database.tenantUid, phone, branchId],
+              limit: 2,
             );
-            _validatePayment(payment);
-            if (payment.method != 'CASH') {
+            if (matches.length != 1) {
+              throw StateError('Unknown or ambiguous customer phone: $phone');
+            }
+            customerId = matches.single['party_id'] as int;
+          }
+          var subtotal = 0, discount = 0, tax = 0, paid = 0;
+          final resolved = <Map<String, Object?>>[];
+          final paymentRows = <SalesPaymentInput>[];
+          for (final row in rows) {
+            if (row['posted_date'] != dateText ||
+                row['customer_phone']!.trim() != phone) {
               throw StateError(
-                'Historical confirmed non-cash payments require '
-                'separate payment verification. Import CASH or leave blank.',
+                'Inconsistent date/customer on bill ${entry.key}',
               );
             }
-            paymentRows.add(payment);
-            paid += payment.amountPaise;
+            final product = await txn.rawQuery(
+              'SELECT i.item_id,i.item_name,u.unit_code FROM mst_items i '
+              'JOIN mst_units u ON u.unit_id=i.unit_id '
+              'WHERE i.tenant_uid=? AND i.item_code=? AND i.deleted_at_ms IS NULL '
+              'LIMIT 1',
+              [database.tenantUid, row['item_code']],
+            );
+            if (product.length != 1) {
+              throw StateError('Unknown product ${row['item_code']}');
+            }
+            final q = parseQty(row['qty']!);
+            if (q <= 0) {
+              throw StateError(
+                'Historical quantity must be greater than zero.',
+              );
+            }
+            final unit = parsePaise(row['unit_price']!);
+            final off = parsePaise(
+              row['discount']!.isEmpty ? '0' : row['discount']!,
+            );
+            final gst = parsePaise(row['tax']!.isEmpty ? '0' : row['tax']!);
+            final base = lineBase(q, unit);
+            if (off > base) {
+              throw StateError('Historical discount exceeds line amount.');
+            }
+            subtotal += base;
+            discount += off;
+            tax += gst;
+            resolved.add({
+              'item_id': product.single['item_id'],
+              'item_name_snapshot': product.single['item_name'],
+              'unit_code_snapshot': product.single['unit_code'],
+              'qty_milli': q,
+              'unit_price_paise': unit,
+              'discount_paise': off,
+              'tax_paise': gst,
+              'line_total_paise': base - off + gst,
+            });
+            final method = row['payment_method']!.toUpperCase();
+            final amountText = row['paid_amount']!;
+            if (method.isNotEmpty || amountText.isNotEmpty) {
+              final payment = SalesPaymentInput(
+                method: method,
+                amountPaise: parsePaise(amountText),
+              );
+              _validatePayment(payment);
+              if (payment.method != 'CASH') {
+                throw StateError(
+                  'Historical confirmed non-cash payments require '
+                  'separate payment verification. Import CASH or leave blank.',
+                );
+              }
+              paymentRows.add(payment);
+              paid += payment.amountPaise;
+            }
           }
-        }
-        final total = subtotal - discount + tax;
-        if (paid > total) {
-          throw StateError(
-            'Historical payment exceeds amount for ${entry.key}',
-          );
-        }
-        final saleId = await txn.insert('pos_sales', {
-          'sale_uid': _uid(),
-          'branch_id': branchId,
-          'customer_id': customerId,
-          'sale_no': entry.key,
-          'status': 'POSTED',
-          'sub_total_paise': subtotal,
-          'discount_paise': discount,
-          'tax_paise': tax,
-          'total_paise': total,
-          'created_at_ms': date.millisecondsSinceEpoch,
-          'posted_at_ms': date.millisecondsSinceEpoch,
-        });
-        var number = 0;
-        for (final line in resolved) {
-          await txn.insert('pos_sale_lines', {
-            ...line,
-            'sale_line_uid': _uid(),
-            'sale_id': saleId,
-            'line_no': ++number,
+          final total = subtotal - discount + tax;
+          if (paid > total) {
+            throw StateError(
+              'Historical payment exceeds amount for ${entry.key}',
+            );
+          }
+          final saleId = await txn.insert('pos_sales', {
+            'sale_uid': _uid(),
+            'branch_id': branchId,
+            'customer_id': customerId,
+            'sale_no': entry.key,
+            'status': 'POSTED',
+            'sub_total_paise': subtotal,
+            'discount_paise': discount,
+            'tax_paise': tax,
+            'total_paise': total,
+            'created_at_ms': date.millisecondsSinceEpoch,
+            'posted_at_ms': date.millisecondsSinceEpoch,
           });
+          var number = 0;
+          for (final line in resolved) {
+            await txn.insert('pos_sale_lines', {
+              ...line,
+              'sale_line_uid': _uid(),
+              'sale_id': saleId,
+              'line_no': ++number,
+            });
+          }
+          for (final p in paymentRows) {
+            await _insertPayment(
+              txn,
+              branchId,
+              saleId,
+              date.millisecondsSinceEpoch,
+              p,
+              linkCashSession: false,
+            );
+          }
+          savedSaleIds.add(saleId);
         }
-        for (final p in paymentRows) {
-          await _insertPayment(
-            txn,
-            branchId,
-            saleId,
-            date.millisecondsSinceEpoch,
-            p,
-          );
-        }
-      }
-      return groups.length;
-    });
+        await txn.insert('ops_document_steps', {
+          'branch_id': branchId,
+          'record_uid': batchUid,
+          'request_key': batchUid,
+          'step_kind': 'SALE_HISTORY_IMPORT',
+          'state': 'DONE',
+          'occurred_at_ms': now,
+          'completed_at_ms': now,
+          'note': jsonEncode({
+            'bill_count': groups.length,
+            'stock_effect': false,
+            'current_cash_effect': false,
+          }),
+          'record_version': 1,
+          'modified_at_ms': now,
+        });
+        return groups.length;
+      },
+    );
   }
 }

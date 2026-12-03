@@ -35,10 +35,13 @@ class ReplicaHold implements Exception {
 
   @override
   String toString() => switch (reason) {
-    'aggregate_reconciliation_required' =>
-      'This record has unresolved sync changes. Reconcile them before editing again.',
+    'aggregate_reconciliation_required' => 'This record has unresolved sync changes. Reconcile them before editing again.',
     'aggregate_revision_changed_retry' =>
       'This record changed while saving. Please try again.',
+    'canonical_graph_server_upgrade_required' =>
+      'Saved on this device. The server needs a compatible sync update.',
+    'graph_blocked_by_local_work' =>
+      'This record has pending local changes that need to sync first.',
     _ => 'ReplicaHold($reason)',
   };
 }
@@ -338,6 +341,41 @@ class HttpBusinessReplica implements BusinessReplica, SnapshotRecovery {
   final Map<String, AggregateApplier> appliers;
   final Map<String, Set<String>> pages;
   final int byteLimit;
+  String? _graphCapabilityScope;
+  DateTime? _graphCapabilityCheckedAt;
+
+  Future<void> _requireGraphCapability(ActivationSession session) async {
+    final subject = jsonEncode(_scope(session));
+    final checked = _graphCapabilityCheckedAt;
+    final elapsed = checked == null ? null : DateTime.now().difference(checked);
+    if (_graphCapabilityScope == subject &&
+        elapsed != null &&
+        !elapsed.isNegative &&
+        elapsed < const Duration(seconds: 30)) {
+      return;
+    }
+    final data = await transport.exchange(
+      session,
+      'GET',
+      '/api/v1/sync/v2/capabilities',
+      proof: proof,
+      maxBytes: byteLimit,
+    );
+    if (data['contract_version'] != 2 ||
+        data['installation_uid'] != installation ||
+        data['tenant_id'].toString() != session.tenantUid ||
+        data['branch_id'].toString() != session.branchUid ||
+        data['device_id'].toString() != session.deviceUid ||
+        data['epoch'] != epoch) {
+      throw const FormatException('Canonical graph capability scope mismatch.');
+    }
+    if (data['canonical_graph_version'] != 1) {
+      throw const ReplicaHold('canonical_graph_server_upgrade_required');
+    }
+    _graphCapabilityScope = subject;
+    _graphCapabilityCheckedAt = DateTime.now();
+  }
+
   @override
   final String installation;
   @override
@@ -374,6 +412,12 @@ class HttpBusinessReplica implements BusinessReplica, SnapshotRecovery {
     if (!appliers.containsKey(row['aggregate_kind']) ||
         row['installation_uid'] != installation) {
       throw StateError('Unregistered outbound aggregate');
+    }
+    final body = jsonDecode(row['command_body'] as String);
+    if (body is Map && body.containsKey('canonical_graph')) {
+      // Older servers turn unknown shapes into terminal receipts. Retain the
+      // immutable operation locally until explicit graph negotiation succeeds.
+      await _requireGraphCapability(session);
     }
     final data = await transport.exchange(
       session,
@@ -640,6 +684,12 @@ class BusinessTransactionEngine {
         whereArgs: [branch, command.operation],
       )).firstOrNull;
       if (previous != null) {
+        if (command is InventoryBusinessCommand) {
+          command.restoreCapturedBody(
+            previous['command_body'] as String,
+            previous['request_hash'] as String,
+          );
+        }
         if (previous['installation_uid'] != command.installation ||
             previous['request_hash'] != command.sha256 ||
             previous['command_body'] != command.canonicalBody ||
@@ -2557,11 +2607,16 @@ class InventoryBusinessCommand implements LocalBusinessCommand {
     required this.policyRevision,
     required this.function,
     required this.baseRevision,
-    required this.canonicalBody,
+    required String canonicalBody,
     required Future<void> Function(Transaction txn, int branch)
     onCheckPermission,
     required Future<void> Function(Transaction txn, int branch) onWrite,
-  }) : _onCheckPermission = onCheckPermission,
+    Future<List<Map<String, Object?>>> Function(Transaction txn, int branch)?
+    onCapture,
+  }) : _intentBody = canonicalBody,
+       _canonicalBody = canonicalBody,
+       _onCapture = onCapture,
+       _onCheckPermission = onCheckPermission,
        _onWrite = onWrite;
 
   @override
@@ -2579,7 +2634,9 @@ class InventoryBusinessCommand implements LocalBusinessCommand {
   @override
   final String function;
   @override
-  final String canonicalBody;
+  String get canonicalBody => _canonicalBody;
+  final String _intentBody;
+  String _canonicalBody;
   @override
   String get sha256 => KallahCrypto.sha256Hex(utf8.encode(canonicalBody));
   @override
@@ -2587,14 +2644,85 @@ class InventoryBusinessCommand implements LocalBusinessCommand {
 
   final Future<void> Function(Transaction txn, int branch) _onCheckPermission;
   final Future<void> Function(Transaction txn, int branch) _onWrite;
+  final Future<List<Map<String, Object?>>> Function(
+    Transaction txn,
+    int branch,
+  )?
+  _onCapture;
+
+  /// A retry binds to the original persisted graph, never to today's rows.
+  /// The intent and all command metadata still have to match exactly.
+  void restoreCapturedBody(String storedBody, String storedHash) {
+    if (_onCapture == null) return;
+    final decoded = jsonDecode(storedBody);
+    if (decoded is! Map<String, dynamic>) {
+      throw StateError('Invalid persisted canonical command.');
+    }
+    final graph = decoded.remove('canonical_graph');
+    final intent = jsonDecode(_intentBody) as Map<String, dynamic>;
+    if (graph is! Map ||
+        graph['version'] != 1 ||
+        graph['intent_hash'] !=
+            KallahCrypto.sha256Hex(utf8.encode(_intentBody)) ||
+        decoded.length != 1 ||
+        decoded['action'] != intent['action'] ||
+        KallahCrypto.sha256Hex(utf8.encode(storedBody)) != storedHash) {
+      throw StateError('Operation UID already belongs to another command');
+    }
+    _canonicalBody = storedBody;
+  }
 
   @override
   Future<void> requirePermission(Transaction txn, int branch) =>
       _onCheckPermission(txn, branch);
 
   @override
-  Future<void> writeAggregateAndAudit(Transaction txn, int branch) =>
-      _onWrite(txn, branch);
+  Future<void> writeAggregateAndAudit(Transaction txn, int branch) async {
+    await _onWrite(txn, branch);
+    final capture = _onCapture;
+    if (capture == null) return;
+    _canonicalBody = capturedBody(_intentBody, await capture(txn, branch));
+  }
+
+  static String capturedBody(
+    String intentBody,
+    List<Map<String, Object?>> rows,
+  ) {
+    final intent = jsonDecode(intentBody);
+    if (intent is! Map<String, dynamic> ||
+        intent.containsKey('canonical_graph') ||
+        intent['action'] is! String ||
+        (intent['action'] as String).isEmpty ||
+        rows.isEmpty ||
+        rows.length > ModuleDomainAdapter.maxGraphRows) {
+      throw const FormatException('Incomplete or oversized canonical graph.');
+    }
+    final seen = <String>{};
+    for (final row in rows) {
+      if (row['table'] is! String ||
+          row['uid_val'] is! String ||
+          row['row'] is! Map ||
+          !seen.add('${row['table']}:${row['uid_val']}')) {
+        throw const FormatException(
+          'Invalid or duplicate canonical graph row.',
+        );
+      }
+    }
+    final body = jsonEncode({
+      'action': intent['action'],
+      'canonical_graph': {
+        'version': 1,
+        'intent_hash': KallahCrypto.sha256Hex(utf8.encode(intentBody)),
+        'rows': rows,
+      },
+    });
+    if (utf8.encode(body).length > ModuleDomainAdapter.maxGraphBytes) {
+      throw const FormatException(
+        'Canonical graph exceeds command byte limit.',
+      );
+    }
+    return body;
+  }
 }
 
 /// Generic v2 domain adapter for the 14 business modules (Customers CRM,
@@ -2604,7 +2732,168 @@ class InventoryBusinessCommand implements LocalBusinessCommand {
 /// Applies canonical aggregate payloads straight into their physical SQLite
 /// tables idempotently during Device B pull or snapshot recovery.
 abstract final class ModuleDomainAdapter {
+  static const maxGraphRows = 512;
+  static const maxGraphBytes = 512 * 1024;
+
+  static const _graphReferences = <String, (String, String, String)>{
+    'customer_id': ('mst_parties', 'party_uid', 'customer_uid'),
+    'supplier_id': ('mst_parties', 'party_uid', 'supplier_uid'),
+    'party_id': ('mst_parties', 'party_uid', 'party_uid'),
+    'resource_id': ('biz_resources', 'resource_uid', 'resource_uid'),
+    'item_id': ('mst_items', 'item_uid', 'item_uid'),
+    'sale_id': ('pos_sales', 'sale_uid', 'sale_uid'),
+    'sale_line_id': ('pos_sale_lines', 'sale_line_uid', 'sale_line_uid'),
+    'purchase_id': ('pos_purchases', 'purchase_uid', 'purchase_uid'),
+    'purchase_line_id': (
+      'pos_purchase_lines',
+      'purchase_line_uid',
+      'purchase_line_uid',
+    ),
+    'return_id': ('pos_returns', 'return_uid', 'return_uid'),
+    'return_line_id': (
+      'pos_return_lines',
+      'return_line_uid',
+      'return_line_uid',
+    ),
+    'expense_id': ('fin_expenses', 'expense_uid', 'expense_uid'),
+    'cash_session_id': (
+      'fin_cash_sessions',
+      'cash_session_uid',
+      'cash_session_uid',
+    ),
+    'opened_by_user_id': ('org_users', 'user_uid', 'opened_by_user_uid'),
+    'closed_by_user_id': ('org_users', 'user_uid', 'closed_by_user_uid'),
+  };
+
+  static String _uidColumn(String table) => switch (table) {
+    'mst_parties' => 'party_uid',
+    'fin_expenses' => 'expense_uid',
+    'inv_stock_movements' => 'movement_uid',
+    _ => _operationalUidColumn[table] ?? 'record_uid',
+  };
+
+  /// Reads saved source rows under the caller's writer transaction. Selectors
+  /// belong to domain services; physical IDs never cross the replica boundary.
+  static Future<List<Map<String, Object?>>> captureRows(
+    Transaction txn, {
+    required int branch,
+    required String tenantUid,
+    required String domain,
+    required String table,
+    required String where,
+    required List<Object?> whereArgs,
+  }) async {
+    if (!(_relationshipTables[domain]?.contains(table) == true ||
+        _operationalTables[domain]?.contains(table) == true)) {
+      throw FormatException('Unregistered $domain graph source: $table');
+    }
+    final rows = await txn.query(
+      table,
+      where: where,
+      whereArgs: whereArgs,
+      limit: maxGraphRows + 1,
+    );
+    if (rows.length > maxGraphRows) {
+      throw const FormatException('Canonical graph row limit exceeded.');
+    }
+    final columns = await txn.rawQuery('PRAGMA table_info($table)');
+    final ids = columns
+        .where((c) => c['pk'] == 1 && c['type'] == 'INTEGER')
+        .map((c) => c['name'] as String)
+        .toSet();
+    final result = <Map<String, Object?>>[];
+    for (final saved in rows) {
+      await _requireSourceScope(txn, table, saved, branch, tenantUid);
+      final portable = <String, Object?>{};
+      for (final entry in saved.entries) {
+        final key = entry.key;
+        if (ids.contains(key) || key == 'branch_id' || key == 'tenant_uid') {
+          continue;
+        }
+        final ref = _graphReferences[key];
+        if (ref != null) {
+          if (entry.value == null) {
+            portable[ref.$3] = null;
+            continue;
+          }
+          final idCol = key == 'customer_id' || key == 'supplier_id'
+              ? 'party_id'
+              : key == 'opened_by_user_id' || key == 'closed_by_user_id'
+              ? 'user_id'
+              : key;
+          final parents = await txn.query(
+            ref.$1,
+            where: '$idCol=?',
+            whereArgs: [entry.value],
+            limit: 2,
+          );
+          if (parents.length != 1) {
+            throw StateError('Missing canonical graph parent: ${ref.$1}');
+          }
+          await _requireSourceScope(
+            txn,
+            ref.$1,
+            parents.single,
+            branch,
+            tenantUid,
+          );
+          portable[ref.$3] = parents.single[ref.$2];
+        } else {
+          if (key.endsWith('_id') && entry.value is num) {
+            throw FormatException('Unregistered local graph reference: $key');
+          }
+          portable[key] = entry.value;
+        }
+      }
+      final uidCol = _uidColumn(table);
+      final uid = portable[uidCol];
+      if (uid is! String || uid.isEmpty || uid.length > 128) {
+        throw const FormatException('Canonical source has no stable UID.');
+      }
+      result.add({
+        'table': table,
+        'uid_col': uidCol,
+        'uid_val': uid,
+        'row': portable,
+        'deleted': saved['deleted_at_ms'] != null,
+      });
+    }
+    return result;
+  }
+
+  static Future<void> _requireSourceScope(
+    Transaction txn,
+    String table,
+    Map<String, Object?> row,
+    int branch,
+    String tenantUid,
+  ) async {
+    if ((row['tenant_uid'] != null && row['tenant_uid'] != tenantUid) ||
+        (row['branch_id'] != null && row['branch_id'] != branch)) {
+      throw StateError('Canonical graph source is outside this branch.');
+    }
+    final parent = switch (table) {
+      'pos_sale_lines' => ('pos_sales', 'sale_id'),
+      'pos_purchase_lines' => ('pos_purchases', 'purchase_id'),
+      'pos_return_lines' => ('pos_returns', 'return_id'),
+      _ => null,
+    };
+    if (parent != null) {
+      final roots = await txn.query(
+        parent.$1,
+        columns: ['branch_id'],
+        where: '${parent.$2}=? AND branch_id=?',
+        whereArgs: [row[parent.$2], branch],
+        limit: 1,
+      );
+      if (roots.length != 1) {
+        throw StateError('Canonical graph child is outside this branch.');
+      }
+    }
+  }
+
   static const _relationshipTables = <String, Set<String>>{
+    'sales_document': {'mst_party_terms'},
     'supplier': {'mst_parties', 'mst_party_contacts', 'mst_party_terms'},
     'supplier_catalog': {'sup_catalog_lines'},
     'crm_group': {'crm_groups', 'crm_group_members'},
@@ -2899,6 +3188,9 @@ abstract final class ModuleDomainAdapter {
       'ops_document_steps',
       'ops_step_lines',
       'ops_schedules',
+      'inv_stock_movements',
+      'crd_obligations',
+      'crd_allocations',
     },
     'order_document': {
       'pos_sales',
@@ -2958,6 +3250,7 @@ abstract final class ModuleDomainAdapter {
     'biz_resources',
     'fin_cash_sessions',
     'fin_payments',
+    'inv_stock_movements',
     'pos_purchases',
     'pos_purchase_lines',
     'pos_returns',
@@ -2980,6 +3273,7 @@ abstract final class ModuleDomainAdapter {
     'pos_purchase_lines': 'purchase_line_uid',
     'pos_returns': 'return_uid',
     'pos_return_lines': 'return_line_uid',
+    'inv_stock_movements': 'movement_uid',
   };
 
   static const _operationalWorkItemSources = <String, Set<String>>{
@@ -2999,7 +3293,12 @@ abstract final class ModuleDomainAdapter {
   static const _operationalStepKinds = <String, Set<String>>{
     'branch_ops': {'TRANSFER'},
     'purchase_document': {'PO', 'GRN', 'SUPPLIER_INVOICE'},
-    'sales_document': {'QUOTATION', 'PROFORMA'},
+    'sales_document': {
+      'QUOTATION',
+      'PROFORMA',
+      'PAYMENT_RECONCILIATION',
+      'SALE_HISTORY_IMPORT',
+    },
     'order_document': {'ORDER', 'KOT'},
     'return_document': {'RETURN_INSPECTION'},
   };
@@ -3024,6 +3323,12 @@ abstract final class ModuleDomainAdapter {
       'sale_line_uid',
       'purchase_line_uid',
     },
+    'inv_stock_movements': {
+      'item_uid',
+      'sale_line_uid',
+      'purchase_line_uid',
+      'return_line_uid',
+    },
   };
 
   static const _forbiddenLocalFkKeys = <String>{
@@ -3044,6 +3349,7 @@ abstract final class ModuleDomainAdapter {
     'cash_session_id',
     'opened_by_user_id',
     'closed_by_user_id',
+    'movement_id',
   };
 
   /// Scoped v7 replica handler for Branches, Cash, Employees, Purchase,
@@ -3052,8 +3358,9 @@ abstract final class ModuleDomainAdapter {
   static Future<void> _applyOperational(
     Transaction txn,
     int branch,
-    ReplicaChange change,
-  ) async {
+    ReplicaChange change, {
+    bool allowDraftLineEdits = false,
+  }) async {
     final scopes = await txn.query(
       'org_branches',
       columns: ['branch_id'],
@@ -3117,6 +3424,15 @@ abstract final class ModuleDomainAdapter {
     row[uidCol] = change.aggregateUid;
 
     final legacy = _operationalLegacyTables.contains(table);
+    for (final entry in _graphReferences.entries) {
+      final wireKey = entry.value.$3;
+      if (allowedRefs.contains(wireKey) &&
+          refs.containsKey(wireKey) &&
+          refs[wireKey] == null &&
+          names.contains(entry.key)) {
+        row[entry.key] = null;
+      }
+    }
     final isChildLine = _operationalChildLineTables.contains(table);
     final existing = await txn.query(
       table,
@@ -3228,6 +3544,55 @@ abstract final class ModuleDomainAdapter {
       );
       if ((refs['item_uid'] ?? '').isNotEmpty)
         row['item_id'] = await resolveItem(refs['item_uid']!);
+    } else if (table == 'inv_stock_movements') {
+      final itemUid = refs['item_uid'];
+      if (itemUid == null || itemUid.isEmpty) {
+        throw const FormatException('Stock movement requires item_uid.');
+      }
+      row['item_id'] = await resolveItem(itemUid);
+      final reason = row['reason'];
+      final source = switch (reason) {
+        'SALE' => (
+          'pos_sale_lines',
+          'sale_line_id',
+          'sale_line_uid',
+          'pos_sales',
+          'sale_id',
+        ),
+        'PURCHASE' => (
+          'pos_purchase_lines',
+          'purchase_line_id',
+          'purchase_line_uid',
+          'pos_purchases',
+          'purchase_id',
+        ),
+        'SALE_RETURN' || 'PURCHASE_RETURN' => (
+          'pos_return_lines',
+          'return_line_id',
+          'return_line_uid',
+          'pos_returns',
+          'return_id',
+        ),
+        _ => null,
+      };
+      if (source == null) {
+        throw const FormatException(
+          'Document graph has an unrelated stock reason.',
+        );
+      }
+      final sourceUid = refs[source.$3];
+      final lines = await txn.rawQuery(
+        'SELECT l.${source.$2},l.item_id FROM ${source.$1} l '
+        'JOIN ${source.$4} p ON p.${source.$5}=l.${source.$5} '
+        'WHERE p.branch_id=? AND l.${source.$3}=?',
+        [branch, sourceUid],
+      );
+      if (lines.length != 1 || lines.single['item_id'] != row['item_id']) {
+        throw StateError('Stock source line is outside this document branch.');
+      }
+      for (final id in ['sale_line_id', 'purchase_line_id', 'return_line_id']) {
+        row[id] = id == source.$2 ? lines.single[source.$2] : null;
+      }
     } else if (table == 'biz_resources') {
       final type =
           row['resource_type'] ?? existing.firstOrNull?['resource_type'];
@@ -3259,6 +3624,11 @@ abstract final class ModuleDomainAdapter {
         'cash_session_uid',
         sUid,
       );
+      final actor = row['actor_uid'] ?? existing.firstOrNull?['actor_uid'];
+      if (actor is! String || actor.isEmpty) {
+        throw const FormatException('Cash entry requires a branch actor.');
+      }
+      await resolveUser(actor);
     } else if (table == 'fin_payments') {
       if ((refs['sale_uid'] ?? '').isNotEmpty) {
         row['sale_id'] = await resolveByBranchUid(
@@ -3467,8 +3837,30 @@ abstract final class ModuleDomainAdapter {
 
     // Immutability & tombstone protection for posted / ledger / confirmed facts.
     final isAppendOnlyLedger =
-        table == 'fin_cash_entries' || table == 'crd_allocations';
+        table == 'fin_cash_entries' ||
+        table == 'crd_allocations' ||
+        table == 'inv_stock_movements';
+    var postedLine = false;
+    if (isChildLine && existing.isNotEmpty && !allowDraftLineEdits) {
+      final parent = switch (table) {
+        'pos_sale_lines' => ('pos_sales', 'sale_id'),
+        'pos_purchase_lines' => ('pos_purchases', 'purchase_id'),
+        _ => ('pos_returns', 'return_id'),
+      };
+      final source = await txn.query(
+        parent.$1,
+        columns: ['status', 'branch_id'],
+        where: '${parent.$2}=?',
+        whereArgs: [existing.single[parent.$2]],
+        limit: 1,
+      );
+      if (source.length != 1 || source.single['branch_id'] != branch) {
+        throw StateError('Existing line parent is outside this branch.');
+      }
+      postedLine = source.single['status'] == 'POSTED';
+    }
     final isPostedImmutable =
+        postedLine ||
         (table == 'fin_cash_sessions' &&
             existing.firstOrNull?['status'] == 'CLOSED') ||
         (table == 'fin_payments' &&
@@ -3540,12 +3932,136 @@ abstract final class ModuleDomainAdapter {
     int branch,
     ReplicaChange change,
   ) async {
-    if (_relationshipTables.containsKey(change.domain)) {
+    if (change.aggregate.containsKey('canonical_graph')) {
+      return _applyGraph(txn, branch, change);
+    }
+    final table = change.aggregate['table'];
+    if (_relationshipTables[change.domain]?.contains(table) == true) {
       return _applyRelationship(txn, branch, change);
     }
     if (_operationalTables.containsKey(change.domain)) {
       return _applyOperational(txn, branch, change);
     }
     throw ReplicaHold('unsupported_domain:' + change.domain);
+  }
+
+  static Future<void> _applyGraph(
+    Transaction txn,
+    int branch,
+    ReplicaChange change,
+  ) async {
+    final graph = change.aggregate['canonical_graph'];
+    if (graph is! Map ||
+        graph['version'] != 1 ||
+        graph['rows'] is! List ||
+        utf8.encode(jsonEncode(graph)).length > maxGraphBytes) {
+      throw const FormatException('Unsupported or oversized canonical graph.');
+    }
+    final rows = graph['rows'] as List;
+    if (rows.isEmpty || rows.length > maxGraphRows) {
+      throw const FormatException('Incomplete or oversized canonical graph.');
+    }
+    final seen = <String>{};
+    final entries = <ReplicaChange>[];
+    final draftLines = <String>{};
+    // Read unresolved work once, including child rows owned by another
+    // pending graph. A different root UID must not hide a local proposal.
+    final pending = await txn.query(
+      'syn_replica_commands',
+      columns: ['aggregate_uid', 'command_body'],
+      where: "branch_id=? AND state!='APPLIED' AND deleted_at_ms IS NULL",
+      whereArgs: [branch],
+      limit: 10001,
+    );
+    final legacy = await txn.query(
+      'syn_queue',
+      columns: ['table_name', 'record_uid'],
+      where: "branch_uid=? AND direction='PUSH' AND status!='SYNCED'",
+      whereArgs: [change.branchUid],
+      limit: 10001,
+    );
+    if (pending.length > 10000 || legacy.length > 10000) {
+      throw const ReplicaHold('graph_blocked_by_local_work');
+    }
+    final localRoots = pending.map((c) => c['aggregate_uid']).toSet();
+    final localRows = legacy
+        .map((c) => '${c['table_name']}:${c['record_uid']}')
+        .toSet();
+    for (final command in pending) {
+      final body = jsonDecode(command['command_body'] as String);
+      final graph = body is Map ? body['canonical_graph'] : null;
+      if (graph is Map && graph['rows'] is List) {
+        for (final row in graph['rows'] as List) {
+          if (row is Map) localRows.add('${row['table']}:${row['uid_val']}');
+        }
+      }
+    }
+    for (final value in rows) {
+      if (value is! Map) throw const FormatException('Invalid graph row.');
+      final entry = Map<String, Object?>.from(value);
+      final table = entry['table'];
+      final uid = entry['uid_val'];
+      if (table is! String ||
+          uid is! String ||
+          uid.isEmpty ||
+          uid.length > 128 ||
+          entry['uid_col'] != _uidColumn(table) ||
+          entry['row'] is! Map ||
+          entry.containsKey('canonical_graph') ||
+          !seen.add('$table:$uid') ||
+          !(_relationshipTables[change.domain]?.contains(table) == true ||
+              _operationalTables[change.domain]?.contains(table) == true)) {
+        throw const FormatException('Unregistered or duplicate graph row.');
+      }
+      entries.add((
+        sequence: change.sequence,
+        domain: change.domain,
+        tenantUid: change.tenantUid,
+        branchUid: change.branchUid,
+        aggregateUid: uid,
+        baseRevision: change.baseRevision,
+        revision: change.revision,
+        aggregate: entry,
+      ));
+      if (localRoots.contains(uid) || localRows.contains('$table:$uid')) {
+        throw const ReplicaHold('graph_blocked_by_local_work');
+      }
+      if (_operationalChildLineTables.contains(table)) {
+        final parent = switch (table) {
+          'pos_sale_lines' => ('pos_sales', 'sale_id'),
+          'pos_purchase_lines' => ('pos_purchases', 'purchase_id'),
+          _ => ('pos_returns', 'return_id'),
+        };
+        final old = await txn.rawQuery(
+          'SELECT p.status,p.branch_id FROM $table l JOIN ${parent.$1} p '
+          'ON p.${parent.$2}=l.${parent.$2} WHERE l.${_uidColumn(table)}=?',
+          [uid],
+        );
+        if (old.isNotEmpty &&
+            old.single['branch_id'] == branch &&
+            {'DRAFT', 'OPEN'}.contains(old.single['status'])) {
+          draftLines.add('$table:$uid');
+        }
+      }
+    }
+    // Domain producers supply dependency order. A missing parent fails the
+    // enclosing page/snapshot transaction; no child advances a cursor alone.
+    for (final entry in entries) {
+      if (_relationshipTables[change.domain]?.contains(
+            entry.aggregate['table'],
+          ) ==
+          true) {
+        await _applyRelationship(txn, branch, entry);
+      } else {
+        await _applyOperational(
+          txn,
+          branch,
+          entry,
+          allowDraftLineEdits: draftLines.contains(
+            '${entry.aggregate['table']}:${entry.aggregateUid}',
+          ),
+        );
+      }
+    }
   }
 }

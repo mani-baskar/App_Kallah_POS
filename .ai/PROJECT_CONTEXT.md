@@ -2153,3 +2153,63 @@ no exhaustive suite, live Hosting SQL or deployment. The three already-approved
 API files implement matching validation, canonical persistence and recovery.
 Device historical reconciliation still needs authoritative source comparison;
 an old CONFLICT/APPLIED receipt is never relabelled to empty the queue.
+
+### Approved canonical graph producer phase - 2026-12-03
+
+The user explicitly approved every POS path listed above. No further approval
+is required to implement those existing services/shared engines/tests. API edits
+remain limited to the three separately approved Publish paths. No new file,
+folder, dependency, schema version, Hosting SQL or deployment is authorized.
+
+Implemented in this source phase:
+
+- ModuleFoundation.commitEnvelope accepts an optional captureLocal callback.
+  It reads the actual saved graph after the domain write under the same SQLite
+  writer transaction. Business data, audit, exact command body and SHA-256 commit
+  or roll back together. Local-only callers retain HELD, unverified commands.
+- InventoryBusinessCommand freezes the captured body. Replaying an existing
+  operation binds the saved body/hash to its original intent hash and command
+  metadata; it does not recapture today's rows. Existing non-graph Inventory
+  commands retain their original format and replay behavior.
+- Wire shape: action plus canonical_graph {version:1,intent_hash,rows}. Each row
+  is a registered table/uid_col/uid_val/full portable row envelope, in dependency
+  order. Original intent fields are not sent, avoiding local integer IDs and
+  redundant private action parameters. Bounds: 512 rows and 512 KiB per command.
+- ModuleDomainAdapter.captureRows reads only explicit domain-owned selectors,
+  checks branch/tenant/child-parent scope, strips local scope/PKs, converts known
+  FK IDs to stable UIDs and fails on unknown numeric local references. Incoming
+  graphs validate registered owners/unique identities/bounds and apply inside
+  the existing page/snapshot transaction. Missing children/parents fail the
+  whole graph. Posted document lines and immutable stock/cash/allocation facts
+  cannot be overwritten; an actual DRAFT/OPEN-to-post transition is preserved.
+- Incoming graphs also detect unresolved legacy/root/child proposals from
+  another pending graph. This cannot overwrite a local proposal merely because
+  its operation has a different aggregate UID. Existing receipts are untouched.
+- Sales service now captures hold/post/void, payment collect/confirm/cancel,
+  quotations, recurring schedules, payment reconciliation and historical import.
+  Complete bill graphs include saved totals, all lines/tombstones, payments,
+  stock source legs and receivable/allocation facts. Newly created shared-party
+  terms are included. Reconciliation/import get real saved source records.
+- Historical import now uses the same policy/audit/outbox transaction, rechecks
+  current Administration import grants and supervisor role, retains its no-stock
+  behavior and does not attach historical cash to today's active drawer.
+- Before uploading any graph, HttpBusinessReplica requires scope-checked
+  canonical_graph_version=1 from capabilities (supported result cached 30 seconds
+  per installation/scope/epoch). An older API cannot turn a new shape into a
+  terminal REJECTED receipt. The saved command remains pending for rollout.
+
+Basic checks actually run: three focused SQLite graph tests passed (negotiation
+blocks POST to old API; saved-fact/hash/replay/rollback; atomic cash parent apply,
+ledger immutability, cross-branch source rejection and pending-child hold).
+The existing focused Sales checkout test passed, extended to inspect full
+portable financial graphs and historical import with unchanged stock/drawer.
+Changed code/new test regions formatted; targeted analysis of five Dart files
+has zero errors/warnings and 30 informational findings. git diff --check passes.
+
+This is not full multi-module/device sync acceptance. Other approved module
+producers and API canonical graph writers/recovery/reconciliation remain in
+progress. API graph version recognition currently means safe repairable holds
+for sources whose writer is unfinished, not blanket business persistence.
+No new APK/Windows build/install was performed for this graph source phase.
+The last installed devices still have POS runtime 136f122; their preserved
+54 legacy / 36 CONFLICT / 10 PENDING emulator records have not been resolved.

@@ -259,6 +259,311 @@ void main() {
   setUpAll(sqfliteFfiInit);
 
   test(
+    'Canonical upload waits for explicit server graph negotiation',
+    () async {
+      final session = ActivationSession(
+        username: 'fixture',
+        licenseKey: 'fixture',
+        deviceKey: 'fixture',
+        databaseKey: 'fixture',
+        tenantUid: '7',
+        branchUid: '11',
+        deviceUid: '21',
+        accessToken: 'fixture',
+        expiresAt: DateTime.utc(2030),
+      );
+      var posts = 0;
+      final transport = BackendTransport(
+        client: MockClient((request) async {
+          if (request.method == 'POST') posts++;
+          return http.Response(
+            jsonEncode({
+              'success': true,
+              'data': {
+                'contract_version': 2,
+                'tenant_id': 7,
+                'branch_id': 11,
+                'device_id': 21,
+                'installation_uid': 'installation',
+                'epoch': 'epoch',
+              },
+            }),
+            200,
+          );
+        }),
+      );
+      addTearDown(transport.close);
+      final replica = HttpBusinessReplica.customerPilot(
+        transport: transport,
+        installation: 'installation',
+        initialEpoch: 'epoch',
+      );
+      await expectLater(
+        replica.push(session, {
+          'aggregate_kind': 'sales_document',
+          'installation_uid': 'installation',
+          'command_body': jsonEncode({
+            'action': 'post',
+            'canonical_graph': {'version': 1},
+          }),
+        }),
+        throwsA(
+          isA<ReplicaHold>().having(
+            (e) => e.reason,
+            'reason',
+            'canonical_graph_server_upgrade_required',
+          ),
+        ),
+      );
+      expect(posts, 0);
+    },
+  );
+
+  test(
+    'Canonical capture freezes saved facts and binds immutable replay',
+    () async {
+      final folder = Directory.systemTemp.createTempSync(
+        'kallah_graph_capture_',
+      );
+      final database = await _createDatabase(folder);
+      addTearDown(() async {
+        await database.close();
+        folder.deleteSync(recursive: true);
+      });
+      final db = await database.open();
+      final branch =
+          (await db.query('org_branches')).single['branch_id'] as int;
+      var captures = 0;
+      InventoryBusinessCommand command({
+        String action = 'upsert',
+        bool fail = false,
+      }) => InventoryBusinessCommand(
+        installation: 'installation',
+        operation: 'operation',
+        domain: 'sales_document',
+        aggregate: 'quote',
+        baseRevision: 0,
+        actor: '101',
+        function: 'sales.quotations.create',
+        policyRevision: 'policy',
+        canonicalBody: jsonEncode({
+          'action': action,
+          'fields': {'local_id': 99},
+        }),
+        onCheckPermission: (_, _) async {},
+        onWrite: (txn, branch) async {
+          await txn.insert('ops_document_steps', {
+            'branch_id': branch,
+            'record_uid': fail ? 'rollback' : 'quote',
+            'request_key': fail ? 'rollback' : 'quote',
+            'step_kind': 'QUOTATION',
+            'state': 'OPEN',
+            'charge_paise': 2500,
+            'occurred_at_ms': 1,
+            'modified_at_ms': 1,
+          });
+        },
+        onCapture: (txn, branch) async {
+          captures++;
+          if (fail) return [];
+          return ModuleDomainAdapter.captureRows(
+            txn,
+            branch: branch,
+            tenantUid: 'test-tenant',
+            domain: 'sales_document',
+            table: 'ops_document_steps',
+            where: 'branch_id=? AND record_uid=?',
+            whereArgs: [branch, 'quote'],
+          );
+        },
+      );
+      final first = command();
+      await db.transaction((txn) => first.writeAggregateAndAudit(txn, branch));
+      final frozen = first.canonicalBody;
+      final hash = first.sha256;
+      final decoded = jsonDecode(frozen) as Map;
+      final saved =
+          (decoded['canonical_graph']['rows'] as List).single['row'] as Map;
+      expect(saved['charge_paise'], 2500);
+      expect(saved.containsKey('branch_id'), isFalse);
+      expect(decoded.containsKey('fields'), isFalse);
+      await db.update(
+        'ops_document_steps',
+        {'charge_paise': 9000},
+        where: 'record_uid=?',
+        whereArgs: ['quote'],
+      );
+      final replay = command()..restoreCapturedBody(frozen, hash);
+      expect(replay.canonicalBody, frozen);
+      expect(replay.sha256, hash);
+      expect(captures, 1);
+      expect(
+        () => command(action: 'void').restoreCapturedBody(frozen, hash),
+        throwsStateError,
+      );
+      expect(
+        () => command().restoreCapturedBody(frozen, 'changed'),
+        throwsStateError,
+      );
+      await expectLater(
+        db.transaction(
+          (txn) => command(fail: true).writeAggregateAndAudit(txn, branch),
+        ),
+        throwsFormatException,
+      );
+      expect(
+        await db.query(
+          'ops_document_steps',
+          where: 'record_uid=?',
+          whereArgs: ['rollback'],
+        ),
+        isEmpty,
+      );
+      expect(await db.query('syn_replica_commands'), isEmpty);
+    },
+  );
+
+  test(
+    'Canonical graphs apply atomically with portable cash parents',
+    () async {
+      final folder = Directory.systemTemp.createTempSync('kallah_graph_apply_');
+      final database = await _createDatabase(folder, userId: 101);
+      addTearDown(() async {
+        await database.close();
+        folder.deleteSync(recursive: true);
+      });
+      await database.applySystemRoster(devices: _devices, users: _users);
+      final db = await database.open();
+      final branch =
+          (await db.query('org_branches')).single['branch_id'] as int;
+      final user = (await db.query(
+        'org_users',
+        where: 'user_id=?',
+        whereArgs: [101],
+      )).single['user_uid'];
+      Map<String, Object?> graph({bool missing = false, int amount = 100}) => {
+        'canonical_graph': {
+          'version': 1,
+          'rows': [
+            {
+              'table': 'fin_cash_sessions',
+              'uid_col': 'cash_session_uid',
+              'uid_val': 'session',
+              'row': {
+                'cash_session_uid': 'session',
+                'opened_by_user_uid': user,
+                'opening_paise': 0,
+                'opened_at_ms': 1,
+                'status': 'OPEN',
+              },
+            },
+            {
+              'table': 'fin_cash_entries',
+              'uid_col': 'record_uid',
+              'uid_val': 'entry',
+              'row': {
+                'record_uid': 'entry',
+                'session_uid': missing ? 'absent' : 'session',
+                'source_kind': 'MANUAL',
+                'source_uid': 'source',
+                'leg_no': 1,
+                'direction': 'IN',
+                'amount_paise': amount,
+                'actor_uid': user,
+                'event_ms': 2,
+                'modified_at_ms': 2,
+              },
+            },
+          ],
+        },
+      };
+      Future<void> apply(Map<String, Object?> aggregate) =>
+          db.transaction((txn) async {
+            await txn.insert('syn_queue', {
+              'event_uid': 'graph-apply',
+              'direction': 'PULL',
+              'table_name': 'syn_replica_commands',
+              'record_uid': 'session',
+              'changes_json': '{}',
+              'device_uid': '42',
+              'branch_uid': 'test-branch',
+              'created_at': 1,
+              'status': 'APPLYING',
+            });
+            await ModuleDomainAdapter.apply(txn, branch, (
+              sequence: 1,
+              domain: 'cash_register',
+              tenantUid: 'test-tenant',
+              branchUid: 'test-branch',
+              aggregateUid: 'session',
+              baseRevision: 0,
+              revision: 1,
+              aggregate: aggregate,
+            ));
+            await txn.delete(
+              'syn_queue',
+              where: 'event_uid=?',
+              whereArgs: ['graph-apply'],
+            );
+          });
+      await expectLater(apply(graph(missing: true)), throwsStateError);
+      expect(await db.query('fin_cash_sessions'), isEmpty);
+      expect(await db.query('fin_cash_entries'), isEmpty);
+      await apply(graph());
+      await apply(graph());
+      expect(await db.query('fin_cash_entries'), hasLength(1));
+      expect(
+        (await db.query('fin_cash_sessions')).single['opened_by_user_id'],
+        101,
+      );
+      await expectLater(apply(graph(amount: 200)), throwsStateError);
+      expect((await db.query('fin_cash_entries')).single['amount_paise'], 100);
+      await db.insert('syn_replica_commands', {
+        'branch_id': branch,
+        'record_uid': 'another-root-proposal',
+        'installation_uid': 'installation',
+        'local_seq': 1,
+        'aggregate_kind': 'cash_register',
+        'aggregate_uid': 'different-root',
+        'base_revision': 0,
+        'actor_uid': '101',
+        'policy_revision': 'policy',
+        'function_key': 'cash.drawer.save',
+        'command_body': jsonEncode(graph()),
+        'request_hash': 'fixture-hash',
+        'state': 'HELD',
+        'modified_at_ms': 1,
+      });
+      await expectLater(
+        apply(graph()),
+        throwsA(
+          isA<ReplicaHold>().having(
+            (e) => e.reason,
+            'reason',
+            'graph_blocked_by_local_work',
+          ),
+        ),
+      );
+      expect((await db.query('fin_cash_entries')).single['amount_paise'], 100);
+      expect(await db.rawQuery('PRAGMA foreign_key_check'), isEmpty);
+      await expectLater(
+        db.transaction(
+          (txn) => ModuleDomainAdapter.captureRows(
+            txn,
+            branch: branch + 1,
+            tenantUid: 'test-tenant',
+            domain: 'cash_register',
+            table: 'fin_cash_sessions',
+            where: 'cash_session_uid=?',
+            whereArgs: ['session'],
+          ),
+        ),
+        throwsStateError,
+      );
+    },
+  );
+
+  test(
     'Repeated offline edits reserve revisions without advancing pull identity',
     () async {
       final folder = Directory.systemTemp.createTempSync(
