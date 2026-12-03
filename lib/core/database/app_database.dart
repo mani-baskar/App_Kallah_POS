@@ -915,9 +915,12 @@ class AppDatabase {
   }) async {
     final activeBranch = branchUid;
     final activeTenant = tenantUid;
-    if (activeBranch == null || activeTenant == null ||
-        deviceId == null || deviceId! <= 0 ||
-        modules.isEmpty || modules.length > 1000 || features.length > 10000) {
+    if (activeBranch == null ||
+        activeTenant == null ||
+        deviceId == null ||
+        deviceId! <= 0 ||
+        modules.length > 1000 ||
+        features.length > 10000) {
       throw StateError('Incomplete activated system catalog scope');
     }
     const allowedGroups = <String>{
@@ -933,20 +936,26 @@ class AppDatabase {
       final groupKey = module['group_key'];
       final iconKey = module['icon_key'];
       final displayOrder = module['display_order'];
-      if (key is! String || key.isEmpty || key.length > 64 ||
+      if (key is! String ||
+          key.isEmpty ||
+          key.length > 64 ||
           !RegExp(r'^[a-z][a-z0-9_]*$').hasMatch(key) ||
           (title != null &&
-              (title is! String || title.trim().isEmpty ||
-               title.length > 160)) ||
+              (title is! String ||
+                  title.trim().isEmpty ||
+                  title.length > 160)) ||
           (groupKey != null &&
               (groupKey is! String || !allowedGroups.contains(groupKey))) ||
           (iconKey != null &&
-              (iconKey is! String || iconKey.trim().isEmpty ||
-               iconKey.length > 64)) ||
+              (iconKey is! String ||
+                  iconKey.trim().isEmpty ||
+                  iconKey.length > 64)) ||
           (displayOrder != null &&
-              (displayOrder is! int || displayOrder < 0 ||
-               displayOrder > 9999)) ||
-          module['enabled'] is! bool || !moduleKeys.add(key)) {
+              (displayOrder is! int ||
+                  displayOrder < 0 ||
+                  displayOrder > 9999)) ||
+          module['enabled'] is! bool ||
+          !moduleKeys.add(key)) {
         throw const FormatException('Invalid system module snapshot');
       }
     }
@@ -954,9 +963,13 @@ class AppDatabase {
     for (final feature in features) {
       final key = feature['feature_key'];
       final parent = feature['module_key'];
-      if (key is! String || key.trim().isEmpty || key.length > 255 ||
-          parent is! String || !moduleKeys.contains(parent) ||
-          feature['enabled'] is! bool || !featureKeys.add(key)) {
+      if (key is! String ||
+          key.trim().isEmpty ||
+          key.length > 255 ||
+          parent is! String ||
+          !moduleKeys.contains(parent) ||
+          feature['enabled'] is! bool ||
+          !featureKeys.add(key)) {
         throw const FormatException('Invalid system feature snapshot');
       }
     }
@@ -965,17 +978,21 @@ class AppDatabase {
         if (asset['id'] is String) asset['id'] as String: asset,
     };
     Future<void> apply(Transaction txn) async {
-      final branches = await txn.query('org_branches',
-          columns: ['branch_id'],
-          where: 'tenant_uid=? AND branch_uid=? AND is_active=1',
-          whereArgs: [activeTenant, activeBranch],
-          limit: 1);
+      final branches = await txn.query(
+        'org_branches',
+        columns: ['branch_id'],
+        where: 'tenant_uid=? AND branch_uid=? AND is_active=1',
+        whereArgs: [activeTenant, activeBranch],
+        limit: 1,
+      );
       if (branches.length != 1) {
         throw StateError('Hosting-owned branch must be provisioned first');
       }
       final branchId = branches.single['branch_id'] as int;
-      final markerUid = (await txn.rawQuery(
-          'SELECT lower(hex(randomblob(16))) AS uid')).single['uid'] as String;
+      final markerUid =
+          (await txn.rawQuery('SELECT lower(hex(randomblob(16))) AS uid'))
+                  .single['uid']
+              as String;
       await txn.insert('syn_queue', {
         'event_uid': markerUid,
         'direction': 'PULL',
@@ -991,7 +1008,8 @@ class AppDatabase {
       for (final item in modules) {
         final key = item['module_key'] as String;
         final asset = metadata[key] ?? const <String, dynamic>{};
-        final hasServerMetadata = item['group_key'] is String &&
+        final hasServerMetadata =
+            item['group_key'] is String &&
             item['icon_key'] is String &&
             item['display_order'] is int;
         final title = item['title'] is String
@@ -1000,20 +1018,24 @@ class AppDatabase {
         final groupKey = item['group_key'] is String
             ? item['group_key'] as String
             : (asset['group'] is String
-                ? asset['group'] as String
-                : 'BUSINESS MANAGEMENT');
+                  ? asset['group'] as String
+                  : 'BUSINESS MANAGEMENT');
         final iconKey = item['icon_key'] is String
             ? (item['icon_key'] as String).trim()
             : (asset['icon'] is String
-                ? asset['icon'] as String
-                : (key == 'credit' ? 'account_balance_wallet' : 'widgets'));
+                  ? asset['icon'] as String
+                  : (key == 'credit' ? 'account_balance_wallet' : 'widgets'));
         final displayOrder = item['display_order'] is int
             ? item['display_order'] as int
             : (asset['order'] is int ? asset['order'] as int : 999);
         final enabled = item['enabled'] == true ? 1 : 0;
-        final previous = await txn.query('app_modules',
-            columns: ['module_id'],
-            where: 'module_key=?', whereArgs: [key], limit: 1);
+        final previous = await txn.query(
+          'app_modules',
+          columns: ['module_id'],
+          where: 'module_key=?',
+          whereArgs: [key],
+          limit: 1,
+        );
         if (previous.isEmpty) {
           // Hosting org_modules supplies metadata when present; bundled JSON
           // remains only a legacy fallback for NEW rows.
@@ -1024,33 +1046,43 @@ class AppDatabase {
             'group_key': groupKey,
             'icon_key': iconKey,
             'display_order': displayOrder,
-            'enabled': enabled, 'sync_status': 'SYNCED',
+            'enabled': enabled,
+            'sync_status': 'SYNCED',
           });
         } else {
           final id = previous.single['module_id'] as int;
           // Apply authoritative Hosting org_modules metadata when provided;
           // legacy snapshots without group/icon/order preserve local metadata.
-          await txn.update('app_modules', {
-            if (hasServerMetadata) ...{
-              'title': title,
-              'group_key': groupKey,
-              'icon_key': iconKey,
-              'display_order': displayOrder,
+          await txn.update(
+            'app_modules',
+            {
+              if (hasServerMetadata) ...{
+                'title': title,
+                'group_key': groupKey,
+                'icon_key': iconKey,
+                'display_order': displayOrder,
+              },
+              'enabled': enabled,
+              'sync_status': 'SYNCED',
+              'deleted_at_ms': null,
             },
-            'enabled': enabled, 'sync_status': 'SYNCED',
-          }, where: 'module_id=?', whereArgs: [id]);
+            where: 'module_id=?',
+            whereArgs: [id],
+          );
           moduleIds[key] = id;
         }
       }
-      // Only previously server-managed modules may be disabled by absence.
-      for (final previous in await txn.query('app_modules',
-          columns: ['module_id', 'module_key'],
-          where: "module_uid LIKE 'system:module:%'")) {
-        if (!moduleKeys.contains(previous['module_key'])) {
-          await txn.update('app_modules',
-              const {'enabled': 0, 'sync_status': 'SYNCED'},
-              where: 'module_id=?', whereArgs: [previous['module_id']]);
-        }
+      final retainedFeatures = <int>{};
+      final previousFeatures = <String, List<Map<String, Object?>>>{};
+      for (final row in await txn.query(
+        'app_features',
+        columns: ['feature_id', 'feature_uid', 'feature_key', 'module_id'],
+        where: 'branch_id=?',
+        whereArgs: [branchId],
+      )) {
+        previousFeatures
+            .putIfAbsent(row['feature_key'] as String, () => [])
+            .add(row);
       }
       for (final item in features) {
         final moduleId = moduleIds[item['module_key']]!;
@@ -1060,64 +1092,115 @@ class AppDatabase {
           'enabled': item['enabled'] == true ? 1 : 0,
           'config_json': jsonEncode({
             'reason_code': item['reason_code'] is String
-                ? item['reason_code'] : '',
+                ? item['reason_code']
+                : '',
             if (item['feature_name'] is String)
               'feature_name': item['feature_name'],
             if (item['feature_group'] is String)
               'feature_group': item['feature_group'],
           }),
           'sync_status': 'SYNCED',
+          'deleted_at_ms': null,
         };
         // A feature may move when Hosting changes its feature_group.
         // Match by stable server-owned feature_uid before module_id, and
         // re-parent that row instead of inserting a duplicate UNIQUE UID.
-        final byUid = await txn.query('app_features',
-            columns: ['feature_id'],
-            where: 'feature_uid=? AND branch_id=?',
-            whereArgs: [featureUid, branchId], limit: 1);
+        final candidates = previousFeatures[code] ?? [];
+        final byUid = candidates.where(
+          (row) => row['feature_uid'] == featureUid,
+        );
         final previous = byUid.isNotEmpty
-            ? byUid
-            : await txn.query('app_features',
-                columns: ['feature_id'],
-                where: 'module_id=? AND branch_id=? AND feature_key=?',
-                whereArgs: [moduleId, branchId, code], limit: 1);
+            ? byUid.take(1).toList()
+            : candidates.take(1).toList();
+        // Remove a legacy duplicate before re-parenting to avoid violating
+        // the branch/module/key unique index. Keep the stable server row ID.
+        for (final duplicate in candidates) {
+          if (previous.isNotEmpty &&
+              duplicate['feature_id'] != previous.single['feature_id']) {
+            await txn.delete(
+              'app_features',
+              where: 'feature_id=?',
+              whereArgs: [duplicate['feature_id']],
+            );
+          }
+        }
         if (previous.isEmpty) {
-          await txn.insert('app_features', {
-            ...values,
-            'feature_uid': featureUid,
-            'module_id': moduleId,
-            'branch_id': branchId,
-            'feature_key': code,
-          });
+          retainedFeatures.add(
+            await txn.insert('app_features', {
+              ...values,
+              'feature_uid': featureUid,
+              'module_id': moduleId,
+              'branch_id': branchId,
+              'feature_key': code,
+            }),
+          );
         } else {
-          await txn.update('app_features', {
-            ...values,
-            'module_id': moduleId,
-          }, where: 'feature_id=?',
-              whereArgs: [previous.single['feature_id']]);
+          await txn.update(
+            'app_features',
+            {...values, 'feature_uid': featureUid, 'module_id': moduleId},
+            where: 'feature_id=?',
+            whereArgs: [previous.single['feature_id']],
+          );
+          retainedFeatures.add(previous.single['feature_id'] as int);
         }
       }
-      for (final previous in await txn.query('app_features',
-          columns: ['feature_id', 'feature_key'],
-          where: "branch_id=? AND feature_uid LIKE 'system:feature:%'",
-          whereArgs: [branchId])) {
-        if (!featureKeys.contains(previous['feature_key'])) {
-          await txn.update('app_features',
-              const {'enabled': 0, 'sync_status': 'SYNCED'},
-              where: 'feature_id=?', whereArgs: [previous['feature_id']]);
+      // The full authenticated snapshot owns membership as well as flags.
+      // Retire old seeds, tombstones and duplicate keys; disabled server rows
+      // remain members. Other branches keep their independently scoped rows.
+      for (final previous in await txn.query(
+        'app_features',
+        columns: ['feature_id'],
+        where: 'branch_id=? OR branch_id IS NULL',
+        whereArgs: [branchId],
+      )) {
+        if (!retainedFeatures.contains(previous['feature_id'])) {
+          await txn.delete(
+            'app_features',
+            where: 'feature_id=?',
+            whereArgs: [previous['feature_id']],
+          );
+        }
+      }
+      for (final previous in await txn.query(
+        'app_modules',
+        columns: ['module_id', 'module_key'],
+      )) {
+        if (moduleKeys.contains(previous['module_key'])) continue;
+        final referenced = await txn.query(
+          'app_features',
+          columns: ['feature_id'],
+          where: 'module_id=?',
+          whereArgs: [previous['module_id']],
+          limit: 1,
+        );
+        // A different branch's cached catalog cannot be erased by this scope.
+        if (referenced.isEmpty) {
+          await txn.delete(
+            'app_modules',
+            where: 'module_id=?',
+            whereArgs: [previous['module_id']],
+          );
         }
       }
       // These are server-owned UI projections, never mobile-origin commands.
-      await txn.delete('syn_queue',
-          where: "direction='PUSH' AND branch_uid=? "
-              "AND table_name IN ('app_modules','app_features')",
-          whereArgs: [activeBranch]);
-      await txn.delete('syn_queue',
-          where: 'event_uid=?', whereArgs: [markerUid]);
+      await txn.delete(
+        'syn_queue',
+        where:
+            "direction='PUSH' AND branch_uid=? "
+            "AND table_name IN ('app_modules','app_features')",
+        whereArgs: [activeBranch],
+      );
+      await txn.delete(
+        'syn_queue',
+        where: 'event_uid=?',
+        whereArgs: [markerUid],
+      );
     }
+
     if (transaction != null) return apply(transaction);
     await (await open()).transaction(apply);
   }
+
 
   // Upsert the hosting-owned active branch by its stable remote UID.
   // Preserve the local branch_id primary key used by local sales/stock FKs.

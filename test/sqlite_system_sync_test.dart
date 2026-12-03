@@ -22,6 +22,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:path/path.dart' as path;
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shared_preferences_platform_interface/in_memory_shared_preferences_async.dart';
 import 'package:shared_preferences_platform_interface/shared_preferences_async_platform_interface.dart';
 import 'package:sqflite_common/sqlite_api.dart';
@@ -842,6 +843,331 @@ void main() {
       await db.close();
       await folder.delete(recursive: true);
     }
+  });
+
+  test(
+    'Authoritative catalog removes obsolete rows and preserves flags and IDs',
+    () async {
+      final folder = await Directory.systemTemp.createTemp(
+        'kallah_exact_catalog_',
+      );
+      final db = await _createDatabase(folder);
+      addTearDown(() async {
+        await db.close();
+        await folder.delete(recursive: true);
+      });
+      var raw = await db.open();
+      final current = <Map<String, dynamic>>[
+        for (var i = 0; i < 564; i++)
+          {
+            'module_key': 'sales',
+            'feature_key': 'sales.current.function_$i',
+            'enabled': i.isEven,
+            'reason_code': i.isEven ? 'ROLE_GRANTED' : 'ROLE_DENIED',
+          },
+      ];
+      await db.applySystemCatalog(
+        modules: _modules,
+        features: [
+          ...current,
+          for (var i = 0; i < 362; i++)
+            {
+              'module_key': 'suppliers',
+              'feature_key': 'suppliers.old_$i',
+              'enabled': false,
+            },
+        ],
+        assetModules: _seed,
+      );
+      final stableModule = (await raw.query(
+        'app_modules',
+        where: "module_key='sales'",
+      )).single;
+      final stableFeature = (await raw.query(
+        'app_features',
+        where: "feature_key='sales.current.function_0'",
+      )).single;
+      final branchId = stableFeature['branch_id'];
+      await raw.insert('app_features', {
+        'feature_uid': 'old-global',
+        'module_id': stableModule['module_id'],
+        'feature_key': 'sales.old_global',
+        'enabled': 1,
+      });
+      await raw.update(
+        'app_features',
+        {'feature_uid': 'old-local-row', 'deleted_at_ms': 123},
+        where: 'feature_id=?',
+        whereArgs: [stableFeature['feature_id']],
+      );
+      // Simulate an existing v9 device with the old unconditional guard.
+      await raw.execute('DROP TRIGGER trg_app_features_no_delete');
+      await raw.execute(
+        'CREATE TRIGGER trg_app_features_no_delete '
+        'BEFORE DELETE ON app_features BEGIN '
+        "SELECT RAISE(ABORT, 'Old catalog guard'); END",
+      );
+      await db.close();
+      raw = await db.open();
+      final latestModules = [
+        _modules[0],
+        {..._modules[1], 'enabled': false},
+      ];
+      await db.applySystemCatalog(
+        modules: latestModules,
+        features: current,
+        assetModules: _seed,
+      );
+      expect((await raw.query('app_features')).length, 564);
+      expect((await raw.query('app_modules')).length, 2);
+      final restored = (await raw.query(
+        'app_features',
+        where: 'feature_id=?',
+        whereArgs: [stableFeature['feature_id']],
+      )).single;
+      expect(restored['branch_id'], branchId);
+      expect(restored['deleted_at_ms'], isNull);
+      expect(restored['enabled'], 1);
+      expect(
+        jsonDecode(restored['config_json'] as String)['reason_code'],
+        'ROLE_GRANTED',
+      );
+      expect((await raw.query('app_features', where: 'enabled=0')).length, 282);
+      expect(
+        (await raw.query(
+          'app_modules',
+          where: 'module_id=?',
+          whereArgs: [stableModule['module_id']],
+        )).single['enabled'],
+        0,
+      );
+      await db.applySystemCatalog(
+        modules: latestModules,
+        features: current,
+        assetModules: _seed,
+      );
+      expect((await raw.query('app_features')).length, 564);
+      expect(await raw.rawQuery('PRAGMA foreign_key_check'), isEmpty);
+      expect(await db.pendingPush(), isEmpty);
+      await expectLater(raw.delete('app_features'), throwsA(anything));
+      await expectLater(raw.delete('app_modules'), throwsA(anything));
+      await db.applySystemCatalog(
+        modules: const [],
+        features: const [],
+        assetModules: _seed,
+      );
+      expect(await raw.query('app_features'), isEmpty);
+      expect(await raw.query('app_modules'), isEmpty);
+      await expectLater(raw.delete('org_branches'), throwsA(anything));
+    },
+  );
+
+  test('Catalog reparenting handles duplicates and preserves other branch controls', () async {
+    final folder = await Directory.systemTemp.createTemp(
+      'kallah_catalog_scope_',
+    );
+    final db = await _createDatabase(folder);
+    addTearDown(() async {
+      await db.close();
+      await folder.delete(recursive: true);
+    });
+    const feature = {
+      'module_key': 'sales',
+      'feature_key': 'sales.history.open',
+      'enabled': true,
+    };
+    await db.applySystemCatalog(
+      modules: _modules,
+      features: const [feature],
+      assetModules: _seed,
+    );
+    final raw = await db.open();
+    final old = (await raw.query('app_features')).single;
+    final otherModule = (await raw.query(
+      'app_modules',
+      where: "module_key='dashboard'",
+    )).single['module_id'];
+    await raw.insert('app_features', {
+      'feature_uid': 'legacy-duplicate',
+      'module_id': otherModule,
+      'branch_id': old['branch_id'],
+      'feature_key': feature['feature_key'],
+      'enabled': 0,
+    });
+    final otherBranch = await raw.insert('org_branches', {
+      'tenant_uid': 'test-tenant',
+      'branch_uid': 'other',
+      'branch_code': 'OTHER',
+      'name': 'Other',
+      'business_type': 'retail',
+    });
+    final otherId = await raw.insert('app_features', {
+      'feature_uid': 'other-branch-feature',
+      'module_id': otherModule,
+      'branch_id': otherBranch,
+      'feature_key': 'dashboard.other',
+      'enabled': 0,
+    });
+    await db.applySystemCatalog(
+      modules: _modules,
+      features: [
+        {...feature, 'module_key': 'dashboard', 'enabled': false},
+      ],
+      assetModules: _seed,
+    );
+    expect((await raw.query('app_features')).length, 2);
+    final moved = (await raw.query(
+      'app_features',
+      where: 'feature_id=?',
+      whereArgs: [old['feature_id']],
+    )).single;
+    expect(moved['module_id'], otherModule);
+    expect(moved['enabled'], 0);
+    await raw.transaction((txn) async {
+      await txn.insert('syn_queue', {
+        'event_uid': 'scope-guard',
+        'direction': 'PULL',
+        'status': 'APPLYING',
+        'table_name': 'app_modules',
+        'record_uid': 'test-branch',
+        'changes_json': '{}',
+        'device_uid': '42',
+        'branch_uid': 'test-branch',
+        'created_at': 1,
+      });
+      await expectLater(
+        txn.delete('app_features', where: 'feature_id=?', whereArgs: [otherId]),
+        throwsA(anything),
+      );
+      await expectLater(txn.delete('org_branches'), throwsA(anything));
+      await txn.delete(
+        'syn_queue',
+        where: 'event_uid=?',
+        whereArgs: ['scope-guard'],
+      );
+    });
+    expect(
+      (await raw.query(
+        'app_features',
+        where: 'feature_id=?',
+        whereArgs: [otherId],
+      )).single['enabled'],
+      0,
+    );
+    await expectLater(
+      db.applySystemCatalog(
+        modules: _modules,
+        features: [
+          {...feature, 'module_key': 'unknown'},
+        ],
+        assetModules: _seed,
+      ),
+      throwsFormatException,
+    );
+    expect((await raw.query('app_features')).length, 2);
+    await expectLater(
+      raw.transaction((txn) async {
+        await db.applySystemCatalog(
+          modules: _modules,
+          features: const [],
+          assetModules: _seed,
+          transaction: txn,
+        );
+        throw StateError('Later snapshot failure');
+      }),
+      throwsStateError,
+    );
+    expect((await raw.query('app_features')).length, 2);
+    await expectLater(raw.delete('app_features'), throwsA(anything));
+    expect(await raw.rawQuery('PRAGMA foreign_key_check'), isEmpty);
+    expect(await db.pendingPush(), isEmpty);
+  });
+
+  test('Exact catalog cache refetches old installations and advances only after commit', () async {
+    SharedPreferencesAsyncPlatform.instance =
+        InMemorySharedPreferencesAsync.empty();
+    final folder = await Directory.systemTemp.createTemp(
+      'kallah_catalog_cache_',
+    );
+    final db = await _createDatabase(folder, userId: 101);
+    addTearDown(() async {
+      await db.close();
+      await folder.delete(recursive: true);
+    });
+    const prefix = 'kallah.system.v1.test-tenant.test-branch.42';
+    await SharedPreferencesAsync().setString('$prefix.catalog', 'old-revision');
+    final session = ActivationSession(
+      username: 'owner',
+      licenseKey: 'fixture',
+      deviceKey: 'fixture',
+      databaseKey: 'fixture',
+      expiresAt: DateTime.now().add(const Duration(days: 1)),
+      accessToken: 'fixture',
+      deviceUid: '42',
+      tenantUid: db.tenantUid,
+      branchUid: db.branchUid,
+      userId: 101,
+      roleCode: 'owner',
+    );
+    var invalid = true;
+    final revisions = <String?>[];
+    final client = MockClient((request) async {
+      if (!request.url.path.endsWith('/devices/system-sync')) {
+        return http.Response('{}', 404);
+      }
+      revisions.add(request.url.queryParameters['catalog_revision']);
+      return http.Response(
+        jsonEncode({
+          'success': true,
+          'data': {
+            'contract': 1,
+            'activated': true,
+            'tenant_id': db.tenantUid,
+            'branch_id': db.branchUid,
+            'device_id': '42',
+            'current_user': {'user_id': 101, 'role_code': 'owner'},
+            'license_expires_at': session.expiresAt.toUtc().toIso8601String(),
+            'catalog_revision': 'exact-revision',
+            'notices_revision': 'one',
+            'catalog_changed': true,
+            'notices_changed': false,
+            'modules': _modules,
+            'features': [],
+            'branch_devices': _devices,
+            'branch_users': _users,
+            'plan_limits': {'items': invalid ? -1 : 10},
+          },
+        }),
+        200,
+      );
+    });
+    addTearDown(client.close);
+    SystemSyncEngine worker() => SystemSyncEngine(
+      database: db,
+      initialSession: session,
+      sessionProvider: () async => session,
+      provider: AppDataProvider()..bindDatabase(db),
+      onState: (_, _) {},
+      onCatalogChanged: () async {},
+      onSessionRejected: () {},
+      installedVersionOverride: '1.1.0',
+      installedBuildNumberOverride: 4,
+      client: client,
+    );
+    final first = worker()..activate();
+    addTearDown(first.dispose);
+    expect(await first.syncNow(), isFalse);
+    expect(
+      await SharedPreferencesAsync().getString('$prefix.catalog.exact.v1'),
+      isNull,
+    );
+    invalid = false;
+    expect(await first.syncNow(), isTrue);
+    first.dispose();
+    final next = worker()..activate();
+    addTearDown(next.dispose);
+    expect(await next.syncNow(), isTrue);
+    expect(revisions, [null, null, 'exact-revision']);
   });
 
   test('SQLite module title, order and visibility survive catalog refresh',

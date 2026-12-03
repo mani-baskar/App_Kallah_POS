@@ -172,7 +172,9 @@ class SystemSyncEngine {
     if (_loaded) return;
     _loaded = true;
     try {
-      _catalogRevision = await _prefs.getString('$_key.catalog');
+      // Older catalogs retained absent rows as disabled. Fetch a full snapshot
+      // once per installation/scope before trusting a cached revision again.
+      _catalogRevision = await _prefs.getString('$_key.catalog.exact.v1');
       _noticesRevision = await _prefs.getString('$_key.notices_rev');
       _lastExpiry = await _prefs.getString('$_key.expiry');
       _dismissed.addAll(await _prefs.getStringList('$_key.dismissed') ?? []);
@@ -788,7 +790,7 @@ class SystemSyncEngine {
       }
       if (catalogChanged) {
         _catalogRevision = catalogRevision;
-        await _prefs.setString('$_key.catalog', catalogRevision);
+        await _prefs.setString('$_key.catalog.exact.v1', catalogRevision);
         await onCatalogChanged();
       }
       if (notices != null) {

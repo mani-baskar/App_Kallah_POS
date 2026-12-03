@@ -1603,9 +1603,19 @@ CREATE TABLE fin_standalone_settlements (
     final deviceSql = "'${deviceId.toString()}'";
     final branchSql = "'${branchUid.replaceAll("'", "''")}'";
     await db.transaction((txn) async {
-      await txn.execute('CREATE INDEX IF NOT EXISTS idx_queue_device_health '
-          'ON syn_queue(branch_uid,device_uid,direction,status,created_at)');
+      await txn.execute(
+        'CREATE INDEX IF NOT EXISTS idx_queue_device_health '
+        'ON syn_queue(branch_uid,device_uid,direction,status,created_at)',
+      );
       for (final table in _tables) {
+        // These two tables are Hosting-owned catalog caches. Refresh their
+        // guards on existing installations without changing schema version.
+        if (table.name == 'app_modules' || table.name == 'app_features') {
+          await txn.execute(
+            'DROP TRIGGER IF EXISTS trg_${table.name}_no_delete',
+          );
+          await txn.execute(table.preventHardDeleteSql);
+        }
         await txn.execute(
           'DROP TRIGGER IF EXISTS trg_${table.name}_sync_insert',
         );
@@ -1620,6 +1630,7 @@ CREATE TABLE fin_standalone_settlements (
       }
     });
   }
+
 
   // புதிய database உருவான முதல் version-ல் மட்டும் create செய்யவும்.
   // sqflite onCreate callback ஒரு transaction-ல் இயங்குகிறது.
@@ -1829,12 +1840,22 @@ class _TableSpec {
         "AND q.direction='PUSH')";
   }
 
-  // DELETE செய்தால் server-க்கு அந்த record நீக்கப்பட்டது தெரியாது.
-  // அதனால் soft-delete: UPDATE table SET deleted_at_ms = <UTC ms>...
-  // Purge policy future migration/approval-ல் மட்டுமே சேர்க்க வேண்டும்.
-  String get preventHardDeleteSql =>
-      'CREATE TRIGGER IF NOT EXISTS trg_${name}_no_delete '
-      'BEFORE DELETE ON $name FOR EACH ROW BEGIN '
-      "SELECT RAISE(ABORT, 'Hard delete not allowed; use deleted_at_ms'); "
-      'END';
+  // Business records require soft deletion. Only the two Hosting-owned
+  // catalog caches may be pruned during their scoped PULL transaction.
+  String get preventHardDeleteSql {
+    final catalog = name == 'app_modules' || name == 'app_features';
+    final scope = name == 'app_features'
+        ? ' AND (OLD.branch_id IS NULL OR EXISTS ('
+              'SELECT 1 FROM org_branches b WHERE b.branch_id=OLD.branch_id '
+              'AND b.branch_uid=q.branch_uid))'
+        : '';
+    final guard = catalog
+        ? "WHEN NOT EXISTS (SELECT 1 FROM syn_queue q WHERE q.direction='PULL' "
+              "AND q.status='APPLYING' AND q.table_name='app_modules'$scope) "
+        : '';
+    return 'CREATE TRIGGER IF NOT EXISTS trg_${name}_no_delete '
+        'BEFORE DELETE ON $name FOR EACH ROW ${guard}BEGIN '
+        "SELECT RAISE(ABORT, 'Hard delete not allowed; use deleted_at_ms'); "
+        'END';
+  }
 }

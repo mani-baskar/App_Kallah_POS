@@ -1747,3 +1747,44 @@ Update button in POS source. Baseline: 527247f on v1.0.1; clean working tree.
 - No R2 publication, installer execution, version bump, Hosting SQL or API/Admin
   changes. The package update notices and Nuget cache message were not the
   reported fatal error.
+
+## 2026-12-03 — Hosting owns exact module/feature catalog membership
+
+Owner requirement: Hosting's complete catalog is authoritative on every POS
+installation. Enable/disable changes affect access, not membership or row count.
+Observed Owner emulator before this fix: Diamond active; 926 active feature
+rows (460 current functions + 104 current parents + 362 disabled legacy keys).
+
+- Root cause: applySystemCatalog disabled missing server-managed rows instead
+  of removing them and ignored absent non-system seed rows. An unchanged cached
+  catalog revision also prevented older installations requesting a fresh image.
+- app_database.dart: reconcile a complete snapshot in one existing control
+  transaction. Prune absent branch/global feature cache rows, old seeds,
+  tombstones and duplicates; remove unreferenced obsolete modules. Preserve
+  existing module/feature IDs, adopt legacy matching rows, support re-parenting,
+  clear stale tombstones, and retain every server row including disabled ones.
+  Counts are derived from the snapshot, never hardcoded to 564. Empty validated
+  catalogs are supported. Other branch-scoped controls remain isolated; a module
+  still referenced by another branch's cache is preserved until that scope is
+  reconciled. Ordinary activated installations have a single catalog branch.
+- database_tables.dart: refresh only the two catalog no-delete guards when
+  installing existing activation-bound triggers. Hard delete requires the
+  app_modules PULL/APPLYING marker, with branch matching for feature rows.
+  Business-table protections remain unconditional. Schema version stays 9;
+  no table/column migration or Hosting compatibility bump is required.
+- system_sync_engine.dart: use the versioned exact-catalog revision cache so
+  older devices request a full authenticated catalog once. Save that revision
+  only after successful control snapshot commit. No outgoing catalog commands.
+- sqlite_system_sync_test.dart: focused regressions cover 926-to-564 membership
+  reconciliation, preserved disabled flags/IDs, adoption of a tombstoned local
+  row, legacy global removal, duplicate re-parenting, other-branch and business
+  delete guards, old-v9 guard refresh on reopen, idempotency, empty snapshots,
+  atomic rollback and revision-cache retry/restart behavior.
+- Basic verification: five focused catalog/rollback tests passed, including
+  the existing metadata compatibility test; targeted analysis had zero errors
+  and warnings, with pre-existing informational lints. Edited regions were
+  formatted and git diff --check passed. No full regression suite was run.
+- Device verification is outstanding: ADB has no connected devices at final
+  verification. No direct SQL cleanup, data reset, API/Admin edit, Hosting SQL
+  or deployment was performed. Already-installed older apps need this corrected
+  build and an online System Sync before their cached catalog is reconciled.
