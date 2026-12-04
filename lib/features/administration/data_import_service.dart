@@ -95,6 +95,22 @@ class ImportDraft {
   bool get valid => errors.isEmpty && rows.isNotEmpty;
 }
 
+// A method tear-off transfers only this request. A closure created in the
+// asynchronous service method can also capture its database/controller context.
+class _ImportParseRequest {
+  const _ImportParseRequest(this.fileName, this.bytes, this.csvType);
+
+  final String fileName;
+  final Uint8List bytes;
+  final ImportType? csvType;
+
+  ImportDraft call() => DataImportService._inspectBytes(
+    fileName,
+    bytes,
+    csvType: csvType,
+  );
+}
+
 class ImportSaved {
   const ImportSaved(this.added, this.updated);
   final int added;
@@ -234,7 +250,8 @@ class DataImportService {
     );
     // Excel XML/ZIP parsing is CPU work; keep file validation off the UI isolate.
     return Isolate.run(
-      () => DataImportService._inspectBytes(fileName, bytes, csvType: csvType),
+      _ImportParseRequest(fileName, bytes, csvType).call,
+      debugName: 'kallah-import-parse',
     );
   }
 

@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:app_kallah_pos/core/database/app_database.dart';
@@ -214,7 +215,17 @@ Future<DataImportService> _onboardingImporter(AppDatabase db) async {
     ),
     writeLeases: authority,
   );
-  return DataImportService(db, commandWriter: engine.commitInTransaction);
+  // A live controller owns native async resources. Keep the fixture equally
+  // unsendable so background parsing cannot accidentally capture the service.
+  final runtimePort = ReceivePort();
+  addTearDown(runtimePort.close);
+  return DataImportService(
+    db,
+    commandWriter: (txn, command) {
+      runtimePort.sendPort.send(command.operation);
+      return engine.commitInTransaction(txn, command);
+    },
+  );
 }
 
 Uint8List _onboardingBytes() {

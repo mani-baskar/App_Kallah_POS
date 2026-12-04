@@ -2373,3 +2373,41 @@ Final native verification for runtime follow-up 1a56b61 - 2026-12-04:
   import quotas are unknown. This is an explicit remaining policy blocker, not
   a successful sync or an instruction to guess quotas. Owner access and tablet
   denial are verified; full workbook import/reimport is verified in the fixture.
+
+### Upload isolate capture regression and direct emulator retry - 2026-12-04
+
+User uploaded the workbook on the Owner phone and asked to inspect the screen.
+Computer Use captured the actual error: Illegal argument in isolate message,
+object is unsendable, with _Future -> ControllingEngine -> DataImportService ->
+closure -> _RemoteRunner. The background parser change in 1a56b61 was faulty:
+although the closure called a static parser, it was created in an async instance
+method and retained that method's wider context. Earlier fixture dependencies
+were transferable and did not exercise this live native-resource case.
+
+Approved existing files only:
+- data_import_service.dart adds a private payload-only _ImportParseRequest in
+  the same file. Its method tear-off, rather than a service-method closure, is
+  passed to Isolate.run. Fields are only filename, Uint8List and ImportType;
+  database, controller, native futures and transaction callbacks cannot be
+  captured through this request. Worker debug name: kallah-import-parse.
+- administration_module_test.dart gives the existing onboarding fixture a real
+  ReceivePort retained by its command-writer callback. Before the fix the
+  focused import test failed with the same unsendable service-context chain.
+  After the fix all four selected checks pass, including actual 121-product
+  file validation/save/reimport, typed transaction rollback, missing quota hold,
+  and legacy Administration import. No dependency or new file was added.
+- PROJECT_CONTEXT.md records the corrected root cause and direct UI evidence.
+
+Direct runtime verification:
+- Attached the Flutter debugger with interactive stdin and hot-reloaded one
+  changed library into the existing Owner phone screen, preserving app data.
+- Retried Upload & Validate. Downloads showed the supplied ~60.96 KB customer
+  workbook; user interaction completed file selection during the retry.
+- Fresh Computer Use screenshot confirms the native isolate error is gone.
+  The real upload now reaches the existing Hosting quota guard and displays:
+  Hosting has not supplied the units import limit; missing categories, products,
+  units; no rows have been saved. This is separate from the repaired code bug.
+- No import confirmation, quota override, permission change, Hosting SQL or
+  deployment occurred. Live inventory import still awaits authoritative quotas.
+- Targeted two-file analysis: zero errors/warnings, 14 informational findings.
+  Diff check passes. Permanent native rebuild/install verification follows.
