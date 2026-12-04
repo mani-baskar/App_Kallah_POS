@@ -378,7 +378,7 @@ class DataImportService {
   static String _matchName(String value) =>
       value.trim().replaceAll(RegExp(r'\s+'), ' ').toLowerCase();
 
-  static const _onboardingSheets = {
+  static const onboardingSheets = {
     '01_SHOP_BRANCH',
     '02_STAFF_TEAM',
     '03_CATEGORIES_UNITS',
@@ -392,7 +392,7 @@ class DataImportService {
     '11_DISCOUNTS_OFFERS',
     '12_ASSETS_EQUIPMENT',
   };
-  static const _masterColumns = {
+  static const onboardingMasterColumns = {
     'row_action',
     'record_type',
     'display_name',
@@ -403,7 +403,7 @@ class DataImportService {
     'existing_code',
     'notes',
   };
-  static const _productColumns = {
+  static const onboardingProductColumns = {
     'row_action',
     'branch_name',
     'product_name',
@@ -439,7 +439,7 @@ class DataImportService {
         continue; // Instructions may contain formulas.
       final rows = entry.value.rows;
       if (rows.isEmpty) continue;
-      if (!_onboardingSheets.contains(entry.key)) {
+      if (!onboardingSheets.contains(entry.key)) {
         errors.add('Unsupported Excel sheet: ${entry.key}');
         continue;
       }
@@ -461,9 +461,9 @@ class DataImportService {
       final master = entry.key == '03_CATEGORIES_UNITS';
       final product = entry.key == '04_PRODUCTS_PRICING';
       final expected = master
-          ? _masterColumns
+          ? onboardingMasterColumns
           : product
-          ? _productColumns
+          ? onboardingProductColumns
           : null;
       if (expected != null &&
           (header.length != expected.length ||
