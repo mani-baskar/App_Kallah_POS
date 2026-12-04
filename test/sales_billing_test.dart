@@ -4,6 +4,8 @@ import 'dart:typed_data';
 
 import 'package:app_kallah_pos/core/common/module_foundation/module_foundation.dart';
 import 'package:app_kallah_pos/core/database/app_database.dart';
+import 'package:app_kallah_pos/core/common/sync/business_transaction/business_transaction_engine.dart';
+import 'package:app_kallah_pos/core/database/database_tables.dart';
 import 'package:app_kallah_pos/features/administration/data_import_service.dart';
 import 'package:app_kallah_pos/features/cash/cash_service.dart';
 import 'package:app_kallah_pos/features/credit_dues/credit_dues_service.dart';
@@ -351,350 +353,658 @@ void main() {
     },
   );
 
-  test(
-    'End-to-end SQLite checkout: Hold, Cash (drawer link), UPI (pending -> confirm), and Credit (receivable -> collect)',
-    () async {
-      final dir = await Directory.systemTemp.createTemp('kallah_sales_e2e_');
-      final db = AppDatabase(
-        databaseFactory: databaseFactoryFfiNoIsolate,
-        databasePath: path.join(dir.path, 'pos_e2e.db'),
-        databaseKey: base64UrlEncode(List<int>.generate(32, (i) => i + 1)),
-        tenantUid: 'tenant-sales',
+  test('End-to-end SQLite checkout: Hold, Cash (drawer link), UPI (pending -> confirm), and Credit (receivable -> collect)', () async {
+    final dir = await Directory.systemTemp.createTemp('kallah_sales_e2e_');
+    final db = AppDatabase(
+      databaseFactory: databaseFactoryFfiNoIsolate,
+      databasePath: path.join(dir.path, 'pos_e2e.db'),
+      databaseKey: base64UrlEncode(List<int>.generate(32, (i) => i + 1)),
+      tenantUid: 'tenant-sales',
+      branchUid: 'branch-sales',
+      deviceId: 11,
+      userId: 21,
+    );
+    addTearDown(() async {
+      await db.close();
+      if (await dir.exists()) await dir.delete(recursive: true);
+    });
+
+    await db.open();
+    await db.upsertHostedBranch(
+      hostedTenantUid: 'tenant-sales',
+      hostedBranchUid: 'branch-sales',
+      hostedBranchCode: 'B01',
+      hostedBranchName: 'Main Counter',
+      hostedBusinessType: 'retail',
+    );
+    await db.applySystemRoster(
+      devices: const [
+        {
+          'device_id': 11,
+          'label': 'POS Counter 1',
+          'platform': 'android',
+          'status': 'active',
+          'assigned_user_id': 21,
+        },
+      ],
+      users: const [
+        {
+          'user_id': 21,
+          'display_name': 'Owner',
+          'role_code': 'owner',
+          'status': 'active',
+        },
+      ],
+    );
+    await db.applySystemCatalog(
+      modules: const [
+        {'module_key': 'sales', 'title': 'Sales & Billing', 'enabled': true},
+        {
+          'module_key': 'inventory',
+          'title': 'Inventory & Stock',
+          'enabled': true,
+        },
+        {'module_key': 'cash', 'title': 'Cash Handling', 'enabled': true},
+        {'module_key': 'credit', 'title': 'Credit & Dues', 'enabled': true},
+        {'module_key': 'customers', 'title': 'Customers', 'enabled': true},
+        {
+          'module_key': 'administration',
+          'title': 'Administration',
+          'enabled': true,
+        },
+      ],
+      features: [
+        for (final k in SalesFunctionKeys.all.toSet())
+          {'module_key': 'sales', 'feature_key': k, 'enabled': true},
+        for (final k in InventoryFunctionKeys.all.toSet())
+          {'module_key': 'inventory', 'feature_key': k, 'enabled': true},
+        for (final k in CashFunctionKeys.all.toSet())
+          {'module_key': 'cash', 'feature_key': k, 'enabled': true},
+        for (final k in CreditDuesFunctionKeys.all.toSet())
+          {'module_key': 'credit', 'feature_key': k, 'enabled': true},
+        for (final k in CustomersFunctionKeys.all.toSet())
+          {'module_key': 'customers', 'feature_key': k, 'enabled': true},
+        for (final k in [
+          AdminFunctionKeys.dataManagementOpen,
+          AdminFunctionKeys.dataManagementVerifyImportAccess,
+        ])
+          {'module_key': 'administration', 'feature_key': k, 'enabled': true},
+      ],
+      assetModules: const [
+        {
+          'id': 'sales',
+          'title': 'Sales & Billing',
+          'group': 'DAILY OPERATIONS',
+          'icon': 'point_of_sale',
+          'order': 1,
+        },
+        {
+          'id': 'administration',
+          'title': 'Administration',
+          'group': 'BUSINESS MANAGEMENT',
+          'icon': 'admin_panel_settings',
+          'order': 14,
+        },
+        {
+          'id': 'inventory',
+          'title': 'Inventory & Stock',
+          'group': 'YOUR SHOP',
+          'icon': 'inventory',
+          'order': 2,
+        },
+        {
+          'id': 'cash',
+          'title': 'Cash Handling',
+          'group': 'DAILY OPERATIONS',
+          'icon': 'account_balance_wallet',
+          'order': 3,
+        },
+        {
+          'id': 'credit',
+          'title': 'Credit & Dues',
+          'group': 'DAILY OPERATIONS',
+          'icon': 'receipt_long',
+          'order': 4,
+        },
+        {
+          'id': 'customers',
+          'title': 'Customers',
+          'group': 'PEOPLE & PARTNERS',
+          'icon': 'groups',
+          'order': 5,
+        },
+      ],
+    );
+
+    final invService = InventoryService(db);
+    final salesService = SalesService(db);
+    final cashService = CashService(db);
+    final creditService = CreditDuesService(db);
+    final customerService = CustomersService(db);
+
+    // Seed unit + category + product (₹200.00, 10 PCS opening stock) + open Cash Register (₹500.00) + Customer
+    await invService.saveUnit(
+      unitCode: 'PCS',
+      unitName: 'Pieces',
+      decimalPrecision: 3,
+    );
+    await invService.saveCategory(categoryCode: 'CAT0001', name: 'Hardware');
+    final itemId = await invService.saveProduct(
+      itemName: 'Steel Hammer',
+      itemType: 'PRODUCT',
+      unitCode: 'PCS',
+      categoryCode: 'CAT0001',
+    );
+    await invService.saveBranchPricing(
+      itemId: itemId,
+      sellingPricePaise: 20000,
+      costPricePaise: 14000,
+      isAvailable: true,
+      openingQtyMilli: 10000,
+    );
+    await cashService.openRegister(openingPaise: 50000);
+    final customerId = await customerService.saveCustomer(
+      name: 'Ramesh Kumar',
+      phone: '9876543210',
+    );
+
+    // 1. HOLD BILL (2 PCS = ₹400.00) -> DRAFT only, stock untouched, cash drawer untouched
+    final heldSaleId = await salesService.saveBill(
+      lines: [SalesLineInput(itemId: itemId, qtyMilli: 2000)],
+      post: false,
+    );
+    var snap = await salesService.load();
+    expect(snap.drafts, hasLength(1));
+    expect(snap.posted, isEmpty);
+    expect(SalesService.integer(snap.products.single['stock_milli']), 10000);
+    expect((await cashService.load()).drawerBalancePaise, 50000);
+
+    // 2. RESUME HELD BILL -> CASH CHECKOUT (2 PCS = ₹400.00) -> POSTED, stock 8 PCS, drawer ₹900.00
+    final postedCashId = await salesService.saveBill(
+      lines: [SalesLineInput(itemId: itemId, qtyMilli: 2000)],
+      post: true,
+      draftSaleId: heldSaleId,
+      payments: const [SalesPaymentInput(method: 'CASH', amountPaise: 40000)],
+    );
+    expect(postedCashId, heldSaleId);
+    snap = await salesService.load();
+    expect(snap.drafts, isEmpty);
+    expect(snap.posted, hasLength(1));
+    expect(SalesService.integer(snap.products.single['stock_milli']), 8000);
+    expect((await cashService.load()).drawerBalancePaise, 90000);
+
+    // 3. UPI CHECKOUT (1 PCS = ₹200.00) -> PENDING first, then Confirm UPI -> CONFIRMED
+    await salesService.saveBill(
+      lines: [SalesLineInput(itemId: itemId, qtyMilli: 1000)],
+      post: true,
+      payments: const [SalesPaymentInput(method: 'UPI', amountPaise: 20000)],
+    );
+    snap = await salesService.load();
+    expect(SalesService.integer(snap.products.single['stock_milli']), 7000);
+    expect(snap.pendingPayments, hasLength(1));
+    expect((await cashService.load()).drawerBalancePaise, 90000);
+
+    final pendingPaymentId = SalesService.integer(
+      snap.pendingPayments.single['payment_id'],
+    );
+    await salesService.confirmPendingPayment(
+      pendingPaymentId,
+      referenceCode: 'UTR-778899',
+    );
+    snap = await salesService.load();
+    expect(snap.pendingPayments, isEmpty);
+    expect(snap.outstanding, 0);
+
+    // 4. CREDIT CHECKOUT (3 PCS = ₹600.00) -> Creates Customer Receivable in Credit & Dues + Customers
+    final creditSaleId = await salesService.saveBill(
+      lines: [SalesLineInput(itemId: itemId, qtyMilli: 3000)],
+      post: true,
+      payments: const [],
+      customerId: customerId,
+    );
+    snap = await salesService.load();
+    expect(SalesService.integer(snap.products.single['stock_milli']), 4000);
+    expect(snap.outstanding, 60000);
+
+    var creditSnap = await creditService.load();
+    expect(creditSnap.receivables, hasLength(1));
+    expect(creditSnap.totalReceivablePaise, 60000);
+    expect((await customerService.load()).totalReceivablePaise, 60000);
+
+    // 5. COLLECT CREDIT BILL IN CASH -> Settles Customer Receivable & updates Cash Drawer to ₹1,500.00!
+    await salesService.collect(
+      creditSaleId,
+      const SalesPaymentInput(method: 'CASH', amountPaise: 60000),
+    );
+    creditSnap = await creditService.load();
+    expect(creditSnap.totalReceivablePaise, 0);
+    expect((await cashService.load()).drawerBalancePaise, 150000);
+    expect((await salesService.load()).outstanding, 0);
+
+    final graphDb = await db.open();
+    final commands = await graphDb.query(
+      'syn_replica_commands',
+      where: "aggregate_kind='sales_document'",
+      orderBy: 'local_seq',
+    );
+    expect(commands, isNotEmpty);
+    for (final command in commands) {
+      final body = jsonDecode(command['command_body'] as String) as Map;
+      final graph = body['canonical_graph'] as Map;
+      expect(graph['version'], 1);
+      final rows = graph['rows'] as List;
+      expect(rows, isNotEmpty);
+      for (final entry in rows) {
+        final row = entry['row'] as Map;
+        expect(row.containsKey('branch_id'), isFalse);
+        expect(row.keys.where((k) => (k as String).endsWith('_id')), isEmpty);
+      }
+    }
+    final collected =
+        jsonDecode(commands.last['command_body'] as String) as Map;
+    final collectedRows = collected['canonical_graph']['rows'] as List;
+    final invoice =
+        collectedRows.singleWhere((e) => e['table'] == 'pos_sales')['row']
+            as Map;
+    expect(invoice['total_paise'], 60000);
+    expect(invoice['customer_uid'], isNotEmpty);
+    expect(
+      collectedRows.where((e) => e['table'] == 'pos_sale_lines'),
+      hasLength(1),
+    );
+    expect(
+      collectedRows.where((e) => e['table'] == 'inv_stock_movements'),
+      hasLength(1),
+    );
+    expect(
+      collectedRows.where((e) => e['table'] == 'crd_obligations'),
+      hasLength(1),
+    );
+    expect(
+      collectedRows.where((e) => e['table'] == 'crd_allocations'),
+      hasLength(1),
+    );
+
+    // 6. Customer purchase history, returns handoff, and imported payment reconciliation
+    final custHist = await salesService.customerPurchaseHistory(customerId);
+    expect(custHist, hasLength(1));
+    final retHandoff = await salesService.returnsHandoffForInvoice(
+      creditSaleId,
+    );
+    expect(retHandoff.lines, hasLength(1));
+
+    await salesService.saveBill(
+      lines: [
+        SalesLineInput(itemId: itemId, qtyMilli: 1000, discountPaise: 1000),
+      ],
+      post: true,
+      payments: const [SalesPaymentInput(method: 'UPI', amountPaise: 19000)],
+    );
+    final reconciled = await salesService.reconcileImportedPayments([
+      (referenceCode: 'STMT-UPI-001', amountPaise: 19000),
+    ]);
+    expect(reconciled, 1);
+    expect((await salesService.load()).pendingPayments, isEmpty);
+
+    final raw = await db.open();
+    await raw.insert('app_settings', {
+      'setting_uid': 'fixture-import-access',
+      'scope_type': 'BRANCH',
+      'scope_uid': 'branch-sales',
+      'setting_key': DataImportService.devicePolicy,
+      'value_json': jsonEncode({
+        'device_users': {'11': 21},
+      }),
+      'sync_status': 'SYNCED',
+    });
+    final code =
+        (await raw.query(
+              'mst_items',
+              columns: ['item_code'],
+              where: 'item_id=?',
+              whereArgs: [itemId],
+            )).single['item_code']
+            as String;
+    final parser = DataImportService(db);
+    final history = parser.inspectSalesHistory(
+      'history.csv',
+      Uint8List.fromList(
+        utf8.encode(
+          utf8
+              .decode(parser.salesHistoryCsvSample())
+              .replaceAll('SAMPLE_PRODUCT', code),
+        ),
+      ),
+    );
+    final beforeStock =
+        (await salesService.load()).products.single['stock_milli'];
+    final beforeCash = (await cashService.load()).drawerBalancePaise;
+    expect(await salesService.importHistory(history), 1);
+    expect(
+      (await salesService.load()).products.single['stock_milli'],
+      beforeStock,
+    );
+    expect((await cashService.load()).drawerBalancePaise, beforeCash);
+    final historicalCommand = (await raw.query(
+      'syn_replica_commands',
+      where: "aggregate_kind='sales_document'",
+      orderBy: 'local_seq DESC',
+      limit: 1,
+    )).single;
+    final historicalBody =
+        jsonDecode(historicalCommand['command_body'] as String) as Map;
+    expect(historicalBody['action'], 'import_history');
+    final historyRows = historicalBody['canonical_graph']['rows'] as List;
+    expect(
+      historyRows.where((e) => e['table'] == 'inv_stock_movements'),
+      isEmpty,
+    );
+    expect(
+      historyRows.singleWhere(
+        (e) => e['table'] == 'fin_payments',
+      )['row']['cash_session_uid'],
+      isNull,
+    );
+
+    expect(await raw.rawQuery('PRAGMA foreign_key_check'), isEmpty);
+    // Customer pricing shares the real checkout/ledger fixture above.
+    final branch = (await raw.query('org_branches')).single['branch_id'] as int;
+    await raw.insert('inv_stock_movements', {
+      'movement_uid': 'customer-price-test-stock',
+      'branch_id': branch,
+      'item_id': itemId,
+      'reason': 'OPENING',
+      'qty_delta_milli': 30000,
+      'movement_at_ms': DateTime.now().millisecondsSinceEpoch,
+    });
+    Future<int> priceBill(
+      int? customer, {
+      int? price,
+      bool remember = false,
+      int version = 0,
+      bool post = true,
+      int? held,
+      int payment = 20000,
+    }) => salesService.saveBill(
+      customerId: customer,
+      post: post,
+      draftSaleId: held,
+      lines: [
+        SalesLineInput(
+          itemId: itemId,
+          qtyMilli: 1000,
+          unitPricePaise: price,
+          priceCustomerId: customer,
+          rememberCustomerPrice: remember,
+          customerPriceVersion: version,
+        ),
+      ],
+      payments: post
+          ? [SalesPaymentInput(method: 'CASH', amountPaise: payment)]
+          : [],
+    );
+    await expectLater(
+      priceBill(null, price: 18000, remember: true),
+      throwsStateError,
+    );
+    final priceHold = await priceBill(
+      customerId,
+      price: 18000,
+      remember: true,
+      post: false,
+    );
+    expect(await raw.query('mst_customer_item_prices'), isEmpty);
+    expect(
+      (await salesService.billLines(priceHold)).single['unit_price_paise'],
+      18000,
+    );
+    final agreed = await priceBill(
+      customerId,
+      price: 18000,
+      remember: true,
+      held: priceHold,
+      payment: 18000,
+    );
+    expect((await salesService.customerPrices(customerId))[itemId], (
+      pricePaise: 18000,
+      version: 1,
+    ));
+    expect(
+      (await raw.query('mst_branch_items')).single['selling_price_paise'],
+      20000,
+    );
+    final automatic = await priceBill(customerId, payment: 18000);
+    expect(
+      (await salesService.billLines(automatic)).single['unit_price_paise'],
+      18000,
+    );
+    final secondCustomer = await customerService.saveCustomer(
+      name: 'Other customer',
+      phone: '9876543200',
+    );
+    final otherBill = await priceBill(secondCustomer);
+    expect(
+      (await salesService.billLines(otherBill)).single['unit_price_paise'],
+      20000,
+    );
+    final walkIn = await priceBill(null);
+    expect(
+      (await salesService.billLines(walkIn)).single['unit_price_paise'],
+      20000,
+    );
+    await expectLater(
+      priceBill(
+        customerId,
+        price: 19000,
+        remember: true,
+        version: 1,
+        payment: 40000,
+      ),
+      throwsStateError,
+    );
+    expect(
+      (await salesService.customerPrices(customerId))[itemId]!.pricePaise,
+      18000,
+    );
+    final changed = await priceBill(
+      customerId,
+      price: 19000,
+      remember: true,
+      version: 1,
+      payment: 19000,
+    );
+    expect((await salesService.customerPrices(customerId))[itemId], (
+      pricePaise: 19000,
+      version: 2,
+    ));
+    expect(
+      (await salesService.billLines(agreed)).single['unit_price_paise'],
+      18000,
+    );
+    await expectLater(
+      priceBill(
+        customerId,
+        price: 17000,
+        remember: true,
+        version: 1,
+        payment: 17000,
+      ),
+      throwsStateError,
+    );
+    await expectLater(
+      priceBill(customerId, price: 17000, payment: 17000),
+      throwsStateError,
+    );
+    final changedUid = (await raw.query(
+      'pos_sales',
+      where: 'sale_id=?',
+      whereArgs: [changed],
+    )).single['sale_uid'];
+    final command = (await raw.query(
+      'syn_replica_commands',
+      where: 'aggregate_uid=?',
+      whereArgs: [changedUid],
+    )).single;
+    final graph =
+        (jsonDecode(
+              command['command_body'] as String,
+            )['canonical_graph']['rows']
+            as List);
+    final priceImage = Map<String, Object?>.from(
+      graph.singleWhere((r) => r['table'] == 'mst_customer_item_prices'),
+    );
+    expect((priceImage['row'] as Map).containsKey('branch_id'), isFalse);
+    Future<void> applyPrice(Map<String, Object?> image) => db.transaction(
+      (txn) => ModuleDomainAdapter.apply(txn, branch, (
+        sequence: 1,
+        domain: 'sales_document',
         branchUid: 'branch-sales',
-        deviceId: 11,
-        userId: 21,
+        tenantUid: 'tenant-sales',
+        aggregateUid: image['uid_val'] as String,
+        baseRevision: 1,
+        revision: 2,
+        aggregate: image,
+      )),
+    );
+    await applyPrice(priceImage);
+    final invalid = {
+      ...priceImage,
+      'row': {...(priceImage['row'] as Map), 'party_uid': 'another-customer'},
+    };
+    await expectLater(applyPrice(invalid), throwsFormatException);
+    await raw.insert('org_branches', {
+      'branch_id': 999,
+      'branch_uid': 'other-branch',
+      'tenant_uid': 'tenant-sales',
+      'branch_code': 'OTHER',
+      'name': 'Other branch',
+      'business_type': 'retail',
+    });
+    final foreign = await raw.insert('mst_parties', {
+      'party_uid': 'foreign-customer',
+      'tenant_uid': 'tenant-sales',
+      'branch_id': 999,
+      'party_type': 'CUSTOMER',
+      'party_name': 'Foreign customer',
+    });
+    await expectLater(salesService.customerPrices(foreign), throwsStateError);
+    await raw.update(
+      'org_user_branches',
+      {'role_code': 'EMPLOYEE'},
+      where: 'branch_id=? AND user_id=?',
+      whereArgs: [branch, 21],
+    );
+    await priceBill(customerId, payment: 19000);
+    await expectLater(
+      priceBill(
+        customerId,
+        price: 17000,
+        remember: true,
+        version: 2,
+        payment: 17000,
+      ),
+      throwsStateError,
+    );
+    expect(
+      (await salesService.customerPrices(customerId))[itemId]!.pricePaise,
+      19000,
+    );
+    expect(await raw.rawQuery('PRAGMA foreign_key_check'), isEmpty);
+  });
+
+  test(
+    'Customer pricing v9 migration preserves encrypted bills and defaults',
+    () async {
+      final dir = await Directory.systemTemp.createTemp(
+        'kallah_price_migration_',
       );
+      final file = path.join(dir.path, 'migration.db');
+      final key = base64UrlEncode(List<int>.generate(32, (i) => i + 1));
+      AppDatabase makeDb() => AppDatabase(
+        databaseFactory: databaseFactoryFfiNoIsolate,
+        databasePath: file,
+        databaseKey: key,
+      );
+      final before = makeDb();
+      final raw = await before.open();
       addTearDown(() async {
-        await db.close();
+        await before.close();
         if (await dir.exists()) await dir.delete(recursive: true);
       });
-
-      await db.open();
-      await db.upsertHostedBranch(
-        hostedTenantUid: 'tenant-sales',
-        hostedBranchUid: 'branch-sales',
-        hostedBranchCode: 'B01',
-        hostedBranchName: 'Main Counter',
-        hostedBusinessType: 'retail',
-      );
-      await db.applySystemRoster(
-        devices: const [
-          {
-            'device_id': 11,
-            'label': 'POS Counter 1',
-            'platform': 'android',
-            'status': 'active',
-            'assigned_user_id': 21,
-          },
-        ],
-        users: const [
-          {
-            'user_id': 21,
-            'display_name': 'Owner',
-            'role_code': 'owner',
-            'status': 'active',
-          },
-        ],
-      );
-      await db.applySystemCatalog(
-        modules: const [
-          {'module_key': 'sales', 'title': 'Sales & Billing', 'enabled': true},
-          {
-            'module_key': 'inventory',
-            'title': 'Inventory & Stock',
-            'enabled': true,
-          },
-          {'module_key': 'cash', 'title': 'Cash Handling', 'enabled': true},
-          {
-            'module_key': 'credit',
-            'title': 'Credit & Dues',
-            'enabled': true,
-          },
-          {'module_key': 'customers', 'title': 'Customers', 'enabled': true},
-          {'module_key': 'administration', 'title': 'Administration', 'enabled': true},
-        ],
-        features: [
-          for (final k in SalesFunctionKeys.all.toSet())
-            {'module_key': 'sales', 'feature_key': k, 'enabled': true},
-          for (final k in InventoryFunctionKeys.all.toSet())
-            {'module_key': 'inventory', 'feature_key': k, 'enabled': true},
-          for (final k in CashFunctionKeys.all.toSet())
-            {'module_key': 'cash', 'feature_key': k, 'enabled': true},
-          for (final k in CreditDuesFunctionKeys.all.toSet())
-            {'module_key': 'credit', 'feature_key': k, 'enabled': true},
-          for (final k in CustomersFunctionKeys.all.toSet())
-            {'module_key': 'customers', 'feature_key': k, 'enabled': true},
-          for (final k in [AdminFunctionKeys.dataManagementOpen, AdminFunctionKeys.dataManagementVerifyImportAccess])
-            {'module_key': 'administration', 'feature_key': k, 'enabled': true},
-        ],
-        assetModules: const [
-          {
-            'id': 'sales',
-            'title': 'Sales & Billing',
-            'group': 'DAILY OPERATIONS',
-            'icon': 'point_of_sale',
-            'order': 1,
-          },
-          {'id': 'administration', 'title': 'Administration', 'group': 'BUSINESS MANAGEMENT',
-            'icon': 'admin_panel_settings', 'order': 14},
-          {
-            'id': 'inventory',
-            'title': 'Inventory & Stock',
-            'group': 'YOUR SHOP',
-            'icon': 'inventory',
-            'order': 2,
-          },
-          {
-            'id': 'cash',
-            'title': 'Cash Handling',
-            'group': 'DAILY OPERATIONS',
-            'icon': 'account_balance_wallet',
-            'order': 3,
-          },
-          {
-            'id': 'credit',
-            'title': 'Credit & Dues',
-            'group': 'DAILY OPERATIONS',
-            'icon': 'receipt_long',
-            'order': 4,
-          },
-          {
-            'id': 'customers',
-            'title': 'Customers',
-            'group': 'PEOPLE & PARTNERS',
-            'icon': 'groups',
-            'order': 5,
-          },
-        ],
-      );
-
-      final invService = InventoryService(db);
-      final salesService = SalesService(db);
-      final cashService = CashService(db);
-      final creditService = CreditDuesService(db);
-      final customerService = CustomersService(db);
-
-      // Seed unit + category + product (₹200.00, 10 PCS opening stock) + open Cash Register (₹500.00) + Customer
-      await invService.saveUnit(
-        unitCode: 'PCS',
-        unitName: 'Pieces',
-        decimalPrecision: 3,
-      );
-      await invService.saveCategory(categoryCode: 'CAT0001', name: 'Hardware');
-      final itemId = await invService.saveProduct(
-        itemName: 'Steel Hammer',
-        itemType: 'PRODUCT',
-        unitCode: 'PCS',
-        categoryCode: 'CAT0001',
-      );
-      await invService.saveBranchPricing(
-        itemId: itemId,
-        sellingPricePaise: 20000,
-        costPricePaise: 14000,
-        isAvailable: true,
-        openingQtyMilli: 10000,
-      );
-      await cashService.openRegister(openingPaise: 50000);
-      final customerId = await customerService.saveCustomer(
-        name: 'Ramesh Kumar',
-        phone: '9876543210',
-      );
-
-      // 1. HOLD BILL (2 PCS = ₹400.00) -> DRAFT only, stock untouched, cash drawer untouched
-      final heldSaleId = await salesService.saveBill(
-        lines: [SalesLineInput(itemId: itemId, qtyMilli: 2000)],
-        post: false,
-      );
-      var snap = await salesService.load();
-      expect(snap.drafts, hasLength(1));
-      expect(snap.posted, isEmpty);
-      expect(SalesService.integer(snap.products.single['stock_milli']), 10000);
-      expect((await cashService.load()).drawerBalancePaise, 50000);
-
-      // 2. RESUME HELD BILL -> CASH CHECKOUT (2 PCS = ₹400.00) -> POSTED, stock 8 PCS, drawer ₹900.00
-      final postedCashId = await salesService.saveBill(
-        lines: [SalesLineInput(itemId: itemId, qtyMilli: 2000)],
-        post: true,
-        draftSaleId: heldSaleId,
-        payments: const [
-          SalesPaymentInput(method: 'CASH', amountPaise: 40000),
-        ],
-      );
-      expect(postedCashId, heldSaleId);
-      snap = await salesService.load();
-      expect(snap.drafts, isEmpty);
-      expect(snap.posted, hasLength(1));
-      expect(SalesService.integer(snap.products.single['stock_milli']), 8000);
-      expect((await cashService.load()).drawerBalancePaise, 90000);
-
-      // 3. UPI CHECKOUT (1 PCS = ₹200.00) -> PENDING first, then Confirm UPI -> CONFIRMED
-      await salesService.saveBill(
-        lines: [SalesLineInput(itemId: itemId, qtyMilli: 1000)],
-        post: true,
-        payments: const [SalesPaymentInput(method: 'UPI', amountPaise: 20000)],
-      );
-      snap = await salesService.load();
-      expect(SalesService.integer(snap.products.single['stock_milli']), 7000);
-      expect(snap.pendingPayments, hasLength(1));
-      expect((await cashService.load()).drawerBalancePaise, 90000);
-
-      final pendingPaymentId = SalesService.integer(
-        snap.pendingPayments.single['payment_id'],
-      );
-      await salesService.confirmPendingPayment(
-        pendingPaymentId,
-        referenceCode: 'UTR-778899',
-      );
-      snap = await salesService.load();
-      expect(snap.pendingPayments, isEmpty);
-      expect(snap.outstanding, 0);
-
-      // 4. CREDIT CHECKOUT (3 PCS = ₹600.00) -> Creates Customer Receivable in Credit & Dues + Customers
-      final creditSaleId = await salesService.saveBill(
-        lines: [SalesLineInput(itemId: itemId, qtyMilli: 3000)],
-        post: true,
-        payments: const [],
-        customerId: customerId,
-      );
-      snap = await salesService.load();
-      expect(SalesService.integer(snap.products.single['stock_milli']), 4000);
-      expect(snap.outstanding, 60000);
-
-      var creditSnap = await creditService.load();
-      expect(creditSnap.receivables, hasLength(1));
-      expect(creditSnap.totalReceivablePaise, 60000);
-      expect((await customerService.load()).totalReceivablePaise, 60000);
-
-      // 5. COLLECT CREDIT BILL IN CASH -> Settles Customer Receivable & updates Cash Drawer to ₹1,500.00!
-      await salesService.collect(
-        creditSaleId,
-        const SalesPaymentInput(method: 'CASH', amountPaise: 60000),
-      );
-      creditSnap = await creditService.load();
-      expect(creditSnap.totalReceivablePaise, 0);
-      expect((await cashService.load()).drawerBalancePaise, 150000);
-      expect((await salesService.load()).outstanding, 0);
-
-      final graphDb = await db.open();
-      final commands = await graphDb.query(
-        'syn_replica_commands',
-        where: "aggregate_kind='sales_document'",
-        orderBy: 'local_seq',
-      );
-      expect(commands, isNotEmpty);
-      for (final command in commands) {
-        final body = jsonDecode(command['command_body'] as String) as Map;
-        final graph = body['canonical_graph'] as Map;
-        expect(graph['version'], 1);
-        final rows = graph['rows'] as List;
-        expect(rows, isNotEmpty);
-        for (final entry in rows) {
-          final row = entry['row'] as Map;
-          expect(row.containsKey('branch_id'), isFalse);
-          expect(row.keys.where((k) => (k as String).endsWith('_id')), isEmpty);
-        }
-      }
-      final collected = jsonDecode(commands.last['command_body'] as String) as Map;
-      final collectedRows = collected['canonical_graph']['rows'] as List;
-      final invoice =
-          collectedRows.singleWhere((e) => e['table'] == 'pos_sales')['row'] as Map;
-      expect(invoice['total_paise'], 60000);
-      expect(invoice['customer_uid'], isNotEmpty);
-      expect(
-        collectedRows.where((e) => e['table'] == 'pos_sale_lines'),
-        hasLength(1),
-      );
-      expect(
-        collectedRows.where((e) => e['table'] == 'inv_stock_movements'),
-        hasLength(1),
-      );
-      expect(
-        collectedRows.where((e) => e['table'] == 'crd_obligations'),
-        hasLength(1),
-      );
-      expect(
-        collectedRows.where((e) => e['table'] == 'crd_allocations'),
-        hasLength(1),
-      );
-
-      // 6. Customer purchase history, returns handoff, and imported payment reconciliation
-      final custHist = await salesService.customerPurchaseHistory(customerId);
-      expect(custHist, hasLength(1));
-      final retHandoff = await salesService.returnsHandoffForInvoice(creditSaleId);
-      expect(retHandoff.lines, hasLength(1));
-
-      await salesService.saveBill(
-        lines: [SalesLineInput(itemId: itemId, qtyMilli: 1000, discountPaise: 1000)],
-        post: true,
-        payments: const [SalesPaymentInput(method: 'UPI', amountPaise: 19000)],
-      );
-      final reconciled = await salesService.reconcileImportedPayments([
-        (referenceCode: 'STMT-UPI-001', amountPaise: 19000),
-      ]);
-      expect(reconciled, 1);
-      expect((await salesService.load()).pendingPayments, isEmpty);
-
-      final raw = await db.open();
-      await raw.insert('app_settings', {
-        'setting_uid': 'fixture-import-access',
-        'scope_type': 'BRANCH',
-        'scope_uid': 'branch-sales',
-        'setting_key': DataImportService.devicePolicy,
-        'value_json': jsonEncode({
-          'device_users': {'11': 21},
-        }),
-        'sync_status': 'SYNCED',
+      await raw.insert('org_branches', {
+        'branch_id': 1,
+        'branch_uid': 'migration-branch',
+        'tenant_uid': 'migration-tenant',
+        'branch_code': 'M1',
+        'name': 'Old shop',
+        'business_type': 'retail',
       });
-      final code =
-          (await raw.query(
-                'mst_items',
-                columns: ['item_code'],
-                where: 'item_id=?',
-                whereArgs: [itemId],
-              )).single['item_code']
-              as String;
-      final parser = DataImportService(db);
-      final history = parser.inspectSalesHistory(
-        'history.csv',
-        Uint8List.fromList(
-          utf8.encode(
-            utf8
-                .decode(parser.salesHistoryCsvSample())
-                .replaceAll('SAMPLE_PRODUCT', code),
-          ),
+      await raw.insert('mst_units', {
+        'unit_id': 1,
+        'unit_uid': 'u1',
+        'unit_code': 'PCS',
+        'unit_name': 'Piece',
+      });
+      await raw.insert('mst_items', {
+        'item_id': 1,
+        'item_uid': 'i1',
+        'tenant_uid': 'migration-tenant',
+        'item_code': 'P1',
+        'item_type': 'PRODUCT',
+        'item_name': 'Old product',
+        'unit_id': 1,
+      });
+      await raw.insert('pos_sales', {
+        'sale_id': 1,
+        'sale_uid': 'old-sale',
+        'branch_id': 1,
+        'sale_no': 'OLD1',
+        'status': 'POSTED',
+        'created_at_ms': 1,
+        'posted_at_ms': 1,
+        'total_paise': 12500,
+      });
+      await raw.insert('pos_sale_lines', {
+        'sale_line_uid': 'old-line',
+        'sale_id': 1,
+        'line_no': 1,
+        'item_id': 1,
+        'item_name_snapshot': 'Old product',
+        'unit_code_snapshot': 'PCS',
+        'qty_milli': 1000,
+        'unit_price_paise': 12500,
+        'line_total_paise': 12500,
+      });
+      // Only this new temporary fixture is converted back to the v9 shape.
+      await raw.execute('DROP TABLE mst_customer_item_prices');
+      await raw.execute('DROP TRIGGER trg_pos_sale_lines_dirty');
+      await raw.execute(
+        'ALTER TABLE pos_sale_lines DROP COLUMN customer_price_override',
+      );
+      await raw.execute(
+        'ALTER TABLE pos_sale_lines DROP COLUMN customer_price_version',
+      );
+      await raw.execute('PRAGMA user_version=9');
+      await before.close();
+      final after = makeDb();
+      addTearDown(after.close);
+      final migrated = await after.open();
+      expect(
+        (await migrated.rawQuery('PRAGMA user_version')).single.values.single,
+        DatabaseTables.version,
+      );
+      final line = (await migrated.query('pos_sale_lines')).single;
+      expect(line['unit_price_paise'], 12500);
+      expect(line['customer_price_override'], 0);
+      expect(line['customer_price_version'], 0);
+      expect(await migrated.query('mst_customer_item_prices'), isEmpty);
+      expect(await migrated.rawQuery('PRAGMA foreign_key_check'), isEmpty);
+      expect(
+        dir.listSync().whereType<Directory>().any(
+          (d) => path.basename(d.path).startsWith('kallah-before-v9-'),
         ),
+        isTrue,
       );
-      final beforeStock =
-          (await salesService.load()).products.single['stock_milli'];
-      final beforeCash = (await cashService.load()).drawerBalancePaise;
-      expect(await salesService.importHistory(history), 1);
-      expect(
-        (await salesService.load()).products.single['stock_milli'],
-        beforeStock,
-      );
-      expect((await cashService.load()).drawerBalancePaise, beforeCash);
-      final historicalCommand = (await raw.query(
-        'syn_replica_commands',
-        where: "aggregate_kind='sales_document'",
-        orderBy: 'local_seq DESC',
-        limit: 1,
-      )).single;
-      final historicalBody =
-          jsonDecode(historicalCommand['command_body'] as String) as Map;
-      expect(historicalBody['action'], 'import_history');
-      final historyRows = historicalBody['canonical_graph']['rows'] as List;
-      expect(
-        historyRows.where((e) => e['table'] == 'inv_stock_movements'),
-        isEmpty,
-      );
-      expect(
-        historyRows.singleWhere(
-          (e) => e['table'] == 'fin_payments',
-        )['row']['cash_session_uid'],
-        isNull,
-      );
-
-      expect(await raw.rawQuery('PRAGMA foreign_key_check'), isEmpty);
     },
   );
 
@@ -756,14 +1066,22 @@ void main() {
       ],
       features: [
         for (final k in SalesFunctionKeys.all)
-          {'module_key': 'sales', 'feature_key': k, 'enabled': allowed.contains(k)},
+          {
+            'module_key': 'sales',
+            'feature_key': k,
+            'enabled': allowed.contains(k),
+          },
         for (final k in InventoryFunctionKeys.all)
           {'module_key': 'inventory', 'feature_key': k, 'enabled': true},
       ],
       assetModules: const [],
     );
     final inv = InventoryService(db);
-    await inv.saveUnit(unitCode: 'PCS', unitName: 'Pieces', decimalPrecision: 0);
+    await inv.saveUnit(
+      unitCode: 'PCS',
+      unitName: 'Pieces',
+      decimalPrecision: 0,
+    );
     final itemId = await inv.saveProduct(itemName: 'Bun', unitCode: 'PCS');
     await inv.saveBranchPricing(
       itemId: itemId,
@@ -776,7 +1094,9 @@ void main() {
     // Discount blocked
     await expectLater(
       () => svc.saveBill(
-        lines: [SalesLineInput(itemId: itemId, qtyMilli: 1000, discountPaise: 100)],
+        lines: [
+          SalesLineInput(itemId: itemId, qtyMilli: 1000, discountPaise: 100),
+        ],
         post: true,
       ),
       throwsStateError,

@@ -144,6 +144,13 @@ abstract final class SyncPolicy {
       ['org_branches'],
       'personal',
     ),
+    'mst_customer_item_prices': TablePolicy(
+      TableClass.business,
+      'sales',
+      'mst_customer_item_prices (schema 10 coordinated API projection required)',
+      ['org_branches', 'mst_parties', 'mst_items', 'pos_sales'],
+      'financial',
+    ),
     'biz_resources': TablePolicy(
       TableClass.business,
       'assets',

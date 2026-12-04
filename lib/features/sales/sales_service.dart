@@ -7,6 +7,7 @@ import '../../core/common/app_data_provider.dart';
 import '../../core/common/controlling/controlling_engine.dart';
 import '../../core/common/module_foundation/module_foundation.dart';
 import '../../core/common/sync/business_transaction/business_transaction_engine.dart';
+import '../../core/common/sync/sync_policy.dart';
 import '../../core/database/app_database.dart';
 import '../administration/data_import_service.dart';
 import '../inventory/inventory_service.dart';
@@ -103,11 +104,19 @@ class SalesLineInput {
     required this.qtyMilli,
     this.discountPaise = 0,
     this.taxPaise = 0,
+    this.unitPricePaise,
+    this.priceCustomerId,
+    this.rememberCustomerPrice = false,
+    this.customerPriceVersion = 0,
   });
   final int itemId;
   final int qtyMilli;
   final int discountPaise;
   final int taxPaise;
+  final int? unitPricePaise;
+  final int? priceCustomerId;
+  final bool rememberCustomerPrice;
+  final int customerPriceVersion;
 }
 
 class SalesPaymentInput {
@@ -457,6 +466,35 @@ class SalesService {
     if (!policy.can(key)) throw StateError('Permission denied for $key');
   }
 
+  /// Saved rates are scoped by active branch and stable customer/product UIDs.
+  /// Reading a rate never needs Hosting or changes the product master price.
+  Future<Map<int, ({int pricePaise, int version})>> customerPrices(
+    int customerId,
+  ) => database.transaction((txn) async {
+    final p = await foundation.loadPolicyInTransaction(txn);
+    if (!p.can(SalesFunctionKeys.billingOpen) ||
+        !p.can(SalesFunctionKeys.billingSelectCustomer)) {
+      throw StateError('Selecting a customer on bills is not enabled.');
+    }
+    final customer = await _customerRecord(txn, customerId, p.branchId);
+    if (customer == null) throw StateError('Select an existing customer.');
+    final rows = await txn.rawQuery(
+      '''SELECT i.item_id,cp.record_version,
+          CASE WHEN cp.deleted_at_ms IS NULL THEN cp.unit_price_paise ELSE bi.selling_price_paise END AS unit_price_paise
+          FROM mst_customer_item_prices cp JOIN mst_items i ON i.item_uid=cp.item_uid AND i.tenant_uid=?
+          JOIN mst_branch_items bi ON bi.item_id=i.item_id AND bi.branch_id=cp.branch_id AND bi.deleted_at_ms IS NULL
+          WHERE cp.branch_id=? AND cp.party_uid=? AND i.deleted_at_ms IS NULL''',
+      [p.tenantUid, p.branchId, customer['party_uid']],
+    );
+    return {
+      for (final r in rows)
+        r['item_id'] as int: (
+          pricePaise: r['unit_price_paise'] as int,
+          version: r['record_version'] as int,
+        ),
+    };
+  });
+
   Future<({Map<String, Object?> sale, List<Map<String, Object?>> lines})>
   invoiceForOutput(int saleId, String key) => database.transaction((txn) async {
     final policy = await foundation.loadPolicyInTransaction(txn);
@@ -694,6 +732,22 @@ class SalesService {
           throw StateError('Selecting a customer on bills is not enabled.');
         }
         final customerRow = await _customerRecord(txn, customerId, branchId);
+        final heldPrices = <int, Map<String, Object?>>{};
+        if (draftSaleId != null) {
+          final held = await _sale(txn, draftSaleId, branchId);
+          if (held['status'] != 'DRAFT')
+            throw StateError('Only held draft bills can be resumed.');
+          if (held['customer_id'] == customerId) {
+            for (final l in await txn.query(
+              'pos_sale_lines',
+              where: 'sale_id=? AND deleted_at_ms IS NULL',
+              whereArgs: [draftSaleId],
+            )) {
+              heldPrices[l['item_id'] as int] = l;
+            }
+          }
+        }
+        final remember = <String, ({int price, int version})>{};
         final resolved = <Map<String, Object?>>[];
         final requiredStock = <int, int>{};
         final itemMeta = <int, (String, String)>{};
@@ -710,7 +764,7 @@ class SalesService {
             throw StateError('Applying bill discounts is not enabled.');
           }
           final items = await txn.rawQuery(
-            'SELECT i.item_id, i.item_name, i.item_type, u.unit_code, '
+            'SELECT i.item_id, i.item_uid, i.item_name, i.item_type, u.unit_code, '
             'bi.selling_price_paise FROM mst_items i '
             'JOIN mst_units u ON u.unit_id=i.unit_id AND u.deleted_at_ms IS NULL '
             'JOIN mst_branch_items bi ON bi.item_id=i.item_id '
@@ -725,7 +779,70 @@ class SalesService {
             );
           }
           final item = items.single;
-          final unitPrice = integer(item['selling_price_paise']);
+          final rates = customerRow == null
+              ? <Map<String, Object?>>[]
+              : await txn.query(
+                  'mst_customer_item_prices',
+                  where: 'branch_id=? AND party_uid=? AND item_uid=?',
+                  whereArgs: [
+                    branchId,
+                    customerRow['party_uid'],
+                    item['item_uid'],
+                  ],
+                );
+          final rate = rates.firstOrNull;
+          final rateVersion = integer(rate?['record_version']);
+          final standardPrice = rate != null && rate['deleted_at_ms'] == null
+              ? integer(rate['unit_price_paise'])
+              : integer(item['selling_price_paise']);
+          var unitPrice = standardPrice;
+          final held = heldPrices[line.itemId];
+          if (line.unitPricePaise != null) {
+            if (line.unitPricePaise! < 0 ||
+                line.unitPricePaise! > 999999999999 ||
+                (customerRow != null && line.priceCustomerId != customerId)) {
+              throw StateError(
+                'The price does not belong to the selected customer.',
+              );
+            }
+            final sameHeldPrice =
+                held != null && held['unit_price_paise'] == line.unitPricePaise;
+            if (line.rememberCustomerPrice) {
+              final approvedHeld =
+                  sameHeldPrice &&
+                  held['customer_price_override'] == 1 &&
+                  held['customer_price_version'] == line.customerPriceVersion;
+              if (customerRow == null ||
+                  line.unitPricePaise! <= 0 ||
+                  (!policy.isSupervisor && !approvedHeld)) {
+                throw StateError(
+                  'Only an Owner or Manager can set a saved customer price.',
+                );
+              }
+              if (line.customerPriceVersion != rateVersion) {
+                throw StateError(
+                  'This customer price changed. Select the customer again and review the price.',
+                );
+              }
+              final previous = remember['${item['item_uid']}'];
+              if (previous != null && previous.price != line.unitPricePaise) {
+                throw StateError(
+                  'One product cannot remember two different customer prices in one bill.',
+                );
+              }
+              remember['${item['item_uid']}'] = (
+                price: line.unitPricePaise!,
+                version: rateVersion,
+              );
+            } else if (line.unitPricePaise != standardPrice && !sameHeldPrice) {
+              throw StateError(
+                'The selling price changed. Select the customer again before checkout.',
+              );
+            }
+            unitPrice = line.unitPricePaise!;
+          } else if (line.rememberCustomerPrice) {
+            throw StateError('A customer unit price is required.');
+          }
           final base = lineBase(line.qtyMilli, unitPrice);
           if (line.discountPaise > base) {
             throw StateError('Item discount exceeds its price.');
@@ -740,6 +857,8 @@ class SalesService {
             'unit_code_snapshot': item['unit_code'],
             'qty_milli': line.qtyMilli,
             'unit_price_paise': unitPrice,
+            'customer_price_override': line.rememberCustomerPrice ? 1 : 0,
+            'customer_price_version': line.customerPriceVersion,
             'discount_paise': line.discountPaise,
             'tax_paise': line.taxPaise,
             'line_total_paise': total,
@@ -983,6 +1102,44 @@ class SalesService {
                 'record_version': 1,
                 'modified_at_ms': now,
               });
+            }
+          }
+        }
+        if (post && remember.isNotEmpty && customerRow != null) {
+          final actor = (await txn.query(
+            'org_users',
+            columns: ['user_uid'],
+            where: 'user_id=? AND tenant_uid=?',
+            whereArgs: [policy.actorUserId, policy.tenantUid],
+          )).single['user_uid'];
+          for (final entry in remember.entries) {
+            final uid =
+                'cprice:${KallahCrypto.sha256Hex(utf8.encode(jsonEncode([policy.tenantUid, policy.branchUid, customerRow['party_uid'], entry.key])))}';
+            final value = <String, Object?>{
+              'unit_price_paise': entry.value.price,
+              'source_sale_uid': effectiveSaleUid,
+              'actor_uid': actor,
+              'record_version': entry.value.version + 1,
+              'modified_at_ms': now,
+              'deleted_at_ms': null,
+            };
+            if (entry.value.version == 0) {
+              await txn.insert('mst_customer_item_prices', {
+                ...value,
+                'branch_id': branchId,
+                'record_uid': uid,
+                'party_uid': customerRow['party_uid'],
+                'item_uid': entry.key,
+              });
+            } else {
+              final count = await txn.update(
+                'mst_customer_item_prices',
+                value,
+                where: 'branch_id=? AND record_uid=? AND record_version=?',
+                whereArgs: [branchId, uid, entry.value.version],
+              );
+              if (count != 1)
+                throw StateError('Customer price changed before save.');
             }
           }
         }
@@ -1642,6 +1799,11 @@ class SalesService {
         'branch_id=? AND obligation_uid IN (SELECT record_uid FROM crd_obligations '
             "WHERE branch_id=? AND source_kind='SALE' AND source_uid=?)",
         [branch, branch, uid],
+      ),
+      ...await read(
+        'mst_customer_item_prices',
+        'branch_id=? AND source_sale_uid=?',
+        [branch, uid],
       ),
     ];
   }

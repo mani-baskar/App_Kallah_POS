@@ -29,7 +29,7 @@ import '../common/sync/sync_policy.dart';
 class DatabaseTables {
   DatabaseTables._();
 
-  static const int version = 9;
+  static const int version = 10;
   static const String suggestedFileName = 'kallah.db';
 
   // Version 7: approved three-letter table prefixes. The map is also used
@@ -379,6 +379,8 @@ class DatabaseTables {
         "unit_code_snapshot TEXT NOT NULL",
         "qty_milli INTEGER NOT NULL CHECK (qty_milli > 0)",
         "unit_price_paise INTEGER NOT NULL CHECK (unit_price_paise >= 0)",
+        "customer_price_override INTEGER NOT NULL DEFAULT 0 CHECK (customer_price_override IN (0,1))",
+        "customer_price_version INTEGER NOT NULL DEFAULT 0 CHECK (customer_price_version >= 0)",
         "discount_paise INTEGER NOT NULL DEFAULT 0 CHECK (discount_paise >= 0)",
         "tax_paise INTEGER NOT NULL DEFAULT 0 CHECK (tax_paise >= 0)",
         "line_total_paise INTEGER NOT NULL CHECK (line_total_paise >= 0)",
@@ -1639,6 +1641,45 @@ CREATE TABLE fin_standalone_settlements (
     await createVersion6Foundations(db);
     await createVersion8Notifications(db);
     await createVersion9NativeNotifications(db);
+    await createVersion10CustomerPrices(db);
+  }
+
+  static Future<void> createVersion10CustomerPrices(Database db) async {
+    final columns = await db.rawQuery('PRAGMA table_info(pos_sale_lines)');
+    if (!columns.any((c) => c['name'] == 'customer_price_override')) {
+      await db.execute(
+        'ALTER TABLE pos_sale_lines ADD COLUMN '
+        'customer_price_override INTEGER NOT NULL DEFAULT 0 '
+        'CHECK (customer_price_override IN (0,1))',
+      );
+    }
+    if (!columns.any((c) => c['name'] == 'customer_price_version')) {
+      await db.execute(
+        'ALTER TABLE pos_sale_lines ADD COLUMN '
+        'customer_price_version INTEGER NOT NULL DEFAULT 0 CHECK (customer_price_version >= 0)',
+      );
+    }
+    await db.execute('''
+CREATE TABLE IF NOT EXISTS mst_customer_item_prices (
+  branch_id INTEGER NOT NULL REFERENCES org_branches(branch_id),
+  record_uid TEXT NOT NULL CHECK (length(record_uid) BETWEEN 1 AND 128),
+  party_uid TEXT NOT NULL REFERENCES mst_parties(party_uid),
+  item_uid TEXT NOT NULL REFERENCES mst_items(item_uid),
+  unit_price_paise INTEGER NOT NULL CHECK (unit_price_paise > 0),
+  source_sale_uid TEXT NOT NULL REFERENCES pos_sales(sale_uid),
+  actor_uid TEXT NOT NULL,
+  record_version INTEGER NOT NULL DEFAULT 1 CHECK (record_version > 0),
+  modified_at_ms INTEGER NOT NULL,
+  deleted_at_ms INTEGER,
+  PRIMARY KEY (branch_id, record_uid),
+  UNIQUE (branch_id, party_uid, item_uid)
+)
+''');
+    await db.execute(
+      "CREATE TRIGGER IF NOT EXISTS trg_customer_item_prices_no_delete "
+      "BEFORE DELETE ON mst_customer_item_prices BEGIN "
+      "SELECT RAISE(ABORT,'Customer prices require soft delete'); END",
+    );
   }
 
   // Local-only, no sync capture triggers.

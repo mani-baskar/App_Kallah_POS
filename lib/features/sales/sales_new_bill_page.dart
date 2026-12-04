@@ -108,12 +108,18 @@ class _CartLine {
     required this.itemId,
     required int qtyMilli,
     this.discountPaise = 0,
+    this.unitPricePaise,
+    this.rememberCustomerPrice = false,
+    this.customerPriceVersion = 0,
   }) : _qtyMilli = qtyMilli,
        controller = TextEditingController(text: _compactQty(qtyMilli));
 
   final int itemId;
   int _qtyMilli;
   int discountPaise;
+  int? unitPricePaise;
+  bool rememberCustomerPrice;
+  int customerPriceVersion;
   final TextEditingController controller;
   bool invalidInput = false;
 
@@ -159,6 +165,74 @@ class _CartLine {
     final frac = parts[1].replaceFirst(RegExp(r'0+$'), '');
     return frac.isEmpty ? parts[0] : '${parts[0]}.$frac';
   }
+}
+
+class _CustomerPriceDialog extends StatefulWidget {
+  const _CustomerPriceDialog({
+    required this.customer,
+    required this.product,
+    required this.pricePaise,
+  });
+  final String customer, product;
+  final int pricePaise;
+  @override
+  State<_CustomerPriceDialog> createState() => _CustomerPriceDialogState();
+}
+
+class _CustomerPriceDialogState extends State<_CustomerPriceDialog> {
+  late final _input = TextEditingController(
+    text: (widget.pricePaise / 100).toStringAsFixed(2),
+  );
+  String? _error;
+  @override
+  void dispose() {
+    _input.dispose();
+    super.dispose();
+  }
+
+  void _apply() {
+    try {
+      final price = SalesService.parsePaise(_input.text);
+      if (price <= 0)
+        throw const FormatException('Enter a price greater than zero.');
+      Navigator.pop(context, price);
+    } catch (e) {
+      setState(() => _error = e is FormatException ? e.message : '$e');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: Text('Customer price \u00b7 ${widget.product}'),
+    content: Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          '${widget.customer}: this rate is remembered after the bill is posted.',
+        ),
+        const SizedBox(height: 12),
+        TextField(
+          key: const ValueKey('customer-unit-price-input'),
+          controller: _input,
+          autofocus: true,
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          decoration: InputDecoration(
+            labelText: 'Unit price (\u20b9)',
+            errorText: _error,
+          ),
+          onSubmitted: (_) => _apply(),
+        ),
+      ],
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Cancel'),
+      ),
+      FilledButton(onPressed: _apply, child: const Text('Apply')),
+    ],
+  );
 }
 
 class SalesNewBillPage extends StatefulWidget {
@@ -210,6 +284,11 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
   final Map<int, String> _customers = <int, String>{};
   int? _customerId;
   String? _customerName;
+  Map<int, ({int pricePaise, int version})> _customerPrices = {};
+  bool _quickNewCustomer = false;
+  bool _customerPricingLoading = false;
+  String? _customerPricingError;
+  int _customerPricingRequest = 0;
   bool _busy = false;
   bool _restoring = false;
   bool _listeningSpeech = false;
@@ -306,6 +385,7 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
               cName.toLowerCase() == partyName.toLowerCase())) {
         _customerId = cId;
         _customerName = cName;
+        unawaited(_selectCustomer(cId, cName));
         break;
       }
     }
@@ -322,6 +402,11 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
     if (!identical(oldWidget.snapshot, widget.snapshot)) {
       _rebuildCatalogIndex();
       _syncCustomersFromSnapshot();
+      if (_customerId != null && !_restoring && !_quickNewCustomer) {
+        unawaited(
+          _selectCustomer(_customerId, _customerName, clearOverrides: false),
+        );
+      }
     }
     if (oldWidget.draftSaleId != widget.draftSaleId &&
         widget.draftSaleId != null) {
@@ -482,9 +567,20 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
       _error = null;
     });
     try {
+      final draft = widget.snapshot.drafts
+          .where((s) => s['sale_id'] == draftId)
+          .firstOrNull;
+      _customerId = draft?['customer_id'] as int?;
+      _customerName = _customers[_customerId];
       final savedLines = await widget.service.billLines(draftId);
-      if (!mounted) return;
+      final prices = _customerId == null
+          ? <int, ({int pricePaise, int version})>{}
+          : await widget.service.customerPrices(_customerId!);
+      if (!mounted || widget.draftSaleId != draftId) return;
       setState(() {
+        _customerPrices = prices;
+        _quickNewCustomer = false;
+        _customerPricingError = null;
         for (final line in _lines) {
           line.dispose();
         }
@@ -499,14 +595,31 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
             existing.setQtyMilli(existing.qtyMilli + qty);
             existing.discountPaise += disc;
           } else {
-            _lines.add(_CartLine(itemId: id, qtyMilli: qty, discountPaise: disc));
+            _lines.add(
+              _CartLine(
+                itemId: id,
+                qtyMilli: qty,
+                discountPaise: disc,
+                unitPricePaise: SalesService.integer(row['unit_price_paise']),
+                rememberCustomerPrice: row['customer_price_override'] == 1,
+                customerPriceVersion: SalesService.integer(
+                  row['customer_price_version'],
+                ),
+              ),
+            );
           }
         }
       });
     } catch (error) {
-      if (mounted) setState(() => _error = 'Unable to resume draft: $error');
+      if (mounted && widget.draftSaleId == draftId) {
+        setState(() {
+          _customerPricingError = '$error';
+          _error = 'Unable to resume draft: $error';
+        });
+      }
     } finally {
-      if (mounted) setState(() => _restoring = false);
+      if (mounted && widget.draftSaleId == draftId)
+        setState(() => _restoring = false);
     }
   }
 
@@ -687,8 +800,7 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
     var sum = 0;
     for (final line in _lines) {
       if (line.invalidInput) continue;
-      final p = _byId[line.itemId];
-      final base = SalesService.lineBase(line.qtyMilli, p?.pricePaise ?? 0);
+      final base = SalesService.lineBase(line.qtyMilli, _unitPrice(line));
       final disc = line.discountPaise < base ? line.discountPaise : base;
       sum += base - disc;
     }
@@ -815,6 +927,90 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
     }
   }
 
+  int _unitPrice(_CartLine line) =>
+      line.unitPricePaise ??
+      _customerPrices[line.itemId]?.pricePaise ??
+      _byId[line.itemId]?.pricePaise ??
+      0;
+
+  Future<void> _selectCustomer(
+    int? id,
+    String? name, {
+    bool newlyCreated = false,
+    bool clearOverrides = true,
+  }) async {
+    final request = ++_customerPricingRequest;
+    setState(() {
+      _customerId = id;
+      _customerName = name;
+      if (id != null && name != null) _customers[id] = name;
+      _quickNewCustomer = newlyCreated;
+      _customerPrices = {};
+      _customerPricingError = null;
+      _customerPricingLoading = id != null && !newlyCreated;
+      _error = null;
+      if (clearOverrides) {
+        for (final line in _lines) {
+          line.unitPricePaise = null;
+          line.rememberCustomerPrice = false;
+          line.customerPriceVersion = 0;
+        }
+      }
+    });
+    if (id == null || newlyCreated) return;
+    try {
+      final prices = await widget.service.customerPrices(id);
+      if (!mounted || request != _customerPricingRequest) return;
+      setState(() => _customerPrices = prices);
+    } catch (e) {
+      if (!mounted || request != _customerPricingRequest) return;
+      setState(() {
+        _customerPricingError = '$e';
+        _error = 'Unable to load customer prices: $e';
+      });
+    } finally {
+      if (mounted && request == _customerPricingRequest) {
+        setState(() => _customerPricingLoading = false);
+      }
+    }
+  }
+
+  Future<void> _editCustomerPrice(_CartLine line) async {
+    if (_busy || _restoring) return;
+    if (_customerId == null || _quickNewCustomer) {
+      _notice('Select an existing saved customer to edit their unit price.');
+      return;
+    }
+    if (!widget.snapshot.policy.isSupervisor ||
+        !widget.snapshot.policy.can(SalesFunctionKeys.billingSelectCustomer)) {
+      _notice('Only an Owner or Manager can change customer prices.');
+      return;
+    }
+    if (_customerPricingLoading || _customerPricingError != null) return;
+    final customerId = _customerId;
+    final request = _customerPricingRequest;
+    final value = await showDialog<int>(
+      context: context,
+      builder: (_) => _CustomerPriceDialog(
+        customer: _customerName ?? 'Customer',
+        product: _byId[line.itemId]?.name ?? 'Product',
+        pricePaise: _unitPrice(line),
+      ),
+    );
+    if (!mounted ||
+        value == null ||
+        customerId != _customerId ||
+        request != _customerPricingRequest ||
+        !_lines.contains(line)) {
+      return;
+    }
+    setState(() {
+      line.unitPricePaise = value;
+      line.customerPriceVersion = _customerPrices[line.itemId]?.version ?? 0;
+      line.rememberCustomerPrice = true;
+    });
+  }
+
   Future<void> _browseCustomers() async {
     final selected = await showDialog<(int, String)>(
       context: context,
@@ -824,11 +1020,7 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
       ),
     );
     if (selected != null && mounted) {
-      setState(() {
-        _customerId = selected.$1;
-        _customerName = selected.$2;
-        _customers[selected.$1] = selected.$2;
-      });
+      await _selectCustomer(selected.$1, selected.$2);
     }
   }
 
@@ -838,11 +1030,7 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
       builder: (_) => _QuickNewCustomerDialog(service: widget.service),
     );
     if (created != null && mounted) {
-      setState(() {
-        _customerId = created.$1;
-        _customerName = created.$2;
-        _customers[created.$1] = created.$2;
-      });
+      await _selectCustomer(created.$1, created.$2, newlyCreated: true);
       AppDataProvider.shared.notifyCatalogChanged();
     }
   }
@@ -854,10 +1042,21 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
     _lines.clear();
     _customerId = null;
     _customerName = null;
+    _customerPricingRequest++;
+    _customerPrices = {};
+    _quickNewCustomer = false;
+    _customerPricingError = null;
+    _customerPricingLoading = false;
   }
 
   Future<void> _submitCheckout(String mode) async {
-    if (_busy || _restoring) return;
+    if (_busy || _restoring || _customerPricingLoading) return;
+    if (_customerPricingError != null) {
+      setState(
+        () => _error = 'Select the customer again to reload their prices.',
+      );
+      return;
+    }
     if (_lines.isEmpty) {
       setState(() => _error = 'Add at least 1 product to the bill.');
       return;
@@ -889,11 +1088,8 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
         ),
       );
       if (!mounted || picked == null) return;
-      setState(() {
-        _customerId = picked.$1;
-        _customerName = picked.$2;
-        _customers[picked.$1] = picked.$2;
-      });
+      await _selectCustomer(picked.$1, picked.$2);
+      if (!mounted || _customerPricingError != null) return;
       effectiveCustomerId = picked.$1;
       effectiveCustomerName = picked.$2;
     }
@@ -922,6 +1118,12 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
               itemId: l.itemId,
               qtyMilli: l.qtyMilli,
               discountPaise: l.discountPaise,
+              unitPricePaise: _unitPrice(l),
+              priceCustomerId: effectiveCustomerId,
+              rememberCustomerPrice: l.rememberCustomerPrice,
+              customerPriceVersion: l.rememberCustomerPrice
+                  ? l.customerPriceVersion
+                  : (_customerPrices[l.itemId]?.version ?? 0),
             ),
         ],
         post: post,
@@ -969,7 +1171,7 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
 
   @override
   Widget build(BuildContext context) {
-    final editable = !_busy && !_restoring;
+    final editable = !_busy && !_restoring && !_customerPricingLoading;
     final quantities = <int, String>{
       for (final line in _lines) line.itemId: line.controller.text,
     };
@@ -982,7 +1184,8 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            if (_busy || _restoring) const LinearProgressIndicator(minHeight: 2),
+            if (_busy || _restoring || _customerPricingLoading)
+              const LinearProgressIndicator(minHeight: 2),
             Expanded(
               child: _BillSplitWorkspace(
                 storageKey: '$_prefsPrefix.split.$_scopeKey',
@@ -1237,14 +1440,9 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
                   selectedLabel: _customerName,
                   enabled: editable,
                   expandedWidth: wide,
-                  onSelect: (id) => setState(() {
-                    _customerId = id;
-                    _customerName = _customers[id];
-                  }),
-                  onClear: () => setState(() {
-                    _customerId = null;
-                    _customerName = null;
-                  }),
+                  onSelect: (id) =>
+                      unawaited(_selectCustomer(id, _customers[id])),
+                  onClear: () => unawaited(_selectCustomer(null, null)),
                   onBrowse: _browseCustomers,
                   onNew: _createNewCustomer,
                 ),
@@ -1319,7 +1517,7 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
     final product = _byId[line.itemId];
     final name = product?.name ?? 'Item #${line.itemId}';
     final unit = product?.unit ?? 'PCS';
-    final unitPrice = product?.pricePaise ?? 0;
+    final unitPrice = _unitPrice(line);
     final lineTotal = line.invalidInput
         ? null
         : SalesService.lineBase(line.qtyMilli, unitPrice) -
@@ -1357,11 +1555,15 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
         hasError: line.invalidInput,
         onChanged: (val) => setState(() => line.parseFromText(val)),
       ),
-      Text(
-        _plainPrice(unitPrice),
-        textAlign: TextAlign.right,
-        maxLines: 1,
-        overflow: TextOverflow.clip,
+      InkWell(
+        key: ValueKey('bill-unit-price-${line.itemId}'),
+        onLongPress: editable ? () => _editCustomerPrice(line) : null,
+        child: Text(
+          _plainPrice(unitPrice),
+          textAlign: TextAlign.right,
+          maxLines: 1,
+          overflow: TextOverflow.clip,
+        ),
       ),
       Text(
         lineTotal == null ? '-' : _plainPrice(lineTotal),

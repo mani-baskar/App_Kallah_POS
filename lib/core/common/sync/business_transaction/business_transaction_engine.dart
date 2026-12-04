@@ -2899,7 +2899,7 @@ abstract final class ModuleDomainAdapter {
   }
 
   static const _relationshipTables = <String, Set<String>>{
-    'sales_document': {'mst_party_terms'},
+    'sales_document': {'mst_party_terms', 'mst_customer_item_prices'},
     'supplier': {'mst_parties', 'mst_party_contacts', 'mst_party_terms'},
     'supplier_catalog': {'sup_catalog_lines'},
     'crm_group': {'crm_groups', 'crm_group_members'},
@@ -2946,6 +2946,14 @@ abstract final class ModuleDomainAdapter {
     if ((agg['uid_col'] != null && agg['uid_col'] != uidCol) ||
         (agg['uid_val'] != null && agg['uid_val'] != change.aggregateUid)) {
       throw const FormatException('Replica identity mismatch.');
+    }
+    if (table == 'mst_customer_item_prices') {
+      return _applyCustomerPrice(
+        txn,
+        branch,
+        change,
+        Map<String, Object?>.from(raw),
+      );
     }
     final columns = await txn.rawQuery('PRAGMA table_info($table)');
     final names = columns.map((r) => r['name'] as String).toSet();
@@ -3147,7 +3155,101 @@ abstract final class ModuleDomainAdapter {
     }
   }
 
+  /// Customer prices arrive after their posted sale/lines in the same graph.
+  /// Check the actual agreement evidence before changing a reusable rate.
+  static Future<void> _applyCustomerPrice(
+    Transaction txn,
+    int branch,
+    ReplicaChange change,
+    Map<String, Object?> row,
+  ) async {
+    const fields = {
+      'record_uid',
+      'party_uid',
+      'item_uid',
+      'unit_price_paise',
+      'source_sale_uid',
+      'actor_uid',
+      'record_version',
+      'modified_at_ms',
+      'deleted_at_ms',
+    };
+    if (row.keys.any((k) => !fields.contains(k)) ||
+        row['record_uid'] != change.aggregateUid ||
+        row['unit_price_paise'] is! int ||
+        (row['unit_price_paise'] as int) <= 0 ||
+        (row['unit_price_paise'] as int) > 999999999999 ||
+        row['record_version'] is! int ||
+        (row['record_version'] as int) <= 0 ||
+        row['modified_at_ms'] is! int ||
+        (row['deleted_at_ms'] != null && row['deleted_at_ms'] is! int) ||
+        ['party_uid', 'item_uid', 'source_sale_uid', 'actor_uid'].any(
+          (k) =>
+              row[k] is! String ||
+              (row[k] as String).isEmpty ||
+              (row[k] as String).length > 128,
+        )) {
+      throw const FormatException('Invalid customer product price replica.');
+    }
+    final expectedUid =
+        'cprice:${KallahCrypto.sha256Hex(utf8.encode(jsonEncode([change.tenantUid, change.branchUid, row['party_uid'], row['item_uid']])))}';
+    if (change.aggregateUid != expectedUid) {
+      throw const FormatException('Customer price identity mismatch.');
+    }
+    final evidence = await txn.rawQuery(
+      '''SELECT s.sale_uid FROM pos_sales s
+      JOIN mst_parties p ON p.party_id=s.customer_id AND p.tenant_uid=?
+        AND (p.branch_id=? OR p.branch_id IS NULL) AND p.party_type IN ('CUSTOMER','BOTH')
+      JOIN pos_sale_lines l ON l.sale_id=s.sale_id AND l.deleted_at_ms IS NULL
+      JOIN mst_items i ON i.item_id=l.item_id AND i.tenant_uid=?
+      JOIN mst_branch_items bi ON bi.item_id=i.item_id AND bi.branch_id=s.branch_id
+      WHERE s.branch_id=? AND s.sale_uid=? AND s.status='POSTED'
+        AND s.deleted_at_ms IS NULL AND p.party_uid=? AND i.item_uid=?
+        AND l.unit_price_paise=? AND l.customer_price_override=1
+        AND l.customer_price_version=? LIMIT 1''',
+      [
+        change.tenantUid,
+        branch,
+        change.tenantUid,
+        branch,
+        row['source_sale_uid'],
+        row['party_uid'],
+        row['item_uid'],
+        row['unit_price_paise'],
+        (row['record_version'] as int) - 1,
+      ],
+    );
+    if (evidence.isEmpty)
+      throw StateError('Customer price has no matching posted customer sale.');
+    final existing = await txn.query(
+      'mst_customer_item_prices',
+      where: 'branch_id=? AND record_uid=?',
+      whereArgs: [branch, change.aggregateUid],
+    );
+    if (existing.isNotEmpty) {
+      final prior = existing.single;
+      if ((prior['record_version'] as int) > (row['record_version'] as int))
+        return;
+      if (prior['record_version'] == row['record_version']) {
+        if (fields.every((f) => prior[f] == row[f])) return;
+        throw const ReplicaHold('customer_price_version_conflict');
+      }
+    }
+    final value = {...row, 'branch_id': branch};
+    if (existing.isEmpty) {
+      await txn.insert('mst_customer_item_prices', value);
+    } else {
+      await txn.update(
+        'mst_customer_item_prices',
+        value,
+        where: 'branch_id=? AND record_uid=?',
+        whereArgs: [branch, change.aggregateUid],
+      );
+    }
+  }
+
   static const Set<String> allowedTables = {
+    'mst_customer_item_prices',
     'mst_parties',
     'mst_party_terms',
     'mst_party_contacts',

@@ -102,6 +102,8 @@ abstract final class MigrationManager {
       'SELECT epoch,applied_seq FROM syn_replica_checkpoints',
       'SELECT notification_uid,tenant_uid,branch_uid FROM sys_notifications',
       'SELECT notification_uid,user_uid,device_uid,native_id,native_token,native_status,native_settings FROM sys_notification_receipts',
+      'SELECT customer_price_override FROM pos_sale_lines',
+      'SELECT branch_id,party_uid,item_uid,unit_price_paise FROM mst_customer_item_prices',
     ]) {
       await db.rawQuery('$query LIMIT 0');
     }
@@ -219,6 +221,10 @@ abstract final class MigrationManager {
     }
     if (oldVersion < 9 && newVersion >= 9) {
       await DatabaseTables.createVersion9NativeNotifications(db);
+    }
+    if (oldVersion < 10 && newVersion >= 10) {
+      await DatabaseTables.createVersion10CustomerPrices(db);
+      await DatabaseTables.refreshDirtyTriggers(db);
     }
     await _validate(db);
   }

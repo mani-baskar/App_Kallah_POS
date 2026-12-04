@@ -7,13 +7,23 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
-SalesService _fakeSalesService() => SalesService(
-  AppDatabase(
-    databasePath: inMemoryDatabasePath,
-    databaseKey: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=',
-    databaseFactory: databaseFactoryFfi,
-  ),
-);
+class _PricingSalesService extends SalesService {
+  _PricingSalesService({this.rates = const {}})
+    : super(
+        AppDatabase(
+          databasePath: inMemoryDatabasePath,
+          databaseKey: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=',
+          databaseFactory: databaseFactoryFfi,
+        ),
+      );
+  final Map<int, Map<int, ({int pricePaise, int version})>> rates;
+  @override
+  Future<Map<int, ({int pricePaise, int version})>> customerPrices(
+    int customerId,
+  ) async => rates[customerId] ?? {};
+}
+
+SalesService _fakeSalesService() => _PricingSalesService();
 
 ModulePolicySnapshot _allowAllSalesPolicy() => ModulePolicySnapshot(
   moduleCode: 'sales',
@@ -41,6 +51,90 @@ ModulePolicySnapshot _allowAllSalesPolicy() => ModulePolicySnapshot(
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  testWidgets(
+    'Customer pricing long press updates totals and clears on walk-in',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1100, 900));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final service = _PricingSalesService(
+        rates: const {
+          7: {1: (pricePaise: 1200, version: 1)},
+        },
+      );
+      final snapshot = SalesSnapshot(
+        policy: _allowAllSalesPolicy(),
+        products: const [
+          {
+            'item_id': 1,
+            'item_uid': 'bun',
+            'item_code': 'BUN',
+            'item_name': 'Butter Bun',
+            'item_type': 'PRODUCT',
+            'unit_code': 'PCS',
+            'decimal_precision': 0,
+            'selling_price_paise': 1500,
+            'is_available': 1,
+            'branch_item_id': 1,
+            'stock_milli': 20000,
+          },
+        ],
+        customers: const [
+          {'party_id': 7, 'party_uid': 'cust-7', 'party_name': 'Ravi'},
+        ],
+        bills: const [],
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SalesNewBillPage(
+              service: service,
+              snapshot: snapshot,
+              onSaved: () {},
+              initialQuotation: const {
+                'record_uid': 'q1',
+                'party_uid': 'cust-7',
+                'counterparty_ref': 'Ravi',
+                'note': '{"lines":[{"item_id":1,"qty_milli":2000}]}',
+              },
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('\u20b9 24.00'), findsWidgets);
+      final unit = find.byKey(const ValueKey('bill-unit-price-1'));
+      await tester.longPress(unit);
+      await tester.pumpAndSettle();
+      final input = find.byKey(const ValueKey('customer-unit-price-input'));
+      expect(input, findsOneWidget);
+      await tester.enterText(input, '0');
+      await tester.tap(find.text('Apply'));
+      await tester.pump();
+      expect(find.text('Enter a price greater than zero.'), findsOneWidget);
+      await tester.enterText(input, '10');
+      await tester.tap(find.text('Apply'));
+      await tester.pumpAndSettle();
+      expect(find.text('\u20b9 20.00'), findsWidgets);
+      await tester.tap(find.byKey(const ValueKey('bill-customer')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Walk in Customer').last);
+      await tester.pumpAndSettle();
+      expect(find.text('\u20b9 30.00'), findsWidgets);
+      await tester.longPress(unit);
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('customer-unit-price-input')),
+        findsNothing,
+      );
+      expect(
+        find.text(
+          'Select an existing saved customer to edit their unit price.',
+        ),
+        findsOneWidget,
+      );
+    },
+  );
 
   test('shortBillCode & shortDocCode always return memorable max-5-char codes', () {
     expect(
