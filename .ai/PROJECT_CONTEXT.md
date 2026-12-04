@@ -2536,3 +2536,28 @@ Existing local product identity follow-up - 2026-12-04:
   formatted; diff check passes. No workbook/schema/API behavior change.
 - Native rebuild and real-device save for this product-identity correction are
   pending at this checkpoint and must not be inferred from prior builds.
+Final 3899fbd native builds - 2026-12-04:
+- Android default multi-ABI debug build passed (222.8s), APK SHA256
+  105bfed6e00ae50150658563be7096b45a06d87f4e6c949779ae55e9ce5627cf.
+- Windows release build passed (156.5s) in the existing clean C: checkout.
+- User saved the source workbook again at 07:39:56, now 60,973 bytes, SHA256
+  e9d66e3c5ad32d4034953251e7cf16503b114624b76e02dc392d64413149e7b0.
+  Cell values compared against the earlier emulator copy are unchanged; latest
+  bytes were pushed over the same Downloads filename and device SHA256 matches.
+  The latest exact-file focused test passed again (20s), with existing identities.
+- No workbook content was edited by Codex. Preserve explicit existing codes
+  when renaming manually created products; the no-code fallback matches one
+  unique current name, not a durable alias for every future SKU/name change.
+- Final 3899fbd APK was installed with adb install -r -t on Owner phone and
+  Employee tablet; both returned Success and MainActivity launches succeeded.
+  No reset, credential/role change or quota override was performed.
+- During final UI reconnection, Computer Use reported that the user pressed
+  physical Escape and stopped Computer Use. No further UI input/capture was
+  issued. Therefore final live upload preview/Confirm & Save after 3899fbd is
+  NOT VERIFIED. Do not claim the 121 products have been imported on-device.
+  Last directly observed validation (d124799) failed atomically at the existing
+  product name collision; 3899fbd repairs that case and focused fixtures pass.
+- Resume only when the user requests further device work. Latest workbook is
+  already in Owner emulator Downloads and final source/native APK are ready;
+  final manual/observed import acceptance is the remaining step, not Hosting
+  quota provisioning or an API deployment.
