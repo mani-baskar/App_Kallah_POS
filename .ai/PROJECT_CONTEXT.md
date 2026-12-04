@@ -2354,3 +2354,22 @@ can add new units/categories/products. Other v3 UPSERT datasets remain unmapped
 and are clearly rejected; existing eight-sheet imports remain supported.
 Prior multi-module canonical graph and historical sync reconciliation phases
 are still separate unfinished work; no blanket full-sync completion claim.
+
+Final native verification for runtime follow-up 1a56b61 - 2026-12-04:
+- Default multi-ABI Android debug build passed (Gradle 164.7s). Final APK SHA256:
+  483ac83c6306c0359af30471bf1c5167b40d10c36434720ab59a58a47691bdb0.
+  Both adb install -r -t updates succeeded; MainActivity started on each.
+  Final read-only VM object inspection confirms phone activated/OWNER and
+  tablet activated/EMPLOYEE, both database open and loading=false. No credential,
+  role, device permission or database reset was used.
+- C: Windows checkout was fast-forwarded to 1a56b61 and final release build
+  passed in 210.8s. The complete Release directory contains the runnable local
+  KALLAH_POS.exe and updated Dart/native assets. No installer/R2 publication or
+  installed Windows application replacement was performed.
+- Final targeted analysis of the two follow-up Dart files has zero errors and
+  warnings, 14 informational style findings; diff check passes. Earlier full
+  changed-file analysis and all 11 distinct focused checks are recorded above.
+- Live catalogue commit remains NOT PERFORMED because authoritative Hosting
+  import quotas are unknown. This is an explicit remaining policy blocker, not
+  a successful sync or an instruction to guess quotas. Owner access and tablet
+  denial are verified; full workbook import/reimport is verified in the fixture.
