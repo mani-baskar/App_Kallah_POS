@@ -157,8 +157,11 @@ class SystemSyncEngine {
     });
   }
 
-  String get _key =>
-      'kallah.system.v1.${initialSession.tenantUid}.${initialSession.branchUid}.${initialSession.deviceUid}';
+  String get _key {
+    final environment = initialSession.environment;
+    final scope = '${initialSession.tenantUid}.${initialSession.branchUid}.${initialSession.deviceUid}';
+    return environment == null ? 'kallah.system.v1.$scope' : 'kallah.system.v1.$environment.$scope';
+  }
 
   void activate() {
     if (!_disposed) _active = true;
@@ -287,11 +290,42 @@ class SystemSyncEngine {
     _emit(_inFlight);
   }
 
-  Uri _apiUri(String path, Map<String, String> queryParameters) {
-    return AppEnvironment.apiBaseUri
-        .resolve(path)
-        .replace(queryParameters: queryParameters);
+  Future<ActivationSession> _checkedSession() async {
+    final session = await sessionProvider();
+    if (session.accessToken?.isNotEmpty != true ||
+        !AppEnvironment.sameRoute(session, initialSession) ||
+        session.deviceUid != initialSession.deviceUid ||
+        session.branchUid != initialSession.branchUid ||
+        session.tenantUid != initialSession.tenantUid ||
+        session.databaseKey != initialSession.databaseKey) {
+      throw StateError('System Sync identity mismatch');
+    }
+    return session;
   }
+
+  Future<http.Response> _apiGet(
+    ActivationSession session,
+    String path,
+    Map<String, String> query,
+  ) => AppEnvironment.send(
+    _client,
+    'GET',
+    AppEnvironment.endpoint(AppEnvironment.sessionBase(session), path, query: query),
+    headers: {
+      'Accept': 'application/json',
+      'Authorization': 'Bearer ${session.accessToken}',
+      ...AppEnvironment.sessionHeaders(session),
+    },
+  ).timeout(_timeout);
+
+  bool _matchesRelease(
+    ActivationSession session,
+    String platform,
+    Map<String, dynamic> data,
+  ) => session.environment == null ||
+      (data['environment'] == session.environment &&
+       data['api_base_url'] == session.apiBaseUrl &&
+       data['platform'] == platform);
 
   String? _r2PlatformName() {
     final targetPlatform = platformOverride ?? defaultTargetPlatform;
@@ -317,18 +351,14 @@ class SystemSyncEngine {
     exit(0);
   }
 
-  Future<void> _syncR2AppUpdate() async {
+  Future<void> _syncR2AppUpdate(ActivationSession session) async {
     final platformName = _r2PlatformName();
     if (platformName == null) return;
     try {
-      final endpoint = _apiUri(_updatePath, {
+      final reply = await _apiGet(session, _updatePath, {
         'app': 'kallah-pos',
         'platform': platformName,
       });
-      final reply = await _client.get(endpoint, headers: {
-        'Accept': 'application/json',
-        ...AppEnvironment.envHeader,
-      }).timeout(_timeout);
       if (reply.statusCode == 404) {
         _cached.removeWhere((n) => n.id.startsWith('r2-app-update:'));
         return;
@@ -340,7 +370,10 @@ class SystemSyncEngine {
       }
       final data = Map<String, dynamic>.from(body['data'] as Map);
       _cached.removeWhere((n) => n.id.startsWith('r2-app-update:'));
-      if (data['release_available'] != true) return;
+      if (!_matchesRelease(session, platformName, data) ||
+          data['release_available'] != true) {
+        return;
+      }
       final version = data['version']?.toString().trim() ?? '';
       final versionCode = data['version_code'];
       final sha256 = data['sha256']?.toString().trim().toLowerCase() ?? '';
@@ -392,14 +425,11 @@ class SystemSyncEngine {
     _updateStatus = 'Checking release...';
     _emit(_inFlight);
     try {
-      final endpoint = _apiUri(_updatePath, {
+      final session = await _checkedSession();
+      final metaReply = await _apiGet(session, _updatePath, {
         'app': 'kallah-pos',
         'platform': platformName,
       });
-      final metaReply = await _client.get(endpoint, headers: {
-        'Accept': 'application/json',
-        ...AppEnvironment.envHeader,
-      }).timeout(_timeout);
       if (metaReply.statusCode < 200 || metaReply.statusCode >= 300) {
         throw StateError('Update metadata HTTP ${metaReply.statusCode}');
       }
@@ -414,7 +444,8 @@ class SystemSyncEngine {
       final sha256 = data['sha256']?.toString().trim().toLowerCase() ?? '';
       final versionCode = data['version_code'];
       final expectedSize = data['file_size_bytes'];
-      if (data['release_available'] != true ||
+      if (!_matchesRelease(session, platformName, data) ||
+          data['release_available'] != true ||
           !downloadUrl.startsWith('https://') ||
           sha256.length != 64 ||
           versionCode is! int ||
@@ -563,17 +594,9 @@ class SystemSyncEngine {
       }
       _emit(true);
       if (!active()) return false;
-      await _syncR2AppUpdate();
+      final session = await _checkedSession();
+      await _syncR2AppUpdate(session);
       if (!active()) return false;
-      final session = await sessionProvider();
-      final token = session.accessToken;
-      if (token == null ||
-          token.isEmpty ||
-          session.deviceUid != initialSession.deviceUid ||
-          session.branchUid != initialSession.branchUid ||
-          session.tenantUid != initialSession.tenantUid) {
-        throw StateError('System Sync identity mismatch');
-      }
       final args = <String, String>{'app_version': _installedVersion};
       // The server catalog digest also covers this branch's device/user
       // roster. A missing local roster forces a complete re-fetch even when
@@ -586,17 +609,7 @@ class SystemSyncEngine {
       if (_noticesRevision != null) {
         args['notices_revision'] = _noticesRevision!;
       }
-      final endpoint = _apiUri(_path, args);
-      final reply = await _client
-          .get(
-            endpoint,
-            headers: {
-              'Accept': 'application/json',
-              'Authorization': 'Bearer $token',
-              ...AppEnvironment.envHeader,
-            },
-          )
-          .timeout(_timeout);
+      final reply = await _apiGet(session, _path, args);
       if (reply.statusCode == 401 || reply.statusCode == 403) {
         lastFailure = 'http_${reply.statusCode}';
         if (active()) onSessionRejected();

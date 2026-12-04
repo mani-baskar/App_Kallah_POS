@@ -50,13 +50,11 @@ class ActivationPage extends StatefulWidget {
     super.key,
     required this.service,
     required this.onActivated,
-    this.onEnvironmentChanged,
     this.initialError,
   });
 
   final ActivationService service;
   final Future<void> Function(ActivationSession session) onActivated;
-  final Future<void> Function()? onEnvironmentChanged;
   final String? initialError;
 
   @override
@@ -115,7 +113,7 @@ class _ActivationPageState extends State<ActivationPage> {
       context: context,
       showDragHandle: true,
       builder: (sheetContext) {
-        return ValueListenableBuilder<KallahDbEnv>(
+        return ValueListenableBuilder<KallahDbEnv?>(
           valueListenable: AppEnvironment.current,
           builder: (context, activeEnv, _) {
             final colors = Theme.of(context).colorScheme;
@@ -127,66 +125,13 @@ class _ActivationPageState extends State<ActivationPage> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     Text(
-                      'Secret Settings — Database Environment',
+                      'Secret Settings',
                       style: Theme.of(context).textTheme.titleMedium?.copyWith(
                         fontWeight: FontWeight.w800,
                       ),
                     ),
-                    const SizedBox(height: 6),
-                    Text(
-                      'Select target database for API sync (same API endpoint).',
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: colors.onSurfaceVariant,
-                      ),
-                    ),
-                    const SizedBox(height: 14),
-                    for (final env in KallahDbEnv.values)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 8),
-                        child: ListTile(
-                          key: ValueKey('secret-env-${env.headerValue}'),
-                          selected: activeEnv == env,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12),
-                            side: BorderSide(
-                              color: activeEnv == env
-                                  ? colors.primary
-                                  : Theme.of(context).dividerColor,
-                            ),
-                          ),
-                          leading: Icon(
-                            activeEnv == env
-                                ? Icons.radio_button_checked
-                                : Icons.radio_button_off,
-                            color: activeEnv == env
-                                ? colors.primary
-                                : colors.onSurfaceVariant,
-                          ),
-                          title: Text(
-                            env.shortLabel,
-                            style: const TextStyle(fontWeight: FontWeight.w700),
-                          ),
-                          subtitle: Text(env.databaseName),
-                          onTap: () async {
-                            await AppEnvironment.setEnv(env);
-                            if (sheetContext.mounted) {
-                              Navigator.of(sheetContext).pop();
-                            }
-                            if (mounted) {
-                              ScaffoldMessenger.of(this.context).showSnackBar(
-                                SnackBar(
-                                  content: Text(
-                                    'Environment set to ${env.shortLabel} (${env.databaseName})',
-                                  ),
-                                ),
-                              );
-                            }
-                            if (widget.onEnvironmentChanged != null) {
-                              await widget.onEnvironmentChanged!();
-                            }
-                          },
-                        ),
-                      ),
+                    if (activeEnv != null)
+                      Text('Device environment: ${activeEnv.shortLabel}'),
                     const Divider(height: 20),
                     OutlinedButton.icon(
                       key: const ValueKey('secret-open-recovery'),
@@ -273,6 +218,15 @@ class _ActivationPageState extends State<ActivationPage> {
       final archiveDir = Directory(
         path.join(support.path, 'kallah_reset_archive_$ts'),
       );
+      final documents = await getApplicationDocumentsDirectory();
+      for (final directory in [
+        Directory(path.join(documents.path, 'kallah_media')),
+        Directory(path.join(support.path, 'voice_model')),
+      ]) {
+        if (await directory.exists()) {
+          await directory.rename('${directory.path}_reset_archive_$ts');
+        }
+      }
       for (final suffix in const ['', '-wal', '-shm', '-journal']) {
         final f = File('$dbPath$suffix');
         if (await f.exists()) {
@@ -283,6 +237,7 @@ class _ActivationPageState extends State<ActivationPage> {
         }
       }
       await SecureDeviceStore().clearForFreshSetup();
+      AppEnvironment.showSession(null);
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -413,7 +368,7 @@ class _ActivationPageState extends State<ActivationPage> {
       final session = await widget.service.activate(
         username: _username.text,
         password: _password.text,
-        licenseKey: formatKey('LC', _licenseKey.text),
+        licenseKey: _normalizedLicense(_licenseKey.text)!,
         deviceKey: formatKey('DA', _deviceKey.text),
       );
       await widget.onActivated(session);
@@ -427,6 +382,21 @@ class _ActivationPageState extends State<ActivationPage> {
 
   String? _required(String? value) {
     if (value == null || value.trim().isEmpty) return 'Required';
+    return null;
+  }
+
+  String? _normalizedLicense(String? raw) {
+    final value = (raw ?? '').trim().toUpperCase();
+    final compact = value.replaceAll('-', '');
+    if (RegExp(r'^[A-Z0-9]{8}$').hasMatch(compact)) {
+      return 'LC-${compact.substring(0, 4)}-${compact.substring(4)}';
+    }
+    if (RegExp(r'^(LC|LD|LT)[A-Z0-9]{8}$').hasMatch(compact)) {
+      return '${compact.substring(0, 2)}-${compact.substring(2, 6)}-${compact.substring(6)}';
+    }
+    if (RegExp(r'^[A-Z0-9]{4}(-[A-Z0-9]{4}){3}$').hasMatch(value)) {
+      return value;
+    }
     return null;
   }
 
@@ -582,13 +552,14 @@ class _ActivationPageState extends State<ActivationPage> {
                         TextFormField(
                           key: const ValueKey('activation-license-key'),
                           controller: _licenseKey,
-                          validator: _validateKey,
+                          validator: (value) =>
+                              _required(value) ??
+                              (_normalizedLicense(value) == null
+                                  ? 'Enter the full license key'
+                                  : null),
                           autocorrect: false,
                           enableSuggestions: false,
                           textCapitalization: TextCapitalization.characters,
-                          inputFormatters: const [
-                            _PrefixedKeyInputFormatter('LC'),
-                          ],
                           style: const TextStyle(
                             fontWeight: FontWeight.w700,
                             letterSpacing: 1.2,
@@ -597,8 +568,7 @@ class _ActivationPageState extends State<ActivationPage> {
                           decoration: _decoration(
                             label: 'License Key',
                             icon: Icons.vpn_key_outlined,
-                            prefixText: 'LC-',
-                            hintText: '____-____',
+                            hintText: 'LC-XXXX-XXXX',
                           ),
                         ),
                         const SizedBox(height: 13),

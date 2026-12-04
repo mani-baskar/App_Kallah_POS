@@ -664,8 +664,7 @@ final class VoiceModelStore {
     final session = sessionLoader != null
         ? await sessionLoader!()
         : await SecureDeviceStore().readActivation();
-    final token = session?.accessToken;
-    if (token == null || token.isEmpty) {
+    if (session == null || session.accessToken?.isNotEmpty != true) {
       return VoiceR2SyncSummary(
         uploadedSamples: 0,
         uploadedModel: false,
@@ -698,7 +697,7 @@ final class VoiceModelStore {
           final wavBytes = await wavFile.readAsBytes();
           final objectKey = await _uploadViaPresignedUrl(
             client: client,
-            token: token,
+            session: session,
             kind: 'sample',
             productId: sample.productId,
             filename: '${sample.sampleId}.wav',
@@ -723,7 +722,7 @@ final class VoiceModelStore {
           );
           final objectKey = await _uploadViaPresignedUrl(
             client: client,
-            token: token,
+            session: session,
             kind: 'model',
             productId: null,
             filename: 'latest.json',
@@ -762,22 +761,25 @@ final class VoiceModelStore {
 
   Future<String> _uploadViaPresignedUrl({
     required http.Client client,
-    required String token,
+    required ActivationSession session,
     required String kind,
     required String? productId,
     required String filename,
     required String contentType,
     required Uint8List bytes,
   }) async {
-    final signUri = AppEnvironment.apiBaseUri.resolve(_uploadUrlPath);
-    final signReply = await client
-        .post(
+    final signUri = AppEnvironment.endpoint(
+      AppEnvironment.sessionBase(session), _uploadUrlPath,
+    );
+    final signReply = await AppEnvironment.send(
+          client,
+          'POST',
           signUri,
           headers: {
             'Accept': 'application/json',
             'Content-Type': 'application/json',
-            'Authorization': 'Bearer $token',
-            ...AppEnvironment.envHeader,
+            'Authorization': 'Bearer ${session.accessToken}',
+            ...AppEnvironment.sessionHeaders(session),
           },
           body: jsonEncode({
             'kind': kind,

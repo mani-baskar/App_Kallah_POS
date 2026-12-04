@@ -27,10 +27,10 @@ class BackendTransport {
     this.refreshSession,
   }) : _client = client ?? http.Client(),
        _ownsClient = client == null,
-       base = base ?? AppEnvironment.apiBaseUri;
+       _baseOverride = base;
   final http.Client _client;
   final bool _ownsClient;
-  final Uri base;
+  final Uri? _baseOverride;
   final Future<ActivationSession> Function()? sessionProvider;
   final Future<ActivationSession> Function(ActivationSession)? refreshSession;
 
@@ -45,7 +45,8 @@ class BackendTransport {
   }) async {
     var current = await sessionProvider?.call() ?? session;
     void verifySession() {
-      if (current.tenantUid != session.tenantUid ||
+      if (!AppEnvironment.sameRoute(current, session) ||
+          current.tenantUid != session.tenantUid ||
           current.branchUid != session.branchUid ||
           current.deviceUid != session.deviceUid ||
           current.userId != session.userId ||
@@ -92,7 +93,8 @@ class BackendTransport {
     InstallationProof? proof,
     required int maxBytes,
   }) async {
-    final uri = base.resolve(path).replace(queryParameters: query);
+    final base = _baseOverride ?? AppEnvironment.sessionBase(session);
+    final uri = AppEnvironment.endpoint(base, path, query: query);
     if (uri.scheme != 'https' ||
         uri.origin != base.origin ||
         session.accessToken?.isNotEmpty != true ||
@@ -113,7 +115,7 @@ class BackendTransport {
     request.headers.addAll({
       'Accept': 'application/json',
       'Authorization': 'Bearer ${session.accessToken}',
-      ...AppEnvironment.envHeader,
+      ...AppEnvironment.sessionHeaders(session),
     });
     if (payload != null) {
       request.headers['Content-Type'] = 'application/json';

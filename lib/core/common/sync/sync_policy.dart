@@ -788,6 +788,18 @@ abstract final class KallahCrypto {
 /// Verifies Ed25519-signed envelopes (`<prefix>.<b64url_json>.<b64url_sig>`)
 /// locally against a pinned 32-byte public key. Fails closed if key is absent.
 class SignedEnvelopeVerifier {
+  factory SignedEnvelopeVerifier.forEnvironment(String? environment) {
+    return switch (environment) {
+      'dev' => SignedEnvelopeVerifier(
+        publicKeyHex: const String.fromEnvironment('KALLAH_LEASE_PUBLIC_KEY_HEX_DEV'),
+      ),
+      'tst' => SignedEnvelopeVerifier(
+        publicKeyHex: const String.fromEnvironment('KALLAH_LEASE_PUBLIC_KEY_HEX_TST'),
+      ),
+      _ => SignedEnvelopeVerifier(),
+    };
+  }
+
   SignedEnvelopeVerifier({String? publicKeyHex})
     : _publicKeyHex =
           (publicKeyHex ??

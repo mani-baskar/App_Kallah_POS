@@ -667,7 +667,7 @@ class _KallahAppState extends State<KallahApp>
     required String installationUid,
   }) {
     _provider.bindDatabase(database);
-    final verifier = SignedEnvelopeVerifier();
+    final verifier = SignedEnvelopeVerifier.forEnvironment(session.environment);
     final transport = verifier.configured
         ? BackendTransport(
             sessionProvider: _activationService.sessionForSync,
@@ -2760,14 +2760,6 @@ class _KallahAppState extends State<KallahApp>
                     service: _activationService,
                     initialError: _activationError,
                     onActivated: _completeActivation,
-                    onEnvironmentChanged: () async {
-                      if (!mounted) return;
-                      setState(() {
-                        _checkingActivation = true;
-                        _activationError = null;
-                      });
-                      await _restoreActivation();
-                    },
                   )
                 : _loading
                     ? _startupSplash()

@@ -8,6 +8,8 @@
 param(
     [switch]$SkipFlutterBuild,
     [switch]$PublishToR2,
+    [ValidateSet('prd', 'dev', 'tst')]
+    [string]$Environment = 'prd',
     [switch]$NoAutoBump,
     [switch]$ForceBump,
     [string]$R2WindowsDir = 'R:\app-updates\kallah-pos\windows',
@@ -24,11 +26,47 @@ $originalPubspecContent = $null
 $pubspecBumped = $false
 $publishSucceeded = $false
 
+$releaseEnvironment = $Environment.ToLowerInvariant()
+$r2Bucket = if ($releaseEnvironment -eq 'prd') { 'kallah' } else { "kallah-$releaseEnvironment" }
+$r2Remote = "r2:$r2Bucket/app-updates/kallah-pos/windows"
+$rcloneExe = $null
+if ($releaseEnvironment -ne 'prd') {
+    if ($SkipFlutterBuild) { throw 'DEV/TST installers require a fresh Flutter build.' }
+    if ($PSBoundParameters.ContainsKey('R2WindowsDir')) {
+        throw 'DEV/TST use their environment R2 bucket through rclone, without a mounted directory override.'
+    }
+    if (-not $PSBoundParameters.ContainsKey('LeasePublicKeyHex')) {
+        $LeasePublicKeyHex = [Environment]::GetEnvironmentVariable(
+            "KALLAH_LEASE_PUBLIC_KEY_HEX_$($releaseEnvironment.ToUpperInvariant())"
+        )
+    }
+    if ($LeasePublicKeyHex -notmatch '^[0-9a-fA-F]{64}$') {
+        throw "A 64-digit Ed25519 public key is required for the $releaseEnvironment build."
+    }
+    if ($PublishToR2) {
+        $rcloneCommand = Get-Command rclone.exe -ErrorAction SilentlyContinue
+        $rcloneExe = if ($null -ne $rcloneCommand) { $rcloneCommand.Source } else { 'C:\Tools\rclone\rclone.exe' }
+        if (-not (Test-Path -LiteralPath $rcloneExe -PathType Leaf)) {
+            throw 'rclone.exe is required for DEV/TST publishing.'
+        }
+    }
+}
+$leaseDefines = @()
+foreach ($keyEnvironment in @('prd', 'dev', 'tst')) {
+    $define = if ($keyEnvironment -eq 'prd') { 'KALLAH_LEASE_PUBLIC_KEY_HEX' } else {
+        "KALLAH_LEASE_PUBLIC_KEY_HEX_$($keyEnvironment.ToUpperInvariant())"
+    }
+    $value = if ($releaseEnvironment -eq $keyEnvironment) { $LeasePublicKeyHex } else {
+        [Environment]::GetEnvironmentVariable($define)
+    }
+    if ($value) { $leaseDefines += "--dart-define=$define=$($value.Trim())" }
+}
+
 try {
     if ($env:OS -ne 'Windows_NT') {
         throw 'Windows desktop installer must be built on Windows with Visual Studio C++ tools and Inno Setup 6.'
     }
-    if ($PublishToR2 -and -not (Test-Path -LiteralPath $R2WindowsDir -PathType Container)) {
+    if ($PublishToR2 -and $releaseEnvironment -eq 'prd' -and -not (Test-Path -LiteralPath $R2WindowsDir -PathType Container)) {
         throw "R2 mount folder not found: $R2WindowsDir. Mount the R: drive first and retry."
     }
     Set-Location -LiteralPath $repoRoot
@@ -74,9 +112,18 @@ try {
         $r2Build = 0
         $r2Display = $null
         $r2ManifestFile = Join-Path $R2WindowsDir 'latest.json'
-        if (Test-Path -LiteralPath $r2ManifestFile -PathType Leaf) {
+        $remoteManifest = $null
+        if ($releaseEnvironment -ne 'prd') {
+            $remoteManifest = & $rcloneExe cat "$r2Remote/latest.json" --s3-no-check-bucket
+            if ($LASTEXITCODE -notin @(0, 3, 4)) {
+                throw "Could not read $releaseEnvironment release metadata (rclone exit $LASTEXITCODE)."
+            }
+        } elseif (Test-Path -LiteralPath $r2ManifestFile -PathType Leaf) {
+            $remoteManifest = Get-Content -LiteralPath $r2ManifestFile -Raw
+        }
+        if ($remoteManifest) {
             try {
-                $r2Json = Get-Content -LiteralPath $r2ManifestFile -Raw | ConvertFrom-Json
+                $r2Json = ($remoteManifest -join [Environment]::NewLine) | ConvertFrom-Json
                 if ($null -ne $r2Json.version -and "$($r2Json.version)" -match '^(\d+)\.(\d+)') {
                     $r2VerKey = ([int]$Matches[1] * 10) + [int]$Matches[2]
                     $r2Display = "$($r2Json.version)"
@@ -194,9 +241,7 @@ try {
         if ($LASTEXITCODE -ne 0) { throw "flutter pub get failed ($LASTEXITCODE)." }
 
         $flutterBuildArgs = @('build', 'windows', '--release', '--no-pub')
-        if (-not [string]::IsNullOrWhiteSpace($LeasePublicKeyHex)) {
-            $flutterBuildArgs += "--dart-define=KALLAH_LEASE_PUBLIC_KEY_HEX=$LeasePublicKeyHex"
-        }
+        $flutterBuildArgs += $leaseDefines
 
         $buildTimer = [System.Diagnostics.Stopwatch]::StartNew()
         & $flutterExe @flutterBuildArgs
@@ -273,6 +318,7 @@ try {
 
     # Exact Cloudflare R2 app-update API manifest contract (app/modules/app_updates/service.py).
     $manifest = [ordered]@{
+        environment   = $releaseEnvironment
         version       = $displayVersion
         version_code  = $buildNumber
         installer_key = $r2ObjectKey
@@ -288,7 +334,19 @@ try {
         $utf8NoBom
     )
 
-    if ($PublishToR2) {
+    if ($PublishToR2 -and $releaseEnvironment -ne 'prd') {
+        $destination = "r2:$r2Bucket/$r2ObjectKey"
+        & $rcloneExe copyto $readyArtifact $destination --immutable --s3-no-check-bucket
+        if ($LASTEXITCODE -ne 0) { throw "Installer upload failed for $r2Bucket." }
+        $hashResult = & $rcloneExe hashsum sha256 $destination --download
+        if ($LASTEXITCODE -ne 0 -or ($hashResult -join ' ') -notmatch "^$readyHash\s") {
+            throw 'Published installer SHA-256 verification failed. The release manifest was not changed.'
+        }
+        & $rcloneExe copyto $manifestPath "$r2Remote/latest.json" --s3-no-check-bucket
+        if ($LASTEXITCODE -ne 0) { throw "Manifest upload failed for $r2Bucket." }
+        $publishSucceeded = $true
+        Write-Host "PUBLISHED TO $r2Bucket ($releaseEnvironment), build $buildNumber" -ForegroundColor Green
+    } elseif ($PublishToR2) {
         Write-Host ''
         Write-Host "Publishing Windows release directly to R2 mount ($R2WindowsDir)..." -ForegroundColor Cyan
         $r2ReleasesDir = Join-Path $R2WindowsDir 'releases'
@@ -319,7 +377,7 @@ try {
     } else {
         Write-Host ''
         Write-Host 'BUILD COMPLETE - MANUAL R2 UPLOAD FILES (WINDOWS)' -ForegroundColor Green
-        Write-Host 'Bucket:          kallah'
+        Write-Host "Bucket:          $r2Bucket"
         Write-Host "Installer local: $readyArtifact ($sizeMb MB)"
         Write-Host "Installer R2:    $r2ObjectKey"
         Write-Host "Manifest local:  $manifestPath"

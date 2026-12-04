@@ -6,6 +6,27 @@ Run from the APP repository root on Windows, branch `v1.0.1`:
 git pull origin v1.0.1
 ```
 
+## DEV and TST release channels
+
+Pass `-Environment dev` or `-Environment tst` to either build script. DEV
+publishes to `kallah-dev`, TST publishes to `kallah-tst`, and the existing
+PRD flow uses `kallah`. Nonproduction publishing uses the configured
+`r2` rclone remote and the selected bucket name. It verifies the uploaded
+installer hash before publishing its environment-marked `latest.json`.
+
+Set the matching Ed25519 **public** key variable
+`KALLAH_LEASE_PUBLIC_KEY_HEX_DEV` or `KALLAH_LEASE_PUBLIC_KEY_HEX_TST`
+before building a nonproduction release. Include both variables when the
+same installer will be used to activate devices in both environments.
+
+```powershell
+powershell.exe -NoProfile -File ".ai\Scripts\Build_Android_R2.ps1" -Target Phone -Environment dev -PublishToR2
+powershell.exe -NoProfile -File ".ai\Scripts\Build_Windows_R2.ps1" -Environment tst -PublishToR2
+```
+
+Omit `-PublishToR2` for local artifacts. Publish a DEV/TST build after
+its matching API and device activation are available.
+
 ## 1-Click Direct Publish to Mounted R2 Drive (`R:\`)
 
 Double-click directly in Windows Explorer (requires `R:` bucket mount):

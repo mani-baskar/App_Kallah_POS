@@ -1,5 +1,22 @@
 # KALLAH POS — Project Context & Decisions
 
+## 2026-12-04 – Environment-bound POS source
+
+License prefixes `LD` and `LT` select the approved DEV and TST API URLs.
+Activation verifies the server identity before saving its route with the
+session in protected storage. Old unmarked licenses continue through the
+legacy endpoint, and existing activation records retain their legacy DB
+header. Changing environments requires the confirmed fresh setup flow,
+which archives the old DB, media and voice files.
+
+System Sync, v2 business and infrastructure exchange, media and voice use
+the authenticated session route. DEV/TST updates require a device session
+and matching platform and environment release metadata. Signed offline
+leases use the corresponding embedded public key. Android and Windows
+build scripts preserve the production installer paths and support separate
+DEV/TST buckets. No SQLite schema change or hosting rollout is part of
+this source update. Run the hosting and real-device checks before promotion.
+
 **Repository:** https://github.com/mani-baskar/App_Kallah_POS
 **Working branch:** `v1.0.1` ONLY
 **Updated:** 2026-11-18

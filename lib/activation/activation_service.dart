@@ -48,7 +48,7 @@ class ActivationService {
     Uri? baseUri,
   })  : _secureStore = secureStore ?? SecureDeviceStore(),
         _client = client ?? http.Client(),
-        _baseUri = baseUri ?? AppEnvironment.apiBaseUri;
+        _baseUriOverride = baseUri;
 
   static const String _activationPath = '/api/v1/devices/activate';
   static const String _deviceStatusPath = '/api/v1/devices/status';
@@ -67,7 +67,13 @@ class ActivationService {
 
   final SecureDeviceStore _secureStore;
   final http.Client _client;
-  final Uri _baseUri;
+  final Uri? _baseUriOverride;
+  Uri _route(ActivationSession session, String path, {Map<String, String>? query}) =>
+      AppEnvironment.endpoint(
+        _baseUriOverride ?? AppEnvironment.sessionBase(session),
+        path,
+        query: query,
+      );
   Future<void> _sessionOperation = Future<void>.value();
   HostedBranchDetails? _verifiedBranchDetails;
 
@@ -90,9 +96,14 @@ class ActivationService {
 
   Future<ActivationSession?> restoreSession() async {
     final session = await _secureStore.readActivation();
-    if (session == null) return null;
-    if (!session.expiresAt.isAfter(DateTime.now().toUtc())) return null;
-    return session;
+    if (session == null || !session.expiresAt.isAfter(DateTime.now().toUtc())) {
+      AppEnvironment.showSession(null);
+      return null;
+    }
+    final bound = AppEnvironment.pinLegacySession(session);
+    AppEnvironment.sessionBase(bound);
+    AppEnvironment.showSession(bound);
+    return bound;
   }
 
   Future<ActivationSession> activate({
@@ -113,19 +124,36 @@ class ActivationService {
     final activationRequestId = SecureDeviceStore.generateUuidV4();
     ActivationSession? existingSession;
     try {
-      existingSession = await _secureStore.readActivation();
+      final saved = await _secureStore.readActivation();
+      existingSession = saved == null ? null : AppEnvironment.pinLegacySession(saved);
     } catch (_) {
       // Ignore unreadable legacy record during fresh activation.
     }
+    final marked = AppEnvironment.licenseEnvironment(licenseKey);
+    final existingEnvironment = KallahDbEnv.tryParse(existingSession?.environment);
+    if (existingSession != null && marked != null && marked != existingEnvironment) {
+      throw const ActivationException(
+        'Reset the local device setup before activating in a different environment.',
+      );
+    }
+    final expectedEnvironment = marked ?? existingEnvironment;
+    final base = _baseUriOverride ??
+        (expectedEnvironment == null
+            ? AppEnvironment.legacyBaseUri
+            : AppEnvironment.approvedBase(expectedEnvironment));
     final registeredDeviceId = int.tryParse(existingSession?.deviceUid ?? '');
 
-    final response = await _client
-        .post(
-          _baseUri.resolve(_activationPath),
+    final response = await AppEnvironment.send(
+          _client,
+          'POST',
+          AppEnvironment.endpoint(base, _activationPath),
           headers: {
             'Accept': 'application/json',
             'Content-Type': 'application/json',
-            ...AppEnvironment.envHeader,
+            if (expectedEnvironment != null)
+              'X-Kallah-Env': expectedEnvironment.headerValue
+            else if (existingSession != null)
+              ...AppEnvironment.sessionHeaders(existingSession),
           },
           body: jsonEncode({
             'email': username.trim(),
@@ -176,6 +204,16 @@ class ActivationService {
         _serverMessage(root, data),
         statusCode: response.statusCode,
       );
+    }
+
+    final reportedEnvironment = KallahDbEnv.tryParse(data['environment'] as String?);
+    if (expectedEnvironment != null || data.containsKey('environment') ||
+        data.containsKey('api_base_url')) {
+      final expected = expectedEnvironment ?? KallahDbEnv.prd;
+      if (reportedEnvironment != expected ||
+          data['api_base_url'] != AppEnvironment.approvedBase(expected).toString()) {
+        throw const ActivationException('Hosting activation environment could not be verified.');
+      }
     }
 
     final tenantUid = _readId(data, const ['tenant_uid', 'tenant_id']);
@@ -265,12 +303,23 @@ class ActivationService {
       accessTokenExpiresAt: _readTokenExpiry(data['expires_in']),
       offlineLease: _readString(data, const ['offline_lease']),
       offlineLeaseExpiresAt: _readExpiry(data['offline_lease_expires_at']),
+      environment: reportedEnvironment?.headerValue,
+      apiBaseUrl: reportedEnvironment == null
+          ? AppEnvironment.legacyBaseUri.toString()
+          : AppEnvironment.approvedBase(reportedEnvironment).toString(),
+      legacyEnvironment: reportedEnvironment == null
+          ? existingSession?.legacyEnvironment
+          : null,
     );
   }
 
 
-  Future<void> persistSession(ActivationSession session) =>
-      _withSession(() => _secureStore.saveActivation(session));
+  Future<void> persistSession(ActivationSession session) => _withSession(() async {
+    final bound = AppEnvironment.pinLegacySession(session);
+    AppEnvironment.sessionBase(bound);
+    await _secureStore.saveActivation(bound);
+    AppEnvironment.showSession(bound);
+  });
 
   // Keep sync requests on the current verified/rotated bearer token.
   // The worker never stores activation secrets in SQLite.
@@ -283,7 +332,8 @@ class ActivationService {
     ActivationSession rejected,
   ) => _withSession(() async {
     final current = await _sessionWithFreshAccessToken();
-    if (current.tenantUid != rejected.tenantUid ||
+    if (!AppEnvironment.sameRoute(current, rejected) ||
+        current.tenantUid != rejected.tenantUid ||
         current.branchUid != rejected.branchUid ||
         current.deviceUid != rejected.deviceUid ||
         current.userId != rejected.userId ||
@@ -321,7 +371,11 @@ class ActivationService {
     if (preferStoredSession) {
       try {
         final stored = await _secureStore.readActivation();
-        if (stored != null) latest = stored;
+        if (stored != null &&
+            AppEnvironment.sameRoute(stored, session) &&
+            stored.databaseKey == session.databaseKey) {
+          latest = stored;
+        }
       } catch (_) {
         // Fall back to caller-provided session if secure storage read fails.
       }
@@ -348,6 +402,7 @@ class ActivationService {
         response = await _getDeviceStatus(current);
         data = _responseData(response, 'Device status');
       }
+      _requireBoundEnvironment(current, data);
 
       final currentUser = _currentUser(data);
       final rawUserId = currentUser['user_id'];
@@ -461,6 +516,7 @@ class ActivationService {
         offlineLeaseExpiresAt: leaseExpiry,
       );
       await _secureStore.saveActivation(verified);
+      AppEnvironment.showSession(verified);
       return verified;
     } on SocketException {
       return _useCachedOfflineLease(latest);
@@ -491,14 +547,24 @@ class ActivationService {
     if (token == null || token.isEmpty) {
       throw const ActivationException('Access token இல்லை.');
     }
-    return _client.get(
-      _baseUri.resolve(_deviceStatusPath),
+    return AppEnvironment.send(
+      _client,
+      'GET',
+      _route(session, _deviceStatusPath),
       headers: {
         'Accept': 'application/json',
         'Authorization': 'Bearer $token',
-        ...AppEnvironment.envHeader,
+        ...AppEnvironment.sessionHeaders(session),
       },
     ).timeout(const Duration(seconds: 15));
+  }
+
+  void _requireBoundEnvironment(ActivationSession session, Map<String, dynamic> data) {
+    if (session.environment != null &&
+        (data['environment'] != session.environment ||
+         data['api_base_url'] != session.apiBaseUrl)) {
+      throw const ActivationException('Hosting device environment did not match its activation.');
+    }
   }
 
   ActivationSession _useCachedOfflineLease(ActivationSession session) {
@@ -531,12 +597,14 @@ class ActivationService {
       );
     }
 
-    final response = await _client.post(
-      _baseUri.resolve(_refreshPath),
+    final response = await AppEnvironment.send(
+      _client,
+      'POST',
+      _route(session, _refreshPath),
       headers: {
         'Accept': 'application/json',
         'Content-Type': 'application/json',
-        ...AppEnvironment.envHeader,
+        ...AppEnvironment.sessionHeaders(session),
       },
       body: jsonEncode({
         'refresh_token': refreshToken,
@@ -606,23 +674,25 @@ class ActivationService {
         'Saved POS identity இல்லை. Admin recovery-க்கு original device identity தேவை.',
       );
     }
-    return (session: saved, instanceId: instanceId);
+    return (session: AppEnvironment.pinLegacySession(saved), instanceId: instanceId);
   }
 
   Future<SecretAccessChallenge> requestSecretAccess({
     bool recovery = false,
   }) async {
     final identity = await _secretAccessIdentity(recovery);
-    final response = await _client
-        .post(
-          _baseUri.resolve(
+    final response = await AppEnvironment.send(
+          _client,
+          'POST',
+          _route(
+            identity.session,
             recovery ? _secretRecoveryRequestPath : _secretAccessRequestPath,
           ),
           headers: {
             'Accept': 'application/json',
             'Content-Type': 'application/json',
             'Authorization': 'Bearer ${identity.session.accessToken}',
-            ...AppEnvironment.envHeader,
+            ...AppEnvironment.sessionHeaders(identity.session),
           },
           body: jsonEncode({
             'purpose': 'secret_page',
@@ -656,16 +726,18 @@ class ActivationService {
     }
 
     final identity = await _secretAccessIdentity(recovery);
-    final response = await _client
-        .post(
-          _baseUri.resolve(
+    final response = await AppEnvironment.send(
+          _client,
+          'POST',
+          _route(
+            identity.session,
             recovery ? _secretRecoveryVerifyPath : _secretAccessVerifyPath,
           ),
           headers: {
             'Accept': 'application/json',
             'Content-Type': 'application/json',
             'Authorization': 'Bearer ${identity.session.accessToken}',
-            ...AppEnvironment.envHeader,
+            ...AppEnvironment.sessionHeaders(identity.session),
           },
           body: jsonEncode({
             'request_id': requestId,
@@ -711,23 +783,20 @@ class ActivationService {
     var session = await _sessionWithFreshAccessToken();
 
     Future<http.Response> send(ActivationSession current) {
-      final resolved = _baseUri.resolve(path);
-      final uri = query == null || query.isEmpty
-          ? resolved
-          : resolved.replace(queryParameters: query);
+      final uri = _route(current, path, query: query);
       final headers = <String, String>{
         'Accept': 'application/json',
         'Authorization': 'Bearer ${current.accessToken}',
-        ...AppEnvironment.envHeader,
+        ...AppEnvironment.sessionHeaders(current),
         if (body != null) 'Content-Type': 'application/json',
       };
       final encoded = body == null ? null : jsonEncode(body);
-      return switch (method.toUpperCase()) {
-        'GET' => _client.get(uri, headers: headers),
-        'POST' => _client.post(uri, headers: headers, body: encoded),
-        'PUT' => _client.put(uri, headers: headers, body: encoded),
-        _ => throw ArgumentError('Unsupported HTTP method: $method'),
-      }.timeout(const Duration(seconds: 20));
+      final verb = method.toUpperCase();
+      if (!const {'GET', 'POST', 'PUT'}.contains(verb)) {
+        throw ArgumentError('Unsupported HTTP method: $method');
+      }
+      return AppEnvironment.send(_client, verb, uri, headers: headers, body: encoded)
+          .timeout(const Duration(seconds: 20));
     }
 
     var response = await send(session);
@@ -749,6 +818,9 @@ class ActivationService {
       );
     }
 
+    session = AppEnvironment.pinLegacySession(session);
+    AppEnvironment.sessionBase(session);
+
     // Older saved sessions did not persist device_id. Recover it from the
     // authenticated status endpoint, refreshing first if the access token expired.
     if (session.deviceUid == null) {
@@ -769,6 +841,7 @@ class ActivationService {
         statusData = _responseData(statusResponse, 'Device session');
       }
       final deviceId = _readId(statusData, const ['device_id']);
+      _requireBoundEnvironment(session, statusData);
       if (deviceId == null) {
         throw const ActivationException(
           'Hosting API device ID வழங்கவில்லை. மீண்டும் activate செய்யவும்.',

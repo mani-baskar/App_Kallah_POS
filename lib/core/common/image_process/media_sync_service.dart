@@ -43,7 +43,7 @@ class MediaSyncService {
     Uri? baseUri,
   }) : _engine = engine ?? ImageProcessEngine.instance,
        _httpClientFactory = httpClientFactory ?? http.Client.new,
-       _baseUri = baseUri ?? AppEnvironment.apiBaseUri {
+       _baseUriOverride = baseUri {
     _registerEngineHooks();
   }
 
@@ -51,7 +51,7 @@ class MediaSyncService {
 
   final ImageProcessEngine _engine;
   final http.Client Function() _httpClientFactory;
-  final Uri _baseUri;
+  final Uri? _baseUriOverride;
 
   Future<ActivationSession> Function()? _sessionProvider;
   Future<MediaSyncSummary>? _inFlight;
@@ -88,19 +88,29 @@ class MediaSyncService {
     });
   }
 
-  Uri _endpoint(String path, [Map<String, String>? queryParameters]) =>
-      _baseUri.replace(
-        path: path,
-        queryParameters: (queryParameters == null || queryParameters.isEmpty)
-            ? null
-            : queryParameters,
-      );
-
-  Map<String, String> _authHeaders(String accessToken) => {
-    'Authorization': 'Bearer $accessToken',
-    'Accept': 'application/json',
-    'Content-Type': 'application/json',
-  };
+  Future<http.Response> _api(
+    http.Client client,
+    ActivationSession session,
+    String method,
+    String path, {
+    Map<String, String>? query,
+    String? body,
+  }) => AppEnvironment.send(
+    client,
+    method,
+    AppEnvironment.endpoint(
+      _baseUriOverride ?? AppEnvironment.sessionBase(session),
+      path,
+      query: query,
+    ),
+    headers: {
+      'Authorization': 'Bearer ${session.accessToken}',
+      'Accept': 'application/json',
+      if (body != null) 'Content-Type': 'application/json',
+      ...AppEnvironment.sessionHeaders(session),
+    },
+    body: body,
+  ).timeout(const Duration(seconds: 20));
 
   void _log(String message) {
     developer.log(message, name: 'Kallah.MediaSync');
@@ -210,10 +220,8 @@ class MediaSyncService {
           final originalBytes = await File(origPath).readAsBytes();
           final ext = meta.activeExtension.isEmpty ? 'jpg' : meta.activeExtension;
 
-          final uploadResp = await client
-              .post(
-                _endpoint('/api/v1/media/upload-url'),
-                headers: _authHeaders(token),
+          final uploadResp = await _api(
+                client, session, 'POST', '/api/v1/media/upload-url',
                 body: jsonEncode({
                   'entity_kind': meta.entityKind,
                   'entity_uid': meta.entityUid,
@@ -222,8 +230,7 @@ class MediaSyncService {
                   'extension': ext,
                   'size_bytes': originalBytes.length,
                 }),
-              )
-              .timeout(const Duration(seconds: 20));
+              );
           final uploadData = _decodeApiData(uploadResp);
           final objectKey = uploadData['object_key']?.toString() ?? '';
           final alreadyExists = uploadData['already_exists'] == true;
@@ -275,13 +282,10 @@ class MediaSyncService {
       }
 
       if (manifestBatch.isNotEmpty) {
-        final upsertResp = await client
-            .post(
-              _endpoint('/api/v1/media/manifest'),
-              headers: _authHeaders(token),
+        final upsertResp = await _api(
+                client, session, 'POST', '/api/v1/media/manifest',
               body: jsonEncode({'entries': manifestBatch}),
-            )
-            .timeout(const Duration(seconds: 20));
+            );
         _decodeApiData(upsertResp);
         for (final synced in uploadedItems) {
           await _engine.markSynced(
@@ -294,12 +298,9 @@ class MediaSyncService {
       }
 
       // 2. PULL: inspect branch manifest and download missing newer originals.
-      final pullResp = await client
-          .get(
-            _endpoint('/api/v1/media/manifest'),
-            headers: _authHeaders(token),
-          )
-          .timeout(const Duration(seconds: 20));
+      final pullResp = await _api(
+                client, session, 'GET', '/api/v1/media/manifest',
+          );
       final pullData = _decodeApiData(pullResp);
       final rawEntries = (pullData['entries'] as List?) ?? const [];
 
@@ -359,10 +360,8 @@ class MediaSyncService {
 
         if (remoteKey.isEmpty) continue;
         try {
-          final dlInfoResp = await client
-              .post(
-                _endpoint('/api/v1/media/download-url'),
-                headers: _authHeaders(token),
+          final dlInfoResp = await _api(
+                client, session, 'POST', '/api/v1/media/download-url',
                 body: jsonEncode({'object_key': remoteKey}),
               )
               .timeout(const Duration(seconds: 20));
@@ -448,16 +447,14 @@ class MediaSyncService {
     }
     final client = _httpClientFactory();
     try {
-      final resp = await client
-          .get(
-            _endpoint('/api/v1/media/catalog/search', {
+      final resp = await _api(
+                client, session, 'GET', '/api/v1/media/catalog/search',
+                query: {
               'kind': entityKind.toLowerCase(),
               'q': query.trim(),
               'limit': '$limit',
-            }),
-            headers: _authHeaders(token),
-          )
-          .timeout(const Duration(seconds: 20));
+            },
+          );
       final data = _decodeApiData(resp);
       final rawItems = (data['items'] as List?) ?? const [];
       return rawItems

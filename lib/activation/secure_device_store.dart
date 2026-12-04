@@ -22,6 +22,9 @@ class ActivationSession {
     this.offlineLeaseExpiresAt,
     this.userId,
     this.roleCode,
+    this.environment,
+    this.apiBaseUrl,
+    this.legacyEnvironment,
   });
 
   final String username;
@@ -39,6 +42,9 @@ class ActivationSession {
   final DateTime? offlineLeaseExpiresAt;
   final int? userId;
   final String? roleCode;
+  final String? environment;
+  final String? apiBaseUrl;
+  final String? legacyEnvironment;
 
   ActivationSession copyWith({
     String? accessToken,
@@ -51,6 +57,8 @@ class ActivationSession {
     DateTime? offlineLeaseExpiresAt,
     int? userId,
     String? roleCode,
+    String? apiBaseUrl,
+    String? legacyEnvironment,
     DateTime? expiresAt,
   }) =>
       ActivationSession(
@@ -71,6 +79,9 @@ class ActivationSession {
             offlineLeaseExpiresAt ?? this.offlineLeaseExpiresAt,
         userId: userId ?? this.userId,
         roleCode: roleCode ?? this.roleCode,
+        environment: environment,
+        apiBaseUrl: apiBaseUrl ?? this.apiBaseUrl,
+        legacyEnvironment: legacyEnvironment ?? this.legacyEnvironment,
       );
 
   Map<String, Object?> toJson() => {
@@ -91,6 +102,9 @@ class ActivationSession {
             offlineLeaseExpiresAt?.toUtc().toIso8601String(),
         'user_id': userId,
         'role_code': roleCode,
+        'environment': environment,
+        'api_base_url': apiBaseUrl,
+        'legacy_environment': legacyEnvironment,
       };
 
   static ActivationSession? fromJson(Map<String, dynamic> json) {
@@ -141,6 +155,9 @@ class ActivationSession {
       offlineLeaseExpiresAt: _readStoredDate(json, 'offline_lease_expires_at'),
       userId: userId != null && userId > 0 ? userId : null,
       roleCode: roleCode,
+      environment: readString('environment'),
+      apiBaseUrl: readString('api_base_url'),
+      legacyEnvironment: readString('legacy_environment'),
     );
   }
   static DateTime? _readStoredDate(Map<String, dynamic> json, String key) {

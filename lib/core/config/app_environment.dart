@@ -1,67 +1,150 @@
 import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
-/// Target Hosting MariaDB sector selected via X-Kallah-Env on the single API.
-enum KallahDbEnv {
-  dev('dev', 'DEV', 'dnatechy_kallah'),
-  tst('tst', 'TST', 'dnatechy_kallah_tst'),
-  prd('prd', 'PRD', 'dnatechy_kallah_prd');
+import '../../activation/secure_device_store.dart';
 
-  const KallahDbEnv(this.headerValue, this.shortLabel, this.databaseName);
+enum KallahDbEnv {
+  dev('dev', 'DEV'),
+  tst('tst', 'TST'),
+  prd('prd', 'PRD');
+
+  const KallahDbEnv(this.headerValue, this.shortLabel);
 
   final String headerValue;
   final String shortLabel;
-  final String databaseName;
 
-  static KallahDbEnv fromValue(String? raw) {
-    final normalized = (raw ?? '').trim().toLowerCase();
+  static KallahDbEnv? tryParse(String? raw) {
+    final normalized = raw?.trim().toLowerCase();
     for (final env in values) {
       if (env.headerValue == normalized) return env;
     }
-    return KallahDbEnv.dev;
+    return null;
   }
 }
 
-/// Central environment config for KALLAH POS (single API + X-Kallah-Env DB switch).
 abstract final class AppEnvironment {
-  static const String _prefKey = 'kallah_db_env';
-
-  static final ValueNotifier<KallahDbEnv> current = ValueNotifier<KallahDbEnv>(
-    KallahDbEnv.fromValue(
-      const String.fromEnvironment('KALLAH_ENV', defaultValue: 'dev'),
-    ),
-  );
-
-  static Uri get apiBaseUri => Uri.parse(
+  static const _legacyPrefKey = 'kallah_db_env';
+  static final Uri legacyBaseUri = Uri.parse(
     const String.fromEnvironment(
       'KALLAH_API_BASE_URL',
       defaultValue: 'https://api.kallah.in',
     ),
   );
+  static final Uri _root = Uri.parse('https://api.kallah.in');
+  static KallahDbEnv _legacyEnvironment = KallahDbEnv.tryParse(
+    const String.fromEnvironment('KALLAH_ENV', defaultValue: 'dev'),
+  ) ?? KallahDbEnv.dev;
 
-  static Map<String, String> get envHeader => {
-    'X-Kallah-Env': current.value.headerValue,
-  };
+  static final ValueNotifier<KallahDbEnv?> _current = ValueNotifier(null);
+  static ValueListenable<KallahDbEnv?> get current => _current;
 
   static Future<void> load() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final saved = prefs.getString(_prefKey);
-      if (saved != null && saved.trim().isNotEmpty) {
-        current.value = KallahDbEnv.fromValue(saved);
-      }
+      _legacyEnvironment =
+          KallahDbEnv.tryParse(prefs.getString(_legacyPrefKey)) ?? _legacyEnvironment;
     } catch (_) {
-      // Fall back to compile-time KALLAH_ENV default.
+      // Retain the previous build default for legacy activation records.
     }
   }
 
-  static Future<void> setEnv(KallahDbEnv env) async {
-    current.value = env;
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(_prefKey, env.headerValue);
-    } catch (_) {
-      // In-memory switch still applies for the active session.
+  static KallahDbEnv? licenseEnvironment(String licenseKey) {
+    final prefix = licenseKey.trim().toUpperCase().split('-').first;
+    return switch (prefix) {
+      'LD' => KallahDbEnv.dev,
+      'LT' => KallahDbEnv.tst,
+      _ => null,
+    };
+  }
+
+  static Uri approvedBase(KallahDbEnv environment) => switch (environment) {
+    KallahDbEnv.dev => _root.replace(path: '/dev'),
+    KallahDbEnv.tst => _root.replace(path: '/tst'),
+    KallahDbEnv.prd => _root,
+  };
+
+  static void showSession(ActivationSession? session) {
+    _current.value = KallahDbEnv.tryParse(
+      session?.environment ?? session?.legacyEnvironment,
+    );
+  }
+
+  static ActivationSession pinLegacySession(ActivationSession session) {
+    if (session.apiBaseUrl != null) return session;
+    return session.copyWith(
+      apiBaseUrl: legacyBaseUri.toString(),
+      legacyEnvironment: _legacyEnvironment.headerValue,
+    );
+  }
+
+  static Uri sessionBase(ActivationSession session) {
+    final raw = session.apiBaseUrl;
+    final environment = KallahDbEnv.tryParse(session.environment);
+    if (session.environment != null && environment == null) {
+      throw StateError('Invalid saved activation environment');
     }
+    final approved = environment == null
+        ? legacyBaseUri
+        : approvedBase(environment);
+    if ((environment != null || raw != null) && raw != approved.toString()) {
+      throw StateError('Invalid saved activation API URL');
+    }
+    return approved;
+  }
+
+  static Map<String, String> sessionHeaders(ActivationSession session) {
+    final value = session.environment ??
+        session.legacyEnvironment ??
+        (session.apiBaseUrl == null ? _legacyEnvironment.headerValue : null);
+    if (value == null) return const {};
+    final parsed = KallahDbEnv.tryParse(value);
+    if (parsed == null) throw StateError('Invalid saved database environment');
+    return {'X-Kallah-Env': parsed.headerValue};
+  }
+
+  static bool sameRoute(ActivationSession first, ActivationSession second) =>
+      sessionBase(first) == sessionBase(second) &&
+      sessionHeaders(first)['X-Kallah-Env'] ==
+          sessionHeaders(second)['X-Kallah-Env'];
+
+  static Uri endpoint(
+    Uri base,
+    String path, {
+    Map<String, String>? query,
+  }) {
+    final relative = Uri.parse(path);
+    if (base.scheme != 'https' ||
+        base.host.isEmpty ||
+        base.hasQuery ||
+        base.hasFragment ||
+        base.userInfo.isNotEmpty ||
+        !path.startsWith('/api/v1/') ||
+        !relative.path.startsWith('/api/v1/') ||
+        relative.hasAuthority ||
+        relative.hasQuery ||
+        relative.hasFragment ||
+        path.split('/').map(Uri.decodeComponent).any(
+          (segment) => segment == '.' || segment == '..',
+        )) {
+      throw const FormatException('Invalid KALLAH API endpoint');
+    }
+    final prefix = base.path.endsWith('/')
+        ? base.path.substring(0, base.path.length - 1)
+        : base.path;
+    return base.replace(path: '$prefix${relative.path}', queryParameters: query);
+  }
+
+  static Future<http.Response> send(
+    http.Client client,
+    String method,
+    Uri uri, {
+    required Map<String, String> headers,
+    String? body,
+  }) async {
+    final request = http.Request(method, uri)..followRedirects = false;
+    request.headers.addAll(headers);
+    if (body != null) request.body = body;
+    return http.Response.fromStream(await client.send(request));
   }
 }
