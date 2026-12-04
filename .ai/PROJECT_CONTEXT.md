@@ -2411,3 +2411,33 @@ Direct runtime verification:
   deployment occurred. Live inventory import still awaits authoritative quotas.
 - Targeted two-file analysis: zero errors/warnings, 14 informational findings.
   Diff check passes. Permanent native rebuild/install verification follows.
+
+### Final installed-app status check - 2026-12-04
+
+The user reported they still could not complete workbook upload and requested
+an honest completion status. Fresh Computer Use inspection again showed the
+Owner phone Import page with the authoritative-quota error, not the previous
+unsendable-isolate exception. No import/export job had been recorded.
+
+- The Owner phone installed base.apk SHA256 exactly matches the final local
+  debug APK: 11fa37466aebd0d2590276f291e8f8d120200b5458de7ff7bd47e11b1cf0757f.
+  Its package update time is after source fix f291e77. The app was force-stopped
+  and relaunched without clearing data; it returned to the Owner dashboard,
+  rather than Activation. A further post-restart workbook retry is recorded
+  below only if actually completed; do not infer success from package identity.
+- The same APK was installed in place on Employee tablet emulator-5556 using
+  adb install -r -t (Success), then MainActivity was started. No role promotion,
+  data reset or quota override occurred.
+- Windows source checkout is at f291e77. A fresh release build rerun completed
+  successfully (exit 0, 52.7 seconds) and produced the existing Release folder's
+  KALLAH_POS.exe and assets. No installer, R2 publish or deployment was run.
+- End-to-end LIVE IMPORT IS NOT COMPLETE. Owner access and the parser crash are
+  fixed, but Hosting still must provide explicit units/categories/products
+  limits. The workbook's 121 products have not been saved on the live emulator.
+  Disposable-fixture import/reimport passing is not live-device acceptance.
+- Post-restart retry also reached validation: while the user interacted with
+  the Owner emulator, a fresh capture showed the upload busy indicator, then
+  another capture showed the same missing Hosting quotas message with no rows
+  saved. No isolate exception appeared. File picker selection itself was not
+  observed in this retry, so this is a validation-result observation, not a
+  claim that an unattended picker/save workflow completed.
