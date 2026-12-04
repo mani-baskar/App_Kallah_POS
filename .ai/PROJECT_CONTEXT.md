@@ -2561,3 +2561,70 @@ Final 3899fbd native builds - 2026-12-04:
   already in Owner emulator Downloads and final source/native APK are ready;
   final manual/observed import acceptance is the remaining step, not Hosting
   quota provisioning or an API deployment.
+
+
+## 2026-12-04 - Onboarding-format local Excel export
+
+User explicitly requested a separate Dart export engine and Export screen that
+exports SQLite content into the same onboarding workbook pages/columns, with
+complete-workbook and individual-page download. Existing autonomous completion
+and commit/push authorization applies. No new folders, dependencies or schema.
+
+Implementation:
+- NEW lib/features/administration/data_export_service.dart: DataExportService
+  reads a consistent local SQLite transaction after Administration export
+  feature/Owner-or-Manager authorization. Exports 00_START_HERE plus all 12 data
+  sheets, or 00 plus one selected sheet. Exact data-sheet names, column order and
+  required-field markers match .ai/KALLAH_Customer_Onboarding_v3.xlsx. Existing
+  import sheet/master/product column constants are reused (metadata exposure
+  was committed concurrently as 384cfbb; preserve that commit).
+- MODIFY lib/features/administration/data_management_page.dart: replaces the
+  eight legacy dataset/CSV selectors with full-workbook or numbered-sheet XLSX
+  selection, existing cross-platform FilePicker.saveFile and job history.
+  Old AdministrationService.exportDataset remains available for compatibility.
+- MODIFY test/administration_module_test.dart: two focused actual-SQLite tests
+  cover template headers, complete/single sheet, native numeric values,
+  leading-zero identities/phones/barcodes, formula-like text preservation,
+  tenant/branch isolation, denied export roles/features, stock and credit
+  allocation balances, legacy supplier terms, resources/assets, no business
+  outbox writes, redacted PREPARED history, clean foreign keys, and compatibility
+  with the existing onboarding parser after reviewing supported sheet actions.
+- Workbook ZIP/XML encoding runs in an isolate using a plain snapshot payload;
+  the database and widgets never cross the isolate boundary. Asset joins are
+  batched. No artificial row cap or silent truncation; Excel capacity failures
+  are explicit. Credentials/login names/security settings/raw JSON are excluded.
+
+Coverage and meaning (do not overclaim full database backup or import support):
+- 01 branch/contact/allowlisted settings; 02 branch roster/staff profiles;
+  03 tenant categories/global units; 04 branch-linked item master/prices;
+  05 CURRENT stock balance; 06 customers/groups/contacts/credit limits;
+  07 suppliers/terms/contacts; 08 CURRENT outstanding obligations net of
+  APPLY/REVERSE allocations; 09 tables; 10 cash session openings, posted
+  expenses and recurring schedules as separately labelled record types;
+  12 assets/equipment, purchase cost, supplier, custodian, warranty/AMC and
+  scheduled service date where stored. Non-deleted inactive records are kept.
+- 11_DISCOUNTS_OFFERS intentionally has headers only: there is no persistent
+  offer/promo master in the current SQLite schema. Applied invoice discounts
+  must not be invented as offers. Fields with no approved stored equivalent
+  remain blank. Financial year start is the configured month, documented in
+  the row notes. Original external SKU is not retained independently; exported
+  SKU and existing_product_code use the actual stored local item code.
+- All exported data rows start SKIP, so a snapshot cannot accidentally post
+  stock/credit/payroll entries. 00 explains that only 03/04 currently support
+  UPSERT import after review; other sheet mappings were not expanded here.
+  Current stock/dues are explicitly dated/labelled, not historical openings.
+- EXPORT audit records mean PREPARED, not proof that the user saved the picker
+  destination; cancellation remains correctly reported by the UI.
+
+Basic verification actually run:
+- Focused Flutter test --no-pub test/administration_module_test.dart
+  --plain-name 'Onboarding export': 2 passed.
+- Targeted Dart analyze on new service, export screen, existing import service
+  and administration test: 0 errors, 0 warnings; 14 pre-existing curly-brace
+  informational findings only. New service/screen have no analysis findings.
+- New service/screen and newly added test region formatted; legacy fixture/test
+  formatting preserved. git diff --check passed.
+- Native Android/Windows rebuilds and live save-picker/device downloads have
+  NOT been performed for this export change. Existing installed APKs from
+  3899fbd do not contain it; rebuild/restart the app before manual acceptance.
+- No API/Admin repository edits, live Hosting SQL, deployment or R2 publish.

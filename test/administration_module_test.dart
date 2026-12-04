@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'package:app_kallah_pos/core/database/app_database.dart';
 import 'package:app_kallah_pos/features/administration/data_import_service.dart';
+import 'package:app_kallah_pos/features/administration/data_export_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:excel/excel.dart';
 import 'package:cryptography/cryptography.dart' show Ed25519;
@@ -286,6 +287,349 @@ Uint8List _onboardingBytes() {
 }
 
 void main() {
+  test('Onboarding export uses template sheets and local scoped values', () async {
+    final fx = await _seedAdminFixture();
+    final importer = await _onboardingImporter(fx.db);
+    final raw = fx.raw;
+    final branchId =
+        (await raw.query('org_branches')).single['branch_id'] as int;
+    final now = DateTime.now().toUtc().millisecondsSinceEpoch - 1000;
+    await raw.insert('org_branches', {
+      'branch_id': 999,
+      'branch_uid': 'OTHER',
+      'tenant_uid': 'T1',
+      'branch_code': 'B99',
+      'name': 'Hidden branch',
+      'business_type': 'bakery',
+    });
+    await raw.update('org_users', {
+      'credential_reference': 'never-export-credential',
+    }, where: 'user_id=1');
+    await raw.insert('mst_units', {
+      'unit_id': 801,
+      'unit_uid': 'export-unit',
+      'unit_code': 'PCS',
+      'unit_name': 'Piece',
+      'decimal_precision': 0,
+    });
+    await raw.insert('mst_categories', {
+      'category_id': 801,
+      'category_uid': 'export-cat',
+      'tenant_uid': 'T1',
+      'category_code': 'CAKES',
+      'name': 'Cakes',
+    });
+    await raw.insert('mst_categories', {
+      'category_uid': 'hidden-cat',
+      'tenant_uid': 'T2',
+      'category_code': 'HIDDEN',
+      'name': 'Hidden tenant category',
+    });
+    await raw.insert('mst_items', {
+      'item_id': 801,
+      'item_uid': 'export-product',
+      'tenant_uid': 'T1',
+      'item_code': '00042',
+      'item_type': 'PRODUCT',
+      'item_name': '=Cake',
+      'category_id': 801,
+      'unit_id': 801,
+      'barcode': '00123456789',
+      'description': 'Real description',
+    });
+    await raw.insert('mst_items', {
+      'item_id': 802,
+      'item_uid': 'hidden-product',
+      'tenant_uid': 'T1',
+      'item_code': 'HIDDEN',
+      'item_type': 'PRODUCT',
+      'item_name': 'Hidden branch item',
+      'unit_id': 801,
+    });
+    await raw.insert('mst_branch_items', {
+      'branch_item_uid': 'export-price',
+      'branch_id': branchId,
+      'item_id': 801,
+      'selling_price_paise': 22550,
+      'cost_price_paise': 15025,
+      'reorder_level_milli': 1250,
+    });
+    await raw.insert('mst_branch_items', {
+      'branch_item_uid': 'hidden-price',
+      'branch_id': 999,
+      'item_id': 802,
+    });
+    await raw.insert('inv_stock_movements', {
+      'movement_uid': 'export-opening',
+      'branch_id': branchId,
+      'item_id': 801,
+      'reason': 'OPENING',
+      'qty_delta_milli': 5000,
+      'movement_at_ms': now,
+    });
+    await raw.insert('inv_stock_movements', {
+      'movement_uid': 'export-adjustment',
+      'branch_id': branchId,
+      'item_id': 801,
+      'reason': 'ADJUSTMENT',
+      'qty_delta_milli': -1250,
+      'movement_at_ms': now,
+    });
+    await raw.insert('inv_stock_movements', {
+      'movement_uid': 'future-adjustment',
+      'branch_id': branchId,
+      'item_id': 801,
+      'reason': 'ADJUSTMENT',
+      'qty_delta_milli': 1000,
+      'movement_at_ms': now + 86400000,
+    });
+    await raw.insert('mst_parties', {
+      'party_uid': 'export-party',
+      'tenant_uid': 'T1',
+      'branch_id': branchId,
+      'party_type': 'BOTH',
+      'party_name': 'Anitha',
+      'phone': '009844221100',
+      'address_json': 'Main road',
+    });
+    await raw.insert('mst_parties', {
+      'party_uid': 'hidden-party',
+      'tenant_uid': 'T1',
+      'branch_id': 999,
+      'party_type': 'CUSTOMER',
+      'party_name': 'Hidden customer',
+    });
+    await raw.insert('crd_obligations', {
+      'branch_id': branchId,
+      'record_uid': 'export-due',
+      'party_uid': 'export-party',
+      'side': 'RECEIVABLE',
+      'source_kind': 'OPENING',
+      'source_uid': 'old-due',
+      'principal_paise': 10000,
+      'issue_ms': now,
+      'currency': 'INR',
+      'state': 'OPEN',
+      'modified_at_ms': now,
+    });
+    await raw.insert('crd_allocations', {
+      'branch_id': branchId,
+      'record_uid': 'export-paid',
+      'obligation_uid': 'export-due',
+      'evidence_kind': 'PAYMENT',
+      'evidence_uid': 'paid',
+      'leg_no': 1,
+      'amount_paise': 2000,
+      'direction': 'APPLY',
+      'effective_ms': now,
+      'modified_at_ms': now,
+    });
+    await raw.insert('mst_party_terms', {
+      'branch_id': branchId,
+      'record_uid': 'terms',
+      'party_uid': 'export-party',
+      'side': 'CUSTOMER',
+      'valid_from_ms': now,
+      'limit_paise': 30000,
+      'state': 'ACTIVE',
+      'modified_at_ms': now,
+    });
+    await raw.insert('ops_document_steps', {
+      'branch_id': branchId,
+      'record_uid': 'sup-terms',
+      'step_kind': 'SUPPLIER_TERMS',
+      'party_uid': 'export-party',
+      'state': 'ACTIVE',
+      'request_key': 'export-terms',
+      'occurred_at_ms': now,
+      'modified_at_ms': now,
+      'note': jsonEncode({
+        'contact_person': 'Supplier contact',
+        'payment_terms': '15 days',
+        'credit_limit_paise': 50000,
+        'secret_token': 'never-export-json',
+      }),
+    });
+    await raw.insert('biz_resources', {
+      'resource_uid': 'export-table',
+      'branch_id': branchId,
+      'resource_type': 'TABLE',
+      'resource_code': 'T01',
+      'resource_name': 'Window table',
+      'details_json': jsonEncode({'area': 'Ground', 'capacity': 4}),
+    });
+    await raw.insert('biz_resources', {
+      'resource_uid': 'export-asset',
+      'branch_id': branchId,
+      'resource_type': 'EQUIPMENT',
+      'resource_code': 'E01',
+      'resource_name': 'Oven',
+      'details_json': jsonEncode({
+        'purchase_cost_paise': 1250050,
+        'supplier_uid': 'export-party',
+        'notes': 'Real asset',
+        'secret_token': 'never-export-json',
+      }),
+    });
+    await raw.insert('ops_asset_agreements', {
+      'branch_id': branchId,
+      'record_uid': 'warranty',
+      'resource_uid': 'export-asset',
+      'agreement_kind': 'WARRANTY',
+      'start_ms': now,
+      'end_ms': now + 86400000,
+      'state': 'ACTIVE',
+      'modified_at_ms': now,
+    });
+    await raw.insert('fin_cash_sessions', {
+      'cash_session_uid': 'export-session',
+      'branch_id': branchId,
+      'opening_paise': 100050,
+      'opened_at_ms': now,
+    });
+    await raw.insert('fin_expenses', {
+      'expense_uid': 'export-expense',
+      'branch_id': branchId,
+      'expense_no': 'EXP001',
+      'category_name': 'Rent',
+      'amount_paise': 500000,
+      'status': 'POSTED',
+      'occurred_at_ms': now,
+    });
+    final beforeQueue = await raw.query('syn_queue');
+    final beforeCommands = await raw.query('syn_replica_commands');
+    final export = await DataExportService(fx.db).exportWorkbook();
+    final book = Excel.decodeBytes(export.bytes);
+    final template = Excel.decodeBytes(
+      File('.ai/KALLAH_Customer_Onboarding_v3.xlsx').readAsBytesSync(),
+    );
+    expect(book.tables.keys.toList(), template.tables.keys.toList());
+    for (final name in DataExportService.sheets) {
+      expect(
+        book[name].rows.first.map((c) => c?.value.toString()).toList(),
+        template[name].rows.first.map((c) => c?.value.toString()).toList(),
+        reason: name,
+      );
+    }
+    Map<String, CellValue?> values(String name) => {
+      for (var i = 0; i < DataExportService.headers[name]!.length; i++)
+        DataExportService.headers[name]![i].replaceAll('*', ''):
+            book[name].rows[1][i]?.value,
+    };
+    final product = values('04_PRODUCTS_PRICING');
+    expect(book['04_PRODUCTS_PRICING'].rows, hasLength(2));
+    expect(product['product_name'], isA<TextCellValue>());
+    expect(product['product_name'].toString(), '=Cake');
+    expect(product['barcode'].toString(), '00123456789');
+    expect(product['existing_product_code'].toString(), '00042');
+    expect(product['selling_price_inr'], isA<DoubleCellValue>());
+    expect((product['selling_price_inr'] as DoubleCellValue).value, 225.5);
+    expect(
+      (values('05_OPENING_STOCK')['opening_qty'] as DoubleCellValue).value,
+      3.75,
+    );
+    expect(
+      num.parse(values('08_OPENING_DUES')['opening_amount_inr'].toString()),
+      80,
+    );
+    expect(
+      values('06_CUSTOMERS_GROUPS')['phone_e164'].toString(),
+      '009844221100',
+    );
+    expect(
+      num.parse(values('06_CUSTOMERS_GROUPS')['credit_limit_inr'].toString()),
+      300,
+    );
+    expect(
+      values('07_SUPPLIERS')['contact_person'].toString(),
+      'Supplier contact',
+    );
+    expect(
+      num.parse(values('07_SUPPLIERS')['credit_limit_inr'].toString()),
+      500,
+    );
+    expect(values('09_TABLES_RESOURCES')['seating_capacity'].toString(), '4');
+    expect(
+      (values('12_ASSETS_EQUIPMENT')['purchase_cost_inr'] as DoubleCellValue)
+          .value,
+      12500.5,
+    );
+    expect(book['10_CASH_EXPENSES'].rows, hasLength(3));
+    expect(book['11_DISCOUNTS_OFFERS'].rows, hasLength(1));
+    final allText = book.tables.values
+        .expand((s) => s.rows)
+        .expand((r) => r)
+        .map((c) => c?.value.toString())
+        .join('|');
+    for (final secret in [
+      'never-export-credential',
+      'never-export-json',
+      'Hidden branch item',
+      'Hidden customer',
+      'Hidden tenant category',
+    ]) {
+      expect(allText, isNot(contains(secret)));
+    }
+    expect(await raw.query('syn_queue'), beforeQueue);
+    expect(await raw.query('syn_replica_commands'), beforeCommands);
+    expect(await raw.rawQuery('PRAGMA foreign_key_check'), isEmpty);
+    final history = await AdministrationService(fx.db).loadDataJobHistory();
+    expect(history.first['entity_uid'], export.fileName);
+    expect(
+      jsonDecode(history.first['details_json'] as String)['state'],
+      'PREPARED',
+    );
+    final single = Excel.decodeBytes(
+      (await DataExportService(fx.db)
+              .exportWorkbook(sheetName: '04_PRODUCTS_PRICING'))
+          .bytes,
+    );
+    expect(single.tables.keys.toList(), [
+      '00_START_HERE',
+      '04_PRODUCTS_PRICING',
+    ]);
+    // The exported schema remains consumable by the existing onboarding parser
+    // after a deliberate review/change of the two supported sheets' actions.
+    for (final name in ['03_CATEGORIES_UNITS', '04_PRODUCTS_PRICING']) {
+      for (var r = 1; r < book[name].rows.length; r++) {
+        book[name].updateCell(
+          CellIndex.indexByColumnRow(columnIndex: 0, rowIndex: r),
+          TextCellValue('UPSERT'),
+        );
+      }
+    }
+    final draft = await importer.validateImportFile(
+      'export.xlsx',
+      Uint8List.fromList(book.encode()!),
+    );
+    expect(draft.valid, isTrue, reason: draft.errors.join('\n'));
+    expect(
+      draft.rows.where((r) => r.type == ImportType.products),
+      hasLength(1),
+    );
+  });
+
+  test('Onboarding export denies disabled feature and employee without business reads', () async {
+    final denied = await _seedAdminFixture(
+      disabledKeys: [AdminFunctionKeys.dataManagementExportBusinessData],
+    );
+    await expectLater(
+      DataExportService(denied.db).exportWorkbook(),
+      throwsA(isA<AdminAccessDeniedException>()),
+    );
+    expect(await denied.raw.query('sys_audit_events'), isEmpty);
+    final employee = await _seedAdminFixture(actorUserId: 2, deviceId: 92);
+    await expectLater(
+      DataExportService(employee.db).exportWorkbook(),
+      throwsA(isA<AdminAccessDeniedException>()),
+    );
+    expect(await employee.raw.query('sys_audit_events'), isEmpty);
+    await expectLater(
+      DataExportService(denied.db).exportWorkbook(sheetName: 'org_users'),
+      throwsArgumentError,
+    );
+  });
+
   test('Import Owner authorization reuses roster without legacy cache and denies revoked devices', () async {
     final fx = await _seedAdminFixture(seedImportDevicePolicy: false);
     final importer = DataImportService(fx.db);

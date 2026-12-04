@@ -5,6 +5,7 @@ import '../../core/common/controlling/controlling_engine.dart';
 import '../../core/database/app_database.dart';
 import 'data_import_page.dart';
 import 'data_import_service.dart';
+import 'data_export_service.dart';
 
 enum _DataTab { importData, exportHistory, qualityReview, v2Onboarding }
 
@@ -30,8 +31,7 @@ class DataManagementPage extends StatefulWidget {
 
 class _DataManagementPageState extends State<DataManagementPage> {
   _DataTab _tab = _DataTab.importData;
-  ImportType _exportType = ImportType.products;
-  bool _exportExcel = true;
+  String? _exportSheet;
   bool _busy = false;
   String? _statusMessage;
   String? _error;
@@ -68,10 +68,9 @@ class _DataManagementPageState extends State<DataManagementPage> {
       _statusMessage = null;
     });
     try {
-      final result = await _service.exportDataset(
-        _exportType,
-        asExcel: _exportExcel,
-      );
+      final result = await DataExportService(widget.database)
+          .exportWorkbook(sheetName: _exportSheet);
+      if (!mounted) return;
       final savedUri = await FilePicker.saveFile(
         dialogTitle: 'Save ${result.datasetTitle} export',
         fileName: result.fileName,
@@ -230,8 +229,8 @@ class _DataManagementPageState extends State<DataManagementPage> {
         Text('Export Business Data', style: theme.textTheme.titleMedium),
         const SizedBox(height: 6),
         Text(
-          'Export branch-scoped master records to CSV or Excel. Passwords, '
-          'encryption keys, tokens, and credential references are strictly excluded.',
+          'Download local SQLite data in the same sheet and column format as '
+          'the onboarding Excel workbook. Choose all pages or just one page.',
           style: theme.textTheme.bodySmall,
         ),
         const SizedBox(height: 12),
@@ -252,20 +251,29 @@ class _DataManagementPageState extends State<DataManagementPage> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  DropdownButtonFormField<ImportType>(
-                    initialValue: _exportType,
+                  DropdownButtonFormField<String>(
+                    initialValue: _exportSheet ?? 'ALL',
+                    isExpanded: true,
                     decoration: const InputDecoration(
-                      labelText: 'Dataset',
+                      labelText: 'Excel pages',
                       border: OutlineInputBorder(),
                     ),
                     items: [
-                      for (final t in ImportType.values)
-                        DropdownMenuItem(value: t, child: Text(t.title)),
+                      const DropdownMenuItem(
+                        value: 'ALL',
+                        child: Text('Complete workbook · All 12 pages'),
+                      ),
+                      for (final name in DataExportService.sheets)
+                        DropdownMenuItem(value: name, child: Text(name)),
                     ],
                     onChanged: _busy
                         ? null
                         : (v) {
-                            if (v != null) setState(() => _exportType = v);
+                            if (v != null) {
+                              setState(
+                                () => _exportSheet = v == 'ALL' ? null : v,
+                              );
+                            }
                           },
                   ),
                   const SizedBox(height: 12),
@@ -274,26 +282,24 @@ class _DataManagementPageState extends State<DataManagementPage> {
                     runSpacing: 8,
                     crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
-                      ChoiceChip(
-                        label: const Text('Excel (.xlsx)'),
-                        selected: _exportExcel,
-                        onSelected: _busy
-                            ? null
-                            : (_) => setState(() => _exportExcel = true),
-                      ),
-                      ChoiceChip(
-                        label: const Text('CSV (.csv)'),
-                        selected: !_exportExcel,
-                        onSelected: _busy
-                            ? null
-                            : (_) => setState(() => _exportExcel = false),
-                      ),
                       FilledButton.icon(
                         onPressed: (_busy || !canExport) ? null : _runExport,
                         icon: const Icon(Icons.download_outlined),
-                        label: Text(_busy ? 'Exporting...' : 'Export Dataset'),
+                        label: Text(
+                          _busy
+                              ? 'Preparing Excel...'
+                              : 'Download Excel (.xlsx)',
+                        ),
                       ),
                     ],
+                  ),
+                  const SizedBox(height: 10),
+                  Text(
+                    'Includes an instructions page and the selected data pages. '
+                    'Missing values stay blank; stock and dues show current balances. '
+                    'Rows use SKIP for review: read the instructions before re-importing. '
+                    'This workbook does not replace the full database backup.',
+                    style: theme.textTheme.bodySmall,
                   ),
                   if (!canExport) ...[
                     const SizedBox(height: 8),
