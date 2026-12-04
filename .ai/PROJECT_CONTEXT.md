@@ -2511,3 +2511,28 @@ Native checkpoint before this workbook follow-up:
   concurrent remote 5fd7f3b; those unrelated Admin-auth changes were preserved.
   API response behavior unchanged; no API deploy needed for local import.
 - Latest SKIP/PCS follow-up final native build and live save verification follow.
+
+Existing local product identity follow-up - 2026-12-04:
+- Final d124799 Android APK build passed (171.3s), SHA256
+  65008db005f27539844ece71cb4b9fb3b07a34ffb45c925b92b947ecd537da70;
+  both emulator in-place installs and MainActivity launches passed. Windows
+  release for the same source passed (153.3s). Owner activation was retained.
+- User-assisted real-device upload progressed beyond missing quotas and PCS
+  matching, then a fresh screenshot showed Product row 42: name already exists
+  with another identity; supply existing_product_code. No import job was saved.
+  This exposed a remaining mixed-catalogue gap that an empty product fixture
+  did not cover, rather than a successful live save.
+- Existing data_import_service.dart now reuses one unique tenant-local exact
+  trimmed/case-insensitive product-name match when neither explicit code nor
+  SKU-derived UID resolves. Keeps original item_id/item_uid/item_code. Explicit
+  identities remain authoritative, conflicting/ambiguous names and incompatible
+  item types remain rejected. Multiple workbook rows cannot bind one product.
+- Existing administration_module_test.dart now verifies stable identity across
+  changed workbook SKU and atomic ambiguous-name rejection. The actual workbook
+  fixture seeds both existing PCS and a manually created product under another
+  UID/code: 261 new plus 1 updated business records, 262 commands, 121 products,
+  safe reimport and clean FKs. Both focused checks pass (11s). Targeted two-file
+  analysis: zero errors/warnings, same 14 informational findings. Changed regions
+  formatted; diff check passes. No workbook/schema/API behavior change.
+- Native rebuild and real-device save for this product-identity correction are
+  pending at this checkpoint and must not be inferred from prior builds.

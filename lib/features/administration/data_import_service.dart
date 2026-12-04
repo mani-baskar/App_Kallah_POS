@@ -893,7 +893,7 @@ class DataImportService {
         }
         final uid = _sourceUid('item', d['sku']!);
         final code = d['existing_product_code']!;
-        final old = await _get(
+        var old = await _get(
           txn,
           'mst_items',
           code.isEmpty
@@ -904,17 +904,6 @@ class DataImportService {
         if (code.isNotEmpty && old == null) {
           throw StateError('Unknown existing product code: $code');
         }
-        if (!targetProducts.add((old?['item_uid'] as String?) ?? uid)) {
-          throw StateError(
-            'Product row ${row.line}: multiple rows resolve to the same product.',
-          );
-        }
-        if (old?['deleted_at_ms'] != null ||
-            (old != null && old['item_type'] != 'PRODUCT')) {
-          throw StateError(
-            'Product row ${row.line}: archived identity or incompatible product type.',
-          );
-        }
         final sameName = await txn.query(
           'mst_items',
           where: 'tenant_uid=? AND lower(trim(item_name))=? AND deleted_at_ms IS NULL',
@@ -923,9 +912,25 @@ class DataImportService {
             d['product_name']!.trim().toLowerCase(),
           ],
         );
+        // Manual/older imports may predate this workbook's SKU-derived UID.
+        // Reuse a unique local name only when no explicit identity was supplied.
+        if (old == null && code.isEmpty && sameName.length == 1) {
+          old = sameName.single;
+        }
         if (sameName.any((r) => r['item_id'] != old?['item_id'])) {
           throw StateError(
             'Product row ${row.line}: name already exists with another identity. Supply existing_product_code.',
+          );
+        }
+        if (old?['deleted_at_ms'] != null ||
+            (old != null && old['item_type'] != 'PRODUCT')) {
+          throw StateError(
+            'Product row ${row.line}: archived identity or incompatible product type.',
+          );
+        }
+        if (!targetProducts.add((old?['item_uid'] as String?) ?? uid)) {
+          throw StateError(
+            'Product row ${row.line}: multiple rows resolve to the same product.',
           );
         }
         await quota(ImportType.products, old != null);

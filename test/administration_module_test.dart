@@ -658,6 +658,54 @@ void main() {
     },
   );
 
+  test('Onboarding reuses unique local product names across SKU changes and rejects ambiguous names', () async {
+    final fx = await _seedAdminFixture(seedImportDevicePolicy: false);
+    final importer = await _onboardingImporter(fx.db);
+    final original = await importer.validateImportFile(
+      'first.xlsx',
+      _onboardingBytes(),
+    );
+    await importer.commit(
+      original,
+      bindToActiveBranch: true,
+      expectedBranchUid: 'B1',
+    );
+    final old = (await fx.raw.query('mst_items')).single;
+    final book = Excel.decodeBytes(_onboardingBytes());
+    book['04_PRODUCTS_PRICING'].updateCell(
+      CellIndex.indexByString('G2'),
+      TextCellValue('another-sku'),
+    );
+    final changed = await importer.validateImportFile(
+      'next.xlsx',
+      Uint8List.fromList(book.save()!),
+    );
+    final saved = await importer.commit(
+      changed,
+      bindToActiveBranch: true,
+      expectedBranchUid: 'B1',
+    );
+    expect(saved.added, 0);
+    expect(saved.updated, 4);
+    final after = (await fx.raw.query('mst_items')).single;
+    expect(after['item_id'], old['item_id']);
+    expect(after['item_uid'], old['item_uid']);
+    expect(after['item_code'], old['item_code']);
+    await fx.raw.insert('mst_items', {
+      'item_uid': 'ambiguous-item',
+      'tenant_uid': 'T1',
+      'item_code': 'ALT',
+      'item_name': after['item_name'],
+      'item_type': 'PRODUCT',
+      'unit_id': after['unit_id'],
+      'is_active': 1,
+    });
+    final before = (await fx.raw.query('syn_replica_commands')).length;
+    await expectLater(importer.preview(changed), throwsStateError);
+    expect(await fx.raw.query('syn_replica_commands'), hasLength(before));
+    expect(await fx.raw.query('mst_items'), hasLength(2));
+  });
+
   final actualWorkbook = Platform.environment['KALLAH_ONBOARDING_TEST_FILE'];
   if (actualWorkbook != null) {
     test('Actual 121 product onboarding saves mapped local records and portable commands', () async {
@@ -672,22 +720,43 @@ void main() {
       expect(draft.rows, hasLength(141));
       expect(draft.skipped, 16);
       expect(draft.skippedUnits, hasLength(1));
-      await fx.raw.insert('mst_units', {
+      final pcsId = await fx.raw.insert('mst_units', {
         'unit_uid': 'local-pcs',
         'unit_code': 'PCS',
         'unit_name': 'Existing Pieces',
         'decimal_precision': 0,
         'is_active': 1,
       });
+      final existingName = draft.rows
+          .firstWhere((r) => r.type == ImportType.products)
+          .data['product_name'];
+      final existingId = await fx.raw.insert('mst_items', {
+        'item_uid': 'manual-product',
+        'tenant_uid': 'T1',
+        'item_code': 'MANUAL001',
+        'item_name': existingName,
+        'item_type': 'PRODUCT',
+        'unit_id': pcsId,
+        'is_active': 1,
+      });
       final preview = await importer.preview(draft);
-      expect(preview.saved.added, 262);
-      expect(await fx.raw.query('mst_items'), isEmpty);
+      expect(preview.saved.added, 261);
+      expect(preview.saved.updated, 1);
+      expect(await fx.raw.query('mst_items'), hasLength(1));
       final saved = await importer.commit(
         draft,
         bindToActiveBranch: true,
         expectedBranchUid: 'B1',
       );
-      expect(saved.added, 262);
+      expect(saved.added, 261);
+      expect(saved.updated, 1);
+      final reused = (await fx.raw.query(
+        'mst_items',
+        where: 'item_id=?',
+        whereArgs: [existingId],
+      )).single;
+      expect(reused['item_uid'], 'manual-product');
+      expect(reused['item_code'], 'MANUAL001');
       for (final entry in {
         'mst_units': 5,
         'mst_categories': 16,
