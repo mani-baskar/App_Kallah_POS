@@ -865,7 +865,7 @@ void main() {
       final result = await transport.exchange(
         session,
         'POST',
-        '/command',
+        '/api/v1/sync/v2/commands',
         payload: {'operation_uid': 'stable-id'},
         proof: (_, _, _) async => {'X-Proof': '${++proofs}'},
       );
@@ -904,7 +904,7 @@ void main() {
         );
         try {
           await expectLater(
-            transport.exchange(session, 'GET', '/data'),
+            transport.exchange(session, 'GET', '/api/v1/sync/v2/capabilities'),
             throwsA(
               isA<BackendHttpError>().having((e) => e.status, 'status', status),
             ),
@@ -925,7 +925,7 @@ void main() {
       );
       addTearDown(transport.close);
       await expectLater(
-        transport.exchange(session, 'GET', '/data'),
+        transport.exchange(session, 'GET', '/api/v1/sync/v2/capabilities'),
         throwsStateError,
       );
       expect(calls, 0);
