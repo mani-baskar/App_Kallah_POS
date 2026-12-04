@@ -2480,3 +2480,34 @@ Focused final checks before native acceptance:
   findings. Changed regions formatted; unrelated formatter churn was removed.
 - API existing mocked device-system-sync tests: 22 passed; diff checks pass.
 - Android/native runtime acceptance is still pending at this source checkpoint.
+
+Latest workbook follow-up - 2026-12-04:
+- User explicitly requested replacing the emulator's old workbook with the
+  latest Downloads copy. Source modified at 07:15:43, 60,963 bytes, SHA256
+  459784bf262a6b0a00d6b7e9f765f7552785471a24f0ac758fddbab05219617e.
+  adb push replaced the same emulator Downloads filename; device SHA256 matches.
+- Latest workbook marks Piece/pcs row 18 as SKIP. The parser previously accepted
+  only UPSERT/DEMO, so the first latest-file focused test correctly exposed that
+  unsupported action. The workbook itself was not edited by Codex.
+- Existing data_import_service.dart now accepts SKIP, retaining skipped unit
+  references only for read-only existing-code resolution. Products reuse that
+  SQLite unit without creating or renaming it. Missing/ambiguous references
+  still fail atomically. UPSERT unit lookup also matches its supplied symbol
+  against existing unit_code to avoid creating duplicate PCS when labels differ.
+- Existing data_import_page.dart labels skipped DEMO/SKIP rows accurately.
+- Existing administration_module_test.dart covers UPSERT code reuse, SKIP unit
+  preservation, missing-reference rollback, and this latest exact workbook with
+  a pre-existing PCS under a different display name. All 10 selected import
+  checks pass (33s). Real-file fixture: 141 UPSERT rows, 16 skipped, 4 new units,
+  16 categories, 121 products and 121 branch prices = 262 typed commands; existing
+  PCS is retained. Reimport adds no duplicates and foreign keys are clean.
+
+Native checkpoint before this workbook follow-up:
+- Offline-only source 0c0b936 Android debug build passed (744.8s) and was installed
+  in place on both emulators; Owner dashboard retained after restart. APK SHA256
+  92ed949e55c3c3d65263471e615d06e0b48cfda782439ffe4525ffa9e67b1932.
+- Windows release for 0c0b936 passed (381.3s). No installer/R2/Hosting deploy.
+- API contract clarification a09799b pushed on Publish after clean rebase onto
+  concurrent remote 5fd7f3b; those unrelated Admin-auth changes were preserved.
+  API response behavior unchanged; no API deploy needed for local import.
+- Latest SKIP/PCS follow-up final native build and live save verification follow.

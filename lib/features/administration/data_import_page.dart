@@ -644,7 +644,7 @@ class _DataImportPageState extends State<DataImportPage> {
             'One XLSX workbook with Units, Categories, Products, '
             'Stock & Prices, Customers, Suppliers, Employees and Staff sheets. '
             'Clear unused sample rows. Numbered v3 workbooks support categories, units, '
-            'products and branch prices; DEMO rows are skipped.',
+            'products and branch prices; DEMO / SKIP rows are skipped.',
             style: theme.textTheme.bodySmall?.copyWith(
               color: theme.colorScheme.onSurfaceVariant,
             ),
@@ -733,7 +733,7 @@ class _DataImportPageState extends State<DataImportPage> {
                 if (_draft!.onboarding) ...[
                   const SizedBox(height: 8),
                   Text(
-                    'DEMO skipped: ${_draft!.skipped}. No opening stock is added by this import.',
+                    'Skipped (DEMO / SKIP): ${_draft!.skipped}. No opening stock is added by this import.',
                   ),
                   if (_preview != null) ...[
                     Text(

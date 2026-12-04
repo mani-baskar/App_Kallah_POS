@@ -86,9 +86,11 @@ class ImportDraft {
     this.errors, {
     this.onboarding = false,
     this.skipped = 0,
+    this.skippedUnits = const [],
   });
   final bool onboarding;
   final int skipped;
+  final List<ImportRecord> skippedUnits;
   final String name;
   final List<ImportRecord> rows;
   final List<String> errors;
@@ -428,6 +430,7 @@ class DataImportService {
   static ImportDraft _inspectOnboarding(String filename, Excel book) {
     final errors = <String>[];
     final records = <ImportRecord>[];
+    final skippedUnits = <ImportRecord>[];
     final keys = <String>{}, productNames = <String>{}, barcodes = <String>{};
     final explicitCodes = <String>{}, skus = <String>{};
     var skipped = 0, inputRows = 0;
@@ -489,14 +492,20 @@ class DataImportService {
             header[j]: j < values.length ? values[j] : '',
         };
         final label = '${entry.key} row ${i + 1}';
-        if (d['row_action']?.toUpperCase() == 'DEMO') {
+        final action = d['row_action']?.toUpperCase();
+        if (action == 'DEMO' || action == 'SKIP') {
           skipped++;
+          if (action == 'SKIP' &&
+              master &&
+              d['record_type']?.toUpperCase() == 'UNIT') {
+            skippedUnits.add(ImportRecord(ImportType.units, i + 1, d));
+          }
           continue;
         }
         try {
           if (d['row_action']?.toUpperCase() != 'UPSERT') {
             throw const FormatException(
-              'Use UPSERT or DEMO for each nonempty row.',
+              'Use UPSERT, SKIP or DEMO for each nonempty row.',
             );
           }
           if (!master && !product) {
@@ -653,6 +662,7 @@ class DataImportService {
       List.unmodifiable(errors),
       onboarding: true,
       skipped: skipped,
+      skippedUnits: List.unmodifiable(skippedUnits),
     );
   }
 
@@ -664,6 +674,7 @@ class DataImportService {
     ImportType type,
     String name, {
     String? code,
+    String? fallbackCode,
   }) async {
     final unit = type == ImportType.units;
     final table = unit ? 'mst_units' : 'mst_categories';
@@ -680,7 +691,11 @@ class DataImportService {
               ? _matchName('${r[unit ? 'unit_code' : 'category_code']}') ==
                     _matchName(code!)
               : _matchName('${r[unit ? 'unit_name' : 'name']}') ==
-                    _matchName(name),
+                        _matchName(name) ||
+                    (unit &&
+                        fallbackCode?.isNotEmpty == true &&
+                        _matchName('${r['unit_code']}') ==
+                            _matchName(fallbackCode!)),
         )
         .toList();
     if (matches.length > 1)
@@ -690,6 +705,45 @@ class DataImportService {
     if (code?.isNotEmpty == true && matches.isEmpty)
       throw StateError('Unknown existing ${type.title} code: $code');
     return matches.firstOrNull;
+  }
+
+  Future<Map<String, Object?>?> _productUnit(
+    Transaction txn,
+    ImportDraft draft,
+    String name,
+  ) async {
+    final existing = await _namedMaster(txn, ImportType.units, name);
+    final aliases = draft.skippedUnits
+        .where(
+          (row) =>
+              _matchName(row.data['display_name'] ?? '') == _matchName(name),
+        )
+        .toList();
+    if (aliases.isEmpty) return existing;
+    if (aliases.length > 1) {
+      throw StateError('Ambiguous skipped unit reference: $name.');
+    }
+    final d = aliases.single.data;
+    final code = d['existing_code']?.isNotEmpty == true
+        ? d['existing_code']!
+        : (d['unit_symbol'] ?? '');
+    if (code.isEmpty) {
+      throw StateError(
+        'Skipped unit $name needs an existing_code or unit_symbol.',
+      );
+    }
+    final referenced = await _namedMaster(
+      txn,
+      ImportType.units,
+      name,
+      code: code,
+    );
+    if (existing != null && existing['unit_id'] != referenced?['unit_id']) {
+      throw StateError(
+        'Unit name and skipped reference point to different units: $name.',
+      );
+    }
+    return referenced;
   }
 
   Future<ImportPreview> preview(ImportDraft draft) async {
@@ -755,6 +809,7 @@ class DataImportService {
           row.type,
           d['display_name']!,
           code: d['existing_code'],
+          fallbackCode: d['unit_symbol'],
         );
         if (old != null &&
             d['unit_symbol']!.isNotEmpty &&
@@ -822,7 +877,7 @@ class DataImportService {
         (r) => r.type == ImportType.products,
       )) {
         final d = row.data;
-        final unit = await _namedMaster(txn, ImportType.units, d['unit_name']!);
+        final unit = await _productUnit(txn, draft, d['unit_name']!);
         final category = await _namedMaster(
           txn,
           ImportType.categories,

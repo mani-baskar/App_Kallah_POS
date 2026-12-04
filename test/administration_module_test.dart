@@ -580,6 +580,84 @@ void main() {
     );
   });
 
+  for (final action in ['UPSERT', 'SKIP']) {
+    test(
+      'Onboarding $action reuses the existing unit code without duplicate PCS records',
+      () async {
+        final fx = await _seedAdminFixture(seedImportDevicePolicy: false);
+        final importer = await _onboardingImporter(fx.db);
+        final unitId = await fx.raw.insert('mst_units', {
+          'unit_uid': 'existing-pcs',
+          'unit_code': 'TPCS',
+          'unit_name': 'Existing Pieces',
+          'decimal_precision': 0,
+          'is_active': 1,
+        });
+        final book = Excel.decodeBytes(_onboardingBytes());
+        book['03_CATEGORIES_UNITS'].updateCell(
+          CellIndex.indexByString('A2'),
+          TextCellValue(action),
+        );
+        final draft = await importer.validateImportFile(
+          'pcs.xlsx',
+          Uint8List.fromList(book.save()!),
+        );
+        expect(draft.errors, isEmpty);
+        final preview = await importer.preview(draft);
+        expect(preview.saved.added, 3);
+        final saved = await importer.commit(
+          draft,
+          bindToActiveBranch: true,
+          expectedBranchUid: 'B1',
+        );
+        expect(saved.added, 3);
+        expect(saved.updated, action == 'SKIP' ? 0 : 1);
+        final unit = (await fx.raw.query('mst_units')).single;
+        expect(
+          unit['unit_name'],
+          action == 'SKIP' ? 'Existing Pieces' : 'Test Piece',
+        );
+        expect((await fx.raw.query('mst_items')).single['unit_id'], unitId);
+        expect(
+          await fx.raw.query('syn_replica_commands'),
+          hasLength(action == 'SKIP' ? 3 : 4),
+        );
+        expect(await fx.raw.rawQuery('PRAGMA foreign_key_check'), isEmpty);
+      },
+    );
+  }
+
+  test(
+    'Onboarding SKIP fails atomically when its referenced local unit is absent',
+    () async {
+      final fx = await _seedAdminFixture(seedImportDevicePolicy: false);
+      final importer = await _onboardingImporter(fx.db);
+      final book = Excel.decodeBytes(_onboardingBytes());
+      book['03_CATEGORIES_UNITS'].updateCell(
+        CellIndex.indexByString('A2'),
+        TextCellValue('SKIP'),
+      );
+      final draft = await importer.validateImportFile(
+        'missing.xlsx',
+        Uint8List.fromList(book.save()!),
+      );
+      expect(draft.errors, isEmpty);
+      await expectLater(
+        importer.preview(draft),
+        throwsA(
+          isA<StateError>().having(
+            (e) => e.message,
+            'message',
+            contains('Unknown existing Units code: TPCS'),
+          ),
+        ),
+      );
+      expect(await fx.raw.query('mst_categories'), isEmpty);
+      expect(await fx.raw.query('mst_items'), isEmpty);
+      expect(await fx.raw.query('syn_replica_commands'), isEmpty);
+    },
+  );
+
   final actualWorkbook = Platform.environment['KALLAH_ONBOARDING_TEST_FILE'];
   if (actualWorkbook != null) {
     test('Actual 121 product onboarding saves mapped local records and portable commands', () async {
@@ -591,23 +669,31 @@ void main() {
         File(actualWorkbook).readAsBytesSync(),
       );
       expect(draft.errors, isEmpty);
-      expect(draft.rows, hasLength(142));
-      expect(draft.skipped, 15);
+      expect(draft.rows, hasLength(141));
+      expect(draft.skipped, 16);
+      expect(draft.skippedUnits, hasLength(1));
+      await fx.raw.insert('mst_units', {
+        'unit_uid': 'local-pcs',
+        'unit_code': 'PCS',
+        'unit_name': 'Existing Pieces',
+        'decimal_precision': 0,
+        'is_active': 1,
+      });
       final preview = await importer.preview(draft);
-      expect(preview.saved.added, 263);
+      expect(preview.saved.added, 262);
       expect(await fx.raw.query('mst_items'), isEmpty);
       final saved = await importer.commit(
         draft,
         bindToActiveBranch: true,
         expectedBranchUid: 'B1',
       );
-      expect(saved.added, 263);
+      expect(saved.added, 262);
       for (final entry in {
         'mst_units': 5,
         'mst_categories': 16,
         'mst_items': 121,
         'mst_branch_items': 121,
-        'syn_replica_commands': 263,
+        'syn_replica_commands': 262,
       }.entries) {
         expect(
           await fx.raw.query(entry.key),
@@ -622,7 +708,7 @@ void main() {
         expectedBranchUid: 'B1',
       );
       expect(again.added, 0);
-      expect(again.updated, 263);
+      expect(again.updated, 262);
       expect(await fx.raw.query('mst_items'), hasLength(121));
       expect(await fx.raw.rawQuery('PRAGMA foreign_key_check'), isEmpty);
     }, timeout: const Timeout(Duration(minutes: 3)));
