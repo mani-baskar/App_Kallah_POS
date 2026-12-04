@@ -2441,3 +2441,42 @@ unsendable-isolate exception. No import/export job had been recorded.
   saved. No isolate exception appeared. File picker selection itself was not
   observed in this retry, so this is a validation-result observation, not a
   claim that an unattended picker/save workflow completed.
+
+### Offline-first import quota correction - 2026-12-04
+
+The user explicitly corrected the earlier import policy: importing must validate
+against the existing local SQLite tables and save offline; an absent Hosting
+row-cap field must not be a prerequisite. This supersedes the earlier missing
+quota blocker recorded above. No quota value is fabricated or cached as a grant.
+
+Approved existing POS paths:
+- data_import_service.dart: optional locally cached row caps; one shared helper
+  for legacy and v3 imports checks explicit caps (including zero) against SQLite
+  counts within the transaction. Missing row caps/snapshot do not block import.
+  Malformed cached caps still fail. Role/branch/feature and signed write-lease
+  checks, duplicate resolution, atomic preview rollback and typed queue capture
+  remain in place. No network request is introduced.
+- administration_module_test.dart: devices-only and absent-cap offline commits,
+  duplicate reimport, explicit zero/batch-boundary rollback, legacy CSV caps, and
+  the real 121-product fixture using the devices-only response.
+- PROJECT_CONTEXT.md: this correction and actual verification/device results.
+
+API inspection: org_plans currently has only device_limit. Existing system-sync
+response {devices:N} is valid and requires no new field/schema or deployment for
+this POS fix. The user authorized relevant API edits; existing system_sync.py
+comments and API handbook clarify omitted row caps do not block offline import.
+Existing API device-system-sync mocked tests: 22 passed. No Hosting SQL/deploy,
+Admin change, fake plan limits, new dependency/file or schema change.
+
+First focused test run exposed two fixture hard-delete attempts rejected by the
+existing SQLite guard. Fixtures now soft-delete their cached cap rows instead;
+the protection was preserved. Final focused checks/device acceptance follow.
+Focused final checks before native acceptance:
+- 8 selected POS tests passed (44s): verified Owner denial boundaries, devices-
+  only/absent-cap offline save/reimport, explicit zero and multi-row cap rollback,
+  legacy CSV optional caps, typed atomic lifecycle, supplied 121-product file
+  with devices-only limits, and Administration full lifecycle.
+- Targeted analysis: zero errors/warnings, 14 existing informational style
+  findings. Changed regions formatted; unrelated formatter churn was removed.
+- API existing mocked device-system-sync tests: 22 passed; diff checks pass.
+- Android/native runtime acceptance is still pending at this source checkpoint.

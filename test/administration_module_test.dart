@@ -313,19 +313,154 @@ void main() {
     expect(await importer.accessError(), isNotNull);
   });
 
-  test('Onboarding holds unknown Hosting quotas without inventing unlimited access', () async {
+  for (final noSnapshot in [false, true]) {
+    test(
+      'Onboarding works offline with ${noSnapshot ? 'no row-cap snapshot' : 'devices-only limits'}',
+      () async {
+        final fx = await _seedAdminFixture(seedImportDevicePolicy: false);
+        final importer = await _onboardingImporter(fx.db);
+        await fx.db.applySystemPlan(limits: {'devices': 12});
+        if (noSnapshot) {
+          await fx.raw.update(
+            'app_settings',
+            {'deleted_at_ms': 1},
+            where: 'setting_key=?',
+            whereArgs: [DataImportService.planPolicy],
+          );
+        }
+        expect(await importer.accessError(), isNull);
+        final draft = await importer.validateImportFile(
+          'v3.xlsx',
+          _onboardingBytes(),
+        );
+        final preview = await importer.preview(draft);
+        expect(preview.saved.added, 4);
+        expect(await fx.raw.query('mst_items'), isEmpty);
+        expect(await fx.raw.query('syn_replica_commands'), isEmpty);
+        final saved = await importer.commit(
+          draft,
+          bindToActiveBranch: true,
+          expectedBranchUid: 'B1',
+        );
+        expect(saved.added, 4);
+        expect(await fx.raw.query('mst_items'), hasLength(1));
+        expect(await fx.raw.query('syn_replica_commands'), hasLength(4));
+        final again = await importer.commit(
+          draft,
+          bindToActiveBranch: true,
+          expectedBranchUid: 'B1',
+        );
+        expect(again.added, 0);
+        expect(again.updated, 4);
+        expect(await fx.raw.query('mst_items'), hasLength(1));
+        expect(await fx.raw.rawQuery('PRAGMA foreign_key_check'), isEmpty);
+      },
+    );
+  }
+
+  test('Onboarding enforces explicit SQLite caps atomically and permits updates at capacity', () async {
     final fx = await _seedAdminFixture(seedImportDevicePolicy: false);
     final importer = await _onboardingImporter(fx.db);
-    await fx.db.applySystemPlan(limits: {'devices': 12});
-    expect(await importer.accessError(), isNull);
-    final draft = await importer.validateImportFile('v3.xlsx', _onboardingBytes());
-    await expectLater(importer.preview(draft), throwsA(isA<StateError>().having(
-      (e) => e.message, 'message', allOf(contains('Hosting has not supplied'),
-        contains('categories, products, units'), contains('No rows have been saved')))));
-    for (final table in ['mst_units', 'mst_categories', 'mst_items', 'mst_branch_items', 'syn_replica_commands']) {
-      expect(await fx.raw.query(table), isEmpty, reason: 'Missing quota must not persist $table');
+    final draft = await importer.validateImportFile(
+      'v3.xlsx',
+      _onboardingBytes(),
+    );
+    await fx.db.applySystemPlan(limits: {'devices': 12, 'products': 0});
+    await expectLater(
+      importer.preview(draft),
+      throwsA(
+        isA<StateError>().having(
+          (e) => e.message,
+          'message',
+          contains('Local plan limit reached: products (0/0)'),
+        ),
+      ),
+    );
+    for (final table in [
+      'mst_units',
+      'mst_categories',
+      'mst_items',
+      'syn_replica_commands',
+    ]) {
+      expect(
+        await fx.raw.query(table),
+        isEmpty,
+        reason: 'Quota failure must roll back $table',
+      );
     }
+    await fx.db.applySystemPlan(limits: {'devices': 12, 'products': 1});
+    final product = draft.rows.singleWhere(
+      (r) => r.type == ImportType.products,
+    );
+    final extra = ImportRecord(product.type, product.line + 1, {
+      ...product.data,
+      'product_name': 'Second Cake',
+      'sku': 'cake-450',
+    });
+    await expectLater(
+      importer.commit(
+        ImportDraft(
+          'two.xlsx',
+          [...draft.rows, extra],
+          const [],
+          onboarding: true,
+        ),
+        bindToActiveBranch: true,
+        expectedBranchUid: 'B1',
+      ),
+      throwsStateError,
+    );
+    expect(await fx.raw.query('mst_items'), isEmpty);
+    expect(await fx.raw.query('syn_replica_commands'), isEmpty);
+    expect(
+      (await importer.commit(
+        draft,
+        bindToActiveBranch: true,
+        expectedBranchUid: 'B1',
+      )).added,
+      4,
+    );
+    expect(
+      (await importer.commit(
+        draft,
+        bindToActiveBranch: true,
+        expectedBranchUid: 'B1',
+      )).updated,
+      4,
+    );
+    expect(await fx.raw.query('mst_items'), hasLength(1));
   });
+
+  test(
+    'Legacy CSV uses optional local caps and retains duplicate updates offline',
+    () async {
+      final fx = await _seedAdminFixture(seedImportDevicePolicy: false);
+      final importer = DataImportService(fx.db);
+      await fx.raw.update(
+        'app_settings',
+        {'deleted_at_ms': 1},
+        where: 'setting_key=?',
+        whereArgs: [DataImportService.planPolicy],
+      );
+      final draft = await importer.validateImportFile(
+        'units.csv',
+        Uint8List.fromList(utf8.encode('unit_code,unit_name\nPCS,Piece\n')),
+        csvType: ImportType.units,
+      );
+      expect(draft.errors, isEmpty);
+      expect((await importer.commit(draft)).added, 1);
+      expect((await importer.commit(draft)).updated, 1);
+      expect(await fx.raw.query('mst_units'), hasLength(1));
+      await fx.db.applySystemPlan(limits: {'devices': 12, 'units': 1});
+      final extra = importer.inspect(
+        'extra.csv',
+        Uint8List.fromList(utf8.encode('unit_code,unit_name\nBOX,Box\n')),
+        csvType: ImportType.units,
+      );
+      await expectLater(importer.commit(extra), throwsStateError);
+      expect(await fx.raw.query('mst_units'), hasLength(1));
+    },
+  );
 
   test('Onboarding preview rolls back, typed import repeats safely and failures stay atomic', () async {
     final fx = await _seedAdminFixture(seedImportDevicePolicy: false);
@@ -450,6 +585,7 @@ void main() {
     test('Actual 121 product onboarding saves mapped local records and portable commands', () async {
       final fx = await _seedAdminFixture(seedImportDevicePolicy: false);
       final importer = await _onboardingImporter(fx.db);
+      await fx.db.applySystemPlan(limits: {'devices': 12});
       final draft = await importer.validateImportFile(
         'customer.xlsx',
         File(actualWorkbook).readAsBytesSync(),

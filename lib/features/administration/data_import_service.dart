@@ -144,8 +144,8 @@ class DataImportService {
   static const maxBytes = 12 * 1024 * 1024;
   static const maxRows = 10000;
 
-  // Hourly system-sync may place these authoritative snapshots into
-  // app_settings. If absent or NOT_SYNCED, operations FAIL CLOSED.
+  // Legacy device-policy key retained for compatibility. Authorization uses
+  // the local roster; optional row caps use the cached plan snapshot only.
   static const devicePolicy = 'security.import_device_users';
   static const planPolicy = 'plan.import_limits';
 
@@ -261,20 +261,32 @@ class DataImportService {
       ['BRANCH', branch],
       ['TENANT', tenant],
     ]) {
-      final rows = await txn.query('app_settings', columns: ['value_json'],
-        where: 'scope_type=? AND scope_uid=? AND setting_key=? '
+      final rows = await txn.query(
+        'app_settings',
+        columns: ['value_json'],
+        where:
+            'scope_type=? AND scope_uid=? AND setting_key=? '
             'AND sync_status=? AND deleted_at_ms IS NULL',
-        whereArgs: [scope.first, scope.last, planPolicy, 'SYNCED'], limit: 1);
+        whereArgs: [scope.first, scope.last, planPolicy, 'SYNCED'],
+        limit: 1,
+      );
       if (rows.isEmpty) continue;
       final json = jsonDecode(rows.single['value_json'] as String);
-      if (json is! Map) break;
+      if (json is! Map ||
+          json.entries.any(
+            (entry) =>
+                entry.key is! String || entry.value is! int || entry.value < 0,
+          )) {
+        throw const FormatException('Invalid local import limits.');
+      }
       return {
         for (final entry in json.entries)
-          if (entry.key is String && entry.value is int && entry.value >= 0)
-            entry.key as String: entry.value as int,
+          entry.key as String: entry.value as int,
       };
     }
-    throw StateError('Hourly synced plan limits not available in local SQLite.');
+    // A missing row cap is not an import prerequisite. Role, branch, feature
+    // and write-lease checks still apply independently in the same transaction.
+    return {};
   }
 
   Uint8List csvSample(ImportType type) => Uint8List.fromList([
@@ -730,29 +742,7 @@ class DataImportService {
           updated++;
           return;
         }
-        final key = _quotaFor(type);
-        if (type != ImportType.prices) {
-          counts[key] ??= await _activeCount(txn, key);
-          final max = limits[key];
-          if (max == null) {
-            final missing = draft.rows
-                .where((r) => r.type != ImportType.prices)
-                .map((r) => _quotaFor(r.type))
-                .toSet()
-                .where((quota) => !limits.containsKey(quota))
-                .toList()..sort();
-            throw StateError(
-              'Hosting has not supplied the $key import limit. '
-              'Missing limits for this workbook: ${missing.join(', ')}. '
-              'Run System Sync; if unchanged, Hosting must supply these quotas. '
-              'No rows have been saved.',
-            );
-          }
-          if (counts[key]! >= max) {
-            throw StateError('Local plan limit reached: $key (${counts[key]}/$max). No rows have been saved.');
-          }
-          counts[key] = counts[key]! + 1;
-        }
+        await _checkLocalQuota(txn, type, limits, counts);
         added++;
       }
 
@@ -1070,6 +1060,25 @@ class DataImportService {
   String _quotaFor(ImportType type) =>
       type == ImportType.staff ? 'employees' : type.name;
 
+  Future<void> _checkLocalQuota(
+    Transaction txn,
+    ImportType type,
+    Map<String, int> limits,
+    Map<String, int> counts,
+  ) async {
+    if (type == ImportType.prices) return;
+    final key = _quotaFor(type);
+    final max = limits[key];
+    if (max == null) return;
+    final count = counts[key] ??= await _activeCount(txn, key);
+    if (count >= max) {
+      throw StateError(
+        'Local plan limit reached: $key ($count/$max). No rows have been saved.',
+      );
+    }
+    counts[key] = count + 1;
+  }
+
   Future<bool> _isExisting(Transaction txn, ImportRecord row) async {
     final tenant = database.tenantUid, value = row.key;
     switch (row.type) {
@@ -1142,20 +1151,9 @@ class DataImportService {
       final sorted = List<ImportRecord>.from(draft.rows)
         ..sort((a, b) => a.type.index.compareTo(b.type.index));
       for (final row in sorted) {
-        final quota = _quotaFor(row.type);
         final existed = await _isExisting(txn, row);
-        if (row.type != ImportType.prices) {
-          counts[quota] ??= await _activeCount(txn, quota);
-          if (!existed) {
-            final max = limits[quota];
-            if (max == null) {
-              throw StateError('No locally synced plan limit for $quota');
-            }
-            if (counts[quota]! >= max) {
-              throw StateError('Local plan limit reached: $quota (${counts[quota]}/$max).');
-            }
-            counts[quota] = counts[quota]! + 1;
-          }
+        if (!existed) {
+          await _checkLocalQuota(txn, row.type, limits, counts);
         }
         await _saveRow(txn, row);
         if (existed) { updated++; } else { added++; }
