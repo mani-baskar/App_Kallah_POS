@@ -366,8 +366,10 @@ class ControllingEngine {
       try {
         // Local queue visibility must not depend on a successful network call.
         await infrastructure.refreshCounts();
-        // Control-plane catalog, license, plan, feature and roster updates
-        // always complete before any Controlling Engine data work starts.
+        // Attempt control-plane refresh first, but do not let an optional
+        // catalog/notice refresh failure suppress Business Sync. Business writes
+        // still require a fresh authenticated v2 capability check and the API
+        // revalidates current license, role, feature and branch scope per command.
         if (work.contains(SyncChannel.system) ||
             infrastructure.readiness != ApiReadiness.ready) {
           final ok = await _system.syncNow();
@@ -377,11 +379,17 @@ class ControllingEngine {
             _businessHolds['control'] =
                 _system.lastFailure ?? 'system_sync_unavailable';
             infrastructure.lastHold = _businessHolds['control'];
-            throw StateError('Control check unavailable');
+            // Continue to authenticated capability negotiation below. If the
+            // session/license was actually revoked, that endpoint will fail
+            // closed and Business Sync will remain held.
+          } else {
+            _businessHolds.remove('control');
           }
         }
         if (!active()) return;
-        if (active() && work.contains(SyncChannel.health)) {
+        if (active() &&
+            (work.contains(SyncChannel.health) ||
+                infrastructure.readiness != ApiReadiness.ready)) {
           await infrastructure.checkCompatibility(
             negotiation: _business.compatible || _requests.channel != null,
           );
@@ -493,7 +501,6 @@ class ControllingEngine {
         } else {
           _businessHolds.remove('outbox_records');
         }
-        _businessHolds.remove('control');
         infrastructure.lastHold = _businessHolds.isEmpty
             ? null
             : _businessHolds.entries
