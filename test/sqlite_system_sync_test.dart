@@ -277,6 +277,8 @@ void main() {
   test('DEV and TST lease verifiers use their pinned public-key defaults', () {
     final dev = SignedEnvelopeVerifier.forEnvironment('dev');
     final tst = SignedEnvelopeVerifier.forEnvironment('tst');
+    final devUpper = SignedEnvelopeVerifier.forEnvironment(' DEV ');
+    final tstUpper = SignedEnvelopeVerifier.forEnvironment('TST');
     expect(
       SignedEnvelopeVerifier.devDefaultPublicKeyHex,
       'ad7cc72aff5c543977612915f7d99b75944cf8a398439ec684dadd925fef8b59',
@@ -301,6 +303,10 @@ void main() {
     );
     expect(dev.configured, isTrue);
     expect(tst.configured, isTrue);
+    expect(devUpper.pinnedPublicKeyHex, SignedEnvelopeVerifier.devDefaultPublicKeyHex);
+    expect(tstUpper.pinnedPublicKeyHex, SignedEnvelopeVerifier.tstDefaultPublicKeyHex);
+    expect(devUpper.configured, isTrue);
+    expect(tstUpper.configured, isTrue);
   });
 
   for (final (prefix, otherPrefix, env, otherEnv) in [
