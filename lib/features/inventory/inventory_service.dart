@@ -1292,6 +1292,186 @@ ORDER BY ds.occurred_at_ms DESC
     return '$prefix-$hex';
   }
 
+  // Older spreadsheet imports committed inventory through the row outbox.
+  // Convert only known inventory records from this device and branch, using
+  // the same verified lease and typed writer as the current import.
+  Future<void> queueLegacyImport(Set<String> enabledDomains) async {
+    final txn = _importTransaction!;
+    final policy = await loadPolicy();
+    if (!policy.isSupervisor ||
+        !policy.hasWriteLease ||
+        policy.writeLeaseExpired ||
+        policy.accessError != null ||
+        policy.deviceLocked) {
+      return;
+    }
+    final tenant = database.tenantUid!;
+    final scope = [database.branchUid, database.deviceId?.toString()];
+    const formats = {
+      'mst_units': ('unit_uid', 'inv_unit', InventoryFunctionKeys.unitsList),
+      'mst_categories': (
+        'category_uid',
+        'inv_category',
+        InventoryFunctionKeys.categoriesList,
+      ),
+      'mst_items': (
+        'item_uid',
+        'inv_product',
+        InventoryFunctionKeys.productsCreate,
+      ),
+      'mst_branch_items': (
+        'branch_item_uid',
+        'inv_branch_item',
+        InventoryFunctionKeys.productsSellingPrice,
+      ),
+      'inv_stock_movements': (
+        'movement_uid',
+        'inv_stock_movement',
+        InventoryFunctionKeys.countPostAdjustment,
+      ),
+    };
+    final entries = await txn.rawQuery(
+      "SELECT table_name,record_uid,MIN(event_uid) AS operation,MAX(id) AS latest "
+      "FROM syn_queue WHERE direction='PUSH' AND status='PENDING' "
+      'AND branch_uid=? AND device_uid=? AND json_valid(changes_json) '
+      "AND json_extract(changes_json,'\$.replica_operation_uid') IS NULL "
+      'AND table_name IN (?,?,?,?,?) GROUP BY table_name,record_uid '
+      'ORDER BY MIN(id)',
+      [...scope, ...formats.keys],
+    );
+    for (final entry in entries) {
+      final table = entry['table_name'] as String;
+      final uid = entry['record_uid'] as String;
+      final (uidField, domain, function) = formats[table]!;
+      if (!enabledDomains.contains(domain) ||
+          policy.resolveLeaseFunction(function, domain) == null) {
+        continue;
+      }
+      final join = switch (table) {
+        'mst_categories' =>
+          ' LEFT JOIN mst_categories p ON p.category_id=r.parent_category_id '
+              'AND p.tenant_uid=r.tenant_uid',
+        'mst_items' =>
+          ' JOIN mst_units u ON u.unit_id=r.unit_id '
+              'LEFT JOIN mst_categories p ON p.category_id=r.category_id '
+              'AND p.tenant_uid=r.tenant_uid',
+        'mst_branch_items' || 'inv_stock_movements' =>
+          ' JOIN mst_items i ON i.item_id=r.item_id AND i.tenant_uid=?',
+        _ => '',
+      };
+      final projection = switch (table) {
+        'mst_categories' => ',p.category_uid AS parent_category_uid,p.category_code AS parent_category_code',
+        'mst_items' => ',u.unit_uid,u.unit_code,p.category_uid,p.category_code',
+        'mst_branch_items' ||
+        'inv_stock_movements' => ',i.item_uid,i.item_code',
+        _ => '',
+      };
+      final constraint = switch (table) {
+        'mst_categories' || 'mst_items' => ' AND r.tenant_uid=?',
+        'mst_branch_items' || 'inv_stock_movements' => ' AND r.branch_id=?',
+        _ => '',
+      };
+      final rows = await txn.rawQuery(
+        'SELECT r.*$projection FROM $table r$join '
+        'WHERE r.$uidField=? AND r.deleted_at_ms IS NULL$constraint',
+        [
+          if (table == 'mst_branch_items' || table == 'inv_stock_movements')
+            tenant,
+          uid,
+          if (table == 'mst_categories' || table == 'mst_items') tenant,
+          if (table == 'mst_branch_items' || table == 'inv_stock_movements')
+            policy.branchId,
+        ],
+      );
+      if (rows.isEmpty) continue;
+      final row = rows.single;
+      final keys = switch (table) {
+        'mst_units' => const [
+          'unit_code',
+          'unit_name',
+          'decimal_precision',
+          'is_active',
+        ],
+        'mst_categories' => const [
+          'category_code',
+          'name',
+          'parent_category_uid',
+          'parent_category_code',
+          'sort_order',
+          'is_active',
+        ],
+        'mst_items' => const [
+          'item_code',
+          'item_name',
+          'item_type',
+          'barcode',
+          'description',
+          'unit_uid',
+          'unit_code',
+          'category_uid',
+          'category_code',
+          'is_active',
+        ],
+        'mst_branch_items' => const [
+          'item_uid',
+          'item_code',
+          'selling_price_paise',
+          'cost_price_paise',
+          'reorder_level_milli',
+          'is_available',
+        ],
+        _ => const [
+          'item_uid',
+          'item_code',
+          'reason',
+          'qty_delta_milli',
+          'movement_at_ms',
+          'notes',
+        ],
+      };
+      final movement = domain == 'inv_stock_movement';
+      if (movement &&
+          (row['reason'] != 'OPENING' ||
+              row['notes'] != 'Imported opening stock')) {
+        continue;
+      }
+      final existing = await txn.query(
+        'syn_replica_commands',
+        columns: ['state'],
+        where:
+            'branch_id=? AND aggregate_kind=? AND aggregate_uid=? '
+            'AND deleted_at_ms IS NULL',
+        whereArgs: [policy.branchId, domain, uid],
+      );
+      if (existing.any((c) => c['state'] != 'APPLIED') ||
+          (movement && existing.isNotEmpty)) {
+        continue;
+      }
+      final op = 'legacy-import-${entry['operation']}';
+      await _commitEnvelope<void>(
+        canonicalKey: function,
+        domain: domain,
+        aggregateUid: uid,
+        auditAction: 'QUEUE_LEGACY_INVENTORY_IMPORT',
+        explicitOperationUid: op,
+        commandBody: {
+          'action': movement ? 'post' : 'upsert',
+          'fields': {for (final k in keys) k: row[k]},
+        },
+        writeLocal: (tx, _) async {
+          await tx.rawUpdate(
+            "UPDATE syn_queue SET changes_json=json_set(changes_json,"
+            "'\$.replica_operation_uid',?) WHERE direction='PUSH' "
+            "AND status='PENDING' AND branch_uid=? AND device_uid=? "
+            'AND table_name=? AND record_uid=? AND id<=? AND json_valid(changes_json) '
+            "AND json_extract(changes_json,'\$.replica_operation_uid') IS NULL",
+            [op, ...scope, table, uid, entry['latest']],
+          );
+        },
+      );
+    }
+  }
+
   void _assertWriteAllowed(
     InventoryPolicySnapshot policy,
     String canonicalKey,

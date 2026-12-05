@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:sqflite_common/sqlite_api.dart';
 
 import '../../../../activation/secure_device_store.dart';
+import '../../../../features/inventory/inventory_service.dart';
 import '../../../database/app_database.dart';
 import '../infrastructure/infrastructure_engine.dart';
 import '../sync_policy.dart';
@@ -797,6 +798,17 @@ class BusinessTransactionEngine {
     return marker;
   }
 
+  Future<void> enqueueLegacyInventory(Set<String> enabledDomains) async {
+    if (writeLeases == null || !enabledDomains.contains('inv_product')) return;
+    await database.transaction((txn) {
+      return InventoryService.forImport(
+        database,
+        txn,
+        commitInTransaction,
+      ).queueLegacyImport(enabledDomains);
+    });
+  }
+
   Future<bool> run({
     required bool Function() active,
     String? stream,
@@ -858,17 +870,32 @@ class BusinessTransactionEngine {
           throw const FormatException('Mismatched command receipt');
         }
         pushed = true;
-        await db.update(
-          'syn_replica_commands',
-          {'state': receipt.status},
-          where: "branch_id=? AND installation_uid=? AND record_uid=? AND request_hash=? AND state='PENDING'",
-          whereArgs: [
-            branch,
-            adapter.installation,
-            receipt.operation,
-            receipt.hash,
-          ],
-        );
+        await db.transaction((txn) async {
+          final updated = await txn.update(
+            'syn_replica_commands',
+            {'state': receipt.status},
+            where:
+                "branch_id=? AND installation_uid=? AND record_uid=? "
+                "AND request_hash=? AND state='PENDING'",
+            whereArgs: [
+              branch,
+              adapter.installation,
+              receipt.operation,
+              receipt.hash,
+            ],
+          );
+          if (updated == 1 &&
+              receipt.status == 'APPLIED' &&
+              receipt.operation.startsWith('legacy-import-')) {
+            await txn.rawUpdate(
+              "UPDATE syn_queue SET status='SYNCED' WHERE branch_uid=? "
+              "AND device_uid=? AND direction='PUSH' AND status='PENDING' "
+              "AND json_valid(changes_json) "
+              "AND json_extract(changes_json,'\$.replica_operation_uid')=?",
+              [session.branchUid, session.deviceUid, receipt.operation],
+            );
+          }
+        });
       }
     }
     if (stream == null || !active()) return pushed && active();

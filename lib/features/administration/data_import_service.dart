@@ -669,6 +669,16 @@ class DataImportService {
   String _sourceUid(String kind, String key) =>
       'ob-$kind-${KallahCrypto.sha256Hex(utf8.encode(jsonEncode([database.tenantUid, kind, key]))).substring(0, 32)}';
 
+  String _newCatalogCode(String prefix, String key) {
+    final subject = jsonEncode([
+      database.tenantUid,
+      database.branchUid,
+      prefix,
+      key,
+    ]);
+    return '$prefix-${KallahCrypto.sha256Hex(utf8.encode(subject)).substring(0, 24)}';
+  }
+
   Future<Map<String, Object?>?> _namedMaster(
     Transaction txn,
     ImportType type,
@@ -863,6 +873,9 @@ class DataImportService {
           await inventory.saveCategory(
             categoryId: old?['category_id'] as int?,
             newRecordUid: _sourceUid('cat', _matchName(d['display_name']!)),
+            categoryCode: old == null
+                ? _newCatalogCode('CAT', _matchName(d['display_name']!))
+                : null,
             name: d['display_name']!,
             parentCategoryId: parent?['category_id'] as int?,
           );
@@ -937,6 +950,7 @@ class DataImportService {
         final id = await inventory.saveProduct(
           itemId: old?['item_id'] as int?,
           newRecordUid: uid,
+          itemCode: old == null ? _newCatalogCode('PRD', d['sku']!) : null,
           itemName: d['product_name']!,
           unitCode: unit['unit_code']! as String,
           categoryCode: category['category_code']! as String,

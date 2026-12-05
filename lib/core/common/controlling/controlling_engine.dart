@@ -230,10 +230,7 @@ class ControllingEngine {
     if (page != null) request({SyncChannel.page});
   }
 
-  /// Manual full refresh: System Sync must finish successfully before the
-  /// remaining Controlling Engine channels (health, business, recovery, commands)
-  /// are processed by the same serialized drain. The returned future completes
-  /// after all queued work has drained, or after a failed attempt is handed to retry.
+  /// Waits for the queued refresh channels, or for work to be handed to retry.
   Future<bool> refreshAll() async {
     if (!_active || _disposed) return false;
     _retry?.cancel();
@@ -416,21 +413,36 @@ class ControllingEngine {
                 .isNotEmpty) {
           if (work.contains(SyncChannel.outbox) ||
               work.contains(SyncChannel.recovery)) {
-            final more = await _runBusiness(
-              active: active,
-              push: true,
-              stream: work.contains(SyncChannel.recovery) ? 'general' : null,
-            );
-            if (active() && more) {
-              _pending.add(
-                work.contains(SyncChannel.recovery)
-                    ? SyncChannel.recovery
-                    : SyncChannel.outbox,
+            try {
+              await _business.enqueueLegacyInventory(
+                infrastructure.serverDomains,
               );
-            } else if (active() &&
-                work.contains(SyncChannel.recovery) &&
-                !_businessHolds.containsKey('general')) {
-              infrastructure.lastGeneralRecovery = DateTime.now().toUtc();
+              _businessHolds.remove('legacy_inventory');
+            } catch (error) {
+              _businessHolds['legacy_inventory'] = error is ReplicaHold
+                  ? error.reason
+                  : 'legacy_conversion_failed';
+              developer.log(
+                'Could not convert legacy inventory rows',
+                name: 'Kallah.Sync',
+                error: error,
+              );
+            }
+            // A fresh snapshot can be held while local proposals are pending.
+            // Finish all runnable push batches before trying either pull stream.
+            while (active() &&
+                await _runBusiness(active: active, push: true)) {}
+            if (active() && work.contains(SyncChannel.recovery)) {
+              final more = await _runBusiness(
+                active: active,
+                push: false,
+                stream: 'general',
+              );
+              if (active() && more) {
+                _pending.add(SyncChannel.recovery);
+              } else if (active() && !_businessHolds.containsKey('general')) {
+                infrastructure.lastGeneralRecovery = DateTime.now().toUtc();
+              }
             }
           }
           final page = _page;
@@ -438,7 +450,7 @@ class ControllingEngine {
           if (page != null && pageActive() && work.contains(SyncChannel.page)) {
             final more = await _runBusiness(
               active: pageActive,
-              push: true,
+              push: false,
               stream: 'page:$page',
             );
             if (more && pageActive()) _pending.add(SyncChannel.page);

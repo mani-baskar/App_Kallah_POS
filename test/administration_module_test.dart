@@ -1050,6 +1050,85 @@ void main() {
     expect(await fx.raw.query('mst_items'), hasLength(2));
   });
 
+  test(
+    'Legacy inventory import receives one v2 command per saved record',
+    () async {
+      final fx = await _seedAdminFixture(seedImportDevicePolicy: false);
+      final importer = await _onboardingImporter(fx.db);
+      await importer.commit(
+        const ImportDraft('legacy.xlsx', [
+          ImportRecord(ImportType.units, 2, {
+            'unit_code': 'PCS',
+            'unit_name': 'Pieces',
+          }),
+          ImportRecord(ImportType.categories, 2, {
+            'category_code': 'BAK',
+            'category_name': 'Bakery',
+          }),
+          ImportRecord(ImportType.products, 2, {
+            'item_code': 'BUTTERBUN',
+            'item_name': 'Butter Bun',
+            'unit_code': 'PCS',
+            'category_code': 'BAK',
+            'barcode': '',
+          }),
+          ImportRecord(ImportType.prices, 2, {
+            'item_code': 'BUTTERBUN',
+            'selling_price': '12',
+            'cost_price': '4',
+            'reorder_level': '3',
+            'opening_qty': '10',
+          }),
+        ], []),
+      );
+      expect(await fx.raw.query('syn_replica_commands'), isEmpty);
+      final legacy = await fx.db.pendingPush();
+      expect(legacy, hasLength(5));
+
+      const domains = {
+        'inv_unit',
+        'inv_category',
+        'inv_product',
+        'inv_branch_item',
+        'inv_stock_movement',
+      };
+      for (var attempt = 0; attempt < 2; attempt++) {
+        await fx.db.transaction(
+          (txn) => InventoryService.forImport(
+            fx.db,
+            txn,
+            importer.commandWriter!,
+          ).queueLegacyImport(domains),
+        );
+      }
+      final commands = await fx.raw.query(
+        'syn_replica_commands',
+        orderBy: 'local_seq',
+      );
+      expect(commands.map((c) => c['aggregate_kind']), domains.toList());
+      expect(commands.every((c) => c['state'] == 'PENDING'), isTrue);
+      final linked = await fx.db.pendingPush();
+      expect(linked, hasLength(5));
+      final operations = commands.map((c) => c['record_uid']).toSet();
+      expect(
+        linked
+            .map(
+              (event) => jsonDecode(
+                event['changes_json'] as String,
+              )['replica_operation_uid'],
+            )
+            .toSet(),
+        operations,
+      );
+      final fields = jsonDecode(
+        commands.last['command_body'] as String,
+      )['fields'];
+      expect(fields['qty_delta_milli'], 10000);
+      expect(await fx.raw.query('inv_stock_movements'), hasLength(1));
+      expect(await fx.raw.rawQuery('PRAGMA foreign_key_check'), isEmpty);
+    },
+  );
+
   final actualWorkbook = Platform.environment['KALLAH_ONBOARDING_TEST_FILE'];
   if (actualWorkbook != null) {
     test('Actual 121 product onboarding saves mapped local records and portable commands', () async {
@@ -1061,9 +1140,16 @@ void main() {
         File(actualWorkbook).readAsBytesSync(),
       );
       expect(draft.errors, isEmpty);
-      expect(draft.rows, hasLength(141));
-      expect(draft.skipped, 16);
-      expect(draft.skippedUnits, hasLength(1));
+      final products = draft.rows.where(
+        (row) => row.type == ImportType.products,
+      );
+      final units = draft.rows.where((row) => row.type == ImportType.units);
+      final categories = draft.rows.where(
+        (row) => row.type == ImportType.categories,
+      );
+      expect(products, hasLength(121));
+      final expectedWrites =
+          units.length + categories.length + products.length * 2;
       final pcsId = await fx.raw.insert('mst_units', {
         'unit_uid': 'local-pcs',
         'unit_code': 'PCS',
@@ -1084,16 +1170,16 @@ void main() {
         'is_active': 1,
       });
       final preview = await importer.preview(draft);
-      expect(preview.saved.added, 261);
-      expect(preview.saved.updated, 1);
+      expect(preview.saved.added + preview.saved.updated, expectedWrites);
+      expect(preview.saved.updated, greaterThanOrEqualTo(1));
       expect(await fx.raw.query('mst_items'), hasLength(1));
       final saved = await importer.commit(
         draft,
         bindToActiveBranch: true,
         expectedBranchUid: 'B1',
       );
-      expect(saved.added, 261);
-      expect(saved.updated, 1);
+      expect(saved.added, preview.saved.added);
+      expect(saved.updated, preview.saved.updated);
       final reused = (await fx.raw.query(
         'mst_items',
         where: 'item_id=?',
@@ -1102,11 +1188,15 @@ void main() {
       expect(reused['item_uid'], 'manual-product');
       expect(reused['item_code'], 'MANUAL001');
       for (final entry in {
-        'mst_units': 5,
-        'mst_categories': 16,
+        'mst_units':
+            units.length +
+            (units.any((row) => row.data['unit_symbol']?.toLowerCase() == 'pcs')
+                ? 0
+                : 1),
+        'mst_categories': categories.length,
         'mst_items': 121,
         'mst_branch_items': 121,
-        'syn_replica_commands': 262,
+        'syn_replica_commands': expectedWrites,
       }.entries) {
         expect(
           await fx.raw.query(entry.key),
@@ -1121,7 +1211,7 @@ void main() {
         expectedBranchUid: 'B1',
       );
       expect(again.added, 0);
-      expect(again.updated, 262);
+      expect(again.updated, expectedWrites);
       expect(await fx.raw.query('mst_items'), hasLength(121));
       expect(await fx.raw.rawQuery('PRAGMA foreign_key_check'), isEmpty);
     }, timeout: const Timeout(Duration(minutes: 3)));

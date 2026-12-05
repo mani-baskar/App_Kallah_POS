@@ -2676,3 +2676,25 @@ Basic verification actually run:
 - The legacy/PRD fallback is unchanged; no PRD key was supplied or modified.
 - Rebuild and reinstall POS after this source change for the defaults to take
   effect. Targeted verifier tests added to sqlite_system_sync_test.dart.
+
+## 2026-12-05 — Excel inventory import and manual DEV sync
+
+- `controlling_engine.dart` drains runnable outbox batches before snapshot
+  recovery and pulls, including when System Sync reports a recoverable hold.
+- `inventory_service.dart` and `business_transaction_engine.dart` convert
+  eligible inventory rows saved by older imports into stable v2 commands.
+  They use a verified branch write lease and preserve the original queue
+  events until a matching APPLIED receipt. The migration leaves unresolved
+  rows and terminal conflicts visible for reconciliation.
+- `data_import_service.dart` gives new onboarding products and categories
+  stable branch-specific catalog codes. Existing records keep their codes.
+  DEV API v2 accepts the snapshot's starting revision for older inventory
+  records when they receive their first command.
+- Dart analysis passed for the modified Dart files. The focused SQLite tests
+  and a local two-device Flask integration passed with the actual 121-product
+  workbook, 263 uploaded commands and matching inventory on Device B. The
+  legacy import also replicated its opening stock exactly once. The broader
+  Flutter run had 53 passes and three failures reproduced at the original
+  branch head in the policy inventory, migration and Credit catalog tests.
+- Physical-device and live DEV testing remain pending. The broader module
+  graph proposal still requires canonical writers and read projections.
