@@ -2663,3 +2663,16 @@ Basic verification actually run:
   NOT been performed for this export change. Existing installed APKs from
   3899fbd do not contain it; rebuild/restart the app before manual acceptance.
 - No API/Admin repository edits, live Hosting SQL, deployment or R2 publish.
+
+
+## 2026-12-05 — DEV/TST signed write-lease public keys
+
+- `SignedEnvelopeVerifier.forEnvironment` now has the supplied DEV and TST
+  Ed25519 public verification keys as source-pinned defaults.
+- Existing `--dart-define=KALLAH_LEASE_PUBLIC_KEY_HEX_DEV=...` and
+  `--dart-define=KALLAH_LEASE_PUBLIC_KEY_HEX_TST=...` overrides remain supported.
+- Only public verification keys are embedded in POS. Matching private signing
+  keys remain in the API Hosting environment and must never enter the app.
+- The legacy/PRD fallback is unchanged; no PRD key was supplied or modified.
+- Rebuild and reinstall POS after this source change for the defaults to take
+  effect. Targeted verifier tests added to sqlite_system_sync_test.dart.
