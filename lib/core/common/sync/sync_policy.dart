@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:sqflite_common/sqlite_api.dart';
 
 import '../device_data_access/device_data_access_policy.dart';
@@ -788,14 +789,28 @@ abstract final class KallahCrypto {
 /// Verifies Ed25519-signed envelopes (`<prefix>.<b64url_json>.<b64url_sig>`)
 /// locally against a pinned 32-byte public key. Fails closed if key is absent.
 class SignedEnvelopeVerifier {
+  /// Public verification keys pinned for the non-production API environments.
+  /// These are public keys only; the matching Ed25519 private keys stay on Hosting.
+  static const devDefaultPublicKeyHex =
+      'ad7cc72aff5c543977612915f7d99b75944cf8a398439ec684dadd925fef8b59';
+  static const tstDefaultPublicKeyHex =
+      '9938a91ce74835ea55c21b2fe8a21230e3aee5d41d9efeb9fc4a765a50b90aaa';
+
   factory SignedEnvelopeVerifier.forEnvironment(String? environment) {
     return switch (environment) {
       'dev' => SignedEnvelopeVerifier(
-        publicKeyHex: const String.fromEnvironment('KALLAH_LEASE_PUBLIC_KEY_HEX_DEV'),
+        publicKeyHex: const String.fromEnvironment(
+          'KALLAH_LEASE_PUBLIC_KEY_HEX_DEV',
+          defaultValue: devDefaultPublicKeyHex,
+        ),
       ),
       'tst' => SignedEnvelopeVerifier(
-        publicKeyHex: const String.fromEnvironment('KALLAH_LEASE_PUBLIC_KEY_HEX_TST'),
+        publicKeyHex: const String.fromEnvironment(
+          'KALLAH_LEASE_PUBLIC_KEY_HEX_TST',
+          defaultValue: tstDefaultPublicKeyHex,
+        ),
       ),
+      // Preserve the existing legacy/PRD fallback. No PRD key was supplied.
       _ => SignedEnvelopeVerifier(),
     };
   }
@@ -811,6 +826,9 @@ class SignedEnvelopeVerifier {
               .trim();
 
   final String _publicKeyHex;
+
+  @visibleForTesting
+  String get pinnedPublicKeyHex => _publicKeyHex;
 
   bool get configured =>
       _publicKeyHex.length == 64 &&

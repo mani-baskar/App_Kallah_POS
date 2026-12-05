@@ -274,6 +274,35 @@ class _ActivationRouteStore extends SecureDeviceStore {
 void main() {
   setUpAll(sqfliteFfiInit);
 
+  test('DEV and TST lease verifiers use their pinned public-key defaults', () {
+    final dev = SignedEnvelopeVerifier.forEnvironment('dev');
+    final tst = SignedEnvelopeVerifier.forEnvironment('tst');
+    expect(
+      SignedEnvelopeVerifier.devDefaultPublicKeyHex,
+      'ad7cc72aff5c543977612915f7d99b75944cf8a398439ec684dadd925fef8b59',
+    );
+    expect(
+      SignedEnvelopeVerifier.tstDefaultPublicKeyHex,
+      '9938a91ce74835ea55c21b2fe8a21230e3aee5d41d9efeb9fc4a765a50b90aaa',
+    );
+    expect(
+      dev.pinnedPublicKeyHex,
+      const String.fromEnvironment(
+        'KALLAH_LEASE_PUBLIC_KEY_HEX_DEV',
+        defaultValue: SignedEnvelopeVerifier.devDefaultPublicKeyHex,
+      ),
+    );
+    expect(
+      tst.pinnedPublicKeyHex,
+      const String.fromEnvironment(
+        'KALLAH_LEASE_PUBLIC_KEY_HEX_TST',
+        defaultValue: SignedEnvelopeVerifier.tstDefaultPublicKeyHex,
+      ),
+    );
+    expect(dev.configured, isTrue);
+    expect(tst.configured, isTrue);
+  });
+
   for (final (prefix, otherPrefix, env, otherEnv) in [
     ('LD', 'LT', KallahDbEnv.dev, KallahDbEnv.tst),
     ('LT', 'LD', KallahDbEnv.tst, KallahDbEnv.dev),
