@@ -54,6 +54,7 @@ abstract final class AppEnvironment {
     return switch (prefix) {
       'LD' => KallahDbEnv.dev,
       'LT' => KallahDbEnv.tst,
+      'LP' => KallahDbEnv.prd,
       _ => null,
     };
   }
@@ -61,8 +62,20 @@ abstract final class AppEnvironment {
   static Uri approvedBase(KallahDbEnv environment) => switch (environment) {
     KallahDbEnv.dev => _root.replace(path: '/dev'),
     KallahDbEnv.tst => _root.replace(path: '/tst'),
-    KallahDbEnv.prd => _root,
+    KallahDbEnv.prd => _root.replace(path: '/prd'),
   };
+
+  static Uri activationBase(KallahDbEnv? environment) {
+    if (environment == null || legacyBaseUri == _root ||
+        legacyBaseUri == approvedBase(environment)) {
+      return legacyBaseUri;
+    }
+    throw StateError('Configured API URL differs from the license environment');
+  }
+
+  static bool usesPreviousProductionRoot(ActivationSession session) =>
+      session.environment == KallahDbEnv.prd.headerValue &&
+      session.apiBaseUrl == _root.toString();
 
   static void showSession(ActivationSession? session) {
     _current.value = KallahDbEnv.tryParse(
@@ -83,6 +96,9 @@ abstract final class AppEnvironment {
     final environment = KallahDbEnv.tryParse(session.environment);
     if (session.environment != null && environment == null) {
       throw StateError('Invalid saved activation environment');
+    }
+    if (usesPreviousProductionRoot(session)) {
+      return _root;
     }
     final approved = environment == null
         ? legacyBaseUri

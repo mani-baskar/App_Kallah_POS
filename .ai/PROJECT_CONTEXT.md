@@ -1,5 +1,9 @@
 # KALLAH POS — Project Context & Decisions
 
+## 2026-12-05 — Common activation and direct session routes
+
+Fresh LD, LT and LP licenses activate through the common API by default. A build configured for the exact matching mount can also activate directly. The POS verifies the returned environment and canonical /dev, /tst or /prd URL before binding the session. Existing LC, unmarked and historical root routes retain their previous database selection. The activation screen accepts the production prefix. Offline restore uses the protected session. The API gateway and child Passenger mounts must be deployed before using a new build.
+
 ## 2026-12-04 – Environment-bound POS source
 
 License prefixes `LD` and `LT` select the approved DEV and TST API URLs.

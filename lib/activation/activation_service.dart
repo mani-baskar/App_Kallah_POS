@@ -137,10 +137,16 @@ class ActivationService {
       );
     }
     final expectedEnvironment = marked ?? existingEnvironment;
-    final base = _baseUriOverride ??
-        (expectedEnvironment == null
-            ? AppEnvironment.legacyBaseUri
-            : AppEnvironment.approvedBase(expectedEnvironment));
+    final savedBase = existingSession == null
+        ? null
+        : AppEnvironment.sessionBase(existingSession);
+    if (marked != null && savedBase != null &&
+        savedBase != AppEnvironment.approvedBase(marked)) {
+      throw const ActivationException(
+        'Reset the local device setup before switching activation endpoints.',
+      );
+    }
+    final base = _baseUriOverride ?? savedBase ?? AppEnvironment.activationBase(marked);
     final registeredDeviceId = int.tryParse(existingSession?.deviceUid ?? '');
 
     final response = await AppEnvironment.send(
@@ -206,12 +212,23 @@ class ActivationService {
       );
     }
 
-    final reportedEnvironment = KallahDbEnv.tryParse(data['environment'] as String?);
-    if (expectedEnvironment != null || data.containsKey('environment') ||
+    final reportedValue = data['environment'];
+    final reportedEnvironment = reportedValue is String
+        ? KallahDbEnv.tryParse(reportedValue)
+        : null;
+    final previouslyBound = existingSession != null && expectedEnvironment != null;
+    final verifiedBase = previouslyBound
+        ? savedBase
+        : expectedEnvironment == null
+            ? null
+            : AppEnvironment.approvedBase(expectedEnvironment);
+    final previousProductionRoot = existingSession != null &&
+        AppEnvironment.usesPreviousProductionRoot(existingSession);
+    if ((expectedEnvironment != null && !previousProductionRoot) ||
+        data.containsKey('environment') ||
         data.containsKey('api_base_url')) {
-      final expected = expectedEnvironment ?? KallahDbEnv.prd;
-      if (reportedEnvironment != expected ||
-          data['api_base_url'] != AppEnvironment.approvedBase(expected).toString()) {
+      if (expectedEnvironment == null || reportedEnvironment != expectedEnvironment ||
+          data['api_base_url'] != verifiedBase.toString()) {
         throw const ActivationException('Hosting activation environment could not be verified.');
       }
     }
@@ -303,12 +320,13 @@ class ActivationService {
       accessTokenExpiresAt: _readTokenExpiry(data['expires_in']),
       offlineLease: _readString(data, const ['offline_lease']),
       offlineLeaseExpiresAt: _readExpiry(data['offline_lease_expires_at']),
-      environment: reportedEnvironment?.headerValue,
+      environment: reportedEnvironment?.headerValue ??
+          (previousProductionRoot ? existingEnvironment?.headerValue : null),
       apiBaseUrl: reportedEnvironment == null
-          ? AppEnvironment.legacyBaseUri.toString()
-          : AppEnvironment.approvedBase(reportedEnvironment).toString(),
+          ? (savedBase ?? AppEnvironment.legacyBaseUri).toString()
+          : verifiedBase.toString(),
       legacyEnvironment: reportedEnvironment == null
-          ? existingSession?.legacyEnvironment
+          ? existingSession?.legacyEnvironment ?? existingSession?.environment
           : null,
     );
   }
@@ -560,6 +578,10 @@ class ActivationService {
   }
 
   void _requireBoundEnvironment(ActivationSession session, Map<String, dynamic> data) {
+    if (AppEnvironment.usesPreviousProductionRoot(session) &&
+        !data.containsKey('environment') && !data.containsKey('api_base_url')) {
+      return;
+    }
     if (session.environment != null &&
         (data['environment'] != session.environment ||
          data['api_base_url'] != session.apiBaseUrl)) {

@@ -391,7 +391,7 @@ class _ActivationPageState extends State<ActivationPage> {
     if (RegExp(r'^[A-Z0-9]{8}$').hasMatch(compact)) {
       return 'LC-${compact.substring(0, 4)}-${compact.substring(4)}';
     }
-    if (RegExp(r'^(LC|LD|LT)[A-Z0-9]{8}$').hasMatch(compact)) {
+    if (RegExp(r'^(LC|LD|LT|LP)[A-Z0-9]{8}$').hasMatch(compact)) {
       return '${compact.substring(0, 2)}-${compact.substring(2, 6)}-${compact.substring(6)}';
     }
     if (RegExp(r'^[A-Z0-9]{4}(-[A-Z0-9]{4}){3}$').hasMatch(value)) {
@@ -568,7 +568,7 @@ class _ActivationPageState extends State<ActivationPage> {
                           decoration: _decoration(
                             label: 'License Key',
                             icon: Icons.vpn_key_outlined,
-                            hintText: 'LC-XXXX-XXXX',
+                            hintText: 'e.g. LP-XXXX-XXXX',
                           ),
                         ),
                         const SizedBox(height: 13),
