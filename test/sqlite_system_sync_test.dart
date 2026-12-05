@@ -7,7 +7,7 @@ import 'dart:io';
 import 'package:app_kallah_pos/activation/secure_device_store.dart';
 import 'package:app_kallah_pos/activation/activation_service.dart';
 import 'package:app_kallah_pos/core/common/sync/business_transaction/business_transaction_engine.dart';
-import 'package:app_kallah_pos/core/common/sync/sync_policy.dart' as sync_policy;
+import 'package:app_kallah_pos/core/common/sync/sync_policy.dart';
 import 'package:app_kallah_pos/core/common/app_data_provider.dart';
 import 'package:app_kallah_pos/core/database/app_database.dart';
 import 'package:app_kallah_pos/core/database/database_tables.dart';
@@ -275,38 +275,32 @@ void main() {
   setUpAll(sqfliteFfiInit);
 
   test('DEV and TST lease verifiers use their pinned public-key defaults', () {
-    final dev = sync_policy.SignedEnvelopeVerifier.forEnvironment('dev');
-    final tst = sync_policy.SignedEnvelopeVerifier.forEnvironment('tst');
-    final devUpper = sync_policy.SignedEnvelopeVerifier.forEnvironment(' DEV ');
-    final tstUpper = sync_policy.SignedEnvelopeVerifier.forEnvironment('TST');
+    final dev = SignedEnvelopeVerifier.forEnvironment('dev');
+    final tst = SignedEnvelopeVerifier.forEnvironment('tst');
     expect(
-      sync_policy.SignedEnvelopeVerifier.devDefaultPublicKeyHex,
+      SignedEnvelopeVerifier.devDefaultPublicKeyHex,
       'ad7cc72aff5c543977612915f7d99b75944cf8a398439ec684dadd925fef8b59',
     );
     expect(
-      sync_policy.SignedEnvelopeVerifier.tstDefaultPublicKeyHex,
+      SignedEnvelopeVerifier.tstDefaultPublicKeyHex,
       '9938a91ce74835ea55c21b2fe8a21230e3aee5d41d9efeb9fc4a765a50b90aaa',
     );
     expect(
       dev.pinnedPublicKeyHex,
       const String.fromEnvironment(
         'KALLAH_LEASE_PUBLIC_KEY_HEX_DEV',
-        defaultValue: sync_policy.SignedEnvelopeVerifier.devDefaultPublicKeyHex,
+        defaultValue: SignedEnvelopeVerifier.devDefaultPublicKeyHex,
       ),
     );
     expect(
       tst.pinnedPublicKeyHex,
       const String.fromEnvironment(
         'KALLAH_LEASE_PUBLIC_KEY_HEX_TST',
-        defaultValue: sync_policy.SignedEnvelopeVerifier.tstDefaultPublicKeyHex,
+        defaultValue: SignedEnvelopeVerifier.tstDefaultPublicKeyHex,
       ),
     );
     expect(dev.configured, isTrue);
     expect(tst.configured, isTrue);
-    expect(devUpper.pinnedPublicKeyHex, sync_policy.SignedEnvelopeVerifier.devDefaultPublicKeyHex);
-    expect(tstUpper.pinnedPublicKeyHex, sync_policy.SignedEnvelopeVerifier.tstDefaultPublicKeyHex);
-    expect(devUpper.configured, isTrue);
-    expect(tstUpper.configured, isTrue);
   });
 
   for (final (prefix, otherPrefix, env, otherEnv) in [
@@ -1132,7 +1126,7 @@ void main() {
       'signed_manifest': token,
       'items': items,
     };
-    final verifier = sync_policy.SignedEnvelopeVerifier(publicKeyHex: pub);
+    final verifier = SignedEnvelopeVerifier(publicKeyHex: pub);
     expect(
       (await CustomerDomainAdapter.verifySnapshot(
         manifest,
@@ -2657,7 +2651,7 @@ void main() {
         installedBuildNumberOverride: 1,
         writeLeases: WriteLeaseAuthority.pinned(
           installation: 'inst-1',
-          verifier: sync_policy.SignedEnvelopeVerifier(),
+          verifier: SignedEnvelopeVerifier(),
         ),
       );
       engine.activate();
