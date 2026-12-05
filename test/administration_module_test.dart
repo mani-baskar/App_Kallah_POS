@@ -971,6 +971,273 @@ void main() {
     );
   }
 
+  for (final reference in ['unit_symbol', 'existing_code']) {
+    test(
+      'Onboarding SKIP $reference resolves duplicate Cup names by code',
+      () async {
+        final fx = await _seedAdminFixture(seedImportDevicePolicy: false);
+        final importer = await _onboardingImporter(fx.db);
+        final cupId = await fx.raw.insert('mst_units', {
+          'unit_uid': 'cup-original',
+          'unit_code': 'CUP',
+          'unit_name': 'Cup',
+          'decimal_precision': 0,
+          'is_active': 1,
+        });
+        await fx.raw.insert('mst_units', {
+          'unit_uid': 'cup-other',
+          'unit_code': 'U41',
+          'unit_name': 'Cup',
+          'decimal_precision': 0,
+          'is_active': 1,
+        });
+        final unitsBefore = await fx.raw.query('mst_units');
+        final book = Excel.decodeBytes(_onboardingBytes());
+        final masters = book['03_CATEGORIES_UNITS'];
+        masters.updateCell(
+          CellIndex.indexByString('A2'),
+          TextCellValue('SKIP'),
+        );
+        masters.updateCell(CellIndex.indexByString('C2'), TextCellValue('Cup'));
+        masters.updateCell(
+          CellIndex.indexByString('E2'),
+          TextCellValue(reference == 'unit_symbol' ? 'cup' : 'U41'),
+        );
+        masters.updateCell(
+          CellIndex.indexByString('H2'),
+          TextCellValue(reference == 'existing_code' ? 'cup' : ''),
+        );
+        book['04_PRODUCTS_PRICING'].updateCell(
+          CellIndex.indexByString('F2'),
+          TextCellValue('Cup'),
+        );
+        final draft = await importer.validateImportFile(
+          'duplicate-cup.xlsx',
+          Uint8List.fromList(book.save()!),
+        );
+        expect(draft.errors, isEmpty);
+        expect((await importer.preview(draft)).saved.added, 3);
+        expect(await fx.raw.query('mst_items'), isEmpty);
+        expect(await fx.raw.query('syn_replica_commands'), isEmpty);
+        final saved = await importer.commit(
+          draft,
+          bindToActiveBranch: true,
+          expectedBranchUid: 'B1',
+        );
+        expect(saved.added, 3);
+        expect((await fx.raw.query('mst_items')).single['unit_id'], cupId);
+        expect(await fx.raw.query('mst_units'), unitsBefore);
+        expect(await fx.raw.query('syn_replica_commands'), hasLength(3));
+        final again = await importer.commit(
+          draft,
+          bindToActiveBranch: true,
+          expectedBranchUid: 'B1',
+        );
+        expect(again.added, 0);
+        expect(await fx.raw.query('mst_items'), hasLength(1));
+        expect(await fx.raw.query('mst_units'), unitsBefore);
+        expect(await fx.raw.rawQuery('PRAGMA foreign_key_check'), isEmpty);
+      },
+    );
+  }
+
+  for (final failure in [
+    'no alias',
+    'missing code',
+    'unknown code',
+    'different unit',
+    'inactive unit',
+    'duplicate aliases',
+  ]) {
+    test('Onboarding SKIP rejects $failure without partial writes', () async {
+      final fx = await _seedAdminFixture(seedImportDevicePolicy: false);
+      final importer = await _onboardingImporter(fx.db);
+      for (final code in ['CUP', 'U41', 'GM']) {
+        await fx.raw.insert('mst_units', {
+          'unit_uid': 'unit-$code',
+          'unit_code': code,
+          'unit_name': code == 'GM' ? 'Gram' : 'Cup',
+          'decimal_precision': 0,
+          'is_active': failure == 'inactive unit' && code == 'CUP' ? 0 : 1,
+        });
+      }
+      final parsed = await importer.validateImportFile(
+        'v3.xlsx',
+        _onboardingBytes(),
+      );
+      final alias = ImportRecord(ImportType.units, 2, {
+        'display_name': 'Cup',
+        'existing_code': switch (failure) {
+          'unknown code' => 'MISSING',
+          'different unit' => 'GM',
+          'missing code' => '',
+          _ => 'CUP',
+        },
+        'unit_symbol': '',
+      });
+      final draft = ImportDraft(
+        'invalid-unit.xlsx',
+        parsed.rows
+            .where((r) => r.type != ImportType.units)
+            .map(
+              (r) => r.type == ImportType.products
+                  ? ImportRecord(r.type, r.line, {
+                      ...r.data,
+                      'unit_name': 'Cup',
+                    })
+                  : r,
+            )
+            .toList(),
+        const [],
+        onboarding: true,
+        skippedUnits: failure == 'no alias'
+            ? const []
+            : [alias, if (failure == 'duplicate aliases') alias],
+      );
+      final message = switch (failure) {
+        'no alias' => 'Ambiguous Units: Cup',
+        'missing code' => 'needs an existing_code or unit_symbol',
+        'unknown code' => 'Unknown existing Units code: MISSING',
+        'different unit' =>
+          'Unit name and skipped reference point to different units',
+        'inactive unit' => 'active category/unit not found',
+        _ => 'Ambiguous skipped unit reference',
+      };
+      await expectLater(
+        importer.commit(
+          draft,
+          bindToActiveBranch: true,
+          expectedBranchUid: 'B1',
+        ),
+        throwsA(
+          isA<StateError>().having(
+            (e) => e.message,
+            'message',
+            contains(message),
+          ),
+        ),
+      );
+      expect(await fx.raw.query('mst_categories'), isEmpty);
+      expect(await fx.raw.query('mst_items'), isEmpty);
+      expect(await fx.raw.query('mst_branch_items'), isEmpty);
+      expect(await fx.raw.query('syn_replica_commands'), isEmpty);
+      expect(await fx.raw.query('mst_units'), hasLength(3));
+    });
+  }
+
+  for (final reference in [
+    'CAT016',
+    'no code',
+    'DEMO',
+    'unknown code',
+    'different category',
+    'inactive category',
+  ]) {
+    test('Onboarding category reference $reference preserves SKIP masters', () async {
+      final fx = await _seedAdminFixture(seedImportDevicePolicy: false);
+      final importer = await _onboardingImporter(fx.db);
+      for (final code in ['CAT016', 'CAT021', 'OTHER']) {
+        await fx.raw.insert('mst_categories', {
+          'category_uid': 'category-$code',
+          'tenant_uid': 'T1',
+          'category_code': code,
+          'name': code == 'OTHER' ? 'Other Items' : 'Ice Cream',
+          'is_active': reference == 'inactive category' && code == 'CAT016'
+              ? 0
+              : 1,
+        });
+      }
+      final categoriesBefore = await fx.raw.query('mst_categories');
+      final book = Excel.decodeBytes(_onboardingBytes());
+      final masters = book['03_CATEGORIES_UNITS'];
+      masters.updateCell(
+        CellIndex.indexByString('A3'),
+        TextCellValue(reference == 'DEMO' ? 'DEMO' : 'SKIP'),
+      );
+      masters.updateCell(
+        CellIndex.indexByString('C3'),
+        TextCellValue('Ice Cream'),
+      );
+      // Ignored master fields must never be applied or validated as an UPSERT.
+      masters.updateCell(CellIndex.indexByString('D3'), TextCellValue('47'));
+      masters.updateCell(
+        CellIndex.indexByString('H3'),
+        TextCellValue(switch (reference) {
+          'no code' => '',
+          'unknown code' => 'MISSING',
+          'different category' => 'OTHER',
+          _ => 'cat016',
+        }),
+      );
+      book['04_PRODUCTS_PRICING'].updateCell(
+        CellIndex.indexByString('E2'),
+        TextCellValue('Ice Cream'),
+      );
+      final draft = await importer.validateImportFile(
+        'category.xlsx',
+        Uint8List.fromList(book.save()!),
+      );
+      expect(draft.errors, isEmpty);
+      expect(draft.rows.where((r) => r.type == ImportType.categories), isEmpty);
+      expect(
+        draft.skippedCategories,
+        hasLength(reference == 'no code' || reference == 'DEMO' ? 0 : 1),
+      );
+      if (reference == 'CAT016') {
+        expect((await importer.preview(draft)).saved.added, 3);
+        expect(await fx.raw.query('mst_items'), isEmpty);
+        expect(await fx.raw.query('syn_replica_commands'), isEmpty);
+        final saved = await importer.commit(
+          draft,
+          bindToActiveBranch: true,
+          expectedBranchUid: 'B1',
+        );
+        expect(saved.added, 3);
+        expect(saved.updated, 0);
+        expect(
+          (await fx.raw.query('mst_items')).single['category_id'],
+          categoriesBefore.first['category_id'],
+        );
+        expect(
+          await fx.raw.query(
+            'syn_replica_commands',
+            where: 'aggregate_kind=?',
+            whereArgs: ['inv_category'],
+          ),
+          isEmpty,
+        );
+      } else {
+        final message = switch (reference) {
+          'no code' || 'DEMO' => 'Ambiguous Categories: Ice Cream',
+          'unknown code' => 'Unknown existing Categories code: MISSING',
+          'different category' =>
+            'Category name and skipped reference point to different categories',
+          _ => 'active category/unit not found',
+        };
+        await expectLater(
+          importer.commit(
+            draft,
+            bindToActiveBranch: true,
+            expectedBranchUid: 'B1',
+          ),
+          throwsA(
+            isA<StateError>().having(
+              (e) => e.message,
+              'message',
+              contains(message),
+            ),
+          ),
+        );
+        expect(await fx.raw.query('mst_units'), isEmpty);
+        expect(await fx.raw.query('mst_items'), isEmpty);
+        expect(await fx.raw.query('mst_branch_items'), isEmpty);
+        expect(await fx.raw.query('syn_replica_commands'), isEmpty);
+      }
+      expect(await fx.raw.query('mst_categories'), categoriesBefore);
+      expect(await fx.raw.rawQuery('PRAGMA foreign_key_check'), isEmpty);
+    });
+  }
+
   test(
     'Onboarding SKIP fails atomically when its referenced local unit is absent',
     () async {

@@ -87,10 +87,12 @@ class ImportDraft {
     this.onboarding = false,
     this.skipped = 0,
     this.skippedUnits = const [],
+    this.skippedCategories = const [],
   });
   final bool onboarding;
   final int skipped;
   final List<ImportRecord> skippedUnits;
+  final List<ImportRecord> skippedCategories;
   final String name;
   final List<ImportRecord> rows;
   final List<String> errors;
@@ -431,6 +433,7 @@ class DataImportService {
     final errors = <String>[];
     final records = <ImportRecord>[];
     final skippedUnits = <ImportRecord>[];
+    final skippedCategories = <ImportRecord>[];
     final keys = <String>{}, productNames = <String>{}, barcodes = <String>{};
     final explicitCodes = <String>{}, skus = <String>{};
     var skipped = 0, inputRows = 0;
@@ -499,6 +502,12 @@ class DataImportService {
               master &&
               d['record_type']?.toUpperCase() == 'UNIT') {
             skippedUnits.add(ImportRecord(ImportType.units, i + 1, d));
+          }
+          if (action == 'SKIP' &&
+              master &&
+              d['record_type']?.toUpperCase() == 'CATEGORY' &&
+              d['existing_code']?.isNotEmpty == true) {
+            skippedCategories.add(ImportRecord(ImportType.categories, i + 1, d));
           }
           continue;
         }
@@ -663,6 +672,7 @@ class DataImportService {
       onboarding: true,
       skipped: skipped,
       skippedUnits: List.unmodifiable(skippedUnits),
+      skippedCategories: List.unmodifiable(skippedCategories),
     );
   }
 
@@ -717,40 +727,62 @@ class DataImportService {
     return matches.firstOrNull;
   }
 
-  Future<Map<String, Object?>?> _productUnit(
+  Future<Map<String, Object?>?> _productMaster(
     Transaction txn,
     ImportDraft draft,
+    ImportType type,
     String name,
   ) async {
-    final existing = await _namedMaster(txn, ImportType.units, name);
-    final aliases = draft.skippedUnits
+    final unit = type == ImportType.units;
+    final kind = unit ? 'unit' : 'category';
+    final label = unit ? 'Unit' : 'Category';
+    final aliases = (unit ? draft.skippedUnits : draft.skippedCategories)
         .where(
           (row) =>
               _matchName(row.data['display_name'] ?? '') == _matchName(name),
         )
         .toList();
-    if (aliases.isEmpty) return existing;
+    if (aliases.isEmpty) {
+      return _namedMaster(txn, type, name);
+    }
     if (aliases.length > 1) {
-      throw StateError('Ambiguous skipped unit reference: $name.');
+      throw StateError('Ambiguous skipped $kind reference: $name.');
     }
     final d = aliases.single.data;
     final code = d['existing_code']?.isNotEmpty == true
         ? d['existing_code']!
-        : (d['unit_symbol'] ?? '');
+        : (unit ? d['unit_symbol'] ?? '' : '');
     if (code.isEmpty) {
       throw StateError(
-        'Skipped unit $name needs an existing_code or unit_symbol.',
+        'Skipped $kind $name needs an existing_code${unit ? ' or unit_symbol' : ''}.',
       );
     }
     final referenced = await _namedMaster(
       txn,
-      ImportType.units,
+      type,
       name,
       code: code,
     );
-    if (existing != null && existing['unit_id'] != referenced?['unit_id']) {
+    // Resolve the explicit code before checking names: seeded catalogues can
+    // contain duplicate unit/category names. A code must not redirect a known
+    // name to another master, while older workbook display aliases remain valid.
+    final idColumn = unit ? 'unit_id' : 'category_id';
+    final nameColumn = unit ? 'unit_name' : 'name';
+    final masters = await txn.query(
+      unit ? 'mst_units' : 'mst_categories',
+      columns: [idColumn, nameColumn],
+      where: unit
+          ? 'deleted_at_ms IS NULL'
+          : 'tenant_uid=? AND deleted_at_ms IS NULL',
+      whereArgs: unit ? null : [database.tenantUid],
+    );
+    final named = masters.where(
+      (master) => _matchName('${master[nameColumn]}') == _matchName(name),
+    );
+    if (named.isNotEmpty &&
+        !named.any((master) => master[idColumn] == referenced?[idColumn])) {
       throw StateError(
-        'Unit name and skipped reference point to different units: $name.',
+        '$label name and skipped reference point to different ${unit ? 'units' : 'categories'}: $name.',
       );
     }
     return referenced;
@@ -890,9 +922,15 @@ class DataImportService {
         (r) => r.type == ImportType.products,
       )) {
         final d = row.data;
-        final unit = await _productUnit(txn, draft, d['unit_name']!);
-        final category = await _namedMaster(
+        final unit = await _productMaster(
           txn,
+          draft,
+          ImportType.units,
+          d['unit_name']!,
+        );
+        final category = await _productMaster(
+          txn,
+          draft,
           ImportType.categories,
           d['category_name']!,
         );

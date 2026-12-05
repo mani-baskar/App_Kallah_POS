@@ -2698,3 +2698,75 @@ Basic verification actually run:
   branch head in the policy inventory, migration and Credit catalog tests.
 - Physical-device and live DEV testing remain pending. The broader module
   graph proposal still requires canonical writers and read projections.
+
+## 2026-12-05 - Onboarding duplicate master-name resolution (Moto)
+
+User approved changes to existing data_import_service.dart,
+test/administration_module_test.dart and this context file, plus an in-place
+Moto APK update and upload verification. No new source file, dependency,
+SQLite schema, API/Publish/PRD change or Hosting data reset is authorized.
+
+Moto ZD2232WCSL (com.dnatechy.kallahpos 1.2.0+5) reproduced
+"Ambiguous Units: Cup. Specify an existing code." using a read-only snapshot
+of the user's Updated KALLAH_Customer_Onboarding_121_Products.xlsx. Its exported
+unit catalogue contains Cup/CUP and Cup/U41. _productUnit previously searched
+by name before honoring the skipped workbook unit's code, so it rejected the
+duplicate name before considering the supplied CUP symbol.
+
+The importer now resolves a SKIP unit's existing_code (preferred) or unit_symbol
+first. A known display name must include that resolved unit among its live
+matches; legacy workbook aliases with no local name match remain supported.
+No-code name lookups still reject ambiguity. Missing/unknown codes, multiple
+aliases, unrelated named units and inactive unit references remain rejected.
+Existing units, product identities, signed write authorization and atomic
+preview/commit/outbox behavior are preserved.
+
+The first in-place APK update removed the Cup error and exposed the next
+ambiguous product reference: Ice Cream exists as CAT016 and CAT021. The user
+then explicitly selected CAT016 and approved category reference support in
+the same three files. SKIP category rows with an explicit existing_code now
+supply read-only product references through the shared master resolver, scoped
+to the activated tenant. SKIP without a code and DEMO rows are not category
+references and never become writes; unresolved product ambiguity still fails.
+The workbook's parent_category_name value 47 is not treated as a database ID
+or category code. It is not validated/applied on a skipped master.
+
+Original Downloads workbook was not edited. A temporary/device review copy,
+Updated_KALLAH_CAT016_Review.xlsx, changes only 03_CATEGORIES_UNITS!H17 to CAT016.
+All other ZIP entries and worksheet cell XML were compared and are unchanged.
+Artifact workbook tooling is unavailable in this session; the single-cell
+review-copy adjustment used .NET ZIP/XML. No formulas were recalculated or
+unrelated fields changed. Source snapshot SHA256:
+c9b9627b6d2cbd3f9182cf9cb543ad09944b0daacc7ccd9e2dc78f3354ac7d53.
+
+Verification:
+- New duplicate-Cup regression failed against the original importer with the
+  same observed Moto error before the fix.
+- All 24 selected Onboarding tests pass, including both code sources,
+  existing-code precedence, unchanged units, repeat import, preview rollback,
+  six invalid-reference cases, legacy display aliases and prior import/export
+  cases. The first post-fix run exposed missing expectedBranchUid in new test
+  commits; fixtures were corrected without changing the branch safety gate.
+  Six further cases cover CAT016 selection without category mutation/commands,
+  code-less SKIP, ignored DEMO, unknown/wrong-name codes and inactive categories.
+- Targeted Dart analysis: zero errors/warnings, 14 existing informational lints.
+- First Android ARM64 debug build passed (109.1s), install -r -t succeeded on
+  Moto, and the existing activated KPS Bakery/Mangal Nagar session survived.
+  Final category-capable ARM64 debug rebuild passed (27.8s), with SHA256
+  7455229cecd92032d68d670905325fd104d571fe095b75ce2747bfdd252fea0c.
+  Second install -r -t succeeded and the existing activated session survived.
+- Fresh Moto Upload & Validate selected Updated_KALLAH_CAT016_Review.xlsx and
+  displayed "File format is valid", Rows: 5, Errors: 0, Skipped: 153, and
+  Business records: 10 new / 0 updates (5 products plus 5 branch prices).
+  All five expected products and prices were visible in the native preview.
+  Workbook Main Branch -> activated Mangal Nagar (B46) mapping remains unchecked.
+  Confirm & Save was not pressed. No import commit, Hosting upload acceptance
+  or multi-device convergence is claimed. Original workbook still needs H17
+  set to CAT016 for this disambiguation, or use the review copy in Moto Downloads.
+- Final changed regions formatted; git diff --check passes. Source push is
+  separate from the local Moto debug update. No Windows build or R2 release.
+
+The reviewed workbook currently has 122 product rows: 117 SKIP and 5 UPSERT
+(BADAM MILK, BOOST, HORLICKS, VARA SUKKU, ICE CREAM - 50 Rs). Its filename's
+121 is not its current row count. Upload validation is not Hosting acceptance;
+the five UPSERT rows must still be reviewed before any live save/sync.
