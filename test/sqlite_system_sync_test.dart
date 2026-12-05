@@ -274,54 +274,87 @@ class _ActivationRouteStore extends SecureDeviceStore {
 void main() {
   setUpAll(sqfliteFfiInit);
 
-  test('Marked license uses one fixed environment and persists its verified URL', () async {
-    final store = _ActivationRouteStore();
-    var requests = 0;
-    var reportedUrl = 'https://api.kallah.in/dev';
-    final service = ActivationService(
-      secureStore: store,
-      client: MockClient((request) async {
-        requests++;
-        expect(request.url.toString(), 'https://api.kallah.in/dev/api/v1/devices/activate');
-        expect(request.headers['X-Kallah-Env'], 'dev');
-        expect(request.followRedirects, isFalse);
-        return http.Response(jsonEncode({
-          'success': true,
-          'data': {
-            'environment': 'dev',
-            'api_base_url': reportedUrl,
-            'tenant_id': 10,
-            'branch_id': 13,
-            'device_id': 42,
-            'current_user': {'user_id': 101, 'role_code': 'owner'},
-            'sqlite_key_hex': List.filled(32, '01').join(),
-            'expires_at': DateTime.now().toUtc().add(const Duration(days: 1)).toIso8601String(),
-          },
-        }), 200);
-      }),
-    );
-    Future<ActivationSession> activate(String key) => service.activate(
-      username: 'owner@example.test',
-      password: 'test-password',
-      licenseKey: key,
-      deviceKey: 'DA-ABCD-2345',
-    );
+  for (final (prefix, otherPrefix, env, otherEnv) in [
+    ('LD', 'LT', KallahDbEnv.dev, KallahDbEnv.tst),
+    ('LT', 'LD', KallahDbEnv.tst, KallahDbEnv.dev),
+  ]) {
+    test('Common activation binds and restores ${env.headerValue} only', () async {
+      final store = _ActivationRouteStore();
+      addTearDown(() => AppEnvironment.showSession(null));
+      final canonical = AppEnvironment.approvedBase(env);
+      var requests = 0;
+      var reportedUrl = AppEnvironment.approvedBase(otherEnv).toString();
+      var reportedEnv = env.headerValue;
+      final service = ActivationService(
+        secureStore: store,
+        client: MockClient((request) async {
+          requests++;
+          final expectedBase = store.record == null
+              ? Uri.parse('https://api.kallah.in')
+              : canonical;
+          expect(request.url, AppEnvironment.endpoint(
+              expectedBase, '/api/v1/devices/activate'));
+          expect(request.headers['X-Kallah-Env'], env.headerValue);
+          expect(request.followRedirects, isFalse);
+          return http.Response(jsonEncode({
+            'success': true,
+            'data': {
+              'environment': reportedEnv,
+              'api_base_url': reportedUrl,
+              'tenant_id': 10,
+              'branch_id': 13,
+              'device_id': 42,
+              'current_user': {'user_id': 101, 'role_code': 'owner'},
+              'sqlite_key_hex': List.filled(32, '01').join(),
+              'expires_at': DateTime.now().toUtc()
+                  .add(const Duration(days: 1)).toIso8601String(),
+            },
+          }), 200);
+        }),
+      );
+      Future<ActivationSession> activate(String key) => service.activate(
+        username: 'owner@example.test',
+        password: 'test-password',
+        licenseKey: key,
+        deviceKey: 'DA-ABCD-2345',
+      );
 
-    reportedUrl = 'https://api.kallah.in/tst';
-    await expectLater(activate('LD-ABCD-2345'), throwsA(isA<ActivationException>()));
-    expect(store.record, isNull);
-    reportedUrl = 'https://api.kallah.in/dev';
-    await service.persistSession(await activate('LD-ABCD-2345'));
-    addTearDown(() => AppEnvironment.showSession(null));
-    final saved = (await service.restoreSession())!;
-    expect(saved.environment, 'dev');
-    expect(saved.apiBaseUrl, reportedUrl);
-    await expectLater(activate('LT-ABCD-2345'), throwsA(isA<ActivationException>()));
-    expect(requests, 2);
-    expect(
-      () => AppEnvironment.endpoint(AppEnvironment.sessionBase(saved), '/api/v1/../health'),
-      throwsFormatException,
-    );
+      await expectLater(activate('$prefix-ABCD-2345'),
+          throwsA(isA<ActivationException>()));
+      expect(store.record, isNull);
+      reportedUrl = canonical.toString();
+      reportedEnv = otherEnv.headerValue;
+      await expectLater(activate('$prefix-ABCD-2345'),
+          throwsA(isA<ActivationException>()));
+      expect(store.record, isNull);
+      reportedEnv = env.headerValue;
+      await service.persistSession(await activate('$prefix-ABCD-2345'));
+      final saved = (await service.restoreSession())!;
+      expect(saved.environment, env.headerValue);
+      expect(saved.apiBaseUrl, canonical.toString());
+      expect(AppEnvironment.sessionBase(saved), canonical);
+      expect(AppEnvironment.sessionHeaders(saved)['X-Kallah-Env'], env.headerValue);
+      expect(AppEnvironment.endpoint(canonical, '/api/v1/health').path,
+          '/${env.headerValue}/api/v1/health');
+      await expectLater(activate('$otherPrefix-ABCD-2345'),
+          throwsA(isA<ActivationException>()));
+      expect(requests, 3);
+      await activate('$prefix-ABCD-2345');
+      expect(requests, 4);
+      expect(() => AppEnvironment.sessionBase(
+          saved.copyWith(apiBaseUrl: AppEnvironment.approvedBase(otherEnv).toString())),
+          throwsStateError);
+      expect(
+        () => AppEnvironment.endpoint(canonical, '/api/v1/../health'),
+        throwsFormatException,
+      );
+    });
+  }
+
+  test('LP maps to the PRD mount without making a production request', () {
+    expect(AppEnvironment.licenseEnvironment('LP-ABCD-2345'), KallahDbEnv.prd);
+    expect(AppEnvironment.approvedBase(KallahDbEnv.prd).toString(),
+        'https://api.kallah.in/prd');
   });
 
   test(

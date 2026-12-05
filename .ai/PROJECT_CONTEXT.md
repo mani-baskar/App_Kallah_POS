@@ -1,5 +1,19 @@
 # KALLAH POS — Project Context & Decisions
 
+## 2026-12-05 — Integration test recovery and mobile acceptance
+
+Baseline POS cf00cdd, Admin 3632518. Reuse the existing test/sqlite_system_sync_test.dart activation fixture: the former assertion expected a direct DEV activation URL, but cf00cdd intentionally sends fresh LD/LT activation through the common gateway. The revised mock covers both prefixes, mismatched returned environment and canonical URL rejection, persistence/offline restore, same-environment reactivation through the saved mount, refusal to switch without reset, invalid saved URL and traversal rejection. LP mapping is a pure local assertion; no PRD request. No production Dart, dependency, SQLite schema, folder or sync policy change.
+
+Admin companion recovery e1fed62 updates five existing Flutter regression files and project documentation; CI run 47504325218 started (result pending at POS documentation time). DEV/TST Admin hosting requires separately scoped enable flags, distinct valid Admin secrets, schema v5 and enrolled trusted phone. The PRD release hold remains in force; Publish must remain untouched.
+
+Verification: GitHub source checked; this environment has no Flutter/Dart SDK and POS has no push workflow for cf00cdd. Run locally from the authorized POS checkout after fast-forward pull:
+- flutter pub get
+- flutter analyze --no-fatal-infos
+- flutter test test/sqlite_system_sync_test.dart
+
+Then use disposable DEV/TST devices only. Verify clean LD/LT common activation, saved base, correct environment-specific offline lease verification, restart without network, offline sale queue and reconnect push/ACK/replay, same-branch second-device pull, no cross-branch or cross-environment access. In the selected Admin environment, use enrolled-phone signed approvals to turn module/submodule/function/role grants off and on; POS must update local SQLite visibility and block denied operations, including offline. Do not reset existing operational data, enable PRD, modify Publish, or claim manual acceptance without evidence. No APK build, live configuration or device verification performed here.
+
+
 ## 2026-12-05 — Common activation and direct session routes
 
 Fresh LD, LT and LP licenses activate through the common API by default. A build configured for the exact matching mount can also activate directly. The POS verifies the returned environment and canonical /dev, /tst or /prd URL before binding the session. Existing LC, unmarked and historical root routes retain their previous database selection. The activation screen accepts the production prefix. Offline restore uses the protected session. The API gateway and child Passenger mounts must be deployed before using a new build.
