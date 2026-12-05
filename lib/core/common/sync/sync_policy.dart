@@ -822,7 +822,21 @@ class SignedEnvelopeVerifier {
       _ => '',
     };
     final key = selected.trim();
-    final valid = key.length == 64 && RegExp(r'^[0-9a-fA-F]{64}
+    final valid = key.length == 64 &&
+        key.codeUnits.every(
+          (unit) =>
+              (unit >= 48 && unit <= 57) ||
+              (unit >= 65 && unit <= 70) ||
+              (unit >= 97 && unit <= 102),
+        );
+    // A malformed DEV/TST dart-define must not turn the whole replica into a
+    // null transport. Fall back only to that environment's already-pinned
+    // public key; signature verification remains mandatory and fail-closed.
+    return SignedEnvelopeVerifier(
+      publicKeyHex: valid ? key : (fallback.isNotEmpty ? fallback : key),
+    );
+  }
+
   SignedEnvelopeVerifier({String? publicKeyHex})
     : _publicKeyHex =
           (publicKeyHex ??
