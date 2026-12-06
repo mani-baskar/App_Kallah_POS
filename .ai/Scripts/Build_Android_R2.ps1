@@ -172,9 +172,9 @@ try {
     $buildNumber = [int]$versionMatch.Groups[5].Value
     $versionName = "$pubMajor.$pubMinor.$pubPatch"
 
-    # Auto-bump version by +0.1 (e.g. 1.0 -> 1.1 -> ... -> 1.9 -> 2.0) and +1 build when publishing to R2.
+    # Auto-bump version by +0.01 (e.g. 1.2.0 -> 1.2.1 -> ... -> 1.2.9 -> 1.3.0) and +1 build on every R2 publish.
     if ($PublishToR2 -and -not $NoAutoBump) {
-        $pubVerKey = ($pubMajor * 10) + $pubMinor
+        $pubVerKey = ($pubMajor * 100) + ($pubMinor * 10) + $pubPatch
         $r2VerKey = -1
         $r2Build = 0
         $r2Display = $null
@@ -186,8 +186,9 @@ try {
         if ($remoteManifest) {
             try {
                 $r2Json = ($remoteManifest -join [Environment]::NewLine) | ConvertFrom-Json
-                if ($null -ne $r2Json.version -and "$($r2Json.version)" -match '^(\d+)\.(\d+)') {
-                    $r2VerKey = ([int]$Matches[1] * 10) + [int]$Matches[2]
+                if ($null -ne $r2Json.version -and "$($r2Json.version)" -match '^(\d+)\.(\d+)(?:\.(\d+))?') {
+                    $r2Patch = if ($Matches[3]) { [int]$Matches[3] } else { 0 }
+                    $r2VerKey = ([int]$Matches[1] * 100) + ([int]$Matches[2] * 10) + $r2Patch
                     $r2Display = "$($r2Json.version)"
                 }
                 if ($null -ne $r2Json.version_code) {
@@ -198,33 +199,29 @@ try {
             }
         }
 
-        $needsBump = $ForceBump -or ($r2VerKey -lt 0) -or ($pubVerKey -le $r2VerKey) -or ($buildNumber -le $r2Build)
-        if ($needsBump) {
-            $baseVerKey = [Math]::Max($pubVerKey, $r2VerKey)
-            $baseBuild = [Math]::Max($buildNumber, $r2Build)
-            $nextVerKey = $baseVerKey + 1
-            $nextMajor = [int][Math]::Floor($nextVerKey / 10)
-            $nextMinor = $nextVerKey % 10
-            $prevDisplay = "$pubMajor.$pubMinor"
-            $prevBuild = $buildNumber
+        $baseVerKey = [Math]::Max($pubVerKey, $r2VerKey)
+        $baseBuild = [Math]::Max($buildNumber, $r2Build)
+        $nextVerKey = $baseVerKey + 1
+        $nextMajor = [int][Math]::Floor($nextVerKey / 100)
+        $nextMinor = [int][Math]::Floor(($nextVerKey % 100) / 10)
+        $nextPatch = $nextVerKey % 10
+        $prevDisplay = "$pubMajor.$pubMinor.$pubPatch"
+        $prevBuild = $buildNumber
 
-            $versionName = "$nextMajor.$nextMinor.0"
-            $buildNumber = $baseBuild + 1
-            $updatedPubspec = [regex]::Replace(
-                $pubspec,
-                '(?m)^(\s*version:\s*)\d+\.\d+\.\d+\+[1-9]\d*(\r?\n?)$',
-                "`${1}$versionName+$buildNumber`${2}",
-                1
-            )
-            $utf8NoBomPub = [System.Text.UTF8Encoding]::new($false)
-            [System.IO.File]::WriteAllText($pubspecPath, $updatedPubspec, $utf8NoBomPub)
-            $pubspecBumped = $true
-            Write-Host "Auto-bumped version (+0.1): $prevDisplay (b$prevBuild) -> $nextMajor.$nextMinor (b$buildNumber) [pubspec.yaml updated]" -ForegroundColor Magenta
-        } else {
-            Write-Host "Using already-bumped pubspec.yaml version $pubMajor.$pubMinor (b$buildNumber) (ahead of R2 $r2Display b$r2Build). Pass -ForceBump to increment +0.1 again." -ForegroundColor Cyan
-        }
+        $versionName = "$nextMajor.$nextMinor.$nextPatch"
+        $buildNumber = $baseBuild + 1
+        $updatedPubspec = [regex]::Replace(
+            $pubspec,
+            '(?m)^(\s*version:\s*)\d+\.\d+\.\d+\+[1-9]\d*(\r?\n?)$',
+            "`${1}$versionName+$buildNumber`${2}",
+            1
+        )
+        $utf8NoBomPub = [System.Text.UTF8Encoding]::new($false)
+        [System.IO.File]::WriteAllText($pubspecPath, $updatedPubspec, $utf8NoBomPub)
+        $pubspecBumped = $true
+        Write-Host "Auto-bumped version (+0.01): $prevDisplay (b$prevBuild) -> $versionName (b$buildNumber) [pubspec.yaml updated]" -ForegroundColor Magenta
     }
-    $displayVersion = $versionName -replace '\.0$', ''
+    $displayVersion = $versionName
 
     $gradleFile = Join-Path $repoRoot 'android\app\build.gradle.kts'
     $gradleText = Get-Content -LiteralPath $gradleFile -Raw

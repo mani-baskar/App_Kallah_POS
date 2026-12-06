@@ -1,4 +1,20 @@
 
+## 2026-12-06 — R2 Auto-Bump +0.01 & DEV Update Notification Root Cause
+
+**Root Cause of Missing Update Notification on DEV Emulators:**
+- `R:\kallah-dev\app-updates\kallah-pos\android\latest.json` was published at `"version": "1.2", "version_code": 5`, while `emulator-5554` and `emulator-5556` already had `versionName=1.2.0`, `versionCode=5` installed (`9ed1c707` had `versionCode=4`).
+- `SystemSyncEngine` (`lib/core/common/sync/system_sync/system_sync_engine.dart`) triggers the update banner only when `_installedBuildNumber < targetCode` (`5 < 5` is false). Because `Build_Android_R2.ps1` only bumped when `pubVerKey <= r2VerKey` or `buildNumber <= r2Build` (and bumped by `+0.1`), publishing when `pubspec.yaml` (`1.2.0+5`) was already ahead of R2 (`1.1.0+4`) reused `b5` instead of bumping.
+
+**Changes:**
+- `.ai/Scripts/Build_Android_R2.ps1` & `.ai/Scripts/Build_Windows_R2.ps1`:
+  - Changed auto-bump on `-PublishToR2` (unless `-NoAutoBump`) to **always** increment by `+0.01` (`(major*100)+(minor*10)+patch + 1`, e.g. `1.2.0 -> 1.2.1 -> ... -> 1.2.9 -> 1.3.0`) and `version_code + 1` from `max(pubspec.yaml, R2 latest.json)`.
+  - Preserved full 3-part `$displayVersion` (`1.2.1`, `1.3.0`) instead of stripping `.0`.
+- Confirmed SQLite schema upgrades (`lib/core/database/app_database.dart` uses `DatabaseTables.version` and `MigrationManager.upgrade`) are completely independent of `pubspec.yaml` app version, so `+0.01` app bumps will never disrupt SQLite migrations.
+
+**Verification:**
+- PowerShell AST parser passed with 0 errors on both `Build_Android_R2.ps1` and `Build_Windows_R2.ps1`.
+- Restored `pubspec.yaml` to `1.2.0+5` so the next `android-publish.bat` DEV run bumps cleanly to `1.2.1+6` (`version_code: 6 > 5`).
+
 ## 2026-12-06 — Hide Help (?) Icon & Open Test Page on About Long-Press
 
 **Problem & Request:**
