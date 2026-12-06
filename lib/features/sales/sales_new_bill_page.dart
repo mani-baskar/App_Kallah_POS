@@ -1302,7 +1302,6 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
       if (widget.draftSaleId == null) {
         setState(_resetCartInPlace);
       }
-      _notice(summary);
       _showStatusBanner(summary);
       widget.onSaved();
     } catch (error) {
@@ -1596,11 +1595,6 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
                 _BillNoticeBanner(
                   message: _error!,
                   onDismiss: () => setState(() => _error = null),
-                )
-              else if (_statusBanner != null)
-                _StatusSuccessBanner(
-                  message: _statusBanner!,
-                  onDismiss: () => setState(() => _statusBanner = null),
                 ),
               Expanded(
                 child: _ResizableBillTable(
@@ -1611,6 +1605,11 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
                   ],
                 ),
               ),
+              if (_statusBanner != null)
+                _StatusSuccessBanner(
+                  message: _statusBanner!,
+                  onDismiss: () => setState(() => _statusBanner = null),
+                ),
               _BillActionsBar(
                 wide: wide,
                 customerControl: _BillCustomerDropdown(

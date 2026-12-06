@@ -3002,3 +3002,9 @@ they are not complete. Moto disconnected. Hosting/TST/PRD/Publish/.env/keys unto
   - Purchases (`lib/features/purchase/purchase_service.dart`): `PUR-A0001`, `PUR-B0001`.
   - Cash Shifts (`lib/features/cash/cash_service.dart`): `cs-A0001-<uid6>` -> `SA0001`, `SB0001`.
 - Verification: `flutter analyze` (0 errors, 0 warnings) and `flutter test test/sales_redesign_test.dart test/sales_billing_test.dart test/orders_redesign_test.dart test/returns_module_test.dart test/cash_module_test.dart` (25/25 passed). Rebuild/install POS APK on devices for multi-device testing.
+
+## 2026-12-06 — Non-Blocking Billing Checkout Confirmation Banner Above Payment Buttons
+
+- Removed the bottom slide-up `SnackBar` (`_notice(summary)`) on bill checkout in `lib/features/sales/sales_new_bill_page.dart` so Hold / Cash / UPI / Credit buttons are never covered during fast consecutive billing.
+- Moved `_StatusSuccessBanner` directly above `_BillActionsBar` (right above the customer selector & Hold / Cash / UPI / Credit buttons), auto-dismissing after 4 seconds or via its close button.
+- Verification: `flutter analyze` on `lib/features/sales/sales_new_bill_page.dart` (0 errors, 0 warnings) and `flutter test test/sales_billing_test.dart test/sales_redesign_test.dart` (16/16 passed). Rebuild/install POS APK for device verification.
