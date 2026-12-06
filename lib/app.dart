@@ -1187,36 +1187,6 @@ class _KallahAppState extends State<KallahApp>
     );
   }
 
-  void _showHelp() {
-    showDialog<void>(
-      context: _navigatorKey.currentContext!,
-      builder: (dialog) => AlertDialog(
-        title: const Text('KALLAH Help'),
-        content: const Text(
-          'Choose a module from the sidebar. Use Layout to change the theme '
-          'and shortcuts. Open the Test Page to preview UI templates.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialog).pop(),
-            child: const Text('Close'),
-          ),
-          FilledButton.icon(
-            key: const ValueKey('help-test-button'),
-            onPressed: () {
-              Navigator.of(dialog).pop();
-              WidgetsBinding.instance.addPostFrameCallback((_) {
-                if (mounted) unawaited(_openTest());
-              });
-            },
-            icon: const Icon(Icons.science_outlined),
-            label: const Text('Test Page'),
-          ),
-        ],
-      ),
-    );
-  }
-
   // More drawer-ல் KALLAH POS lockup-ஐ 4 seconds-க்குள் 10 முறை tap
   // செய்தால் மட்டுமே hosting API-க்கு Secret Access request அனுப்பப்படும்.
   void _recordSecretAccessTap() {
@@ -1574,6 +1544,7 @@ class _KallahAppState extends State<KallahApp>
                   ? InkWell(
                       key: const ValueKey('menu-about'),
                       onTap: _showAbout,
+                      onLongPress: () => unawaited(_openTest()),
                       child: SizedBox(
                         height: 40,
                         child: Padding(
@@ -1605,6 +1576,7 @@ class _KallahAppState extends State<KallahApp>
                       child: InkWell(
                         key: const ValueKey('menu-about'),
                         onTap: _showAbout,
+                        onLongPress: () => unawaited(_openTest()),
                         child: SizedBox(
                           height: 40,
                           width: double.infinity,
@@ -2379,6 +2351,10 @@ class _KallahAppState extends State<KallahApp>
                               _scaffoldKey.currentState?.closeDrawer();
                               _showAbout();
                             },
+                            onLongPress: () {
+                              _scaffoldKey.currentState?.closeDrawer();
+                              unawaited(_openTest());
+                            },
                             child: SizedBox(
                               height: 40,
                               child: Padding(
@@ -2510,12 +2486,6 @@ class _KallahAppState extends State<KallahApp>
                 ),
                 onPressed: () =>
                     _scaffoldKey.currentState?.openEndDrawer(),
-              ),
-              IconButton(
-                key: const ValueKey('help-button'),
-                tooltip: 'Help',
-                icon: const Icon(Icons.help_outline),
-                onPressed: _showHelp,
               ),
             ],
           ),

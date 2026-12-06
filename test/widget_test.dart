@@ -200,7 +200,7 @@ void main() {
     expect(find.byTooltip('Notifications'), findsOneWidget);
     expect(find.byIcon(Icons.notifications_none_rounded), findsOneWidget);
     expect(find.byIcon(Icons.warning_amber_outlined), findsNothing);
-    expect(find.byKey(const ValueKey('help-button')), findsOneWidget);
+    expect(find.byKey(const ValueKey('help-button')), findsNothing);
 
     await tester.tap(find.byKey(const ValueKey('notifications-button')));
     await tester.pumpAndSettle();
@@ -245,15 +245,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('hub-more')));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('menu-test')), findsNothing);
-    await tester.tap(find.byTooltip('Close menu'));
-    await tester.pumpAndSettle();
-
-    await tester.tap(find.byKey(const ValueKey('help-button')));
-    await tester.pumpAndSettle();
-    expect(find.text('KALLAH Help'), findsOneWidget);
-    expect(find.byKey(const ValueKey('help-test-button')), findsOneWidget);
-
-    await tester.tap(find.byKey(const ValueKey('help-test-button')));
+    await tester.longPress(find.byKey(const ValueKey('menu-about')));
     await tester.pumpAndSettle();
     expect(find.text('KALLAH UI Templates · Test'), findsOneWidget);
     expect(find.byKey(const ValueKey('test-template-button-0')), findsOneWidget);

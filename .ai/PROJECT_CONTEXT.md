@@ -1,4 +1,20 @@
 
+## 2026-12-06 — Hide Help (?) Icon & Open Test Page on About Long-Press
+
+**Problem & Request:**
+- The top AppBar previously displayed a `?` (`help-button`, `Icons.help_outline`) icon that opened `KALLAH Help` with a button to launch the UI Templates Test Page (`_openTest()`).
+- User requested hiding the `?` button and opening the Test Page via long-pressing `About KALLAH POS` (`menu-about`), while preserving normal tap on `About KALLAH POS` (`_showAbout`).
+
+**Changes:**
+- `lib/app.dart`:
+  - Removed the AppBar `IconButton` (`help-button` / `Icons.help_outline`) and unused `_showHelp()` dialog.
+  - Added `onLongPress` to all three `menu-about` (`About KALLAH POS`) entries (expanded desktop sidebar, collapsed desktop sidebar, and mobile drawer — closing the drawer first on mobile) to call `unawaited(_openTest())`, while keeping `onTap` bound to `_showAbout`.
+- `test/widget_test.dart`: Updated `Header notifications open the animated right drawer and Help opens Test Page` to assert `help-button` is absent (`findsNothing`) and long-pressing `menu-about` opens `'KALLAH UI Templates · Test'`.
+
+**Verification:**
+- `flutter analyze --no-fatal-infos --no-fatal-warnings lib/app.dart test/widget_test.dart`: exited 0 (0 errors, 3 pre-existing info/warnings in `lib/app.dart`).
+- `flutter test test/widget_test.dart` was run and showed pre-existing failures/hangs in unrelated tests (`hub-dashboard`, `hub-more`, `open-drawer` missing in `KallahApp.testing()`), so UI behavior should be visually verified on device/emulator.
+
 ## 2026-12-06 — R2 Publish Scripts Environment Selector (DEV / TST / PRD)
 
 **Problem & Request:**
