@@ -1,4 +1,22 @@
 
+## 2026-12-06 — R2 Publish Scripts Environment Selector (DEV / TST / PRD)
+
+**Problem & Request:**
+- Double-clicking `.ai/Scripts/android-publish.bat` or `.ai/Scripts/windows-publish.bat` previously hard-coded `-Environment prd` (`R:\app-updates\kallah-pos\...`). The mounted `KALLAH R2 (R:)` drive exposes separate bucket directories: `R:\kallah` (PRD), `R:\kallah-tst` (TST), and `R:\kallah-dev` (DEV).
+- `Build_Android_R2.ps1` also had a corrupted duplicate tail (lines 568–1088) and truncated regex on line 50, and both `Build_Android_R2.ps1` and `Build_Windows_R2.ps1` blocked mounted-directory publishing for `dev`/`tst` in favor of `rclone`. Additionally, `Build_Windows_R2.ps1` lacked the pinned `dev`/`tst` Ed25519 public key fallback.
+
+**Changes:**
+- `.ai/Scripts/android-publish.bat` & `.ai/Scripts/windows-publish.bat`: Added interactive `choice` prompt (`[1] DEV`, `[2] TST`, `[3] PRD`, `[0] Cancel`) routing directly to:
+  - DEV: `R:\kallah-dev\app-updates\kallah-pos\<android|windows>`
+  - TST: `R:\kallah-tst\app-updates\kallah-pos\<android|windows>`
+  - PRD: `R:\kallah\app-updates\kallah-pos\<android|windows>`
+- `.ai/Scripts/Build_Android_R2.ps1`: Fixed line 50 syntax and removed duplicated tail (lines 568–1088); defaulted `$R2AndroidDir` to `R:\$r2Bucket\app-updates\kallah-pos\android`; enabled direct mounted R2 drive publishing with SHA-256 verification for `dev`, `tst`, and `prd`.
+- `.ai/Scripts/Build_Windows_R2.ps1`: Defaulted `$R2WindowsDir` to `R:\$r2Bucket\app-updates\kallah-pos\windows`; added pinned `dev`/`tst` Ed25519 public key fallback matching `sync_policy.dart`; enabled direct mounted R2 drive publishing with SHA-256 verification for `dev`, `tst`, and `prd`.
+
+**Verification:**
+- PowerShell AST parser (`[System.Management.Automation.Language.Parser]::ParseFile`) passed with 0 errors on both `Build_Android_R2.ps1` and `Build_Windows_R2.ps1`.
+- Verified `R:\kallah`, `R:\kallah-dev`, and `R:\kallah-tst` exist on the mounted drive, and verified the `0` (Cancel) menu path on both `.bat` files. Full release build/publish was not run (source-only script update).
+
 ## 2026-12-06 — Full LOCAL DEV Sync Audit & P0–P3 End-to-End Implementation (Option A + Complete P3)
 
 **Problem & Root Causes:**
