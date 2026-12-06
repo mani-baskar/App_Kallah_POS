@@ -1,5 +1,8 @@
 import 'package:app_kallah_pos/core/common/module_foundation/module_foundation.dart';
 import 'package:app_kallah_pos/core/database/app_database.dart';
+import 'package:app_kallah_pos/features/cash/cash_service.dart';
+import 'package:app_kallah_pos/features/orders/orders_service.dart';
+import 'package:app_kallah_pos/features/returns/returns_service.dart';
 import 'package:app_kallah_pos/features/sales/sales_new_bill_page.dart';
 import 'package:app_kallah_pos/features/sales/sales_quotation_builder_page.dart';
 import 'package:app_kallah_pos/features/sales/sales_service.dart';
@@ -162,6 +165,47 @@ void main() {
         'document_no': 'PRF012',
       }),
       'P0012',
+    );
+  });
+
+  test('Multi-device short codes prefix A, B, C across bills, drafts, quotes, orders, returns, and shifts', () {
+    expect(ModuleFoundation.deviceIndexLetter(0), 'A');
+    expect(ModuleFoundation.deviceIndexLetter(1), 'B');
+    expect(ModuleFoundation.deviceIndexLetter(2), 'C');
+    expect(ModuleFoundation.deviceIndexLetter(25), 'Z');
+    expect(ModuleFoundation.deviceIndexLetter(26), 'AA');
+
+    expect(
+      SalesService.shortBillCode({'sale_id': 9, 'sale_no': 'POS-A0001-9f2e84', 'status': 'POSTED'}),
+      'BA0001',
+    );
+    expect(
+      SalesService.shortBillCode({'sale_id': 10, 'sale_no': 'POS-B0001-b3711c', 'status': 'POSTED'}),
+      'BB0001',
+    );
+    expect(
+      SalesService.shortBillCode({'sale_id': 11, 'sale_no': 'POS-C0004-c11111', 'status': 'DRAFT'}),
+      'HC0004',
+    );
+    expect(
+      SalesService.shortDocCode({'step_kind': 'QUOTATION', 'document_no': 'QB0002'}),
+      'QB0002',
+    );
+    expect(
+      SalesService.shortDocCode({'step_kind': 'PROFORMA', 'document_no': 'PC0003'}),
+      'PC0003',
+    );
+    expect(
+      OrdersService.shortOrderCode({'sale_id': 5, 'sale_no': 'ORD-B0001-a1b2c3'}),
+      'OB0001',
+    );
+    expect(
+      ReturnsService.shortReturnCode({'return_id': 5, 'return_no': 'RET-B0002'}),
+      'RB0002',
+    );
+    expect(
+      CashService.shortSessionCode({'cash_session_id': 5, 'cash_session_uid': 'cs-B0001-a1b2c3'}),
+      'SB0001',
     );
   });
 

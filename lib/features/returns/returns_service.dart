@@ -145,15 +145,26 @@ class ReturnsService {
   final ControllingEngine? controller;
   final ModuleFoundation foundation;
 
-  /// Formats a memorable max-5-char return code (`R0001`..`R9999`) for UI.
+  /// Formats a memorable return code (`RA0001`, `RB0001`, or legacy `R0001`) for UI.
   static String shortReturnCode(Map<String, Object?> row) {
+    final raw = (row['return_no']?.toString() ?? '').trim().toUpperCase();
+    final tagged = ModuleFoundation.parseDeviceTaggedCode(
+      raw,
+      prefixes: const ['RET'],
+    );
+    if (tagged != null) {
+      return ModuleFoundation.formatDeviceShortCode(
+        'R',
+        tagged.letter,
+        tagged.seq,
+      );
+    }
     final id = ModuleFoundation.number(row['return_id']);
     if (id > 0) {
       if (id <= 9999) return 'R${id.toString().padLeft(4, '0')}';
       final s = id.toString();
       return s.length <= 5 ? s : s.substring(s.length - 5);
     }
-    final raw = (row['return_no']?.toString() ?? '').trim().toUpperCase();
     final alnum = raw.replaceAll(RegExp(r'[^A-Z0-9]'), '');
     if (alnum.isEmpty) return 'R0000';
     final tail = alnum.length <= 4
@@ -668,8 +679,10 @@ class ReturnsService {
           txn,
           table: 'pos_returns',
           column: 'return_no',
-          prefix: 'RET',
+          prefix: 'RET-',
           branchId: p.branchId,
+          padWidth: 4,
+          includeDeviceLetter: true,
         );
         final id = await txn.insert('pos_returns', {
           'return_uid': uid,

@@ -190,7 +190,103 @@ class ModuleFoundation {
         '${d.minute.toString().padLeft(2, '0')}';
   }
 
-  /// Generates next unique sequential code (e.g. `CUS001`, `SUP001`, `EXP001`).
+  /// Converts a 0-based device index to a compact device tag (`A`, `B`, `C`, ..., `Z`, `AA`, ...).
+  static String deviceIndexLetter(int index) {
+    if (index < 0) return 'A';
+    var n = index;
+    final out = StringBuffer();
+    while (true) {
+      out.writeCharCode(65 + (n % 26));
+      n = (n ~/ 26) - 1;
+      if (n < 0) break;
+    }
+    return out.toString().split('').reversed.join();
+  }
+
+  /// Resolves the stable device letter (`A`, `B`, `C`, ...) for the active device
+  /// within [branchId] ordered by `device_id ASC` so every synced terminal
+  /// derives the exact same letter for the same device.
+  Future<String> deviceLetter(DatabaseExecutor db, int branchId) async {
+    final deviceId = database.deviceId;
+    if (deviceId == null || deviceId <= 0 || branchId <= 0) return 'A';
+    final rows = await db.query(
+      'org_devices',
+      columns: ['device_id'],
+      where: 'branch_id=?',
+      whereArgs: [branchId],
+      orderBy: 'device_id ASC',
+    );
+    for (var i = 0; i < rows.length; i++) {
+      if (number(rows[i]['device_id']) == deviceId) {
+        return deviceIndexLetter(i);
+      }
+    }
+    return 'A';
+  }
+
+  /// Extracts `(letter, seq)` from a device-tagged technical code such as
+  /// `POS-B0001-9f2e84`, `ORD-A0012-abc123`, `RET-B0003`, `QB0001`, or `PB0001`.
+  static ({String letter, int seq})? parseDeviceTaggedCode(
+    String? raw, {
+    required List<String> prefixes,
+  }) {
+    final text = (raw ?? '').trim().toUpperCase();
+    if (text.isEmpty) return null;
+    for (final p in prefixes) {
+      final m = RegExp(
+        '^${RegExp.escape(p.toUpperCase())}-?([A-Z]+)(\\d+)(?:-|\$)',
+      ).firstMatch(text);
+      if (m != null) {
+        final seq = int.tryParse(m.group(2)!) ?? 0;
+        if (seq > 0) return (letter: m.group(1)!, seq: seq);
+      }
+    }
+    return null;
+  }
+
+  /// Formats `<uiPrefix><letter><4-digit seq>` (e.g., `BA0001`, `BB0001`).
+  static String formatDeviceShortCode(String uiPrefix, String letter, int seq) {
+    final digits = seq <= 9999 ? seq.toString().padLeft(4, '0') : seq.toString();
+    return '$uiPrefix$letter$digits';
+  }
+
+  /// Generates a globally unique, device-tagged document number such as
+  /// `POS-B0001-a1b2c3` or `ORD-A0004-9f8e7d`, keeping per-device sequence numbers
+  /// monotonic even offline.
+  Future<String> nextDeviceUniqueNumber(
+    DatabaseExecutor db, {
+    required String table,
+    required String column,
+    required String prefix,
+    required int branchId,
+  }) async {
+    final letter = await deviceLetter(db, branchId);
+    final rows = await db.query(
+      table,
+      columns: [column],
+      where: 'branch_id=?',
+      whereArgs: [branchId],
+    );
+    var maxNum = 0;
+    final pat = RegExp(
+      '^${RegExp.escape(prefix.toUpperCase())}-${RegExp.escape(letter)}(\\d+)(?:-|\$)',
+    );
+    for (final r in rows) {
+      final v = (r[column]?.toString() ?? '').toUpperCase();
+      final m = pat.firstMatch(v);
+      if (m != null) {
+        final n = int.tryParse(m.group(1)!) ?? 0;
+        if (n > maxNum) maxNum = n;
+      }
+    }
+    final next = maxNum + 1;
+    final seqStr = next <= 9999 ? next.toString().padLeft(4, '0') : next.toString();
+    final suffix = (await newUid(db, '')).replaceAll('-', '');
+    final tail = suffix.length >= 6 ? suffix.substring(suffix.length - 6) : suffix;
+    return '$prefix-$letter$seqStr-$tail';
+  }
+
+  /// Generates next unique sequential code (e.g. `CUS001`, `SUP001`, `EXP001`, or `QA0001`).
   Future<String> nextCode(
     DatabaseExecutor db, {
     required String table,
@@ -198,7 +294,12 @@ class ModuleFoundation {
     required String prefix,
     String? tenantUid,
     int? branchId,
+    int padWidth = 3,
+    bool includeDeviceLetter = false,
   }) async {
+    final effectivePrefix = (includeDeviceLetter && branchId != null)
+        ? '$prefix${await deviceLetter(db, branchId)}'
+        : prefix;
     final whereParts = <String>[];
     final args = <Object?>[];
     if (tenantUid != null) {
@@ -218,7 +319,7 @@ class ModuleFoundation {
     final existing = <String>{};
     var maxNum = 0;
     final re = RegExp(
-      '^${RegExp.escape(prefix)}(\\d+)\$',
+      '^${RegExp.escape(effectivePrefix)}(\\d+)\$',
       caseSensitive: false,
     );
     for (final row in rows) {
@@ -233,7 +334,7 @@ class ModuleFoundation {
     }
     var next = maxNum + 1;
     while (true) {
-      final candidate = '$prefix${next.toString().padLeft(3, '0')}';
+      final candidate = '$effectivePrefix${next.toString().padLeft(padWidth, '0')}';
       if (!existing.contains(candidate.toUpperCase())) return candidate;
       next++;
     }

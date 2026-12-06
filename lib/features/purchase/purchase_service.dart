@@ -905,8 +905,10 @@ class PurchaseService {
           txn,
           table: 'pos_purchases',
           column: 'purchase_no',
-          prefix: 'PUR',
+          prefix: 'PUR-',
           branchId: p.branchId,
+          padWidth: 4,
+          includeDeviceLetter: true,
         );
         final id = await txn.insert('pos_purchases', {
           'purchase_uid': uid,

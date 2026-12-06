@@ -2989,3 +2989,16 @@ they are not complete. Moto disconnected. Hosting/TST/PRD/Publish/.env/keys unto
   - Allows explicitly enabling tracking per row via `track_stock = YES` (`TRUE`/`1`/`ON`), and preserves an existing product's `item_type` on repeat Excel imports when `track_stock` is left blank.
   - Accepts both `PRODUCT` and `SERVICE` in `mst_items.item_type` during repeat onboarding imports.
 - Verification: `flutter analyze` (0 errors, 0 warnings) and `flutter test test/administration_module_test.dart test/inventory_module_test.dart` (38/38 passed). Rebuild/install APK for device verification.
+
+## 2026-12-06 — Multi-Device Prefixed Document & Bill Codes (`BA0001`, `BB0001`, `BC0001`, ...)
+
+- Added deterministic device-letter helpers (`deviceIndexLetter`, `deviceLetter`, `parseDeviceTaggedCode`, `formatDeviceShortCode`, `nextDeviceUniqueNumber`, and `nextCode(..., includeDeviceLetter: true, padWidth: 4)`) to `lib/core/common/module_foundation/module_foundation.dart`.
+- Branch devices in `org_devices` are ordered by `device_id ASC` (1st = `A`, 2nd = `B`, 3rd = `C`, ...), so every synced terminal in the branch computes the same letter for each device even when offline.
+- Applied device-letter prefixes across all applicable document flows while preserving unique technical IDs and legacy fallback:
+  - Bills & Held Drafts (`lib/features/sales/sales_service.dart`): `POS-A0001-<uid6>` -> `BA0001` / `HA0001`, `POS-B0001-<uid6>` -> `BB0001` / `HB0001`.
+  - Quotations & Proforma (`lib/features/sales/sales_service.dart`): `QA0001` / `QB0001`, `PA0001` / `PB0001`.
+  - Orders (`lib/features/orders/orders_service.dart`): `ORD-A0001-<uid6>` -> `OA0001`, `OB0001`.
+  - Returns (`lib/features/returns/returns_service.dart`): `RET-A0001` -> `RA0001`, `RB0001`.
+  - Purchases (`lib/features/purchase/purchase_service.dart`): `PUR-A0001`, `PUR-B0001`.
+  - Cash Shifts (`lib/features/cash/cash_service.dart`): `cs-A0001-<uid6>` -> `SA0001`, `SB0001`.
+- Verification: `flutter analyze` (0 errors, 0 warnings) and `flutter test test/sales_redesign_test.dart test/sales_billing_test.dart test/orders_redesign_test.dart test/returns_module_test.dart test/cash_module_test.dart` (25/25 passed). Rebuild/install POS APK on devices for multi-device testing.

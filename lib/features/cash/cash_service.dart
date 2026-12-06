@@ -173,15 +173,26 @@ class CashService {
     100, // ₹1
   ];
 
-  /// Formats a memorable max-5-char shift code (`S0001`..`S9999`) for UI.
+  /// Formats a memorable shift code (`SA0001`, `SB0001`, or legacy `S0001`) for UI.
   static String shortSessionCode(Map<String, Object?> row) {
+    final raw = (row['cash_session_uid']?.toString() ?? '').toUpperCase();
+    final tagged = ModuleFoundation.parseDeviceTaggedCode(
+      raw,
+      prefixes: const ['CS'],
+    );
+    if (tagged != null) {
+      return ModuleFoundation.formatDeviceShortCode(
+        'S',
+        tagged.letter,
+        tagged.seq,
+      );
+    }
     final id = ModuleFoundation.number(row['cash_session_id']);
     if (id > 0) {
       if (id <= 9999) return 'S${id.toString().padLeft(4, '0')}';
       final s = id.toString();
       return s.length <= 5 ? s : s.substring(s.length - 5);
     }
-    final raw = (row['cash_session_uid']?.toString() ?? '').toUpperCase();
     final alnum = raw.replaceAll(RegExp(r'[^A-Z0-9]'), '');
     if (alnum.isEmpty) return 'S0000';
     final tail = alnum.length <= 4
@@ -467,8 +478,26 @@ class CashService {
     String? drawerName,
   }) async {
     ModuleFoundation.positiveAmount(openingPaise, allowZero: true);
-    final uid =
-        sessionUid ?? await foundation.newUid(await database.open(), 'cs');
+    final db = await database.open();
+    late final String uid;
+    if (sessionUid != null) {
+      uid = sessionUid;
+    } else {
+      try {
+        final branchId = await database.transaction(
+          (txn) async => (await foundation.loadPolicyInTransaction(txn)).branchId,
+        );
+        uid = await foundation.nextDeviceUniqueNumber(
+          db,
+          table: 'fin_cash_sessions',
+          column: 'cash_session_uid',
+          prefix: 'cs',
+          branchId: branchId,
+        );
+      } catch (_) {
+        uid = await foundation.newUid(db, 'cs');
+      }
+    }
     final now = DateTime.now().millisecondsSinceEpoch;
     final cleanDrawer = (drawerName ?? '').trim();
     await foundation.commitEnvelope<void>(

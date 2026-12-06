@@ -218,13 +218,25 @@ class SalesService {
   static int lineBase(int quantityMilli, int pricePaise) =>
       (quantityMilli * pricePaise + 500) ~/ 1000;
 
-  /// Formats a memorable max-5-character display code for a bill or held draft
-  /// (e.g. `B0001` for posted bills, `H0001` for held drafts), while keeping
-  /// the full unique technical `sale_no` / `sale_uid` intact for sync & DB.
+  /// Formats a memorable display code for a bill or held draft
+  /// (e.g. `BA0001` / `BB0001` for posted bills, `HA0001` / `HB0001` for held drafts),
+  /// while keeping the full unique technical `sale_no` / `sale_uid` intact for sync & DB.
   static String shortBillCode(Map<String, Object?> row, {bool? draft}) {
     final isDraft =
         draft ?? ((row['status']?.toString().toUpperCase() ?? '') == 'DRAFT');
     final prefix = isDraft ? 'H' : 'B';
+    final raw = '${row['sale_no'] ?? ''}'.trim();
+    final tagged = ModuleFoundation.parseDeviceTaggedCode(
+      raw,
+      prefixes: const ['POS'],
+    );
+    if (tagged != null) {
+      return ModuleFoundation.formatDeviceShortCode(
+        prefix,
+        tagged.letter,
+        tagged.seq,
+      );
+    }
     final saleId = integer(row['sale_id']);
     if (saleId > 0) {
       if (saleId <= 9999) {
@@ -233,20 +245,30 @@ class SalesService {
       final s = saleId.toString();
       return s.length <= 5 ? s : s.substring(s.length - 5);
     }
-    final raw = '${row['sale_no'] ?? ''}'.trim();
     if (raw.isEmpty) return '${prefix}0000';
     final compact = raw.replaceAll(RegExp(r'[^A-Za-z0-9]'), '');
     if (compact.length <= 5) return compact.toUpperCase();
     return '$prefix${compact.substring(compact.length - 4).toUpperCase()}';
   }
 
-  /// Formats a memorable max-5-character display code for a Quotation (`Q0001`)
-  /// or Proforma Invoice (`P0001`).
+  /// Formats a memorable display code for a Quotation (`QA0001`, `QB0001`)
+  /// or Proforma Invoice (`PA0001`, `PB0001`).
   static String shortDocCode(Map<String, Object?> doc) {
     final isProforma =
         (doc['step_kind']?.toString().toUpperCase() ?? '') == 'PROFORMA';
     final prefix = isProforma ? 'P' : 'Q';
-    final raw = '${doc['document_no'] ?? ''}'.trim();
+    final raw = '${doc['document_no'] ?? ''}'.trim().toUpperCase();
+    final tagged = RegExp('^$prefix([A-Z]{1,2})(\\d{4,})\$').firstMatch(raw);
+    if (tagged != null) {
+      final seq = int.tryParse(tagged.group(2)!) ?? 0;
+      if (seq > 0) {
+        return ModuleFoundation.formatDeviceShortCode(
+          prefix,
+          tagged.group(1)!,
+          seq,
+        );
+      }
+    }
     final digits = RegExp(r'(\d+)$').firstMatch(raw)?.group(1);
     if (digits != null && digits.isNotEmpty) {
       final numVal = int.tryParse(digits) ?? 0;
@@ -674,9 +696,9 @@ class SalesService {
     }
     final now = DateTime.now().toUtc().millisecondsSinceEpoch;
     var targetSaleUid = _uid();
-    var targetSaleNo = _saleNumber();
+    var targetSaleNo = '';
+    final db = await database.open();
     if (draftSaleId != null) {
-      final db = await database.open();
       final existingDraft = await db.query(
         'pos_sales',
         columns: ['sale_uid', 'sale_no'],
@@ -689,6 +711,20 @@ class SalesService {
         final no = '${existingDraft.single['sale_no'] ?? ''}'.trim();
         if (uid.isNotEmpty) targetSaleUid = uid;
         if (no.isNotEmpty) targetSaleNo = no;
+      }
+    }
+    if (targetSaleNo.isEmpty) {
+      try {
+        final branchId = await database.transaction(_branchId);
+        targetSaleNo = await foundation.nextDeviceUniqueNumber(
+          db,
+          table: 'pos_sales',
+          column: 'sale_no',
+          prefix: 'POS',
+          branchId: branchId,
+        );
+      } catch (_) {
+        targetSaleNo = _saleNumber();
       }
     }
     final key = post
@@ -1487,6 +1523,8 @@ class SalesService {
       column: 'document_no',
       prefix: cleanKind == 'PROFORMA' ? 'P' : 'Q',
       branchId: policy.branchId,
+      padWidth: 4,
+      includeDeviceLetter: true,
     );
     final now = DateTime.now().toUtc().millisecondsSinceEpoch;
     final dueMs = now + validDays.clamp(1, 365) * 86400000;

@@ -200,9 +200,21 @@ class OrdersService {
   static String money(int paise) => SalesService.money(paise);
   static String quantity(int milli) => SalesService.qty(milli);
 
-  /// Formats a memorable max-5-character display code for an order (e.g.
-  /// `O0001`) while keeping the full unique `sale_no` / `sale_uid` in DB/sync.
+  /// Formats a memorable display code for an order (e.g. `OA0001`, `OB0001`)
+  /// while keeping the full unique `sale_no` / `sale_uid` in DB/sync.
   static String shortOrderCode(Map<String, Object?> row) {
+    final raw = (row['sale_no']?.toString() ?? '').trim().toUpperCase();
+    final tagged = ModuleFoundation.parseDeviceTaggedCode(
+      raw,
+      prefixes: const ['ORD'],
+    );
+    if (tagged != null) {
+      return ModuleFoundation.formatDeviceShortCode(
+        'O',
+        tagged.letter,
+        tagged.seq,
+      );
+    }
     final saleId = number(row['sale_id']);
     if (saleId > 0) {
       if (saleId <= 9999) {
@@ -211,7 +223,6 @@ class OrdersService {
       final s = saleId.toString();
       return s.length <= 5 ? s : s.substring(s.length - 5);
     }
-    final raw = (row['sale_no']?.toString() ?? '').trim().toUpperCase();
     final alnum = raw.replaceAll(RegExp(r'[^A-Z0-9]'), '');
     if (alnum.isEmpty) return 'O0000';
     final tail = alnum.length <= 4 ? alnum.padLeft(4, '0') : alnum.substring(alnum.length - 4);
@@ -483,19 +494,39 @@ class OrdersService {
     final hasInstructions = cleanOrderNote.isNotEmpty || itemNotes.isNotEmpty;
     final now = DateTime.now().toUtc().millisecondsSinceEpoch;
     final newUid = _uid();
-    final newOrderNo = _orderNumber();
+    final db = await database.open();
+    var newOrderNo = '';
     String targetUid = newUid;
     if (orderId != null) {
-      final db = await database.open();
       final rows = await db.query(
         'pos_sales',
-        columns: ['sale_uid'],
+        columns: ['sale_uid', 'sale_no'],
         where: 'sale_id=?',
         whereArgs: [orderId],
         limit: 1,
       );
-      if (rows.isNotEmpty && (rows.single['sale_uid'] as String).isNotEmpty) {
-        targetUid = rows.single['sale_uid'] as String;
+      if (rows.isNotEmpty) {
+        if ((rows.single['sale_uid'] as String).isNotEmpty) {
+          targetUid = rows.single['sale_uid'] as String;
+        }
+        final existingNo = '${rows.single['sale_no'] ?? ''}'.trim();
+        if (existingNo.isNotEmpty) newOrderNo = existingNo;
+      }
+    }
+    if (newOrderNo.isEmpty) {
+      try {
+        final branchId = await database.transaction(
+          (txn) async => (await foundation.loadPolicyInTransaction(txn)).branchId,
+        );
+        newOrderNo = await foundation.nextDeviceUniqueNumber(
+          db,
+          table: 'pos_sales',
+          column: 'sale_no',
+          prefix: 'ORD',
+          branchId: branchId,
+        );
+      } catch (_) {
+        newOrderNo = _orderNumber();
       }
     }
 

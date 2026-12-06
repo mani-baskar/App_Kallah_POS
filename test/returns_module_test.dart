@@ -443,7 +443,7 @@ void main() {
         );
         final csv = await svc.exportReturnHistoryCsv();
         expect(csv, contains('ReturnCode,ReturnNo,BillCode,Status'));
-        expect(csv, contains('R0001'));
+        expect(csv, contains('RA0001'));
         expect(await f.raw.rawQuery('PRAGMA foreign_key_check'), isEmpty);
         await f.raw.close();
       },
