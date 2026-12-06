@@ -2980,3 +2980,12 @@ they are not complete. Moto disconnected. Hosting/TST/PRD/Publish/.env/keys unto
 - When Auto-print is ON, posting a bill via **Cash**, **UPI**, or **Credit** (never on Hold) automatically renders and submits the bill PDF to the configured printer immediately after SQLite commit; printer errors are caught non-fatally so the saved bill is never lost.
 - Removed hardcoded `"KALLAH"` / `"KALLAH POS"` branding from customer bills and test receipts in `lib/core/common/print/print_engine.dart`, `lib/core/common/print/printer_layout_renderer.dart`, `lib/core/common/print/print_test_view.dart`, `lib/features/administration/printer_setup_page.dart`, and `lib/features/sales/sales_history_page.dart`; receipts now print the actual tenant business name (`database.readSystemBusinessName()` with `org_branches.branch_name` fallback) plus branch subtitle and configured receipt footer.
 - Verification: `flutter analyze` (0 errors, 0 warnings) and `flutter test test/print_engine_test.dart test/sales_billing_test.dart test/sales_redesign_test.dart` passed (including new `BillPrinterConfig` persistence and business-branded PDF assertion with zero `KALLAH` text). Physical thermal/Bluetooth printer acceptance on device remains to be verified manually by the owner.
+
+## 2026-12-06 — Default Track Inventory Stock OFF for New & Bulk-Imported Products
+
+- Changed `lib/features/inventory/inventory_product_detail_page.dart` so newly created products (`_isNew == true`) default `Track Inventory Stock` (`_trackInventory`) to **OFF** (`item_type = 'SERVICE'`), while existing products retain their saved `item_type` and can be toggled ON/OFF anytime.
+- Updated `lib/features/administration/data_import_service.dart` (`_inspectOnboarding` & `_commitOnboarding`) so Excel bulk onboarding import (`04_PRODUCTS_PRICING`):
+  - Defaults new imported products to `SERVICE` (`track_stock = 0` / Track Inventory Stock OFF) when `track_stock` is blank, `NO`, `FALSE`, `0`, or `OFF`.
+  - Allows explicitly enabling tracking per row via `track_stock = YES` (`TRUE`/`1`/`ON`), and preserves an existing product's `item_type` on repeat Excel imports when `track_stock` is left blank.
+  - Accepts both `PRODUCT` and `SERVICE` in `mst_items.item_type` during repeat onboarding imports.
+- Verification: `flutter analyze` (0 errors, 0 warnings) and `flutter test test/administration_module_test.dart test/inventory_module_test.dart` (38/38 passed). Rebuild/install APK for device verification.

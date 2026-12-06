@@ -213,7 +213,9 @@ class _InventoryProductDetailPageState
     _isAvailable = p == null || p['branch_item_id'] == null
         ? true
         : InventoryService.number(p['is_available'] ?? 1) == 1;
-    final rawType = (p?['item_type']?.toString() ?? 'PRODUCT').toUpperCase();
+    final rawType =
+        (p?['item_type']?.toString() ?? (_isNew ? 'SERVICE' : 'PRODUCT'))
+            .toUpperCase();
     _trackInventory = rawType != 'SERVICE';
     _wasTrackedInitially = !_isNew && _trackInventory;
 

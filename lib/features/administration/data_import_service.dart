@@ -593,9 +593,10 @@ class DataImportService {
             ]) {
               requiredValue(key, key == 'product_name' ? 180 : 120);
             }
-            if (d['product_type']!.toUpperCase() != 'PRODUCT') {
+            final pType = d['product_type']!.toUpperCase();
+            if (pType != 'PRODUCT' && pType != 'SERVICE') {
               throw const FormatException(
-                'Only PRODUCT rows are supported by this onboarding import.',
+                'product_type must be PRODUCT or SERVICE.',
               );
             }
             if (d['sku']!.isEmpty && d['existing_product_code']!.isEmpty) {
@@ -610,10 +611,25 @@ class DataImportService {
                 'SKU, existing code or barcode is too long.',
               );
             }
+            final trackRaw = d['track_stock']!.trim().toUpperCase();
+            if (trackRaw.isNotEmpty &&
+                !const {
+                  'YES',
+                  'TRUE',
+                  '1',
+                  'ON',
+                  'NO',
+                  'FALSE',
+                  '0',
+                  'OFF',
+                }.contains(trackRaw)) {
+              throw const FormatException(
+                'track_stock must be YES, NO, or blank.',
+              );
+            }
             for (final key in [
               'hsn_code',
               'gst_rate_pct',
-              'track_stock',
               'mrp_inr',
               'purchase_use',
               'preferred_supplier_name',
@@ -978,7 +994,9 @@ class DataImportService {
           );
         }
         if (old?['deleted_at_ms'] != null ||
-            (old != null && old['item_type'] != 'PRODUCT')) {
+            (old != null &&
+                old['item_type'] != 'PRODUCT' &&
+                old['item_type'] != 'SERVICE')) {
           throw StateError(
             'Product row ${row.line}: archived identity or incompatible product type.',
           );
@@ -988,12 +1006,24 @@ class DataImportService {
             'Product row ${row.line}: multiple rows resolve to the same product.',
           );
         }
+        final trackRaw = d['track_stock']!.trim().toUpperCase();
+        final String resolvedItemType;
+        if (const {'YES', 'TRUE', '1', 'ON'}.contains(trackRaw)) {
+          resolvedItemType = 'PRODUCT';
+        } else if (const {'NO', 'FALSE', '0', 'OFF'}.contains(trackRaw) ||
+            d['product_type']!.toUpperCase() == 'SERVICE') {
+          resolvedItemType = 'SERVICE';
+        } else {
+          // Default OFF ('SERVICE') for new bulk-imported products; preserve existing toggle on re-import.
+          resolvedItemType = (old?['item_type'] as String?) ?? 'SERVICE';
+        }
         await quota(ImportType.products, old != null);
         final id = await inventory.saveProduct(
           itemId: old?['item_id'] as int?,
           newRecordUid: uid,
           itemCode: old == null ? _newCatalogCode('PRD', d['sku']!) : null,
           itemName: d['product_name']!,
+          itemType: resolvedItemType,
           unitCode: unit['unit_code']! as String,
           categoryCode: category['category_code']! as String,
           barcode: d['barcode']!.isEmpty
