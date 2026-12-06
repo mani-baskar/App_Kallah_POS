@@ -1035,6 +1035,94 @@ void main() {
   );
 
   test(
+    'Cash and credit capture actual writes and reject untracked mutations',
+    () async {
+      final folder = Directory.systemTemp.createTempSync(
+        'kallah_financial_capture_',
+      );
+      final database = await _createDatabase(folder);
+      addTearDown(() async {
+        await database.close();
+        folder.deleteSync(recursive: true);
+      });
+      final db = await database.open();
+      final branch =
+          (await db.query('org_branches')).single['branch_id'] as int;
+      for (final domain in ['cash_register', 'credit_obligation']) {
+        InventoryBusinessCommand make({bool unsafe = false}) =>
+            InventoryBusinessCommand(
+              installation: 'installation',
+              operation: 'operation-$domain',
+              domain: domain,
+              aggregate: domain,
+              baseRevision: 0,
+              actor: '101',
+              function: '$domain.test.write',
+              policyRevision: 'policy',
+              canonicalBody: jsonEncode({
+                'action': 'test',
+                'fields': {'amount': 999},
+              }),
+              onCheckPermission: (_, _) async {},
+              onWrite: (txn, branch) async {
+                await txn.insert('ops_document_steps', {
+                  'branch_id': branch,
+                  'record_uid': unsafe ? 'unsafe-$domain' : domain,
+                  'step_kind': domain == 'cash_register'
+                      ? 'CASH_DRAWER'
+                      : 'CRD_REMINDER',
+                  'state': 'OPEN',
+                  'request_key': unsafe ? 'unsafe-$domain' : domain,
+                  'occurred_at_ms': 1,
+                  'charge_paise': 100,
+                  'modified_at_ms': 1,
+                });
+                if (unsafe)
+                  await txn.execute(
+                    'UPDATE ops_document_steps SET charge_paise=0',
+                  );
+                await txn.update(
+                  'ops_document_steps',
+                  {'charge_paise': 2500},
+                  where: 'record_uid=?',
+                  whereArgs: [domain],
+                );
+              },
+            );
+        final command = make();
+        await db.transaction(
+          (txn) => command.writeAggregateAndAudit(txn, branch),
+        );
+        final body = jsonDecode(command.canonicalBody) as Map;
+        final rows = body['canonical_graph']['rows'] as List;
+        expect(rows.length, 1);
+        expect(rows.single['row']['charge_paise'], 2500);
+        expect(rows.single['row'].containsKey('branch_id'), isFalse);
+        expect(body.containsKey('fields'), isFalse);
+        expect(
+          (make()..restoreCapturedBody(command.canonicalBody, command.sha256))
+              .sha256,
+          command.sha256,
+        );
+        await expectLater(
+          db.transaction(
+            (txn) => make(unsafe: true).writeAggregateAndAudit(txn, branch),
+          ),
+          throwsUnsupportedError,
+        );
+        expect(
+          await db.query(
+            'ops_document_steps',
+            where: 'record_uid=?',
+            whereArgs: ['unsafe-$domain'],
+          ),
+          isEmpty,
+        );
+      }
+    },
+  );
+
+  test(
     'Canonical graphs apply atomically with portable cash parents',
     () async {
       final folder = Directory.systemTemp.createTempSync('kallah_graph_apply_');

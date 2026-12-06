@@ -1780,6 +1780,13 @@ class SalesService {
     // Parent first, then complete saved lines/payment evidence and their
     // immutable stock/receivable legs. Tombstoned draft lines stay explicit.
     return [
+      ...await read(
+        'fin_cash_sessions',
+        'branch_id=? AND cash_session_id IN (SELECT cash_session_id '
+            'FROM fin_payments WHERE branch_id=? AND sale_id=? '
+            'AND cash_session_id IS NOT NULL)',
+        [branch, branch, id],
+      ),
       ...await read('pos_sales', 'branch_id=? AND sale_id=?', [branch, id]),
       ...await read('pos_sale_lines', 'sale_id=?', [id]),
       ...await read('fin_payments', 'branch_id=? AND sale_id=?', [branch, id]),

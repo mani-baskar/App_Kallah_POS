@@ -2719,7 +2719,7 @@ class InventoryBusinessCommand implements LocalBusinessCommand {
     final graph = decoded.remove('canonical_graph');
     decoded.remove('local_receipt_rows');
     final intent = jsonDecode(_intentBody) as Map<String, dynamic>;
-    if (_onCapture == null) {
+    if (_onCapture == null && !_captureFinancialWrites) {
       if (jsonEncode(decoded) != jsonEncode(intent) ||
           KallahCrypto.sha256Hex(utf8.encode(storedBody)) != storedHash) {
         throw StateError('Operation UID already belongs to another command');
@@ -2745,8 +2745,11 @@ class InventoryBusinessCommand implements LocalBusinessCommand {
 
   @override
   Future<void> writeAggregateAndAudit(Transaction txn, int branch) async {
-    await _onWrite(txn, branch);
-    final capture = _onCapture;
+    final recorded = _captureFinancialWrites && _onCapture == null
+        ? _FinancialWriteCapture(txn, domain)
+        : null;
+    await _onWrite(recorded ?? txn, branch);
+    final capture = _onCapture ?? recorded?.capture;
     if (capture == null) {
       final root = ModuleDomainAdapter.typedReceiptRoots[domain];
       if (root != null) {
@@ -2775,6 +2778,9 @@ class InventoryBusinessCommand implements LocalBusinessCommand {
     );
     _canonicalBody = capturedBody(_intentBody, await capture(txn, branch));
   }
+
+  bool get _captureFinancialWrites =>
+      domain == 'cash_register' || domain == 'credit_obligation';
 
   static String capturedBody(
     String intentBody,
@@ -2815,6 +2821,147 @@ class InventoryBusinessCommand implements LocalBusinessCommand {
     }
     return body;
   }
+}
+
+/// Captures the rows actually changed by cash/credit services in the same
+/// transaction as their outbox command. Untracked SQL writes fail atomically.
+class _FinancialWriteCapture implements Transaction {
+  _FinancialWriteCapture(this.delegate, this.domain);
+  final Transaction delegate;
+  final String domain;
+  final _changed = <String, Set<String>>{};
+
+  void _record(String table, Object? uid) {
+    if (table == 'sys_audit_events') return;
+    if (!(ModuleDomainAdapter._operationalTables[domain]?.contains(table) ==
+                true ||
+            ModuleDomainAdapter._relationshipTables[domain]?.contains(table) ==
+                true) ||
+        uid is! String ||
+        uid.isEmpty) {
+      throw StateError('Unregistered $domain write: $table');
+    }
+    (_changed[table] ??= <String>{}).add(uid);
+    if (_changed.values.fold<int>(0, (n, rows) => n + rows.length) >
+        ModuleDomainAdapter.maxGraphRows) {
+      throw StateError('Financial command exceeds the graph row limit.');
+    }
+  }
+
+  Future<List<Map<String, Object?>>> capture(
+    Transaction txn,
+    int branch,
+  ) async {
+    final scope = await txn.query(
+      'org_branches',
+      columns: ['tenant_uid'],
+      where: 'branch_id=?',
+      whereArgs: [branch],
+    );
+    if (scope.length != 1)
+      throw StateError('Financial command branch missing.');
+    final result = <Map<String, Object?>>[];
+    for (final table in _changed.entries) {
+      for (final uid in table.value) {
+        final rows = await ModuleDomainAdapter.captureRows(
+          txn,
+          branch: branch,
+          tenantUid: scope.single['tenant_uid'] as String,
+          domain: domain,
+          table: table.key,
+          where: '${ModuleDomainAdapter._uidColumn(table.key)}=?',
+          whereArgs: [uid],
+        );
+        if (rows.length != 1) throw StateError('Financial source missing.');
+        result.add(rows.single);
+      }
+    }
+    return result;
+  }
+
+  @override
+  Future<int> insert(
+    String table,
+    Map<String, Object?> values, {
+    String? nullColumnHack,
+    ConflictAlgorithm? conflictAlgorithm,
+  }) async {
+    _record(table, values[ModuleDomainAdapter._uidColumn(table)]);
+    return delegate.insert(
+      table,
+      values,
+      nullColumnHack: nullColumnHack,
+      conflictAlgorithm: conflictAlgorithm,
+    );
+  }
+
+  @override
+  Future<int> update(
+    String table,
+    Map<String, Object?> values, {
+    String? where,
+    List<Object?>? whereArgs,
+    ConflictAlgorithm? conflictAlgorithm,
+  }) async {
+    final uidColumn = ModuleDomainAdapter._uidColumn(table);
+    final before = await delegate.query(
+      table,
+      columns: [uidColumn],
+      where: where,
+      whereArgs: whereArgs,
+      limit: ModuleDomainAdapter.maxGraphRows + 1,
+    );
+    for (final row in before) {
+      _record(table, row[uidColumn]);
+    }
+    return delegate.update(
+      table,
+      values,
+      where: where,
+      whereArgs: whereArgs,
+      conflictAlgorithm: conflictAlgorithm,
+    );
+  }
+
+  @override
+  Future<List<Map<String, Object?>>> query(
+    String table, {
+    bool? distinct,
+    List<String>? columns,
+    String? where,
+    List<Object?>? whereArgs,
+    String? groupBy,
+    String? having,
+    String? orderBy,
+    int? limit,
+    int? offset,
+  }) => delegate.query(
+    table,
+    distinct: distinct,
+    columns: columns,
+    where: where,
+    whereArgs: whereArgs,
+    groupBy: groupBy,
+    having: having,
+    orderBy: orderBy,
+    limit: limit,
+    offset: offset,
+  );
+
+  @override
+  Future<List<Map<String, Object?>>> rawQuery(
+    String sql, [
+    List<Object?>? arguments,
+  ]) {
+    if (!RegExp(r'^\s*SELECT\b', caseSensitive: false).hasMatch(sql)) {
+      throw StateError('Financial capture requires a tracked write.');
+    }
+    return delegate.rawQuery(sql, arguments);
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      throw UnsupportedError('Untracked financial transaction operation.');
 }
 
 /// Generic v2 domain adapter for the 14 business modules (Customers CRM,
@@ -3232,6 +3379,7 @@ abstract final class ModuleDomainAdapter {
 
   static const _relationshipTables = <String, Set<String>>{
     'sales_document': {'mst_party_terms', 'mst_customer_item_prices'},
+    'credit_obligation': {'mst_party_terms'},
     'supplier': {'mst_parties', 'mst_party_contacts', 'mst_party_terms'},
     'supplier_catalog': {'sup_catalog_lines'},
     'crm_group': {'crm_groups', 'crm_group_members'},
@@ -3528,8 +3676,34 @@ abstract final class ModuleDomainAdapter {
     if (change.aggregateUid != expectedUid) {
       throw const FormatException('Customer price identity mismatch.');
     }
-    final evidence = await txn.rawQuery(
-      '''SELECT s.sale_uid FROM pos_sales s
+    final existing = await txn.query(
+      'mst_customer_item_prices',
+      where: 'branch_id=? AND record_uid=?',
+      whereArgs: [branch, change.aggregateUid],
+    );
+    final tombstone = row['deleted_at_ms'] != null;
+    if (existing.isNotEmpty &&
+        (existing.single['record_version'] as int) >
+            (row['record_version'] as int))
+      return;
+    if (tombstone && existing.isEmpty) return;
+    if (tombstone &&
+        (existing.length != 1 ||
+            [
+              'party_uid',
+              'item_uid',
+              'unit_price_paise',
+              'source_sale_uid',
+              'actor_uid',
+            ].any((key) => existing.single[key] != row[key]))) {
+      throw StateError(
+        'Customer price tombstone has no matching verified source.',
+      );
+    }
+    final evidence = tombstone
+        ? existing
+        : await txn.rawQuery(
+            '''SELECT s.sale_uid FROM pos_sales s
       JOIN mst_parties p ON p.party_id=s.customer_id AND p.tenant_uid=?
         AND (p.branch_id=? OR p.branch_id IS NULL) AND p.party_type IN ('CUSTOMER','BOTH')
       JOIN pos_sale_lines l ON l.sale_id=s.sale_id AND l.deleted_at_ms IS NULL
@@ -3539,25 +3713,20 @@ abstract final class ModuleDomainAdapter {
         AND s.deleted_at_ms IS NULL AND p.party_uid=? AND i.item_uid=?
         AND l.unit_price_paise=? AND l.customer_price_override=1
         AND l.customer_price_version=? LIMIT 1''',
-      [
-        change.tenantUid,
-        branch,
-        change.tenantUid,
-        branch,
-        row['source_sale_uid'],
-        row['party_uid'],
-        row['item_uid'],
-        row['unit_price_paise'],
-        (row['record_version'] as int) - 1,
-      ],
-    );
+            [
+              change.tenantUid,
+              branch,
+              change.tenantUid,
+              branch,
+              row['source_sale_uid'],
+              row['party_uid'],
+              row['item_uid'],
+              row['unit_price_paise'],
+              (row['record_version'] as int) - 1,
+            ],
+          );
     if (evidence.isEmpty)
       throw StateError('Customer price has no matching posted customer sale.');
-    final existing = await txn.query(
-      'mst_customer_item_prices',
-      where: 'branch_id=? AND record_uid=?',
-      whereArgs: [branch, change.aggregateUid],
-    );
     if (existing.isNotEmpty) {
       final prior = existing.single;
       if ((prior['record_version'] as int) > (row['record_version'] as int))
@@ -3624,6 +3793,7 @@ abstract final class ModuleDomainAdapter {
     'sales_document': {
       'pos_sales',
       'pos_sale_lines',
+      'fin_cash_sessions',
       'fin_payments',
       'ops_document_steps',
       'ops_step_lines',
@@ -3654,6 +3824,7 @@ abstract final class ModuleDomainAdapter {
       'fin_cash_entries',
       'fin_payments',
       'ops_work_items',
+      'ops_document_steps',
     },
     'staff_hr': {
       'hrm_staff_profiles',
@@ -3681,6 +3852,7 @@ abstract final class ModuleDomainAdapter {
       'crd_allocations',
       'fin_standalone_settlements',
       'ops_work_items',
+      'ops_document_steps',
     },
   };
 
@@ -3727,10 +3899,32 @@ abstract final class ModuleDomainAdapter {
       'ASSET_REPLACEMENT',
       'ASSET_RETIREMENT',
     },
-    'credit_obligation': {'CREDIT_COLLECTION'},
+    'credit_obligation': {
+      'CREDIT_COLLECTION',
+      'CREDIT_LIMIT_CHANGE',
+      'CREDIT_WRITE_OFF',
+      'DUE_DATE_EXTENSION',
+    },
   };
 
   static const _operationalStepKinds = <String, Set<String>>{
+    'cash_register': {
+      'CASH_DRAWER',
+      'CASH_DRAWER_ASSIGN',
+      'CASH_TRANSFER',
+      'BANK_DEPOSIT',
+      'INTERBRANCH_CASH',
+      'SHIFT_HANDOVER',
+      'EMERGENCY_REASSIGN',
+    },
+    'credit_obligation': {
+      'CRD_CREDIT_LIMIT',
+      'CRD_SUPPLIER_CLAIM',
+      'CRD_REMINDER',
+      'CRD_PROMISE',
+      'CRD_DISPUTE',
+      'CRD_AUTO_REMINDER',
+    },
     'branch_ops': {'TRANSFER'},
     'purchase_document': {'PO', 'GRN', 'SUPPLIER_INVOICE'},
     'sales_document': {

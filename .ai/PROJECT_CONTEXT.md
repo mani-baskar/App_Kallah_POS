@@ -2887,3 +2887,40 @@ silently revived; use the normal authorized reauthentication/recovery flow if
 needed. No key rotation, grant changes, queue reset or database deletion occurred.
 DEV API source was committed and pushed as d139c88 on Dev_v01; this is separate
 from hosting deployment. Its handbook contains one guarded DEV deployment block.
+
+
+## 2026-12-06 — Approved financial graph implementation handover
+
+Owner requested pushing current work before the context limit. This is an
+incomplete live-sync task; do NOT claim recovered bills or real device convergence.
+
+POS changes on v1.0.1:
+- Existing InventoryBusinessCommand captures actual cash/credit inserts/updates
+  under the same transaction, bounds graph size, rejects untracked SQL writes,
+  freezes saved source facts and preserves exact hash-bound retries.
+- Register cash/credit step and credit term sources in the existing adapters.
+- Sales graph includes referenced cash session parents for another device's FK
+  resolution. Customer price tombstones preserve verified identity/history and
+  tolerate already-newer or absent local tombstones.
+- No schema bump, activation reset, data deletion or dependency change in POS.
+
+Completed verification: 61 targeted POS tests pass; arm64/x64 debug APK built
+and installed in place on both emulators. SHA256:
+455e96ee6d7b640b38161e0e4b8d343565cc26760c3194640e3973fc3265584e.
+The new writer in API Dev_v01 has 75 passing targeted tests and an unexecuted
+DEV-only migration. See the API .ai/ChatGPTHandBook.md dated handover for exact
+schema, deployment restrictions and required remaining financial mappings.
+
+Actual post-install: 5554 owner device2027 and5556 employee device2028 retained
+active DEV sessions/dashboard. Pending command counts phone1/tablet3; unresolved
+legacy counts phone3/tablet4. Last controller hold system_sync_unavailable.
+Fresh runtime SQL evaluation is unavailable (VM compile error113); Flutter attach
+HTTP connection retries despite native WebSocket inspection. No queue was reset.
+
+Next: review/deploy Dev_v01 via existing shared gateway mechanism, apply only
+DEV migration, check stable product UID identity, diagnose current system-sync
+failure, automatically recover original immutable pending commands and inspect
+legacy source events. Verify actual matching hosting receipts, both directions,
+offline reconnect, auth recovery and all three channels before marking complete.
+Some advanced credit/supplier/evidence writer paths intentionally remain held;
+they are not complete. Moto disconnected. Hosting/TST/PRD/Publish/.env/keys untouched.
