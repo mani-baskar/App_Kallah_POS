@@ -1,4 +1,23 @@
 
+## 2026-12-06 — Synchronous R2 Publish (`rclone`) & 1-Minute App Update Poll
+
+**Root Cause of Unseen `1.2.1+6` Build on R2 & Emulators:**
+- `Build_Android_R2.ps1` copied `kallah-pos-v1.2.1-b6.apk` (`130,782,527` bytes) and `latest.json` onto the `R:` drive mount (`rclone mount --vfs-cache-mode writes --vfs-write-back 5s`) at `19:56:24–19:56:28`. At `19:56:30` (before the 5s write-back flushed to Cloudflare R2), the `rclone` mount stopped (`R:: Unmounted rclone mount`), leaving Cloudflare R2 `r2:kallah-dev/app-updates/kallah-pos/android/latest.json` stuck at `1.2` (build `5`).
+- Mounted VFS write-back can also upload tiny `latest.json` before a ~125 MB APK finishes uploading, creating a `404 UPDATE_FILE_NOT_FOUND` window.
+- Additionally, `SystemSyncEngine` previously refreshed `/api/v1/app-updates/latest` only on startup, hourly (`SystemSyncEngine.interval`), or manual `Sync`.
+
+**Changes:**
+- Uploaded the built `kallah-pos-v1.2.1-b6.apk` (`130,782,527` bytes) first and `latest.json` (`1.2.1` build `6`) second synchronously to `r2:kallah-dev/app-updates/kallah-pos/android/`.
+- `.ai/Scripts/Build_Android_R2.ps1` & `.ai/Scripts/Build_Windows_R2.ps1`: Switched to synchronous `rclone.exe` reads/uploads (`cat`, `copyto` artifact first -> remote size verification via `rclone lsf` -> `copyto latest.json` second) with mounted-drive `Copy-Item` fallback when `rclone.exe` is absent; removed mandatory `R:` mount preflight when `rclone.exe` is present.
+- `lib/core/common/sync/system_sync/system_sync_engine.dart`: Added `checkAppUpdateNow()` to refresh `/api/v1/app-updates/latest` and emit updated notices immediately if the `r2-app-update:` entry changes.
+- `lib/core/common/controlling/controlling_engine.dart`: Called `_system.checkAppUpdateNow()` at the start of `_startMediaSync()` (~1-minute cadence).
+
+**Verification:**
+- Triggered `Sync` on both `emulator-5554` and `emulator-5556` (keeping active sessions): both immediately displayed `App Update Available · v1.2.1` / `KALLAH POS 1.2.1 (build 6)` with `Update`.
+- PowerShell AST parser (`Parser::ParseFile`) passed with 0 errors on `Build_Android_R2.ps1` and `Build_Windows_R2.ps1`.
+- `flutter analyze --no-fatal-infos --no-fatal-warnings lib/core/common/sync/system_sync/system_sync_engine.dart lib/core/common/controlling/controlling_engine.dart`: exited 0 (0 errors, 0 warnings, 7 pre-existing info notices).
+- `flutter test test/sqlite_system_sync_test.dart`: **45/45 passed**.
+
 ## 2026-12-06 — R2 Auto-Bump +0.01 & DEV Update Notification Root Cause
 
 **Root Cause of Missing Update Notification on DEV Emulators:**

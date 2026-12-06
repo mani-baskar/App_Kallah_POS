@@ -414,6 +414,47 @@ class SystemSyncEngine {
     }
   }
 
+  Future<void> checkAppUpdateNow() async {
+    if (!_active || _disposed || _inFlight || _updating) return;
+    try {
+      await _loadCache();
+      try {
+        if (installedVersionOverride != null) {
+          _installedVersion = installedVersionOverride!;
+        }
+        if (installedBuildNumberOverride != null) {
+          _installedBuildNumber = installedBuildNumberOverride!;
+        }
+        if (installedVersionOverride == null ||
+            installedBuildNumberOverride == null) {
+          final info = await PackageInfo.fromPlatform();
+          _installedVersion = installedVersionOverride ?? info.version;
+          _installedBuildNumber =
+              installedBuildNumberOverride ??
+              (int.tryParse(info.buildNumber) ?? 0);
+        }
+      } catch (_) {}
+      if (!_active || _disposed || _inFlight || _updating) return;
+      final session = await _checkedSession();
+      final before = _cached
+          .where((n) => n.id.startsWith('r2-app-update:'))
+          .map((n) => n.id)
+          .join(',');
+      await _syncR2AppUpdate(session);
+      final after = _cached
+          .where((n) => n.id.startsWith('r2-app-update:'))
+          .map((n) => n.id)
+          .join(',');
+      if (before != after && !_disposed) {
+        await _prefs.setString(
+          '$_key.notices',
+          jsonEncode(_cached.map((n) => n.toJson()).toList()),
+        );
+        _emit(_inFlight);
+      }
+    } catch (_) {}
+  }
+
   Future<bool> installUpdate(SystemNotice notice) async {
     final platformName = _r2PlatformName();
     if (_updating || _disposed || !notice.isR2Update || platformName == null) {

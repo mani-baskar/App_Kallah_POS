@@ -647,6 +647,9 @@ class ControllingEngine {
     }
     _lastMediaSync = DateTime.now();
     _mediaCycle = Future<void>.sync(() async {
+          try {
+            await _system.checkAppUpdateNow();
+          } catch (_) {}
           await _syncMedia();
           await VoiceModelStore(sessionLoader: _sessionProvider).pullLatestFromR2();
         })

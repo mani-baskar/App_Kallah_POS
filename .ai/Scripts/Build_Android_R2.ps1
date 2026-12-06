@@ -31,6 +31,10 @@ $r2Bucket = if ($releaseEnvironment -eq 'prd') { 'kallah' } else { "kallah-$rele
 if (-not $PSBoundParameters.ContainsKey('R2AndroidDir') -or [string]::IsNullOrWhiteSpace($R2AndroidDir)) {
     $R2AndroidDir = "R:\$r2Bucket\app-updates\kallah-pos\android"
 }
+$r2Remote = "r2:$r2Bucket/app-updates/kallah-pos/android"
+$rcloneCmd = Get-Command rclone.exe -ErrorAction SilentlyContinue
+$rcloneExe = if ($null -ne $rcloneCmd) { $rcloneCmd.Source } else { 'C:\Tools\rclone\rclone.exe' }
+$hasRclone = Test-Path -LiteralPath $rcloneExe -PathType Leaf
 if ($releaseEnvironment -ne 'prd') {
     if (-not $PSBoundParameters.ContainsKey('LeasePublicKeyHex')) {
         $LeasePublicKeyHex = [Environment]::GetEnvironmentVariable(
@@ -125,10 +129,14 @@ try {
             throw '-PublishToR2 is supported only with Phone (ARM64 APK) builds.'
         }
         $r2BucketRoot = "R:\$r2Bucket"
-        if (-not (Test-Path -LiteralPath $r2BucketRoot -PathType Container)) {
-            throw "R2 bucket folder not found: $r2BucketRoot. Mount KALLAH R2 (R:) first and retry."
-        }
-        if (-not (Test-Path -LiteralPath $R2AndroidDir -PathType Container)) {
+        if (-not $hasRclone) {
+            if (-not (Test-Path -LiteralPath $r2BucketRoot -PathType Container)) {
+                throw "R2 bucket folder not found: $r2BucketRoot. Mount KALLAH R2 (R:) first and retry."
+            }
+            if (-not (Test-Path -LiteralPath $R2AndroidDir -PathType Container)) {
+                New-Item -ItemType Directory -Path $R2AndroidDir -Force | Out-Null
+            }
+        } elseif ((Test-Path -LiteralPath $r2BucketRoot -PathType Container) -and -not (Test-Path -LiteralPath $R2AndroidDir -PathType Container)) {
             New-Item -ItemType Directory -Path $R2AndroidDir -Force | Out-Null
         }
     }
@@ -180,7 +188,14 @@ try {
         $r2Display = $null
         $r2ManifestFile = Join-Path $R2AndroidDir 'latest.json'
         $remoteManifest = $null
-        if (Test-Path -LiteralPath $r2ManifestFile -PathType Leaf) {
+        if ($hasRclone) {
+            $rcloneOut = & $rcloneExe cat "$r2Remote/latest.json" --s3-no-check-bucket 2>$null
+            if ($LASTEXITCODE -eq 0 -and $rcloneOut) {
+                $remoteManifest = ($rcloneOut -join [Environment]::NewLine)
+            } elseif ($LASTEXITCODE -notin @(0, 3, 4)) {
+                throw "Could not read $releaseEnvironment release metadata from $r2Remote/latest.json (rclone exit $LASTEXITCODE)."
+            }
+        } elseif (Test-Path -LiteralPath $r2ManifestFile -PathType Leaf) {
             $remoteManifest = Get-Content -LiteralPath $r2ManifestFile -Raw
         }
         if ($remoteManifest) {
@@ -465,7 +480,40 @@ try {
             $utf8NoBom
         )
 
-        if ($PublishToR2) {
+        if ($PublishToR2 -and $hasRclone) {
+            Write-Host ''
+            Write-Host "Publishing Android ($releaseEnvironment) release synchronously to Cloudflare R2 ($r2Bucket -> $R2AndroidDir)..." -ForegroundColor Cyan
+            $r2ApkRemoteDest = "r2:$r2Bucket/$r2ObjectKey"
+            $r2ManifestRemoteDest = "$r2Remote/latest.json"
+
+            Write-Host "  1/2 Uploading APK -> $r2ApkRemoteDest" -ForegroundColor Yellow
+            & $rcloneExe copyto $readyArtifact $r2ApkRemoteDest --s3-no-check-bucket --stats-one-line -P
+            if ($LASTEXITCODE -ne 0) {
+                throw "APK upload failed for $r2ApkRemoteDest (rclone exit $LASTEXITCODE)."
+            }
+            $expectedBytes = (Get-Item -LiteralPath $readyArtifact).Length
+            $remoteSizeRaw = (& $rcloneExe lsf $r2ApkRemoteDest --format 's' --s3-no-check-bucket | Out-String).Trim()
+            if ($LASTEXITCODE -ne 0 -or $remoteSizeRaw -ne "$expectedBytes") {
+                throw "R2 size verification failed for $r2ApkRemoteDest (expected $expectedBytes bytes, got '$remoteSizeRaw'). Aborting latest.json update."
+            }
+
+            Write-Host "  2/2 Uploading manifest -> $r2ManifestRemoteDest" -ForegroundColor Yellow
+            & $rcloneExe copyto $manifestPath $r2ManifestRemoteDest --s3-no-check-bucket
+            if ($LASTEXITCODE -ne 0) {
+                throw "Manifest upload failed for $r2ManifestRemoteDest (rclone exit $LASTEXITCODE)."
+            }
+            $publishSucceeded = $true
+
+            Write-Host ''
+            Write-Host "PUBLISHED TO R2 BUCKET ($($releaseEnvironment.ToUpperInvariant()) - ANDROID)" -ForegroundColor Green
+            Write-Host "Bucket:            $r2Bucket"
+            Write-Host "R2 key:            $r2ObjectKey"
+            Write-Host "Mount path:        $R2AndroidDir"
+            Write-Host "Manifest R2:       $r2ManifestRemoteDest"
+            Write-Host "Version:           $displayVersion  |  build: $buildNumber"
+            Write-Host "SHA-256:           $readyHash ($expectedBytes bytes verified)"
+            Write-Host 'Next -PublishToR2 run will automatically bump +0.01 (e.g. 1.2.1 -> 1.2.2).' -ForegroundColor Cyan
+        } elseif ($PublishToR2) {
             Write-Host ''
             Write-Host "Publishing Android ($releaseEnvironment) release directly to R2 mount ($R2AndroidDir)..." -ForegroundColor Cyan
             $r2ReleasesDir = Join-Path $R2AndroidDir 'releases'
@@ -494,7 +542,7 @@ try {
             Write-Host "Manifest uploaded: $r2ManifestDest"
             Write-Host "Version:           $displayVersion  |  build: $buildNumber"
             Write-Host "SHA-256 verified:  $uploadedHash"
-            Write-Host 'Next -PublishToR2 run will automatically bump +0.1 (e.g. 1.1 -> 1.2).' -ForegroundColor Cyan
+            Write-Host 'Next -PublishToR2 run will automatically bump +0.01 (e.g. 1.2.1 -> 1.2.2).' -ForegroundColor Cyan
         } else {
             Write-Host ''
             Write-Host 'BUILD COMPLETE - MANUAL R2 UPLOAD FILES' -ForegroundColor Green
