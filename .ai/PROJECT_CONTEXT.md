@@ -2971,3 +2971,12 @@ legacy source events. Verify actual matching hosting receipts, both directions,
 offline reconnect, auth recovery and all three channels before marking complete.
 Some advanced credit/supplier/evidence writer paths intentionally remain held;
 they are not complete. Moto disconnected. Hosting/TST/PRD/Publish/.env/keys untouched.
+
+## 2026-12-06 — Billing top-bar Printer Setup, Auto-Print on Save & Business-Branded Receipts
+
+- Added a device-local bill printer icon (`ValueKey('bill-printer-config')`) to the top workspace strip of `lib/features/sales/sales_new_bill_page.dart` with an active green indicator when auto-print is enabled.
+- Tapping the printer icon opens `_BillPrinterSetupPage` featuring an **Auto-print bill on Save** toggle (`ValueKey('bill-auto-print-toggle')`) directly above the existing `PrintTestView` printer configuration console (Bluetooth, USB OTG, Network ESC/POS, OS Queue, System Dialog, 58mm/80mm/102mm/A4/A5 layouts, Auto Cut, Preview, Test Print).
+- Created `lib/core/common/print/bill_printer_config.dart` to persist device-local auto-print toggle, active paper layout, and per-layout printer profiles in `SharedPreferences` (and overlay/sync with `AdministrationService` `device.printer.layouts` when available so both Owner and Employee devices work seamlessly).
+- When Auto-print is ON, posting a bill via **Cash**, **UPI**, or **Credit** (never on Hold) automatically renders and submits the bill PDF to the configured printer immediately after SQLite commit; printer errors are caught non-fatally so the saved bill is never lost.
+- Removed hardcoded `"KALLAH"` / `"KALLAH POS"` branding from customer bills and test receipts in `lib/core/common/print/print_engine.dart`, `lib/core/common/print/printer_layout_renderer.dart`, `lib/core/common/print/print_test_view.dart`, `lib/features/administration/printer_setup_page.dart`, and `lib/features/sales/sales_history_page.dart`; receipts now print the actual tenant business name (`database.readSystemBusinessName()` with `org_branches.branch_name` fallback) plus branch subtitle and configured receipt footer.
+- Verification: `flutter analyze` (0 errors, 0 warnings) and `flutter test test/print_engine_test.dart test/sales_billing_test.dart test/sales_redesign_test.dart` passed (including new `BillPrinterConfig` persistence and business-branded PDF assertion with zero `KALLAH` text). Physical thermal/Bluetooth printer acceptance on device remains to be verified manually by the owner.

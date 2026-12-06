@@ -27,6 +27,11 @@ class PrintTestView extends StatefulWidget {
     this.loadProfiles,
     this.saveProfile,
     this.authorize,
+    this.businessName,
+    this.initialLayout,
+    this.headerTitle,
+    this.topBanner,
+    this.onActiveSelectionChanged,
   });
 
   final Future<PrintingInfo> Function() loadCapabilities;
@@ -39,6 +44,12 @@ class PrintTestView extends StatefulWidget {
   final Future<Map<PrinterLayout, PrinterProfile>> Function()? loadProfiles;
   final Future<void> Function(PrinterLayout, PrinterProfile?)? saveProfile;
   final OutputAuthorization? authorize;
+  final String? businessName;
+  final PrinterLayout? initialLayout;
+  final String? headerTitle;
+  final Widget? topBanner;
+  final void Function(PrinterLayout layout, PrinterProfile profile)?
+      onActiveSelectionChanged;
 
   @override
   State<PrintTestView> createState() => _PrintTestViewState();
@@ -83,7 +94,18 @@ class _PrintTestViewState extends State<PrintTestView> {
   @override
   void initState() {
     super.initState();
+    if (widget.initialLayout != null) {
+      _preset = widget.initialLayout!;
+      _selected = PrinterProfile.dialog(_preset);
+    }
     _refreshPrinters();
+  }
+
+  void _notifySelection() {
+    widget.onActiveSelectionChanged?.call(
+      _preset,
+      _selected.copyWith(autoCut: _autoCut),
+    );
   }
 
   @override
@@ -149,7 +171,7 @@ class _PrintTestViewState extends State<PrintTestView> {
         _btPermissionGranted = btPerm;
         _btPrinters = btPrinters;
         if (profiles != null) _defaults = Map.of(profiles);
-        if (_firstRefresh && _defaults.isEmpty) {
+        if (_firstRefresh && _defaults.isEmpty && widget.initialLayout == null) {
           final usable = printers.where((p) =>
               p.isAvailable && p.category != PrinterCategory.virtualPdf);
           if (usable.isNotEmpty) {
@@ -161,6 +183,7 @@ class _PrintTestViewState extends State<PrintTestView> {
         }
         _firstRefresh = false;
         _selected = _resolve();
+        _autoCut = _selected.autoCut;
         // Auto-select first detected USB or Bluetooth printer when no OS queue/default exists.
         if (_selected.transport == PrinterTransport.systemDialog && _preset.isThermal) {
           if (usbPrinters.isNotEmpty) {
@@ -169,6 +192,7 @@ class _PrintTestViewState extends State<PrintTestView> {
               layout: _preset,
               name: firstUsb.displayLabel,
               endpoint: firstUsb.endpoint,
+              autoCut: _autoCut,
             );
           } else if (btPrinters.isNotEmpty) {
             final firstBt = btPrinters.first;
@@ -176,12 +200,14 @@ class _PrintTestViewState extends State<PrintTestView> {
               layout: _preset,
               name: firstBt.displayLabel,
               address: firstBt.address,
+              autoCut: _autoCut,
             );
           }
         }
         _updateNetworkFields();
         _loadingPrinters = false;
       });
+      _notifySelection();
     } catch (error) {
       if (!mounted) return;
       setState(() {
@@ -228,6 +254,7 @@ class _PrintTestViewState extends State<PrintTestView> {
       name: bt.displayLabel,
       address: bt.address,
       printableDots: dots,
+      autoCut: _autoCut,
     );
     profile.validate();
     if (mounted) {
@@ -236,6 +263,7 @@ class _PrintTestViewState extends State<PrintTestView> {
         _selected = profile;
         _updateNetworkFields();
       });
+      _notifySelection();
     }
     return 'Bluetooth printer ${bt.displayLabel} (${bt.address}) selected for ${targetLayout.title}.';
   });
@@ -262,6 +290,7 @@ class _PrintTestViewState extends State<PrintTestView> {
       name: usb.displayLabel,
       endpoint: usb.endpoint,
       printableDots: dots,
+      autoCut: _autoCut,
     );
     profile.validate();
     List<UsbPrinterDevice> refreshed = _usbPrinters;
@@ -275,6 +304,7 @@ class _PrintTestViewState extends State<PrintTestView> {
         _selected = profile;
         _updateNetworkFields();
       });
+      _notifySelection();
     }
     return 'USB printer ${usb.displayLabel} (${usb.endpoint}) ready for ${targetLayout.title}.';
   });
@@ -283,10 +313,12 @@ class _PrintTestViewState extends State<PrintTestView> {
     setState(() {
       _preset = layout;
       _selected = _resolve();
+      _autoCut = _selected.autoCut;
       _updateNetworkFields();
       _statusMessage = null;
       _statusIsError = false;
     });
+    _notifySelection();
   }
 
   void _selectPrinter(DiscoveredPrinter printer) {
@@ -297,6 +329,7 @@ class _PrintTestViewState extends State<PrintTestView> {
         _statusMessage = 'Use the system print dialog to save as PDF.';
         _statusIsError = false;
       });
+      _notifySelection();
       return;
     }
     setState(() {
@@ -309,6 +342,7 @@ class _PrintTestViewState extends State<PrintTestView> {
       _statusMessage = 'Selected ${printer.name} for ${_preset.title}';
       _statusIsError = false;
     });
+    _notifySelection();
   }
 
   Future<void> _manage(Future<String> Function() operation) async {
@@ -335,15 +369,19 @@ class _PrintTestViewState extends State<PrintTestView> {
       endpoint: _address.text.trim(),
       port: int.tryParse(_port.text.trim()) ?? -1,
       printableDots: int.tryParse(_dots.text.trim()) ?? -1,
+      autoCut: _autoCut,
     );
     profile.validate();
     await PrinterDeviceDiscovery.probe(profile);
-    if (mounted) setState(() => _selected = profile);
+    if (mounted) {
+      setState(() => _selected = profile);
+      _notifySelection();
+    }
     return 'Port reachable. Verify this is your ESC/POS printer before printing.';
   });
 
   Future<void> _remember({bool remove = false}) => _manage(() async {
-    final profile = remove ? null : _selected;
+    final profile = remove ? null : _selected.copyWith(autoCut: _autoCut);
     profile?.validate();
     await widget.saveProfile?.call(_preset, profile);
     if (!mounted) return 'Cancelled';
@@ -354,8 +392,10 @@ class _PrintTestViewState extends State<PrintTestView> {
         _updateNetworkFields();
       } else {
         _defaults[_preset] = profile;
+        _selected = profile;
       }
     });
+    _notifySelection();
     return remove ? 'Default removed' : widget.saveProfile == null
         ? 'Added for this test session' : 'Device-local layout default saved';
   });
@@ -377,7 +417,15 @@ class _PrintTestViewState extends State<PrintTestView> {
         layout: _preset, documentType: _documentType,
         includeTamil: _includeTamil, includeColorStrip: _includeColorStrip,
         targetPrinterName: _selected.name,
+        businessName: widget.businessName,
       );
+
+  String get _jobBaseName {
+    final clean = (widget.businessName ?? '')
+        .replaceAll(RegExp(r'[^A-Za-z0-9]+'), '_')
+        .replaceAll(RegExp(r'^_+|_+$'), '');
+    return clean.isEmpty ? 'Print_Test_${_preset.name}' : '${clean}_Test_${_preset.name}';
+  }
 
   Future<void> _runPrint({bool forceSystemDialog = false}) => _manage(() async {
     final profile = forceSystemDialog
@@ -403,7 +451,7 @@ class _PrintTestViewState extends State<PrintTestView> {
     final bytes = await _generatePdf();
     final ok = await PrinterService.submit(
       layout: _preset, profile: profile, bytes: bytes,
-      name: 'KALLAH_Print_Test_${_preset.name}',
+      name: _jobBaseName,
       authorize: _authorizeTestPrint,
     );
     return ok
@@ -440,7 +488,7 @@ class _PrintTestViewState extends State<PrintTestView> {
       final bytes = await _generatePdf();
       final saved = await PrintEngine.savePdf(
         bytes: bytes,
-        name: 'KALLAH_Print_Test_${_preset.name}',
+        name: _jobBaseName,
         authorize: _authorizeTestPrint,
       );
       if (!mounted) return;
@@ -481,6 +529,10 @@ class _PrintTestViewState extends State<PrintTestView> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              if (widget.topBanner != null) ...[
+                widget.topBanner!,
+                const SizedBox(height: 14),
+              ],
               // Header & Platform Capabilities
               Card(
                 elevation: 0,
@@ -500,7 +552,7 @@ class _PrintTestViewState extends State<PrintTestView> {
                           const SizedBox(width: 10),
                           Expanded(
                             child: Text(
-                              'KALLAH Print Engine Test',
+                              widget.headerTitle ?? 'Printer Setup & Test',
                               style: theme.textTheme.titleMedium?.copyWith(
                                 fontWeight: FontWeight.w700,
                               ),
@@ -853,7 +905,10 @@ class _PrintTestViewState extends State<PrintTestView> {
                               selected: _autoCut,
                               onSelected: _busy
                                   ? null
-                                  : (v) => setState(() => _autoCut = v),
+                                  : (v) {
+                                      setState(() => _autoCut = v);
+                                      _notifySelection();
+                                    },
                             ),
                           if (!_preset.isThermal)
                             FilterChip(

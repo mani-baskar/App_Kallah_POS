@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../core/common/document_share/document_share_engine.dart';
+import '../../core/common/print/bill_printer_config.dart';
 import '../../core/common/print/print_engine.dart';
 import 'sales_service.dart';
 
@@ -61,14 +62,76 @@ class _SalesHistoryPageState extends State<SalesHistoryPage> {
         return '${paise ~/ 100}.${(paise.abs() % 100).toString().padLeft(2, '0')}';
       }
 
+      final header = await BillPrinterConfig.resolveBusinessHeader(
+        widget.service.database,
+        fallbackBranchName: widget.snapshot.policy.branchName,
+        fallbackBranchCode: widget.snapshot.policy.branchCode,
+      );
+      final safeBiz = header.businessName
+          .replaceAll(RegExp(r'[^A-Za-z0-9]+'), '_')
+          .replaceAll(RegExp(r'^_+|_+$'), '');
+      final name = '${safeBiz.isEmpty ? 'Invoice' : safeBiz}_$shortCode';
+
+      if (action == _InvoiceAction.print) {
+        final payments = await widget.service.billPayments(
+          SalesService.integer(bill['sale_id']),
+        );
+        final modeLabel = payments.isEmpty
+            ? 'CREDIT'
+            : payments
+                  .map((p) => '${p['method'] ?? ''}'.trim().toUpperCase())
+                  .where((m) => m.isNotEmpty)
+                  .toSet()
+                  .join(' / ');
+        final outcome = await BillPrinterConfig.printBill(
+          database: widget.service.database,
+          fallbackBranchName: widget.snapshot.policy.branchName,
+          fallbackBranchCode: widget.snapshot.policy.branchCode,
+          request: BillPrintRequest(
+            billCode: shortCode,
+            paymentModeLabel: modeLabel.isEmpty ? 'PAID' : modeLabel,
+            timestampMs: SalesService.integer(sale['posted_at_ms']),
+            items: [
+              for (final row in snapshot.lines)
+                ReceiptLineItem(
+                  name: row['item_name_snapshot'].toString(),
+                  qty: SalesService.qty(SalesService.integer(row['qty_milli'])),
+                  rate: '${header.currencySymbol}${money(row['unit_price_paise'])}',
+                  amount: '${header.currencySymbol}${money(row['line_total_paise'])}',
+                ),
+            ],
+            subtotalPaise: SalesService.integer(sale['sub_total_paise']),
+            discountPaise: SalesService.integer(sale['discount_paise']),
+            taxPaise: SalesService.integer(sale['tax_paise']),
+            totalPaise: SalesService.integer(sale['total_paise']),
+            customerName: '${sale['customer_name'] ?? ''}'.trim().isEmpty
+                ? null
+                : '${sale['customer_name'] ?? ''}'.trim(),
+          ),
+          authorize: authorize,
+        );
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                outcome.submitted
+                    ? 'Bill $shortCode sent to ${outcome.printerName}.'
+                    : 'Print failed: ${outcome.error ?? 'cancelled'}',
+              ),
+            ),
+          );
+        }
+        return;
+      }
+
       final bytes = await PrintEngine.tablePdf(
-        title: 'SALES INVOICE $shortCode',
+        title: '${header.businessName} · INVOICE $shortCode',
         details: [
-          '${widget.snapshot.policy.branchName} · ${widget.snapshot.policy.branchCode}',
-          'Total INR ${money(sale['total_paise'])}',
-          'Discount INR ${money(sale['discount_paise'])} · Tax INR ${money(sale['tax_paise'])}',
+          if (header.subtitle != null) header.subtitle!,
+          'Total ${header.currencySymbol}${money(sale['total_paise'])}',
+          'Discount ${header.currencySymbol}${money(sale['discount_paise'])} · Tax ${header.currencySymbol}${money(sale['tax_paise'])}',
         ],
-        headers: const ['Product', 'Quantity', 'Rate (INR)', 'Line (INR)'],
+        headers: const ['Product', 'Quantity', 'Rate', 'Amount'],
         rows: [
           for (final row in snapshot.lines)
             [
@@ -79,7 +142,6 @@ class _SalesHistoryPageState extends State<SalesHistoryPage> {
             ],
         ],
       );
-      final name = 'KALLAH_Invoice_$shortCode';
       switch (action) {
         case _InvoiceAction.save:
           await PrintEngine.savePdf(
@@ -88,11 +150,7 @@ class _SalesHistoryPageState extends State<SalesHistoryPage> {
             authorize: authorize,
           );
         case _InvoiceAction.print:
-          await PrintEngine.printPdf(
-            bytes: bytes,
-            name: name,
-            authorize: authorize,
-          );
+          break;
         case _InvoiceAction.whatsApp:
         case _InvoiceAction.share:
         case _InvoiceAction.receiptImage:

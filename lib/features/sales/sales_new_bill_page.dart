@@ -7,9 +7,16 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/common/app_data_provider.dart';
+import '../../core/common/controlling/controlling_engine.dart';
 import '../../core/common/image_process/image_process_engine.dart';
+import '../../core/common/print/bill_printer_config.dart';
+import '../../core/common/print/print_engine.dart';
+import '../../core/common/print/print_test_view.dart';
+import '../../core/common/print/printer_models.dart';
 import '../../core/common/scan/scan_engine.dart';
 import '../../core/common/speech_to_text/speech_to_text_engine.dart';
+import '../../core/database/app_database.dart';
+import '../administration/data_import_service.dart';
 import '../customers/customers_service.dart';
 import '../inventory/inventory_service.dart';
 import 'sales_service.dart';
@@ -295,6 +302,7 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
   String? _error;
   String? _statusBanner;
   Timer? _bannerTimer;
+  BillPrinterSettings _printerSettings = const BillPrinterSettings();
 
   // Catalog picker state
   final TextEditingController _pickerSearch = TextEditingController();
@@ -330,6 +338,7 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
     _rebuildCatalogIndex();
     _syncCustomersFromSnapshot();
     _loadPreferences();
+    unawaited(_loadPrinterSettings());
     if (widget.draftSaleId != null) {
       for (final sale in widget.snapshot.drafts) {
         if (sale['sale_id'] == widget.draftSaleId) {
@@ -1049,6 +1058,40 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
     _customerPricingLoading = false;
   }
 
+  Future<void> _loadPrinterSettings() async {
+    final loaded = await BillPrinterConfig.load(
+      database: widget.service.database,
+    );
+    if (mounted) {
+      setState(() => _printerSettings = loaded);
+    }
+  }
+
+  Future<void> _openBillPrinterConfig() async {
+    final header = await BillPrinterConfig.resolveBusinessHeader(
+      widget.service.database,
+      fallbackBranchName: widget.snapshot.policy.branchName,
+      fallbackBranchCode: widget.snapshot.policy.branchCode,
+    );
+    if (!mounted) return;
+    final updated = await Navigator.of(context).push<BillPrinterSettings>(
+      MaterialPageRoute(
+        builder: (_) => _BillPrinterSetupPage(
+          database: widget.service.database,
+          controller: widget.service.controller,
+          initialSettings: _printerSettings,
+          businessHeader: header,
+        ),
+      ),
+    );
+    if (!mounted) return;
+    if (updated != null) {
+      setState(() => _printerSettings = updated);
+    } else {
+      await _loadPrinterSettings();
+    }
+  }
+
   Future<void> _submitCheckout(String mode) async {
     if (_busy || _restoring || _customerPricingLoading) return;
     if (_customerPricingError != null) {
@@ -1106,6 +1149,33 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
       // mode == 'CREDIT' posts with empty payments -> customer receivable in crd_obligations!
     }
 
+    // Snapshot line details before saving/resetting the cart for auto-printing.
+    var subtotalPaise = 0;
+    var discountPaise = 0;
+    final printItems = <ReceiptLineItem>[];
+    for (final line in _lines) {
+      final product = _byId[line.itemId];
+      final itemName = product?.name ?? 'Item #${line.itemId}';
+      final unit = product?.unit ?? '';
+      final unitPrice = _unitPrice(line);
+      final base = SalesService.lineBase(line.qtyMilli, unitPrice);
+      final disc = line.discountPaise < base ? line.discountPaise : base;
+      final lineTotal = base - disc;
+      subtotalPaise += base;
+      discountPaise += disc;
+      final qtyLabel = unit.isNotEmpty
+          ? '${_CartLine._compactQty(line.qtyMilli)} $unit'
+          : _CartLine._compactQty(line.qtyMilli);
+      printItems.add(
+        ReceiptLineItem(
+          name: itemName,
+          qty: qtyLabel,
+          rate: SalesService.money(unitPrice),
+          amount: SalesService.money(lineTotal),
+        ),
+      );
+    }
+
     setState(() {
       _busy = true;
       _error = null;
@@ -1141,11 +1211,82 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
           );
         }
       }
+
+      // Auto-print posted Cash / UPI / Credit bill when toggle is ON.
+      BillPrintOutcome? printOutcome;
+      if (post && _printerSettings.autoPrintOnSave) {
+        var billCode = SalesService.shortBillCode({
+          'sale_id': saleId,
+          'status': 'POSTED',
+        });
+        var savedTimestampMs = DateTime.now().millisecondsSinceEpoch;
+        var savedSubPaise = subtotalPaise;
+        var savedDiscPaise = discountPaise;
+        var savedTaxPaise = 0;
+        var savedTotalPaise = total;
+        try {
+          final db = await widget.service.database.open();
+          final rows = await db.query(
+            'pos_sales',
+            columns: [
+              'sale_id',
+              'sale_no',
+              'status',
+              'sub_total_paise',
+              'discount_paise',
+              'tax_paise',
+              'total_paise',
+              'posted_at_ms',
+            ],
+            where: 'sale_id=?',
+            whereArgs: [saleId],
+            limit: 1,
+          );
+          if (rows.isNotEmpty) {
+            final row = rows.single;
+            billCode = SalesService.shortBillCode(row);
+            savedSubPaise = SalesService.integer(row['sub_total_paise']);
+            savedDiscPaise = SalesService.integer(row['discount_paise']);
+            savedTaxPaise = SalesService.integer(row['tax_paise']);
+            savedTotalPaise = SalesService.integer(row['total_paise']);
+            final postedMs = SalesService.integer(row['posted_at_ms']);
+            if (postedMs > 0) savedTimestampMs = postedMs;
+          }
+        } catch (_) {}
+
+        final modeLabel = switch (mode) {
+          'CASH' => 'CASH',
+          'UPI' => 'UPI',
+          'CREDIT' => 'CREDIT',
+          _ => mode,
+        };
+        final customerName =
+            (effectiveCustomerName ?? _customers[effectiveCustomerId] ?? '')
+                .trim();
+        printOutcome = await BillPrinterConfig.printBill(
+          database: widget.service.database,
+          fallbackBranchName: widget.snapshot.policy.branchName,
+          fallbackBranchCode: widget.snapshot.policy.branchCode,
+          request: BillPrintRequest(
+            billCode: billCode,
+            paymentModeLabel: modeLabel,
+            timestampMs: savedTimestampMs,
+            items: printItems,
+            subtotalPaise: savedSubPaise,
+            discountPaise: savedDiscPaise,
+            taxPaise: savedTaxPaise,
+            totalPaise: savedTotalPaise,
+            customerName: customerName.isEmpty ? null : customerName,
+          ),
+          authorize: () async {},
+        );
+      }
+
       if (!mounted) return;
       final customerLabel =
           (effectiveCustomerName ?? _customers[effectiveCustomerId] ?? '')
               .trim();
-      final summary = switch (mode) {
+      final baseSummary = switch (mode) {
         'HOLD' => 'Bill #$saleId put on hold.',
         'CASH' => 'Cash bill #$saleId posted (${SalesService.money(total)}).',
         'UPI' =>
@@ -1153,6 +1294,11 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
         _ =>
           'Credit bill #$saleId posted${customerLabel.isEmpty ? '' : ' to $customerLabel'} (${SalesService.money(total)}).',
       };
+      final summary = printOutcome == null
+          ? baseSummary
+          : printOutcome.submitted
+          ? '$baseSummary Printed to ${printOutcome.printerName}.'
+          : '$baseSummary Print failed: ${printOutcome.error ?? 'cancelled'}.';
       if (widget.draftSaleId == null) {
         setState(_resetCartInPlace);
       }
@@ -1315,6 +1461,39 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
                     ],
                   ],
                 ),
+              ),
+            ),
+            IconButton(
+              key: const ValueKey('bill-printer-config'),
+              tooltip: _printerSettings.autoPrintOnSave
+                  ? 'Auto-print ON · ${_printerSettings.activePrinterSummary}'
+                  : 'Bill printer setup (Auto-print OFF)',
+              visualDensity: VisualDensity.compact,
+              onPressed: _busy ? null : _openBillPrinterConfig,
+              icon: Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  Icon(
+                    _printerSettings.autoPrintOnSave
+                        ? Icons.print
+                        : Icons.print_outlined,
+                    color: _printerSettings.autoPrintOnSave ? totalColor : null,
+                    size: 20,
+                  ),
+                  if (_printerSettings.autoPrintOnSave)
+                    Positioned(
+                      right: -2,
+                      top: -2,
+                      child: Container(
+                        width: 7,
+                        height: 7,
+                        decoration: BoxDecoration(
+                          color: totalColor,
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                    ),
+                ],
               ),
             ),
             IconButton(
@@ -4130,4 +4309,199 @@ class _QuickNewCustomerDialogState extends State<_QuickNewCustomerDialog> {
       ),
     ],
   );
+}
+
+class _BillPrinterSetupPage extends StatefulWidget {
+  const _BillPrinterSetupPage({
+    required this.database,
+    required this.initialSettings,
+    required this.businessHeader,
+    this.controller,
+  });
+
+  final AppDatabase database;
+  final ControllingEngine? controller;
+  final BillPrinterSettings initialSettings;
+  final BillBusinessHeader businessHeader;
+
+  @override
+  State<_BillPrinterSetupPage> createState() => _BillPrinterSetupPageState();
+}
+
+class _BillPrinterSetupPageState extends State<_BillPrinterSetupPage> {
+  late BillPrinterSettings _settings = widget.initialSettings;
+  PrinterLayout? _selectedLayout;
+  PrinterProfile? _selectedProfile;
+
+  Future<Map<PrinterLayout, PrinterProfile>> _loadProfiles() async {
+    final loaded = await BillPrinterConfig.load(database: widget.database);
+    if (mounted) {
+      setState(() => _settings = loaded);
+    }
+    return loaded.profiles;
+  }
+
+  Future<void> _saveProfile(
+    PrinterLayout layout,
+    PrinterProfile? profile,
+  ) async {
+    final updated = await BillPrinterConfig.saveProfile(
+      layout,
+      profile,
+      database: widget.database,
+    );
+    // Best-effort sync to Administration device.printer.layouts if permitted.
+    try {
+      final admin = AdministrationService(
+        widget.database,
+        controller: widget.controller,
+      );
+      await admin.savePrinterProfile(layout, profile);
+    } catch (_) {}
+    if (mounted) {
+      setState(() {
+        _settings = updated;
+        _selectedLayout = layout;
+        _selectedProfile = profile;
+      });
+    }
+  }
+
+  void _handleSelectionChanged(PrinterLayout layout, PrinterProfile profile) {
+    _selectedLayout = layout;
+    _selectedProfile = profile;
+    unawaited(_persistActiveSelection(layout, profile));
+  }
+
+  Future<void> _persistActiveSelection(
+    PrinterLayout layout,
+    PrinterProfile profile,
+  ) async {
+    final nextProfiles = Map<PrinterLayout, PrinterProfile>.of(
+      _settings.profiles,
+    );
+    if (profile.transport != PrinterTransport.systemDialog) {
+      try {
+        profile.validate();
+        nextProfiles[layout] = profile;
+      } catch (_) {}
+    }
+    final next = _settings.copyWith(
+      activeLayout: layout,
+      profiles: nextProfiles,
+    );
+    await BillPrinterConfig.save(next);
+    if (mounted) {
+      setState(() => _settings = next);
+    }
+  }
+
+  Future<void> _toggleAutoPrint(bool enabled) async {
+    final layout = _selectedLayout ?? _settings.activeLayout;
+    final profile =
+        _selectedProfile != null &&
+            _selectedProfile!.transport != PrinterTransport.systemDialog
+        ? _selectedProfile
+        : null;
+    final updated = await BillPrinterConfig.setAutoPrint(
+      enabled,
+      activeLayout: layout,
+      activeProfile: profile,
+      database: widget.database,
+    );
+    if (mounted) {
+      setState(() => _settings = updated);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final activeSummary = _selectedProfile != null
+        ? '${_selectedProfile!.name} · ${(_selectedLayout ?? _settings.activeLayout).title}'
+        : _settings.activePrinterSummary;
+
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) {
+          Navigator.of(context).pop(_settings);
+        }
+      },
+      child: Scaffold(
+        appBar: AppBar(
+          title: const Text('Bill Printer Setup'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(_settings),
+              child: const Text('Done'),
+            ),
+          ],
+        ),
+        body: PrintTestView(
+          headerTitle: 'Configure & Test Bill Printer',
+          businessName: widget.businessHeader.businessName,
+          initialLayout: _settings.activeLayout,
+          loadProfiles: _loadProfiles,
+          saveProfile: _saveProfile,
+          authorize: () async {},
+          onActiveSelectionChanged: _handleSelectionChanged,
+          topBanner: Card(
+            elevation: 0,
+            color: _settings.autoPrintOnSave
+                ? Colors.green.withValues(alpha: 0.10)
+                : colors.surfaceContainerLow,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(14),
+              side: BorderSide(
+                color: _settings.autoPrintOnSave
+                    ? Colors.green.shade600
+                    : colors.outlineVariant,
+                width: _settings.autoPrintOnSave ? 1.5 : 1,
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SwitchListTile(
+                  key: const ValueKey('bill-auto-print-toggle'),
+                  value: _settings.autoPrintOnSave,
+                  onChanged: (v) => unawaited(_toggleAutoPrint(v)),
+                  secondary: Icon(
+                    _settings.autoPrintOnSave
+                        ? Icons.print
+                        : Icons.print_disabled_outlined,
+                    color: _settings.autoPrintOnSave
+                        ? Colors.green.shade700
+                        : colors.onSurfaceVariant,
+                  ),
+                  title: const Text(
+                    'Auto-print bill on Save',
+                    style: TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  subtitle: Text(
+                    _settings.autoPrintOnSave
+                        ? 'ON — Cash, UPI & Credit bills print automatically to $activeSummary'
+                        : 'OFF — Turn ON after selecting your printer below to auto-print saved bills',
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                  child: Text(
+                    'Receipt Header: ${widget.businessHeader.businessName}'
+                    '${widget.businessHeader.subtitle != null ? ' · ${widget.businessHeader.subtitle}' : ''}',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: colors.onSurfaceVariant,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }

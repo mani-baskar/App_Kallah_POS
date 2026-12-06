@@ -252,25 +252,29 @@ abstract final class PrintEngine {
     return document.save();
   }
 
-  /// Generates a monochrome continuous-roll thermal receipt (58mm or 80mm).
+  /// Generates a monochrome continuous-roll thermal receipt (58mm, 80mm, or 102mm).
   static Future<Uint8List> receiptPdf({
     required String shopName,
     String? subtitle,
     required String invoiceNo,
     required String dateTimeText,
+    String? customerName,
     required String paymentMode,
     required List<ReceiptLineItem> items,
     required String subtotalText,
+    String? discountText,
     required String taxText,
     required String grandTotalText,
     String? footerNote,
     PrintPaperPreset preset = PrintPaperPreset.thermal80,
+    PdfPageFormat? customFormat,
   }) async {
-    final format = preset.isThermal
-        ? preset.pageFormat
-        : PrintPaperPreset.thermal80.pageFormat;
+    final format = customFormat ??
+        (preset.isThermal
+            ? preset.pageFormat
+            : PrintPaperPreset.thermal80.pageFormat);
     final width = math.max(100.0, format.availableWidth);
-    final isNarrow = preset == PrintPaperPreset.thermal58;
+    final isNarrow = customFormat == null && preset == PrintPaperPreset.thermal58;
     final titleSize = isNarrow ? 13.5 : 15.0;
     final bodySize = isNarrow ? 9.5 : 10.5;
     final totalSize = isNarrow ? 12.5 : 14.0;
@@ -300,6 +304,14 @@ abstract final class PrintEngine {
       size: bodySize,
       maxWidth: width,
     );
+    final metaCustomer =
+        customerName != null && customerName.trim().isNotEmpty
+        ? await localText(
+            'Customer: ${customerName.trim()}',
+            size: bodySize,
+            maxWidth: width,
+          )
+        : null;
     final metaMode = await localText(
       'Mode: $paymentMode',
       size: bodySize,
@@ -350,8 +362,20 @@ abstract final class PrintEngine {
 
     final subLabel = await localText('Subtotal', size: bodySize, maxWidth: width * 0.5);
     final subVal = await localText(subtotalText, size: bodySize, maxWidth: width * 0.45);
-    final taxLabel = await localText('GST / Tax', size: bodySize, maxWidth: width * 0.5);
-    final taxVal = await localText(taxText, size: bodySize, maxWidth: width * 0.45);
+    final hasDiscount = discountText != null && discountText.trim().isNotEmpty;
+    final discLabel = hasDiscount
+        ? await localText('Discount', size: bodySize, maxWidth: width * 0.5)
+        : null;
+    final discVal = hasDiscount
+        ? await localText(discountText.trim(), size: bodySize, maxWidth: width * 0.45)
+        : null;
+    final hasTax = taxText.trim().isNotEmpty;
+    final taxLabel = hasTax
+        ? await localText('GST / Tax', size: bodySize, maxWidth: width * 0.5)
+        : null;
+    final taxVal = hasTax
+        ? await localText(taxText, size: bodySize, maxWidth: width * 0.45)
+        : null;
     final grandLabel = await localText(
       'TOTAL',
       size: totalSize,
@@ -383,7 +407,7 @@ abstract final class PrintEngine {
       ),
     );
 
-    final document = pw.Document(title: invoiceNo, author: 'KALLAH POS');
+    final document = pw.Document(title: invoiceNo, author: shopName);
     document.addPage(
       pw.Page(
         pageFormat: format,
@@ -399,6 +423,7 @@ abstract final class PrintEngine {
             dashedDivider(),
             metaInvoice,
             metaDate,
+            ?metaCustomer,
             metaMode,
             dashedDivider(),
             pw.Row(
@@ -427,11 +452,20 @@ abstract final class PrintEngine {
               mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
               children: [subLabel, subVal],
             ),
-            pw.SizedBox(height: 2),
-            pw.Row(
-              mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
-              children: [taxLabel, taxVal],
-            ),
+            if (discLabel != null && discVal != null) ...[
+              pw.SizedBox(height: 2),
+              pw.Row(
+                mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+                children: [discLabel, discVal],
+              ),
+            ],
+            if (taxLabel != null && taxVal != null) ...[
+              pw.SizedBox(height: 2),
+              pw.Row(
+                mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+                children: [taxLabel, taxVal],
+              ),
+            ],
             dashedDivider(),
             pw.Row(
               mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
@@ -460,9 +494,12 @@ abstract final class PrintEngine {
     required String paymentMode,
     required List<ReceiptLineItem> items,
     required String subtotalText,
+    String? discountText,
     required String taxText,
+    String taxLabel = 'Tax / GST',
     required String grandTotalText,
     String? footerNote,
+    String badgeLabel = 'INVOICE',
     bool includeColorCalibrationBar = true,
     PrintPaperPreset preset = PrintPaperPreset.a4Color,
   }) async {
@@ -493,7 +530,7 @@ abstract final class PrintEngine {
           )
         : null;
     final badgeTitle = await localText(
-      'TAX INVOICE · TEST',
+      badgeLabel,
       size: isCompact ? 9 : 11,
       maxWidth: width * 0.32,
       bold: true,
@@ -580,7 +617,14 @@ abstract final class PrintEngine {
     }
 
     final subtotalVal = await localText(subtotalText, size: bodySize, maxWidth: 110);
-    final taxVal = await localText(taxText, size: bodySize, maxWidth: 110);
+    final hasDiscount = discountText != null && discountText.trim().isNotEmpty;
+    final discountVal = hasDiscount
+        ? await localText(discountText.trim(), size: bodySize, maxWidth: 110)
+        : null;
+    final hasTax = taxText.trim().isNotEmpty;
+    final taxVal = hasTax
+        ? await localText(taxText, size: bodySize, maxWidth: 110)
+        : null;
     final grandVal = await localText(
       grandTotalText,
       size: bodySize + 2,
@@ -592,7 +636,7 @@ abstract final class PrintEngine {
         ? await localText(footerNote, size: bodySize - 0.5, maxWidth: width)
         : null;
 
-    final document = pw.Document(title: invoiceNo, author: 'KALLAH POS');
+    final document = pw.Document(title: invoiceNo, author: shopName);
     document.addPage(
       pw.MultiPage(
         pageFormat: format,
@@ -688,19 +732,34 @@ abstract final class PrintEngine {
                       ],
                     ),
                   ),
-                  pw.Padding(
-                    padding: const pw.EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 5,
+                  if (discountVal != null)
+                    pw.Padding(
+                      padding: const pw.EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 5,
+                      ),
+                      child: pw.Row(
+                        mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+                        children: [
+                          pw.Text('Discount', style: pw.TextStyle(fontSize: bodySize)),
+                          discountVal,
+                        ],
+                      ),
                     ),
-                    child: pw.Row(
-                      mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
-                      children: [
-                        pw.Text('GST (5%)', style: pw.TextStyle(fontSize: bodySize)),
-                        taxVal,
-                      ],
+                  if (taxVal != null)
+                    pw.Padding(
+                      padding: const pw.EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 5,
+                      ),
+                      child: pw.Row(
+                        mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+                        children: [
+                          pw.Text(taxLabel, style: pw.TextStyle(fontSize: bodySize)),
+                          taxVal,
+                        ],
+                      ),
                     ),
-                  ),
                   pw.Container(
                     padding: const pw.EdgeInsets.symmetric(
                       horizontal: 10,
@@ -789,13 +848,17 @@ abstract final class PrintEngine {
     bool includeTamil = true,
     bool includeColorStrip = true,
     String? targetPrinterName,
+    String? businessName,
   }) {
     final now = DateTime.now();
     String pad2(int v) => v.toString().padLeft(2, '0');
     final stamp =
         '${pad2(now.day)}-${pad2(now.month)}-${now.year} ${pad2(now.hour)}:${pad2(now.minute)}';
     final currency = includeTamil ? '₹' : 'Rs.';
-    final shopName = includeTamil ? 'KALLAH POS · கல்லா' : 'KALLAH POS';
+    final cleanBiz = (businessName ?? '').trim();
+    final shopName = cleanBiz.isNotEmpty
+        ? cleanBiz
+        : (includeTamil ? 'My Business · வணிகம்' : 'My Business');
     final subtitle = targetPrinterName != null && targetPrinterName.isNotEmpty
         ? 'Print Test · $targetPrinterName'
         : 'Print Engine Diagnostic · ${preset.title}';
@@ -820,8 +883,8 @@ abstract final class PrintEngine {
       ),
     ];
     final footer = includeTamil
-        ? 'நன்றி! மீண்டும் வருக · Thank you for choosing KALLAH POS'
-        : 'Thank you for choosing KALLAH POS';
+        ? 'நன்றி! மீண்டும் வருக · Thank you for visiting $shopName'
+        : 'Thank you for visiting $shopName';
 
     if (preset.isThermal) {
       return receiptPdf(
@@ -849,8 +912,10 @@ abstract final class PrintEngine {
       items: items,
       subtotalText: '${currency}175.00',
       taxText: '${currency}8.75',
+      taxLabel: 'GST (5%)',
       grandTotalText: '${currency}183.75',
       footerNote: footer,
+      badgeLabel: 'TAX INVOICE · TEST',
       includeColorCalibrationBar: includeColorStrip,
       preset: preset,
     );

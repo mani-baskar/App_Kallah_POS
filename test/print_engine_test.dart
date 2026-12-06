@@ -1,5 +1,7 @@
+import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:app_kallah_pos/core/common/print/bill_printer_config.dart';
 import 'package:app_kallah_pos/core/common/print/print_engine.dart';
 import 'package:app_kallah_pos/core/common/print/printer_models.dart';
 import 'package:app_kallah_pos/core/common/print/printer_service.dart';
@@ -13,6 +15,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pdf/pdf.dart';
 import 'package:printing/printing.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -333,5 +336,54 @@ void main() {
     expect(find.text('Paired Bluetooth Printers'), findsOneWidget);
     expect(find.text('TVS RP-3200 BT'), findsOneWidget);
     expect(find.text('Print to TVS RP-3200 BT'), findsOneWidget);
+  });
+
+  test('BillPrinterConfig persists auto-print toggle & builds business-branded PDF without KALLAH text', () async {
+    SharedPreferences.setMockInitialValues({});
+    final btProfile = PrinterProfile.bluetooth(
+      layout: PrinterLayout.thermal80,
+      name: 'TVS RP-3200 BT',
+      address: '66:12:34:56:78:9A',
+    );
+    await BillPrinterConfig.setAutoPrint(
+      true,
+      activeLayout: PrinterLayout.thermal80,
+      activeProfile: btProfile,
+    );
+    final loaded = await BillPrinterConfig.load();
+    expect(loaded.autoPrintOnSave, isTrue);
+    expect(loaded.activeLayout, PrinterLayout.thermal80);
+    expect(loaded.activeProfile?.name, 'TVS RP-3200 BT');
+
+    const header = BillBusinessHeader(
+      businessName: 'Sri Murugan Stores',
+      subtitle: 'Main Branch',
+      footerNote: 'Thank you! Visit again.',
+    );
+    const req = BillPrintRequest(
+      billCode: 'B0042',
+      paymentModeLabel: 'CASH',
+      timestampMs: 1796500000000,
+      items: [
+        ReceiptLineItem(name: 'Ponni Rice 1kg', qty: '2', rate: '₹65.00', amount: '₹130.00'),
+      ],
+      subtotalPaise: 13000,
+      discountPaise: 0,
+      taxPaise: 0,
+      totalPaise: 13000,
+      customerName: 'Arun',
+    );
+
+    for (final layout in [PrinterLayout.thermal58, PrinterLayout.thermal80, PrinterLayout.a4Color]) {
+      final pdf = await BillPrinterConfig.buildBillPdf(
+        layout: layout,
+        header: header,
+        request: req,
+      );
+      expect(pdf.length, greaterThan(500));
+      final raw = latin1.decode(pdf, allowInvalid: true);
+      expect(raw.contains('Sri Murugan Stores'), isTrue);
+      expect(raw.toUpperCase().contains('KALLAH'), isFalse);
+    }
   });
 }

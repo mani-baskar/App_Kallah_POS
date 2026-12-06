@@ -56,7 +56,12 @@ abstract final class PrinterLayoutRenderer {
       }
       rows.add(pw.TableRow(repeat: i < 0, children: cells));
     }
-    final doc = pw.Document(title: template.title, author: 'KALLAH POS');
+    final doc = pw.Document(
+      title: template.title,
+      author: (data.fields['business'] ?? '').trim().isNotEmpty
+          ? data.fields['business']!.trim()
+          : template.title,
+    );
     doc.addPage(pw.MultiPage(pageFormat: format, maxPages: 100, build: (_) => [
       title, ...header, pw.SizedBox(height: 5),
       pw.Table(
@@ -87,11 +92,16 @@ abstract final class PrinterLayoutRenderer {
     required PrinterLayout layout, required String documentType,
     required bool includeTamil, required bool includeColorStrip,
     String? targetPrinterName,
+    String? businessName,
   }) {
+    final cleanBiz = (businessName ?? '').trim();
+    final bizLabel = cleanBiz.isNotEmpty
+        ? cleanBiz
+        : (includeTamil ? 'My Business · வணிகம்' : 'My Business');
     if (documentType == 'sales' && layout.legacyPreset != null) {
       return PrintEngine.buildTestDocument(preset: layout.legacyPreset!,
           includeTamil: includeTamil, includeColorStrip: includeColorStrip,
-          targetPrinterName: targetPrinterName);
+          targetPrinterName: targetPrinterName, businessName: cleanBiz);
     }
     return render(
       layout: layout,
@@ -111,7 +121,7 @@ abstract final class PrinterLayoutRenderer {
       ),
       data: PrintDocumentData(
         fields: {
-          'business': includeTamil ? 'KALLAH POS - கல்லா' : 'KALLAH POS',
+          'business': bizLabel,
           'reference': 'TEST-001',
           'total': includeTamil ? '₹150.00' : 'Rs. 150.00',
           'note': 'Diagnostic only - not a transaction',
