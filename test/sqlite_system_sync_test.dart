@@ -301,23 +301,27 @@ class _ActivationRouteStore extends SecureDeviceStore {
 void main() {
   setUpAll(sqfliteFfiInit);
 
-  test('Local DEV transport preserves canonical identity and rejects other sectors', () {
-    final canonical = AppEnvironment.approvedBase(KallahDbEnv.dev);
+  test('LOCAL DEV transport rejects hosted identity and cannot escape to hosting', () {
+    final localIdentity = AppEnvironment.localIdentity;
     const local = 'https://192.168.1.20:8443/dev';
-    expect(AppEnvironment.debugTransportBase(canonical, local, debug: true),
+    expect(AppEnvironment.debugTransportBase(localIdentity, local, debug: true),
         Uri.parse(local));
-    expect(AppEnvironment.debugTransportBase(canonical, local, debug: false), canonical);
-    for (final env in [KallahDbEnv.tst, KallahDbEnv.prd]) {
-      expect(() => AppEnvironment.debugTransportBase(
-          AppEnvironment.approvedBase(env), local, debug: true), throwsStateError);
+    expect(() => AppEnvironment.debugTransportBase(localIdentity, local, debug: false),
+        throwsStateError);
+    expect(() => AppEnvironment.debugTransportBase(localIdentity, '', debug: true),
+        throwsStateError);
+    for (final env in KallahDbEnv.values) {
+      final hosted = Uri.parse('https://api.kallah.in/${env.headerValue}');
+      expect(() => AppEnvironment.debugTransportBase(hosted, local, debug: true),
+          throwsStateError);
+      expect(AppEnvironment.debugTransportBase(hosted, '', debug: true), hosted);
     }
     for (final bad in ['http://192.168.1.20:8443/dev',
         'https://example.com:8443/dev', 'https://192.168.1.20:8443/prd',
         'https://192.168.1.20:8443/dev?x=1']) {
-      expect(() => AppEnvironment.debugTransportBase(canonical, bad, debug: true),
+      expect(() => AppEnvironment.debugTransportBase(localIdentity, bad, debug: true),
           throwsFormatException);
     }
-    expect(AppEnvironment.approvedBase(KallahDbEnv.dev), canonical);
   });
 
   test(

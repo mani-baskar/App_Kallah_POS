@@ -60,20 +60,27 @@ abstract final class AppEnvironment {
   }
 
   static Uri approvedBase(KallahDbEnv environment) => switch (environment) {
-    KallahDbEnv.dev => _root.replace(path: '/dev'),
+    KallahDbEnv.dev => localDevEnabled ? localIdentity : _root.replace(path: '/dev'),
     KallahDbEnv.tst => _root.replace(path: '/tst'),
     KallahDbEnv.prd => _root.replace(path: '/prd'),
   };
 
-  // Debug transport is deliberately separate from persisted activation identity.
+  // A local MariaDB database has a separate activation identity even though
+  // it shares the DEV license format and wire header.
+  static final Uri localIdentity = Uri.parse('https://local-dev.kallah.invalid/dev');
   static const _localUrl = String.fromEnvironment('KALLAH_LOCAL_DEV_URL');
   static bool get localDevEnabled => kDebugMode && _localUrl.isNotEmpty;
 
   @visibleForTesting
   static Uri debugTransportBase(Uri canonical, String raw, {required bool debug}) {
-    if (!debug || raw.isEmpty) return canonical;
-    if (canonical != approvedBase(KallahDbEnv.dev)) {
-      throw StateError('Local API mode requires a marked DEV activation');
+    if (!debug || raw.isEmpty) {
+      if (canonical == localIdentity) {
+        throw StateError('LOCAL DEV activation requires a configured local debug build');
+      }
+      return canonical;
+    }
+    if (canonical != localIdentity) {
+      throw StateError('Use a fresh LOCAL DEV activation; hosted activation cannot be reused');
     }
     final local = Uri.parse(raw);
     final parts = local.host.split('.');
@@ -129,6 +136,12 @@ abstract final class AppEnvironment {
     final environment = KallahDbEnv.tryParse(session.environment);
     if (session.environment != null && environment == null) {
       throw StateError('Invalid saved activation environment');
+    }
+    if (localDevEnabled && (environment != KallahDbEnv.dev || raw != localIdentity.toString())) {
+      throw StateError('Hosted activation cannot be used with LOCAL DEV. Use a fresh test installation.');
+    }
+    if (!localDevEnabled && raw == localIdentity.toString()) {
+      throw StateError('LOCAL DEV activation cannot be used on hosting. Use a fresh installation.');
     }
     if (usesPreviousProductionRoot(session)) {
       return _root;
