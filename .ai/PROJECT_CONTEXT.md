@@ -1,4 +1,42 @@
 
+## 2026-12-06 — Full LOCAL DEV Sync Audit & P0–P3 End-to-End Implementation (Option A + Complete P3)
+
+**Problem & Root Causes:**
+1. **LOCAL DEV v2 Transport Origin Block (P0):** `BackendTransport._exchange` compared `uri.origin != base.origin` (`https://192.168.1.4:8443` vs `https://local-dev.kallah.invalid`), blocking 100% of v2 sync endpoints locally with `StateError('Invalid authenticated exchange')`.
+2. **LOCAL DEV Signed Write Lease Verification (P0):** `SignedEnvelopeVerifier.forEnvironment` only knew hosted DEV/TST Ed25519 keys, causing `SystemSyncEngine` to reject local DEV's distinct lease signing key (`KALLAH_LOCAL_DEV_LEASE_PUBLIC_KEY_HEX`) and disabling local Data Import / business writes. Explicit `'prd'` also previously fell back to the DEV key.
+3. **Offline Restart `syn_queue` Backfill Deadlock (P1):** `syncBackfillSql` re-enqueued local business rows that were already tracked in `syn_replica_commands` or `syn_replica_identity` upon cold restart.
+4. **Extended 12-Module v2 Sync & Replay Gaps (P2/P3):** Extended domains (`order_document`, `purchase_document`, `return_document`, `expense_entry`, `staff_hr`, `branch_ops`, `asset_ops`, `report_def`, `supplier_catalog`, `crm_engagement`, plus non-`upsert` actions on `customer`/`supplier`/`crm_group`) lacked canonical graph capture, complete table/step/source registrations, `'credit'` page alias, `scanned_through` checkpoint advancement, `saveOrder` edit UID preservation, deterministic `branch_item_uid`, chunked sales history import, legacy customer/supplier v2 import routing, offline `branch_settings` enqueueing, `VoiceModelStore.pullLatestFromR2()`, and numeric-or-`system:user:<tid>:<uid>` user resolution (`resolveUser`) during peer graph replay.
+
+**Affected Files (POS `v1.0.1`):**
+- `lib/core/config/app_environment.dart`: Added `AppEnvironment.transportBase(Uri base)` and reused it in `endpoint(...)`.
+- `lib/core/common/sync/infrastructure/infrastructure_engine.dart`: Validated `uri.origin != AppEnvironment.transportBase(base).origin`.
+- `lib/core/common/sync/sync_policy.dart`: Added debug-only `KALLAH_LOCAL_DEV_LEASE_PUBLIC_KEY_HEX` support when `KALLAH_LOCAL_DEV_URL` is set; removed DEV-key fallback for explicit `'prd'`.
+- `lib/core/database/database_tables.dart`: Hardened `syncBackfillSql` to skip rows already owned by `syn_replica_commands` or `syn_replica_identity`.
+- `lib/core/common/sync/business_transaction/business_transaction_engine.dart`: Added `'credit'` page alias and aligned `'returns'` domains; added `lastScannedThrough` checkpoint tracking; generalized `_FinancialWriteCapture` (`_alwaysCapturedGraphDomains`) for all 12 extended module domains; delegated `CustomerDomainAdapter` `canonical_graph` payloads; registered all missing tables/step kinds/source kinds in `ModuleDomainAdapter`; updated `resolveUser` to match both `u.user_uid` (`system:user:<tid>:<id>`) and numeric `u.user_id` within the active branch/tenant.
+- `lib/features/orders/orders_service.dart`: Preserved existing `sale_uid` on order edit.
+- `lib/features/inventory/inventory_service.dart`: Deterministic `branch_item_uid` (`bi-<sha256_32hex>`).
+- `lib/features/sales/sales_service.dart`: Chunked `importHistory` into batches of max 25 bills per command.
+- `lib/features/administration/data_import_service.dart`: Exact formula column in rejection message; routed legacy Customers/Suppliers imports through v2 `syn_replica_commands`; added offline `_enqueueOfflineBranchSetting`.
+- `lib/core/common/voice_model/voice_model_store.dart` & `lib/core/common/controlling/controlling_engine.dart`: Added best-effort `VoiceModelStore.pullLatestFromR2()` on media sync start.
+
+**Cross-Project Dependencies:**
+- Paired with API `Dev_v01` (`app/modules/sync/business/module_graphs.py`, `app/modules/sync/service.py`, `app/modules/sync/business/customers.py`, `app/modules/media_sync/service.py`, `app/modules/voice_models/service.py`, `app/modules/devices/service.py`, `app/modules/platform_admin/*`) and Admin `Dev_v01` (`branch_permissions_page.dart`, `permissions_page.dart`, `entity_schema.dart`).
+
+**Verification Actually Run (LOCAL DEV ONLY):**
+- `flutter analyze` on all 12 modified files: **0 errors, 0 warnings**.
+- `flutter test` across 18 module & sync test suites (including post-fix `cash_module_test.dart` + `sqlite_system_sync_test.dart`): **143/143 passed** (48/48 re-verified after final `resolveUser` edit).
+- Built x64 debug APK (`KALLAH_LOCAL_DEV_URL`, `KALLAH_LOCAL_DEV_CA_B64`, `KALLAH_LOCAL_DEV_LEASE_PUBLIC_KEY_HEX`) and installed in-place (`adb install -r -t`) on both `emulator-5554` (Owner, `b82cb465...`) and `emulator-5556` (Employee, `7ed16de1...`) preserving existing activations and SQLCipher DBs.
+- **Live End-to-End LOCAL DEV Emulator + MariaDB (`192.168.1.13:3306/dnatechy_kallah`) + R2 (`kallah-dev/local-dev/`) Verification:**
+  - Created cleaned copy `KALLAH_Customer_Onboarding_121_Products_CLEAN.xlsx` (cleared 21 external `MATCH(...)` formulas in `03_CATEGORIES_UNITS!D2:D22`; original file SHA256 unchanged).
+  - Imported via Owner `Administration → Data Management → Import`: 265 new records (5 units, 16 categories, 122 products, 122 branch prices; 15 DEMO rows skipped; 0 errors) → pushed to MariaDB (`replica_head_seq: 265`, 0 conflicts/rejects) → automatically pulled on Employee (`122 stocked`, `applied_seq: 265`).
+  - Re-validated clean workbook on Owner: `0 new / 265 updates` (duplicate prevention verified).
+  - Edited `BADAM MILK` price (`₹25 → ₹26`), cost (`₹15`), opening stock (`+50 CUP`), and uploaded product photo on Owner → verified R2 `local-dev/tenants/K3F1A2-B3F/media/manifest.json` & `badam_milk_30f84aae.png`, MariaDB `inv_stock_movements: 1`, and live display of ₹26.00 / 50 CUP / synced photo on Employee.
+  - Offline recovery: Enabled airplane mode on Employee, posted Cash Bill #1 (`2 × BADAM MILK = ₹52.00`), force-stopped and cold-restarted app while offline (zero crash, zero phantom `syn_queue` backfill), re-enabled network → automatic push (`sales_document` seq 270, `fin_payments: 1`, `inv_stock_movements: 2`) and visible in Owner Cash Book (`₹52.00`).
+  - Live CRUD & auto-recovery: Created & soft-deleted `KarthikTest` customer (caught & fixed MariaDB `char(36)` `client_record_id` overflow; auto-retried to `APPLIED` seq 271 & 272; Employee synced create and removed on archive); created `KPSFlourMill` supplier (`APPLIED` seq 273); created `MilkSupply` expense via `canonical_graph` v1 (`APPLIED` seq 274, `fin_expenses: 1`); opened Cash Register shift (`₹2000` float; caught & fixed `system:user:<tid>:<uid>` actor check; auto-retried to `APPLIED` seq 275, `fin_cash_sessions: 1`). Final Owner Sync Attention: `Queue pending: 0`, `Failed: 0`, `Replica commands pending: 0`, `Conflicts: 0`; MariaDB: `275/275 APPLIED`, `0 non-applied`.
+
+**Remaining Work / Deployment Boundary:**
+- LOCAL DEV implementation and dual-emulator verification are complete. Hosting DEV deployment, TST promotion, PRD promotion, and live hosted device acceptance remain pending explicit owner approval.
+
 ## 2026-12-06 — Separate LOCAL DEV activation identity
 
 Local MariaDB is no longer the hosted DEV database. The debug transport requires stable local identity https://local-dev.kallah.invalid/dev, returned by the local API and persisted in activation, mapped to the configured private HTTPS address. LD format/header remain unchanged. Hosted sessions cannot be used in local mode; local sessions cannot be used in hosted mode. Use fresh emulator app data or separate AVDs, never clear a business device to switch environment. Do not copy SQLite queues, secrets or records between environments. Hosting routes unchanged. Source regression updated; device sync acceptance pending.

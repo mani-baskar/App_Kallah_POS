@@ -2108,7 +2108,7 @@ ORDER BY ds.occurred_at_ms DESC
     );
     final isNew = existingBi.isEmpty;
     final biUid = isNew
-        ? 'bi-${(await db.rawQuery('SELECT lower(hex(randomblob(16))) AS uid')).single['uid']}'
+        ? 'bi-${KallahCrypto.sha256Hex(utf8.encode('$tenant|${database.branchUid ?? policy.branchId}|$itemUid')).substring(0, 32)}'
         : existingBi.single['branch_item_uid'] as String;
     final finalSell =
         sellingPricePaise ??

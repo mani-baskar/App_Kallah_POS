@@ -170,6 +170,9 @@ abstract final class AppEnvironment {
       sessionHeaders(first)['X-Kallah-Env'] ==
           sessionHeaders(second)['X-Kallah-Env'];
 
+  static Uri transportBase(Uri base) =>
+      debugTransportBase(base, _localUrl, debug: kDebugMode);
+
   static Uri endpoint(
     Uri base,
     String path, {
@@ -195,7 +198,7 @@ abstract final class AppEnvironment {
         !['', '/', '/dev', '/tst', '/prd'].contains(base.path))) {
       throw const FormatException('Release API must use the approved hosting origin');
     }
-    final transport = debugTransportBase(base, _localUrl, debug: kDebugMode);
+    final transport = transportBase(base);
     final prefix = transport.path.endsWith('/')
         ? transport.path.substring(0, transport.path.length - 1)
         : transport.path;

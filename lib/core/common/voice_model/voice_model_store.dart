@@ -305,6 +305,7 @@ final class VoiceModelStore {
   final Future<ActivationSession?> Function()? sessionLoader;
 
   static const _uploadUrlPath = '/api/v1/voice-models/upload-url';
+  static const _latestModelPath = '/api/v1/voice-models/latest';
 
   Future<Directory> _baseDir() async {
     final root = await _rootDirProvider();
@@ -816,5 +817,69 @@ final class VoiceModelStore {
       throw StateError('R2 upload HTTP ${putReply.statusCode}');
     }
     return objectKey;
+  }
+
+  /// Pulls the branch's latest trained `voice_model.json` from Cloudflare R2
+  /// via `GET /api/v1/voice-models/latest` and updates the local model if newer.
+  Future<bool> pullLatestFromR2() async {
+    final session = sessionLoader != null
+        ? await sessionLoader!()
+        : await SecureDeviceStore().readActivation();
+    if (session == null || session.accessToken?.isNotEmpty != true) {
+      return false;
+    }
+    final client = httpClient ?? http.Client();
+    final ownsClient = httpClient == null;
+    try {
+      final uri = AppEnvironment.endpoint(
+        AppEnvironment.sessionBase(session),
+        _latestModelPath,
+      );
+      final reply = await AppEnvironment.send(
+        client,
+        'GET',
+        uri,
+        headers: {
+          'Accept': 'application/json',
+          'Authorization': 'Bearer ${session.accessToken}',
+          ...AppEnvironment.sessionHeaders(session),
+        },
+      ).timeout(const Duration(seconds: 12));
+      if (reply.statusCode < 200 || reply.statusCode >= 300) return false;
+      final decoded = jsonDecode(reply.body);
+      if (decoded is! Map ||
+          decoded['success'] != true ||
+          decoded['data'] is! Map) {
+        return false;
+      }
+      final data = Map<String, dynamic>.from(decoded['data'] as Map);
+      if (data['available'] != true) return false;
+      final downloadUrl = data['download_url']?.toString() ?? '';
+      if (!downloadUrl.startsWith('https://')) return false;
+
+      final dlReply = await client
+          .get(Uri.parse(downloadUrl))
+          .timeout(const Duration(seconds: 30));
+      if (dlReply.statusCode < 200 || dlReply.statusCode >= 300) return false;
+      final remoteJson = jsonDecode(dlReply.body);
+      if (remoteJson is! Map<String, dynamic>) return false;
+      final remoteModel = TrainedVoiceModel.fromJson(remoteJson);
+      final localModel = await loadModel();
+      if (localModel != null &&
+          localModel.trainedAtUtc.compareTo(remoteModel.trainedAtUtc) >= 0) {
+        return false;
+      }
+      final modelFile = await _modelFile();
+      final synced = remoteModel.copyWith(
+        r2SyncStatus: 'synced',
+        r2ObjectKey: data['object_key']?.toString(),
+      );
+      await modelFile.writeAsString(jsonEncode(synced.toJson()));
+      return true;
+    } catch (_) {
+      return false;
+    } finally {
+      if (ownsClient) client.close();
+    }
   }
 }

@@ -1909,6 +1909,24 @@ class SalesService {
     for (final row in draft.rows) {
       groups.putIfAbsent(row['sale_no']!, () => []).add(row);
     }
+    const maxBillsPerBatch = 25;
+    final allEntries = groups.entries.toList();
+    if (allEntries.length > maxBillsPerBatch) {
+      var totalImported = 0;
+      for (var offset = 0; offset < allEntries.length; offset += maxBillsPerBatch) {
+        final chunkEntries = allEntries.sublist(
+          offset,
+          offset + maxBillsPerBatch > allEntries.length
+              ? allEntries.length
+              : offset + maxBillsPerBatch,
+        );
+        final chunkRows = [for (final e in chunkEntries) ...e.value];
+        totalImported += await importHistory(
+          SalesHistoryDraft(draft.filename, chunkRows, const []),
+        );
+      }
+      return totalImported;
+    }
     final batchUid = 'history-${_uid()}';
     final savedSaleIds = <int>[];
     final now = DateTime.now().toUtc().millisecondsSinceEpoch;

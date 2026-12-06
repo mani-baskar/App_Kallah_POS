@@ -484,25 +484,31 @@ class OrdersService {
     final now = DateTime.now().toUtc().millisecondsSinceEpoch;
     final newUid = _uid();
     final newOrderNo = _orderNumber();
+    String targetUid = newUid;
+    if (orderId != null) {
+      final db = await database.open();
+      final rows = await db.query(
+        'pos_sales',
+        columns: ['sale_uid'],
+        where: 'sale_id=?',
+        whereArgs: [orderId],
+        limit: 1,
+      );
+      if (rows.isNotEmpty && (rows.single['sale_uid'] as String).isNotEmpty) {
+        targetUid = rows.single['sale_uid'] as String;
+      }
+    }
 
     return foundation.commitEnvelope<int>(
       canonicalKey: OrdersFunctionKeys.newOrderCreate,
       domain: 'order_document',
-      aggregateUid: newUid,
+      aggregateUid: targetUid,
       auditAction: orderId == null ? 'CREATE_ORDER' : 'UPDATE_ORDER',
       commandBody: {
         'action': 'upsert',
         'fields': {
-          'table': 'pos_sales',
-          'uid_col': 'sale_uid',
-          'uid_val': newUid,
-          'row': {
-            'sale_uid': newUid,
-            'sale_no': newOrderNo,
-            'status': 'OPEN',
-            'created_at_ms': now,
-            'modified_at_ms': now,
-          },
+          'sale_uid': targetUid,
+          'order_no': newOrderNo,
         },
       },
       writeLocal: (txn, policy) async {

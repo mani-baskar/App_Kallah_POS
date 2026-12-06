@@ -94,9 +94,10 @@ class BackendTransport {
     required int maxBytes,
   }) async {
     final base = _baseOverride ?? AppEnvironment.sessionBase(session);
+    final expectedOrigin = AppEnvironment.transportBase(base).origin;
     final uri = AppEnvironment.endpoint(base, path, query: query);
     if (uri.scheme != 'https' ||
-        uri.origin != base.origin ||
+        uri.origin != expectedOrigin ||
         session.accessToken?.isNotEmpty != true ||
         maxBytes < 1 ||
         maxBytes > 1024 * 1024) {

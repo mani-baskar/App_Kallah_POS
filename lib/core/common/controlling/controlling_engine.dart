@@ -16,6 +16,7 @@ import '../app_data_provider.dart';
 import '../notification/notification_engine.dart';
 import '../device_data_access/device_data_request_engine.dart';
 import '../image_process/media_sync_service.dart';
+import '../voice_model/voice_model_store.dart';
 import '../sync/business_transaction/business_transaction_engine.dart';
 import '../sync/infrastructure/infrastructure_engine.dart';
 import '../sync/system_sync/system_sync_engine.dart';
@@ -645,7 +646,10 @@ class ControllingEngine {
       return;
     }
     _lastMediaSync = DateTime.now();
-    _mediaCycle = Future<void>.sync(_syncMedia)
+    _mediaCycle = Future<void>.sync(() async {
+          await _syncMedia();
+          await VoiceModelStore(sessionLoader: _sessionProvider).pullLatestFromR2();
+        })
         .catchError((Object error, StackTrace stack) {
           developer.log(
             'Media sync postponed',

@@ -522,9 +522,13 @@ class DataImportService {
               'This dataset is not mapped yet. No UPSERT rows can be saved from it.',
             );
           }
-          if (cells.any((c) => c?.value is FormulaCellValue)) {
-            throw const FormatException(
-              'Formula cells are not supported in UPSERT rows.',
+          final formulaIdx = cells.indexWhere((c) => c?.value is FormulaCellValue);
+          if (formulaIdx >= 0) {
+            final colName = formulaIdx < header.length
+                ? header[formulaIdx]
+                : 'column ${formulaIdx + 1}';
+            throw FormatException(
+              'Formula cells are not supported in UPSERT rows ($colName).',
             );
           }
           if (values.skip(header.length).any((v) => v.isNotEmpty) ||
@@ -1429,10 +1433,84 @@ class DataImportService {
           'tax_number': d['tax_number']!.isEmpty ? null : d['tax_number'],
           'party_type': partyType,
         };
-        if (old == null) {
+        final partyUid = old == null ? _newUid() : old['party_uid'] as String;
+        final branchId = await _branchId(txn);
+        final v2Writer = commandWriter ?? controller?.commitInTransaction;
+        if (v2Writer != null) {
+          final domain = wanted == 'CUSTOMER' ? 'customer' : 'supplier';
+          final fnKey = wanted == 'CUSTOMER'
+              ? 'customers.customer_directory.add_customer'
+              : 'suppliers.supplier_directory.create_supplier';
+          final installation =
+              controller?.infrastructure.serverInstallation ?? 'local-import';
+          final actor = database.userId?.toString() ?? 'owner';
+          final lease = await txn.query(
+            'sys_policy_leases',
+            columns: ['policy_revision'],
+            where: 'branch_id=? AND deleted_at_ms IS NULL',
+            whereArgs: [branchId],
+            orderBy: 'issued_ms DESC',
+            limit: 1,
+          );
+          final policyRev = lease.isEmpty
+              ? 'local-import'
+              : (lease.single['policy_revision']?.toString() ?? 'local-import');
+          final baseRev = await BusinessTransactionEngine.nextCommandRevision(
+            txn,
+            branch: branchId,
+            installation: installation,
+            domain: domain,
+            aggregate: partyUid,
+          );
+          final fields = wanted == 'CUSTOMER'
+              ? <String, Object?>{
+                  'customer_name': d['name'],
+                  'phone_e164': row.key,
+                  if (d['tax_number']!.isNotEmpty) 'gstin': d['tax_number'],
+                  'status': 'active',
+                }
+              : <String, Object?>{
+                  'supplier_name': d['name'],
+                  'phone_e164': row.key,
+                  if (d['tax_number']!.isNotEmpty) 'gstin': d['tax_number'],
+                  'status': 'active',
+                };
+          await v2Writer(
+            txn,
+            InventoryBusinessCommand(
+              operation: 'legacy-party-${_newUid()}',
+              domain: domain,
+              aggregate: partyUid,
+              installation: installation,
+              actor: actor,
+              policyRevision: policyRev,
+              function: fnKey,
+              canonicalBody: jsonEncode({'action': 'upsert', 'fields': fields}),
+              baseRevision: baseRev,
+              onCheckPermission: (_, _) async {},
+              onWrite: (wtxn, b) async {
+                if (old == null) {
+                  await wtxn.insert('mst_parties', {
+                    ...values,
+                    'party_uid': partyUid,
+                    'tenant_uid': tenant,
+                    'branch_id': b,
+                  });
+                } else {
+                  await wtxn.update(
+                    'mst_parties',
+                    values,
+                    where: 'party_id=?',
+                    whereArgs: [old['party_id']],
+                  );
+                }
+              },
+            ),
+          );
+        } else if (old == null) {
           await txn.insert('mst_parties', {
-            ...values, 'party_uid': _newUid(), 'tenant_uid': tenant,
-            'branch_id': await _branchId(txn),
+            ...values, 'party_uid': partyUid, 'tenant_uid': tenant,
+            'branch_id': branchId,
           });
         } else {
           await txn.update('mst_parties', values,
@@ -2350,6 +2428,61 @@ class AdministrationService {
       body: {'setting_code': settingCode, 'value': value},
       operation: 'Sync branch setting $settingCode',
     );
+  }
+
+  Future<void> _enqueueOfflineBranchSetting(
+    String settingCode,
+    Map<String, Object?> value,
+    String functionKey,
+  ) async {
+    final engine = controller;
+    if (engine == null) return;
+    await database.transaction((txn) async {
+      final branchId = await _activeBranchId(txn);
+      final bUid = database.branchUid!;
+      final aggUid = 'setting:$bUid:$settingCode';
+      final installation =
+          engine.infrastructure.serverInstallation ?? 'offline-settings';
+      final actor = database.userId?.toString() ?? 'owner';
+      final lease = await txn.query(
+        'sys_policy_leases',
+        columns: ['policy_revision'],
+        where: 'branch_id=? AND deleted_at_ms IS NULL',
+        whereArgs: [branchId],
+        orderBy: 'issued_ms DESC',
+        limit: 1,
+      );
+      final policyRev = lease.isEmpty
+          ? 'offline-settings'
+          : (lease.single['policy_revision']?.toString() ?? 'offline-settings');
+      final baseRev = await BusinessTransactionEngine.nextCommandRevision(
+        txn,
+        branch: branchId,
+        installation: installation,
+        domain: 'branch_settings',
+        aggregate: aggUid,
+      );
+      await engine.commitInTransaction(
+        txn,
+        InventoryBusinessCommand(
+          operation: 'setting-${_uid()}',
+          domain: 'branch_settings',
+          aggregate: aggUid,
+          installation: installation,
+          actor: actor,
+          policyRevision: policyRev,
+          function: functionKey,
+          canonicalBody: jsonEncode({
+            'action': 'upsert',
+            'setting_code': settingCode,
+            'value': value,
+          }),
+          baseRevision: baseRev,
+          onCheckPermission: (_, _) async {},
+          onWrite: (_, _) async {},
+        ),
+      );
+    });
   }
 
   Future<Map<String, dynamic>> fetchHostingRolePermissions({
@@ -4528,8 +4661,18 @@ class AdministrationService {
         };
       }
       if (syncKey != null && syncVal != null) {
-        await _syncBranchSettingToHosting(syncKey, syncVal);
-        await controller?.refreshAll();
+        try {
+          final resp = await _syncBranchSettingToHosting(syncKey, syncVal);
+          if (resp == null) {
+            await _enqueueOfflineBranchSetting(syncKey, syncVal, functionKey);
+          } else {
+            await controller?.refreshAll();
+          }
+        } catch (_) {
+          // Offline-first: local SQLite already committed; queue v2 branch_settings
+          // command so it converges automatically on reconnect.
+          await _enqueueOfflineBranchSetting(syncKey, syncVal, functionKey);
+        }
       }
     }
   }

@@ -198,12 +198,14 @@ class HttpBusinessReplica implements BusinessReplica, SnapshotRecovery {
           'return_document',
           'sales_document',
           'cash_register',
+          'branch_settings',
           'work_items',
           'inv_unit',
           'inv_category',
           'inv_product',
           'inv_branch_item',
           'inv_stock_movement',
+          'inv_stock_reservation',
           'inv_stock_cost',
         },
         'cash': {
@@ -212,6 +214,13 @@ class HttpBusinessReplica implements BusinessReplica, SnapshotRecovery {
           'expense_entry',
           'credit_obligation',
           'branch_settings',
+        },
+        'credit': {
+          'customer',
+          'supplier',
+          'credit_obligation',
+          'cash_register',
+          'sales_document',
         },
         'credit_dues': {
           'customer',
@@ -456,6 +465,8 @@ class HttpBusinessReplica implements BusinessReplica, SnapshotRecovery {
     );
   }
 
+  int? lastScannedThrough;
+
   @override
   Future<ChangePage> pull(
     ActivationSession session,
@@ -483,6 +494,8 @@ class HttpBusinessReplica implements BusinessReplica, SnapshotRecovery {
             BusinessTransactionEngine.maxChanges) {
       throw const FormatException('Unsupported changes page');
     }
+    final scanned = data['scanned_through'];
+    lastScannedThrough = scanned is int ? scanned : null;
     return (
       epoch: data['epoch'] as String,
       stream: data['stream'] as String,
@@ -1146,7 +1159,46 @@ class BusinessTransactionEngine {
           (page.more && page.changes.isEmpty)) {
         throw const FormatException('Invalid replica page');
       }
-      if (page.changes.isEmpty) return pushed;
+      if (page.changes.isEmpty) {
+        final scanned = adapter is HttpBusinessReplica
+            ? adapter.lastScannedThrough
+            : null;
+        if (scanned != null && scanned > cursor && !page.more) {
+          final now = DateTime.now().millisecondsSinceEpoch;
+          await db.transaction((txn) async {
+            if (cursor == 0 && stored == null) {
+              await txn.rawInsert(
+                'INSERT INTO syn_replica_checkpoints '
+                '(branch_id, record_uid, installation_uid, stream_key, filter_version, epoch, applied_seq, modified_at_ms) '
+                'VALUES (?,lower(hex(randomblob(16))),?,?,?,?,?,?)',
+                [
+                  branch,
+                  adapter.installation,
+                  stream,
+                  adapter.filterVersion,
+                  adapter.epoch,
+                  scanned,
+                  now,
+                ],
+              );
+            } else {
+              await txn.update(
+                'syn_replica_checkpoints',
+                {
+                  'confirmed_ms': null,
+                  'applied_seq': scanned,
+                  'modified_at_ms': now,
+                },
+                where: '$where AND epoch=? AND applied_seq=?',
+                whereArgs: [...keys, adapter.epoch, cursor],
+              );
+            }
+          });
+          cursor = scanned;
+          if (active()) await confirm(cursor);
+        }
+        return pushed;
+      }
       late final int next;
       try {
         next = await db.transaction((txn) async {
@@ -1275,6 +1327,9 @@ abstract final class CustomerDomainAdapter {
     int branch,
     ReplicaChange change,
   ) async {
+    if (change.aggregate.containsKey('canonical_graph')) {
+      return ModuleDomainAdapter.apply(txn, branch, change);
+    }
     await _upsertParty(
       txn,
       branch: branch,
@@ -2727,6 +2782,14 @@ class InventoryBusinessCommand implements LocalBusinessCommand {
       _canonicalBody = storedBody;
       return;
     }
+    if (graph == null && _onCapture == null) {
+      if (jsonEncode(decoded) != jsonEncode(intent) ||
+          KallahCrypto.sha256Hex(utf8.encode(storedBody)) != storedHash) {
+        throw StateError('Operation UID already belongs to another command');
+      }
+      _canonicalBody = storedBody;
+      return;
+    }
     if (graph is! Map ||
         graph['version'] != 1 ||
         graph['intent_hash'] !=
@@ -2769,18 +2832,47 @@ class InventoryBusinessCommand implements LocalBusinessCommand {
       }
       return;
     }
+    final capturedRows = await capture(txn, branch);
+    if (capturedRows.isEmpty && recorded != null) {
+      return;
+    }
     // The v2 marker suppresses legacy INSERT/UPDATE capture and its dirty
     // trigger. Stamp the saved source explicitly before freezing its graph.
     await ModuleDomainAdapter.prepareReceiptRows(
       txn,
       branch: branch,
-      rows: await capture(txn, branch),
+      rows: capturedRows,
     );
     _canonicalBody = capturedBody(_intentBody, await capture(txn, branch));
   }
 
-  bool get _captureFinancialWrites =>
-      domain == 'cash_register' || domain == 'credit_obligation';
+  static const _alwaysCapturedGraphDomains = <String>{
+    'cash_register',
+    'credit_obligation',
+    'order_document',
+    'purchase_document',
+    'return_document',
+    'expense_entry',
+    'staff_hr',
+    'branch_ops',
+    'asset_ops',
+    'report_def',
+    'supplier_catalog',
+    'crm_engagement',
+  };
+
+  bool get _captureFinancialWrites {
+    if (_alwaysCapturedGraphDomains.contains(domain)) return true;
+    if (domain == 'customer' || domain == 'supplier' || domain == 'crm_group') {
+      final decoded = jsonDecode(_intentBody);
+      final action = decoded is Map ? decoded['action']?.toString() : null;
+      if (domain == 'customer') {
+        return action != null && action != 'upsert' && action != 'archive';
+      }
+      return action != null && action != 'upsert';
+    }
+    return false;
+  }
 
   static String capturedBody(
     String intentBody,
@@ -2860,8 +2952,14 @@ class _FinancialWriteCapture implements Transaction {
     );
     if (scope.length != 1)
       throw StateError('Financial command branch missing.');
+    final sortedTables = _changed.entries.toList()
+      ..sort(
+        (a, b) => ModuleDomainAdapter.graphTableOrder(
+          a.key,
+        ).compareTo(ModuleDomainAdapter.graphTableOrder(b.key)),
+      );
     final result = <Map<String, Object?>>[];
-    for (final table in _changed.entries) {
+    for (final table in sortedTables) {
       for (final uid in table.value) {
         final rows = await ModuleDomainAdapter.captureRows(
           txn,
@@ -3377,18 +3475,72 @@ abstract final class ModuleDomainAdapter {
     }
   }
 
+  static int graphTableOrder(String table) => switch (table) {
+    'mst_parties' => 10,
+    'biz_resources' => 11,
+    'crm_groups' => 12,
+    'rpt_definitions' => 13,
+    'fin_cash_sessions' => 14,
+    'pos_sales' => 20,
+    'pos_purchases' => 21,
+    'pos_returns' => 22,
+    'fin_expenses' => 23,
+    'fin_budgets' => 24,
+    'hrm_staff_profiles' => 25,
+    'ops_document_steps' => 30,
+    'ops_schedules' => 31,
+    'crd_obligations' => 32,
+    'ops_asset_agreements' => 33,
+    'pos_sale_lines' => 40,
+    'pos_purchase_lines' => 41,
+    'pos_return_lines' => 42,
+    'ops_step_lines' => 43,
+    'ops_bookings' => 44,
+    'crm_group_members' => 45,
+    'crm_interactions' => 46,
+    'crm_reward_entries' => 47,
+    'mst_party_contacts' => 48,
+    'mst_party_terms' => 49,
+    'sup_catalog_lines' => 50,
+    'mst_customer_item_prices' => 51,
+    'fin_payments' => 60,
+    'fin_cash_entries' => 61,
+    'fin_standalone_settlements' => 62,
+    'crd_allocations' => 63,
+    'inv_stock_movements' => 64,
+    'hrm_staff_shifts' => 65,
+    'hrm_staff_punches' => 66,
+    'hrm_staff_leave_entries' => 67,
+    'hrm_staff_pay_lines' => 68,
+    'ops_asset_jobs' => 69,
+    'ops_asset_events' => 70,
+    'ops_work_items' => 80,
+    _ => 90,
+  };
+
   static const _relationshipTables = <String, Set<String>>{
+    'customer': {'mst_parties', 'ops_document_steps', 'crm_interactions', 'pos_sales'},
     'sales_document': {'mst_party_terms', 'mst_customer_item_prices'},
     'credit_obligation': {'mst_party_terms'},
-    'supplier': {'mst_parties', 'mst_party_contacts', 'mst_party_terms'},
+    'supplier': {
+      'mst_parties',
+      'mst_party_contacts',
+      'mst_party_terms',
+      'ops_document_steps',
+    },
     'supplier_catalog': {'sup_catalog_lines'},
     'crm_group': {'crm_groups', 'crm_group_members'},
-    'crm_engagement': {'crm_interactions', 'crm_reward_entries'},
+    'crm_engagement': {
+      'crm_interactions',
+      'crm_reward_entries',
+      'ops_document_steps',
+    },
     'expense_entry': {
       'fin_expenses',
       'fin_budgets',
       'ops_schedules',
       'ops_work_items',
+      'ops_document_steps',
     },
   };
 
@@ -3527,12 +3679,16 @@ abstract final class ModuleDomainAdapter {
       row['party_id'] = existing.single['party_id'];
     }
     if (table == 'mst_parties') {
+      final defaultType = change.domain == 'customer' ? 'CUSTOMER' : 'SUPPLIER';
       final type =
           row['party_type'] ??
           existing.firstOrNull?['party_type'] ??
-          'SUPPLIER';
-      if (!{'SUPPLIER', 'BOTH'}.contains(type)) {
-        throw const FormatException('Invalid supplier party type.');
+          defaultType;
+      final allowed = change.domain == 'customer'
+          ? const {'CUSTOMER', 'SUPPLIER', 'BOTH'}
+          : const {'SUPPLIER', 'BOTH'};
+      if (!allowed.contains(type)) {
+        throw const FormatException('Invalid party type.');
       }
       row['party_type'] = existing.firstOrNull?['party_type'] == 'BOTH'
           ? 'BOTH'
@@ -3818,7 +3974,7 @@ abstract final class ModuleDomainAdapter {
       'ops_work_items',
     },
     'report_def': {'rpt_definitions', 'ops_schedules'},
-    'branch_ops': {'ops_document_steps'},
+    'branch_ops': {'ops_document_steps', 'ops_work_items'},
     'cash_register': {
       'fin_cash_sessions',
       'fin_cash_entries',
@@ -3833,10 +3989,12 @@ abstract final class ModuleDomainAdapter {
       'hrm_staff_leave_entries',
       'hrm_staff_pay_lines',
       'ops_work_items',
+      'ops_document_steps',
     },
     'purchase_document': {
       'pos_purchases',
       'pos_purchase_lines',
+      'inv_stock_movements',
       'ops_document_steps',
       'ops_step_lines',
       'ops_work_items',
@@ -3844,6 +4002,8 @@ abstract final class ModuleDomainAdapter {
     'return_document': {
       'pos_returns',
       'pos_return_lines',
+      'fin_payments',
+      'inv_stock_movements',
       'ops_document_steps',
       'ops_work_items',
     },
@@ -3891,8 +4051,10 @@ abstract final class ModuleDomainAdapter {
   static const _operationalWorkItemSources = <String, Set<String>>{
     'cash_register': {'CASH_SESSION'},
     'staff_hr': {'LEAVE', 'PAYROLL', 'SALARY_ADVANCE'},
-    'purchase_document': {'GRN', 'PURCHASE_INVOICE'},
+    'purchase_document': {'PR', 'GRN', 'PURCHASE_INVOICE'},
     'return_document': {'RETURN', 'SALE_RETURN'},
+    'branch_ops': {'STAFF_TEMP_TRANSFER', 'TRANSFER_DISCREPANCY'},
+    'expense_entry': {'EXPENSE'},
     'asset_ops': {
       'ASSET',
       'ASSET_TRANSFER',
@@ -3925,16 +4087,57 @@ abstract final class ModuleDomainAdapter {
       'CRD_DISPUTE',
       'CRD_AUTO_REMINDER',
     },
-    'branch_ops': {'TRANSFER'},
-    'purchase_document': {'PO', 'GRN', 'SUPPLIER_INVOICE'},
+    'branch_ops': {'TRANSFER', 'BR_CONTACT', 'BR_CONFIG'},
+    'purchase_document': {'PR', 'PO', 'GRN', 'SUPPLIER_INVOICE'},
     'sales_document': {
       'QUOTATION',
       'PROFORMA',
       'PAYMENT_RECONCILIATION',
       'SALE_HISTORY_IMPORT',
     },
-    'order_document': {'ORDER', 'KOT'},
-    'return_document': {'RETURN_INSPECTION'},
+    'order_document': {
+      'ORDER',
+      'KOT',
+      'ORDER_TRANSFER',
+      'ORDER_MERGE',
+      'ORDER_CANCEL',
+      'ORDER_HANDOFF',
+      'WAITER_ASSIGN',
+      'TABLE_RESERVATION',
+    },
+    'return_document': {
+      'RETURN_INSPECTION',
+      'STORE_CREDIT',
+      'CREDIT_ADJUSTMENT',
+      'EXCHANGE',
+      'SUPPLIER_RETURN',
+    },
+    'staff_hr': {
+      'HRM_COMMISSION',
+      'HRM_COMM_ADJUST',
+      'HRM_TARGET',
+      'HRM_DOCUMENT',
+      'HRM_OFFBOARDING',
+      'HRM_EXIT_CLEARANCE',
+      'HRM_FNF_SETTLEMENT',
+    },
+    'supplier': {
+      'SUPPLIER_TERMS',
+      'SUPPLIER_INBOUND_CATALOG',
+      'SUPPLIER_RFQ',
+      'SUPPLIER_SELECTED_OFFER',
+      'SUPPLIER_PO_COORD',
+      'SUPPLIER_QUALITY_SCORE',
+      'SUPPLIER_CONNECTION',
+      'SUPPLIER_SHIPMENT_PROP',
+    },
+    'expense_entry': {
+      'EXPENSE_SCHEDULE_META',
+      'EXPENSE_BILL',
+      'STAFF_REIMBURSEMENT',
+    },
+    'customer': {'CUSTOMER_PREFERENCE', 'CUSTOMER_PROFILE_MERGE'},
+    'crm_engagement': {'LOYALTY_RULE', 'GREETING_TEMPLATE'},
   };
 
   static const _operationalReferenceKeys = <String, Set<String>>{
@@ -4008,7 +4211,8 @@ abstract final class ModuleDomainAdapter {
     final table = agg['table'];
     final raw = agg['row'];
     if (table is! String ||
-        !_operationalTables[change.domain]!.contains(table) ||
+        !(_operationalTables[change.domain]?.contains(table) == true ||
+            _relationshipTables[change.domain]?.contains(table) == true) ||
         raw is! Map) {
       throw FormatException('Unsupported ${change.domain} aggregate.');
     }
@@ -4085,12 +4289,23 @@ abstract final class ModuleDomainAdapter {
     }
 
     Future<int> resolveUser(String userUid) async {
+      final clean = userUid.trim();
+      final numericId = RegExp(r'^\d+$').hasMatch(clean)
+          ? int.tryParse(clean)
+          : null;
       final rows = await txn.rawQuery(
-        'SELECT u.user_id FROM org_users u '
-        'JOIN org_user_branches ub ON ub.user_id=u.user_id AND ub.branch_id=? '
-        'AND ub.deleted_at_ms IS NULL '
-        'WHERE u.user_uid=? AND u.tenant_uid=? AND u.deleted_at_ms IS NULL LIMIT 1',
-        [branch, userUid, change.tenantUid],
+        numericId != null
+            ? 'SELECT u.user_id FROM org_users u '
+                  'JOIN org_user_branches ub ON ub.user_id=u.user_id AND ub.branch_id=? '
+                  'AND ub.deleted_at_ms IS NULL '
+                  'WHERE (u.user_uid=? OR u.user_id=?) AND u.tenant_uid=? AND u.deleted_at_ms IS NULL LIMIT 1'
+            : 'SELECT u.user_id FROM org_users u '
+                  'JOIN org_user_branches ub ON ub.user_id=u.user_id AND ub.branch_id=? '
+                  'AND ub.deleted_at_ms IS NULL '
+                  'WHERE u.user_uid=? AND u.tenant_uid=? AND u.deleted_at_ms IS NULL LIMIT 1',
+        numericId != null
+            ? [branch, clean, numericId, change.tenantUid]
+            : [branch, clean, change.tenantUid],
       );
       if (rows.length != 1) {
         throw StateError('Replica staff user is outside this branch.');
@@ -4681,10 +4896,10 @@ abstract final class ModuleDomainAdapter {
     // Domain producers supply dependency order. A missing parent fails the
     // enclosing page/snapshot transaction; no child advances a cursor alone.
     for (final entry in entries) {
-      if (_relationshipTables[change.domain]?.contains(
-            entry.aggregate['table'],
-          ) ==
-          true) {
+      final t = entry.aggregate['table'];
+      final useOperational = t == 'ops_document_steps' || t == 'pos_sales';
+      if (!useOperational &&
+          _relationshipTables[change.domain]?.contains(t) == true) {
         await _applyRelationship(txn, branch, entry);
       } else {
         await _applyOperational(

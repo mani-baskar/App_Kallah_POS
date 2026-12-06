@@ -1878,7 +1878,12 @@ class _TableSpec {
         'FROM $name AS t WHERE t.sync_status = '
         "'NOT_SYNCED' AND NOT EXISTS (SELECT 1 FROM syn_queue AS q "
         "WHERE q.table_name='$name' AND q.record_uid=t.$uidField "
-        "AND q.direction='PUSH')";
+        "AND q.direction='PUSH') "
+        'AND NOT EXISTS (SELECT 1 FROM syn_replica_commands AS c '
+        'WHERE c.aggregate_uid=t.$uidField '
+        "OR c.command_body LIKE '%' || t.$uidField || '%') "
+        'AND NOT EXISTS (SELECT 1 FROM syn_replica_identity AS i '
+        'WHERE i.entity_uid=t.$uidField)';
   }
 
   // Business records require soft deletion. Only the two Hosting-owned

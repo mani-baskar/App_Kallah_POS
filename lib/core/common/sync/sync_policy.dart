@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
-import 'package:flutter/foundation.dart' show visibleForTesting;
+import 'package:flutter/foundation.dart' show kDebugMode, visibleForTesting;
 import 'package:sqflite_common/sqlite_api.dart';
 
 import '../device_data_access/device_data_access_policy.dart';
@@ -796,9 +796,19 @@ class SignedEnvelopeVerifier {
   static const tstDefaultPublicKeyHex =
       '9938a91ce74835ea55c21b2fe8a21230e3aee5d41d9efeb9fc4a765a50b90aaa';
 
+  static const _localDevUrl = String.fromEnvironment('KALLAH_LOCAL_DEV_URL');
+  static const _localDevPublicKeyHex = String.fromEnvironment(
+    'KALLAH_LOCAL_DEV_LEASE_PUBLIC_KEY_HEX',
+  );
+
   factory SignedEnvelopeVerifier.forEnvironment(String? environment) {
     final normalized = environment?.trim().toLowerCase();
     return switch (normalized) {
+      'dev' when kDebugMode && _localDevUrl.isNotEmpty => SignedEnvelopeVerifier(
+        publicKeyHex: _localDevPublicKeyHex.isNotEmpty
+            ? _localDevPublicKeyHex
+            : const String.fromEnvironment('KALLAH_LEASE_PUBLIC_KEY_HEX_DEV'),
+      ),
       'dev' => SignedEnvelopeVerifier(
         publicKeyHex: const String.fromEnvironment(
           'KALLAH_LEASE_PUBLIC_KEY_HEX_DEV',
@@ -811,7 +821,14 @@ class SignedEnvelopeVerifier {
           defaultValue: tstDefaultPublicKeyHex,
         ),
       ),
-      // Preserve the existing legacy/PRD fallback. No PRD key was supplied.
+      'prd' => SignedEnvelopeVerifier(
+        publicKeyHex:
+            const String.fromEnvironment('KALLAH_LEASE_PUBLIC_KEY_HEX_PRD')
+                .isNotEmpty
+            ? const String.fromEnvironment('KALLAH_LEASE_PUBLIC_KEY_HEX_PRD')
+            : const String.fromEnvironment('KALLAH_LEASE_PUBLIC_KEY_HEX'),
+      ),
+      // Preserve the existing legacy fallback for unmarked sessions/tests.
       _ => SignedEnvelopeVerifier(),
     };
   }
