@@ -2,7 +2,9 @@ import 'dart:convert';
 
 import 'package:app_kallah_pos/core/common/module_foundation/module_foundation.dart';
 import 'package:app_kallah_pos/core/database/app_database.dart';
+import 'package:app_kallah_pos/features/cash/cash_page.dart';
 import 'package:app_kallah_pos/features/cash/cash_service.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
@@ -411,4 +413,59 @@ void main() {
       throwsStateError,
     );
   });
+
+  testWidgets(
+    'Cash Overview renders compact responsive KPI cards and includes POS cash sales',
+    (WidgetTester tester) async {
+      final fx = await _seedCashFixture();
+      final now = DateTime.now().millisecondsSinceEpoch;
+      final saleId = await fx.raw.insert('pos_sales', {
+        'sale_uid': 'SALE-CASH-UI-1',
+        'branch_id': fx.branchId,
+        'sale_no': 'BA0001',
+        'status': 'POSTED',
+        'sub_total_paise': 251500,
+        'discount_paise': 0,
+        'tax_paise': 0,
+        'total_paise': 251500,
+        'created_at_ms': now,
+        'posted_at_ms': now,
+      });
+      await fx.raw.insert('fin_payments', {
+        'payment_uid': 'PAY-CASH-UI-1',
+        'branch_id': fx.branchId,
+        'sale_id': saleId,
+        'method': 'CASH',
+        'direction': 'IN',
+        'amount_paise': 251500,
+        'payment_status': 'CONFIRMED',
+        'reference_code': 'BA0001',
+        'occurred_at_ms': now,
+      });
+
+      tester.view.physicalSize = const Size(1280, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      await tester.pumpWidget(
+        MaterialApp(home: Scaffold(body: CashPage(database: fx.db))),
+      );
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      final kpiFinder = find.byKey(const ValueKey('cash-kpi-expected_balance'));
+      expect(kpiFinder, findsOneWidget);
+      expect(tester.getSize(kpiFinder).height, lessThanOrEqualTo(130));
+      expect(find.text('POS Cash Sale'), findsOneWidget);
+      expect(find.text('+${ModuleFoundation.rupees(251500)}'), findsWidgets);
+      expect(find.text('Cash Flow Breakdown'), findsOneWidget);
+
+      tester.view.physicalSize = const Size(390, 844);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

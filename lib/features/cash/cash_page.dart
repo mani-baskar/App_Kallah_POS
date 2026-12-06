@@ -606,268 +606,752 @@ class _CashPageState extends State<CashPage> {
     final cs = Theme.of(context).colorScheme;
     final open = data.openSession;
     final shiftCode = open != null ? CashService.shortSessionCode(open) : 'CLOSED';
+    const green = Color(0xFF15803D);
+    const amber = Color(0xFFB45309);
+    const slate = Color(0xFF475569);
 
-    return RefreshIndicator(
-      onRefresh: () async => _refresh(),
-      child: ListView(
-        padding: const EdgeInsets.fromLTRB(14, 14, 14, 24),
-        children: [
-          // Header banner
-          Container(
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                colors: [
-                  cs.primaryContainer.withValues(alpha: 0.72),
-                  cs.surfaceContainerLow,
-                ],
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-              ),
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: cs.outlineVariant.withValues(alpha: 0.5)),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
+    final kpiTiles = <Widget>[
+      if (p.can(CashFunctionKeys.expectedBalance))
+        _kpiTile(
+          context,
+          id: 'expected_balance',
+          title: 'Expected Balance',
+          value: ModuleFoundation.rupees(data.drawerBalancePaise),
+          subtitle: open != null
+              ? 'Limit ${ModuleFoundation.rupees(data.cashLimitPaise)}'
+              : 'Open register to start',
+          icon: Icons.account_balance_wallet_outlined,
+          tint: open != null ? green : slate,
+          valueColor: open != null ? green : cs.onSurface,
+          onTap: () => setState(() => _selectedId = 'register'),
+        ),
+      if (p.can(CashFunctionKeys.cashInSummary))
+        _kpiTile(
+          context,
+          id: 'cash_in_out',
+          title: 'Cash In / Out',
+          value: '+${ModuleFoundation.rupees(data.totalCashInPaise)}',
+          subtitle:
+              'Out -${ModuleFoundation.rupees(data.totalCashOutPaise)} · ${data.entries.length + data.payments.length} entries',
+          icon: Icons.swap_vert_rounded,
+          tint: green,
+          valueColor: green,
+          onTap: () => setState(() => _selectedId = 'payments'),
+        ),
+      if (p.can(CashFunctionKeys.currentShiftStatus))
+        _kpiTile(
+          context,
+          id: 'current_shift',
+          title: 'Current Shift',
+          value: open != null ? shiftCode : 'Closed',
+          subtitle: open != null
+              ? '${data.activeDrawerName} · ${data.assignedCashierName ?? 'Active'}'
+              : '${data.sessions.length} past shift${data.sessions.length == 1 ? '' : 's'}',
+          icon: Icons.schedule_rounded,
+          tint: const Color(0xFF0369A1),
+          valueColor: cs.onSurface,
+          onTap: () => setState(() => _selectedId = 'shifts'),
+        ),
+      if (p.can(CashFunctionKeys.pendingApprovals))
+        _kpiTile(
+          context,
+          id: 'pending_approvals',
+          title: 'Pending Approvals',
+          value: '${data.totalPendingApprovals}',
+          subtitle:
+              '${data.pendingCounts.length} var · ${data.pendingTransfersCount} trf · ${data.pendingHandoversCount} shift',
+          icon: Icons.pending_actions_rounded,
+          tint: data.totalPendingApprovals > 0 ? amber : const Color(0xFF64748B),
+          valueColor: data.totalPendingApprovals > 0 ? amber : cs.onSurface,
+          onTap: () => setState(
+            () => _selectedId = data.pendingCounts.isNotEmpty
+                ? 'reconciliation'
+                : data.pendingTransfersCount > 0
+                ? 'transfers'
+                : 'shifts',
+          ),
+        ),
+      if (p.can(CashFunctionKeys.varianceSummary))
+        _kpiTile(
+          context,
+          id: 'variance_summary',
+          title: 'Variance Summary',
+          value:
+              '${data.totalVariancePaise > 0 ? '+' : ''}${ModuleFoundation.rupees(data.totalVariancePaise)}',
+          subtitle: data.totalVariancePaise == 0
+              ? 'Balanced drawer'
+              : (data.totalVariancePaise > 0 ? 'Net overage' : 'Net shortage'),
+          icon: Icons.fact_check_outlined,
+          tint: data.totalVariancePaise == 0 ? green : cs.error,
+          valueColor: data.totalVariancePaise == 0 ? cs.onSurface : cs.error,
+          onTap: () => setState(() => _selectedId = 'reconciliation'),
+        ),
+    ];
+
+    return LayoutBuilder(
+      builder: (context, limits) {
+        final isWide = limits.maxWidth >= 680;
+        final isSplit = limits.maxWidth >= 900;
+        final hPad = isWide ? 20.0 : 14.0;
+        final kpiColumns = limits.maxWidth >= 1100
+            ? (kpiTiles.length >= 5 ? 5 : (kpiTiles.length == 4 ? 4 : 3))
+            : limits.maxWidth >= 700
+            ? (kpiTiles.length == 4 ? 4 : 3)
+            : 2;
+
+        return RefreshIndicator(
+          onRefresh: () async => _refresh(),
+          child: ListView(
+            padding: EdgeInsets.fromLTRB(hPad, 14, hPad, 24),
+            children: [
+              _buildOverviewHero(data, isWide: isWide),
+              if (p.can(CashFunctionKeys.cashLimitAlert) &&
+                  data.cashLimitExceeded) ...[
+                const SizedBox(height: 12),
+                _buildCashLimitBanner(data),
+              ],
+              if (kpiTiles.isNotEmpty) ...[
+                const SizedBox(height: 14),
+                GridView.builder(
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  itemCount: kpiTiles.length,
+                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: kpiColumns,
+                    mainAxisExtent: 118,
+                    mainAxisSpacing: 10,
+                    crossAxisSpacing: 10,
+                  ),
+                  itemBuilder: (_, index) => kpiTiles[index],
+                ),
+              ],
+              const SizedBox(height: 14),
+              if (isSplit)
                 Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    Expanded(flex: 3, child: _buildRecentActivityCard(data)),
+                    const SizedBox(width: 14),
                     Expanded(
+                      flex: 2,
                       child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(
-                            'Cash Handling',
-                            style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                              fontWeight: FontWeight.w800,
-                            ),
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            '${p.branchName} · ${data.activeDrawerName}'
-                            '${data.assignedCashierName != null ? ' · ${data.assignedCashierName}' : ''}',
-                            style: Theme.of(context).textTheme.bodySmall,
-                          ),
+                          if (p.can(CashFunctionKeys.cashInSummary) ||
+                              p.can(CashFunctionKeys.expectedBalance)) ...[
+                            _buildCashFlowSummaryCard(data),
+                            const SizedBox(height: 12),
+                          ],
+                          _buildWorkspacesCard(data),
                         ],
                       ),
                     ),
-                    _badge(
-                      context,
-                      open != null
-                          ? (data.countFrozen ? '$shiftCode FROZEN' : '$shiftCode OPEN')
-                          : 'CLOSED',
-                      open != null
-                          ? (data.countFrozen ? cs.error : const Color(0xFF15803D))
-                          : cs.outline,
-                    ),
                   ],
-                ),
+                )
+              else ...[
+                if (p.can(CashFunctionKeys.cashInSummary) ||
+                    p.can(CashFunctionKeys.expectedBalance)) ...[
+                  _buildCashFlowSummaryCard(data),
+                  const SizedBox(height: 12),
+                ],
+                _buildRecentActivityCard(data),
                 const SizedBox(height: 12),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    if (open == null && p.can(CashFunctionKeys.openRegister))
-                      FilledButton.icon(
-                        onPressed: () => _openRegisterDialog(data),
-                        icon: const Icon(Icons.lock_open_rounded, size: 18),
-                        label: const Text('Open Register'),
-                      ),
-                    if (open != null &&
-                        !data.countFrozen &&
-                        p.can(CashFunctionKeys.manualCashIn))
-                      FilledButton.tonalIcon(
-                        onPressed: () => _openManualCashDialog('CASH_IN', 'IN'),
-                        icon: const Icon(Icons.south_west_rounded, size: 18),
-                        label: const Text('Cash In'),
-                      ),
-                    if (open != null &&
-                        !data.countFrozen &&
-                        p.canAny([
-                          CashFunctionKeys.pettyCashPayout,
-                          CashFunctionKeys.recordSaleCollection,
-                          CashFunctionKeys.makeSupplierPayment,
-                          CashFunctionKeys.recordExpenseCashPayment,
-                          CashFunctionKeys.recordSalaryCashPayment,
-                          CashFunctionKeys.recordRefundCashPayout,
-                          CashFunctionKeys.recordCustomerAdvance,
-                        ]))
-                      FilledButton.tonalIcon(
-                        onPressed: () => _openOperationalCashDialog(data),
-                        icon: const Icon(Icons.payments_outlined, size: 18),
-                        label: const Text('Record Payment'),
-                      ),
-                    if (open != null &&
-                        !data.countFrozen &&
-                        p.canAny([
-                          CashFunctionKeys.drawerToManager,
-                          CashFunctionKeys.bankDepositRequest,
-                          CashFunctionKeys.interbranchCashHandoff,
-                        ]))
-                      OutlinedButton.icon(
-                        onPressed: () => _openTransferDialog(data),
-                        icon: const Icon(Icons.swap_horiz_rounded, size: 18),
-                        label: const Text('Transfer'),
-                      ),
-                    if (open != null &&
-                        !data.countFrozen &&
-                        p.can(CashFunctionKeys.closeRegister) &&
-                        p.can(CashFunctionKeys.endOfDayCashClose))
-                      OutlinedButton.icon(
-                        onPressed: () => _closeRegisterDialog(data),
-                        icon: const Icon(Icons.lock_outline_rounded, size: 18),
-                        label: const Text('Close Shift'),
-                      ),
-                  ],
+                _buildWorkspacesCard(data),
+              ],
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildOverviewHero(CashSnapshot data, {required bool isWide}) {
+    final p = data.policy;
+    final cs = Theme.of(context).colorScheme;
+    final open = data.openSession;
+    final shiftCode = open != null ? CashService.shortSessionCode(open) : 'CLOSED';
+    const green = Color(0xFF15803D);
+    final heroAccent = open != null
+        ? (data.countFrozen ? cs.error : green)
+        : cs.primary;
+    final badgeColor = open != null
+        ? (data.countFrozen ? cs.error : green)
+        : cs.onSurfaceVariant;
+
+    final infoWidget = Row(
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: [
+        Container(
+          width: 46,
+          height: 46,
+          decoration: BoxDecoration(
+            color: heroAccent.withValues(alpha: 0.12),
+            borderRadius: BorderRadius.circular(13),
+            border: Border.all(color: heroAccent.withValues(alpha: 0.22)),
+          ),
+          child: Icon(
+            open != null
+                ? Icons.point_of_sale_rounded
+                : Icons.account_balance_wallet_outlined,
+            color: heroAccent,
+            size: 24,
+          ),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text(
+                    data.activeDrawerName,
+                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  _badge(
+                    context,
+                    open != null
+                        ? (data.countFrozen
+                              ? '$shiftCode · FROZEN'
+                              : '$shiftCode · OPEN')
+                        : 'REGISTER CLOSED',
+                    badgeColor,
+                  ),
+                ],
+              ),
+              const SizedBox(height: 3),
+              Text(
+                '${p.branchName}'
+                '${data.assignedCashierName != null ? ' · Cashier: ${data.assignedCashierName}' : ''}'
+                '${open != null ? ' · Opened ${ModuleFoundation.formatDate(ModuleFoundation.number(open['opened_at_ms']))}' : ' · Open register to start shift float & cash tracking'}',
+                style: Theme.of(
+                  context,
+                ).textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+
+    final actionsWidget = Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      alignment: isWide ? WrapAlignment.end : WrapAlignment.start,
+      children: [
+        if (open == null && p.can(CashFunctionKeys.openRegister))
+          FilledButton.icon(
+            onPressed: () => _openRegisterDialog(data),
+            icon: const Icon(Icons.lock_open_rounded, size: 18),
+            label: const Text('Open Register'),
+          ),
+        if (open == null && p.can(CashFunctionKeys.dailyCashBook))
+          OutlinedButton.icon(
+            onPressed: () => setState(() => _selectedId = 'audit'),
+            icon: const Icon(Icons.menu_book_outlined, size: 18),
+            label: const Text('Cash Book'),
+          ),
+        if (open != null &&
+            !data.countFrozen &&
+            p.can(CashFunctionKeys.manualCashIn))
+          FilledButton.tonalIcon(
+            onPressed: () => _openManualCashDialog('CASH_IN', 'IN'),
+            icon: const Icon(Icons.south_west_rounded, size: 18),
+            label: const Text('Cash In'),
+          ),
+        if (open != null &&
+            !data.countFrozen &&
+            p.canAny([
+              CashFunctionKeys.pettyCashPayout,
+              CashFunctionKeys.recordSaleCollection,
+              CashFunctionKeys.makeSupplierPayment,
+              CashFunctionKeys.recordExpenseCashPayment,
+              CashFunctionKeys.recordSalaryCashPayment,
+              CashFunctionKeys.recordRefundCashPayout,
+              CashFunctionKeys.recordCustomerAdvance,
+            ]))
+          FilledButton.tonalIcon(
+            onPressed: () => _openOperationalCashDialog(data),
+            icon: const Icon(Icons.payments_outlined, size: 18),
+            label: const Text('Record Payment'),
+          ),
+        if (open != null &&
+            !data.countFrozen &&
+            p.canAny([
+              CashFunctionKeys.drawerToManager,
+              CashFunctionKeys.bankDepositRequest,
+              CashFunctionKeys.interbranchCashHandoff,
+            ]))
+          OutlinedButton.icon(
+            onPressed: () => _openTransferDialog(data),
+            icon: const Icon(Icons.swap_horiz_rounded, size: 18),
+            label: const Text('Transfer'),
+          ),
+        if (open != null &&
+            !data.countFrozen &&
+            p.can(CashFunctionKeys.closeRegister) &&
+            p.can(CashFunctionKeys.endOfDayCashClose))
+          OutlinedButton.icon(
+            onPressed: () => _closeRegisterDialog(data),
+            icon: const Icon(Icons.lock_outline_rounded, size: 18),
+            label: const Text('Close Shift'),
+          ),
+      ],
+    );
+
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Color.alphaBlend(heroAccent.withValues(alpha: 0.05), cs.surface),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: cs.outlineVariant.withValues(alpha: 0.65)),
+        boxShadow: [
+          BoxShadow(
+            color: cs.shadow.withValues(alpha: 0.04),
+            blurRadius: 12,
+            offset: const Offset(0, 3),
+          ),
+        ],
+      ),
+      child: isWide
+          ? Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Expanded(child: infoWidget),
+                const SizedBox(width: 16),
+                Flexible(child: actionsWidget),
+              ],
+            )
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                infoWidget,
+                const SizedBox(height: 12),
+                actionsWidget,
+              ],
+            ),
+    );
+  }
+
+  Widget _buildCashLimitBanner(CashSnapshot data) {
+    final p = data.policy;
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: const Color(0xFFB45309).withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: const Color(0xFFB45309).withValues(alpha: 0.45),
+        ),
+      ),
+      child: Row(
+        children: [
+          const Icon(
+            Icons.warning_amber_rounded,
+            color: Color(0xFFB45309),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              'Cash Limit Alert: Drawer holds ${ModuleFoundation.rupees(data.drawerBalancePaise)} '
+              '(threshold ${ModuleFoundation.rupees(data.cashLimitPaise)}). Transfer excess cash to safe or bank.',
+              style: Theme.of(
+                context,
+              ).textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w600),
+            ),
+          ),
+          if (p.canAny([
+            CashFunctionKeys.drawerToManager,
+            CashFunctionKeys.bankDepositRequest,
+          ]))
+            TextButton(
+              onPressed: () => setState(() => _selectedId = 'transfers'),
+              child: const Text('Transfer'),
+            ),
+        ],
+      ),
+    );
+  }
+
+  String _humanSourceLabel(String sourceKind) => switch (sourceKind) {
+    'CASH_IN' => 'Cash In',
+    'CASH_OUT' => 'Cash Out',
+    'PETTY_CASH' => 'Petty Cash',
+    'SALE_COLLECTION' => 'Sale Collection',
+    'CUSTOMER_ADVANCE' => 'Customer Advance',
+    'SUPPLIER_PAYMENT' => 'Supplier Payment',
+    'EXPENSE_PAYMENT' => 'Expense Payment',
+    'SALARY_PAYMENT' => 'Salary Payment',
+    'REFUND_PAYOUT' => 'Refund Payout',
+    'POS_CASH_PAYMENT' => 'POS Cash Sale',
+    _ => sourceKind
+        .split('_')
+        .where((w) => w.isNotEmpty)
+        .map((w) => '${w[0].toUpperCase()}${w.substring(1).toLowerCase()}')
+        .join(' '),
+  };
+
+  Widget _buildRecentActivityCard(CashSnapshot data) {
+    final p = data.policy;
+    final cs = Theme.of(context).colorScheme;
+    const green = Color(0xFF15803D);
+
+    final items =
+        <
+          ({
+            int timestampMs,
+            String sourceKind,
+            String sourceUid,
+            String title,
+            String subtitle,
+            String direction,
+            int amountPaise,
+            String actor,
+            String note,
+            String? sessionUid,
+          })
+        >[
+          for (final e in data.entries)
+            (
+              timestampMs: ModuleFoundation.number(e['event_ms']),
+              sourceKind: '${e['source_kind'] ?? 'CASH_ENTRY'}',
+              sourceUid: '${e['source_uid'] ?? e['record_uid'] ?? ''}',
+              title: _humanSourceLabel('${e['source_kind'] ?? 'CASH_ENTRY'}'),
+              subtitle: [
+                if ('${e['note'] ?? ''}'.trim().isNotEmpty)
+                  '${e['note']}'.trim(),
+                ModuleFoundation.formatDate(
+                  ModuleFoundation.number(e['event_ms']),
                 ),
+              ].join(' · '),
+              direction: '${e['direction'] ?? 'IN'}',
+              amountPaise: ModuleFoundation.number(e['amount_paise']),
+              actor: 'User #${e['actor_uid'] ?? ''}',
+              note: '${e['note'] ?? ''}',
+              sessionUid: '${e['session_uid'] ?? ''}',
+            ),
+          for (final py in data.payments)
+            (
+              timestampMs: ModuleFoundation.number(py['occurred_at_ms']),
+              sourceKind: 'POS_CASH_PAYMENT',
+              sourceUid: '${py['payment_uid'] ?? ''}',
+              title: 'POS Cash Sale',
+              subtitle: [
+                if ('${py['reference_code'] ?? ''}'.trim().isNotEmpty)
+                  '${py['reference_code']}'.trim()
+                else if ('${py['payment_uid'] ?? ''}'.trim().isNotEmpty)
+                  '${py['payment_uid']}'.trim(),
+                ModuleFoundation.formatDate(
+                  ModuleFoundation.number(py['occurred_at_ms']),
+                ),
+              ].join(' · '),
+              direction: '${py['direction'] ?? 'IN'}',
+              amountPaise: ModuleFoundation.number(py['amount_paise']),
+              actor: 'POS Counter',
+              note: '${py['reference_code'] ?? 'POS Tender'}',
+              sessionUid: null,
+            ),
+        ]..sort((a, b) => b.timestampMs.compareTo(a.timestampMs));
+
+    final visibleItems = items.take(8).toList(growable: false);
+
+    return Material(
+      color: cs.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: BorderSide(color: cs.outlineVariant.withValues(alpha: 0.55)),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 10, 10, 6),
+            child: Row(
+              children: [
+                Icon(Icons.receipt_long_outlined, size: 18, color: cs.primary),
+                const SizedBox(width: 8),
+                Text(
+                  'Recent Cash Activity',
+                  style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                if (items.isNotEmpty)
+                  _badge(context, '${items.length}', cs.primary),
+                const Spacer(),
+                if (p.can(CashFunctionKeys.dailyCashBook))
+                  TextButton(
+                    onPressed: () => setState(() => _selectedId = 'audit'),
+                    child: const Text('Full Cash Book'),
+                  ),
               ],
             ),
           ),
-
-          // Cash Limit Alert Banner
-          if (p.can(CashFunctionKeys.cashLimitAlert) && data.cashLimitExceeded) ...[
-            const SizedBox(height: 12),
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: const Color(0xFFB45309).withValues(alpha: 0.12),
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(
-                  color: const Color(0xFFB45309).withValues(alpha: 0.45),
-                ),
-              ),
-              child: Row(
+          const Divider(height: 1),
+          if (visibleItems.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 28),
+              child: Column(
                 children: [
-                  const Icon(
-                    Icons.warning_amber_rounded,
-                    color: Color(0xFFB45309),
+                  Icon(
+                    Icons.receipt_long_outlined,
+                    size: 32,
+                    color: cs.outline,
                   ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      'Cash Limit Alert: Drawer holds ${ModuleFoundation.rupees(data.drawerBalancePaise)} '
-                      '(threshold ${ModuleFoundation.rupees(data.cashLimitPaise)}). Transfer excess cash to safe or bank.',
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        fontWeight: FontWeight.w600,
-                      ),
+                  const SizedBox(height: 8),
+                  Text(
+                    'No cash movements yet',
+                    style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.w700,
                     ),
                   ),
-                  if (p.canAny([
-                    CashFunctionKeys.drawerToManager,
-                    CashFunctionKeys.bankDepositRequest,
-                  ]))
-                    TextButton(
-                      onPressed: () => setState(() => _selectedId = 'transfers'),
-                      child: const Text('Transfer'),
-                    ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'POS cash bills, Cash In floats, and payouts will appear here.',
+                    textAlign: TextAlign.center,
+                    style: Theme.of(
+                      context,
+                    ).textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+                  ),
                 ],
               ),
-            ),
-          ],
-
-          const SizedBox(height: 14),
-
-          // KPI Grid (all 5 overview KPI keys gated)
-          GridView.count(
-            crossAxisCount: 2,
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            mainAxisSpacing: 10,
-            crossAxisSpacing: 10,
-            childAspectRatio: 1.48,
-            children: [
-              if (p.can(CashFunctionKeys.expectedBalance))
-                _kpiTile(
-                  context,
-                  title: 'Expected Balance',
-                  value: ModuleFoundation.rupees(data.drawerBalancePaise),
-                  subtitle: open != null
-                      ? 'Limit ${ModuleFoundation.rupees(data.cashLimitPaise)}'
-                      : 'Open register to start',
-                  icon: Icons.account_balance_wallet_outlined,
-                  tint: const Color(0xFF15803D),
-                  onTap: () => setState(() => _selectedId = 'register'),
-                ),
-              if (p.can(CashFunctionKeys.cashInSummary))
-                _kpiTile(
-                  context,
-                  title: 'Cash In / Out',
-                  value: ModuleFoundation.rupees(data.totalCashInPaise),
-                  subtitle: 'Out ${ModuleFoundation.rupees(data.totalCashOutPaise)}',
-                  icon: Icons.compare_arrows_rounded,
-                  tint: cs.primary,
-                  onTap: () => setState(() => _selectedId = 'payments'),
-                ),
-              if (p.can(CashFunctionKeys.currentShiftStatus))
-                _kpiTile(
-                  context,
-                  title: 'Current Shift',
-                  value: shiftCode,
-                  subtitle: open != null
-                      ? '${data.activeDrawerName} · ${data.assignedCashierName ?? 'Active'}'
-                      : '${data.sessions.length} past shifts',
-                  icon: Icons.schedule_rounded,
-                  tint: const Color(0xFF0369A1),
-                  onTap: () => setState(() => _selectedId = 'shifts'),
-                ),
-              if (p.can(CashFunctionKeys.pendingApprovals))
-                _kpiTile(
-                  context,
-                  title: 'Pending Approvals',
-                  value: '${data.totalPendingApprovals}',
-                  subtitle:
-                      '${data.pendingCounts.length} var · ${data.pendingTransfersCount} trf · ${data.pendingHandoversCount} shift',
-                  icon: Icons.pending_actions_rounded,
-                  tint: data.totalPendingApprovals > 0
-                      ? const Color(0xFFB45309)
-                      : cs.secondary,
-                  onTap: () => setState(
-                    () => _selectedId = data.pendingCounts.isNotEmpty
-                        ? 'reconciliation'
-                        : data.pendingTransfersCount > 0
-                        ? 'transfers'
-                        : 'shifts',
-                  ),
-                ),
-              if (p.can(CashFunctionKeys.varianceSummary))
-                _kpiTile(
-                  context,
-                  title: 'Variance Summary',
-                  value:
-                      '${data.totalVariancePaise > 0 ? '+' : ''}${ModuleFoundation.rupees(data.totalVariancePaise)}',
-                  subtitle: data.totalVariancePaise == 0
-                      ? 'Balanced drawer'
-                      : (data.totalVariancePaise > 0 ? 'Net overage' : 'Net shortage'),
-                  icon: Icons.fact_check_outlined,
-                  tint: data.totalVariancePaise == 0
-                      ? const Color(0xFF15803D)
-                      : cs.error,
-                  onTap: () => setState(() => _selectedId = 'reconciliation'),
-                ),
+            )
+          else
+            for (var i = 0; i < visibleItems.length; i++) ...[
+              if (i > 0) const Divider(height: 1, indent: 62),
+              Builder(
+                builder: (_) {
+                  final item = visibleItems[i];
+                  final isIn = item.direction == 'IN';
+                  final color = isIn ? green : cs.error;
+                  return ListTile(
+                    dense: true,
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 2,
+                    ),
+                    onTap: () => _inspectSourceLink(
+                      data,
+                      sourceKind: item.sourceKind,
+                      sourceUid: item.sourceUid,
+                      direction: item.direction,
+                      amountPaise: item.amountPaise,
+                      eventMs: item.timestampMs,
+                      actor: item.actor,
+                      note: item.note,
+                      sessionUid: item.sessionUid,
+                    ),
+                    leading: Container(
+                      width: 36,
+                      height: 36,
+                      decoration: BoxDecoration(
+                        color: color.withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Icon(
+                        isIn
+                            ? Icons.south_west_rounded
+                            : Icons.north_east_rounded,
+                        color: color,
+                        size: 18,
+                      ),
+                    ),
+                    title: Text(
+                      item.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 13.5,
+                      ),
+                    ),
+                    subtitle: Text(
+                      item.subtitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: cs.onSurfaceVariant,
+                      ),
+                    ),
+                    trailing: Text(
+                      '${isIn ? '+' : '-'}${ModuleFoundation.rupees(item.amountPaise)}',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w800,
+                        fontSize: 13.5,
+                        color: color,
+                      ),
+                    ),
+                  );
+                },
+              ),
             ],
-          ),
+        ],
+      ),
+    );
+  }
 
-          const SizedBox(height: 16),
+  Widget _buildCashFlowSummaryCard(CashSnapshot data) {
+    final cs = Theme.of(context).colorScheme;
+    final open = data.openSession;
+    const green = Color(0xFF15803D);
+
+    var posCashInPaise = 0;
+    for (final py in data.payments) {
+      if (py['direction'] == 'IN') {
+        posCashInPaise += ModuleFoundation.number(py['amount_paise']);
+      }
+    }
+    var manualCashInPaise = 0;
+    var manualInCount = 0;
+    for (final e in data.entries) {
+      if (e['direction'] == 'IN') {
+        manualCashInPaise += ModuleFoundation.number(e['amount_paise']);
+        manualInCount++;
+      }
+    }
+    final netFlowPaise = data.totalCashInPaise - data.totalCashOutPaise;
+
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: cs.surface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: cs.outlineVariant.withValues(alpha: 0.55)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
           Row(
             children: [
+              Icon(Icons.analytics_outlined, size: 18, color: cs.primary),
+              const SizedBox(width: 8),
               Text(
-                'Recent Drawer Movements',
+                'Cash Flow Breakdown',
                 style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                  fontWeight: FontWeight.w700,
+                  fontWeight: FontWeight.w800,
                 ),
               ),
-              const Spacer(),
-              if (p.can(CashFunctionKeys.dailyCashBook))
-                TextButton(
-                  onPressed: () => setState(() => _selectedId = 'audit'),
-                  child: const Text('Full Cash Book'),
+            ],
+          ),
+          const Divider(height: 18),
+          _flowMetricRow(
+            'Opening Float',
+            open != null
+                ? ModuleFoundation.rupees(
+                    ModuleFoundation.number(open['opening_paise']),
+                  )
+                : '— (Closed)',
+            valueColor: cs.onSurfaceVariant,
+          ),
+          _flowMetricRow(
+            'POS Cash Sales (${data.payments.length})',
+            '+${ModuleFoundation.rupees(posCashInPaise)}',
+            valueColor: posCashInPaise > 0 ? green : cs.onSurfaceVariant,
+          ),
+          _flowMetricRow(
+            'Drawer Cash In ($manualInCount)',
+            '+${ModuleFoundation.rupees(manualCashInPaise)}',
+            valueColor: manualCashInPaise > 0 ? green : cs.onSurfaceVariant,
+          ),
+          _flowMetricRow(
+            'Payouts & Transfers',
+            '-${ModuleFoundation.rupees(data.totalCashOutPaise)}',
+            valueColor:
+                data.totalCashOutPaise > 0 ? cs.error : cs.onSurfaceVariant,
+          ),
+          const Divider(height: 16),
+          _flowMetricRow(
+            'Net Cash Flow',
+            '${netFlowPaise >= 0 ? '+' : '-'}${ModuleFoundation.rupees(netFlowPaise.abs())}',
+            valueColor: netFlowPaise >= 0 ? green : cs.error,
+            bold: true,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _flowMetricRow(
+    String label,
+    String value, {
+    required Color valueColor,
+    bool bold = false,
+  }) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 4),
+    child: Row(
+      children: [
+        Expanded(
+          child: Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: bold ? 13 : 12.5,
+              fontWeight: bold ? FontWeight.w800 : FontWeight.w500,
+            ),
+          ),
+        ),
+        Text(
+          value,
+          style: TextStyle(
+            fontSize: bold ? 14 : 12.5,
+            fontWeight: bold ? FontWeight.w800 : FontWeight.w700,
+            color: valueColor,
+          ),
+        ),
+      ],
+    ),
+  );
+
+  Widget _buildWorkspacesCard(CashSnapshot data) {
+    final cs = Theme.of(context).colorScheme;
+    final otherTabs = _visibleTabs(
+      data.policy,
+    ).where((t) => t.id != 'overview').toList(growable: false);
+    if (otherTabs.isEmpty) return const SizedBox.shrink();
+
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: cs.surface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: cs.outlineVariant.withValues(alpha: 0.55)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.grid_view_rounded, size: 18, color: cs.primary),
+              const SizedBox(width: 8),
+              Text(
+                'Cash Workspaces',
+                style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final tab in otherTabs)
+                ActionChip(
+                  avatar: Icon(tab.icon, size: 16, color: cs.primary),
+                  label: Text(tab.title),
+                  onPressed: () => setState(() => _selectedId = tab.id),
                 ),
             ],
           ),
-          if (data.entries.isEmpty)
-            _emptyCard('No cash movements yet. Open a register and post Cash In or Payouts.')
-          else
-            for (final e in data.entries.take(6)) _entryCard(data, e),
         ],
       ),
     );
@@ -875,61 +1359,94 @@ class _CashPageState extends State<CashPage> {
 
   Widget _kpiTile(
     BuildContext context, {
+    required String id,
     required String title,
     required String value,
     required String subtitle,
     required IconData icon,
     required Color tint,
+    Color? valueColor,
     VoidCallback? onTap,
-  }) => InkWell(
-    onTap: onTap,
-    borderRadius: BorderRadius.circular(14),
-    child: Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: tint.withValues(alpha: 0.08),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: tint.withValues(alpha: 0.22)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          Row(
-            children: [
-              Icon(icon, size: 18, color: tint),
-              const SizedBox(width: 6),
-              Expanded(
-                child: Text(
-                  title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                    fontWeight: FontWeight.w700,
+  }) {
+    final cs = Theme.of(context).colorScheme;
+    return InkWell(
+      key: ValueKey('cash-kpi-$id'),
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(16),
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(13, 11, 13, 11),
+        decoration: BoxDecoration(
+          color: Color.alphaBlend(tint.withValues(alpha: 0.04), cs.surface),
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: tint.withValues(alpha: 0.22)),
+          boxShadow: [
+            BoxShadow(
+              color: cs.shadow.withValues(alpha: 0.03),
+              blurRadius: 8,
+              offset: const Offset(0, 2),
+            ),
+          ],
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Row(
+              children: [
+                Container(
+                  width: 30,
+                  height: 30,
+                  decoration: BoxDecoration(
+                    color: tint.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(9),
+                  ),
+                  child: Icon(icon, size: 17, color: tint),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                      fontWeight: FontWeight.w700,
+                      color: cs.onSurfaceVariant,
+                    ),
                   ),
                 ),
-              ),
-            ],
-          ),
-          Text(
-            value,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: Theme.of(context).textTheme.titleMedium?.copyWith(
-              fontWeight: FontWeight.w800,
-              color: tint,
+                Icon(
+                  Icons.chevron_right_rounded,
+                  size: 16,
+                  color: cs.outline,
+                ),
+              ],
             ),
-          ),
-          Text(
-            subtitle,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: Theme.of(context).textTheme.labelSmall,
-          ),
-        ],
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerLeft,
+              child: Text(
+                value,
+                maxLines: 1,
+                style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                  fontWeight: FontWeight.w800,
+                  color: valueColor ?? tint,
+                  fontSize: 21,
+                ),
+              ),
+            ),
+            Text(
+              subtitle,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                color: cs.onSurfaceVariant,
+              ),
+            ),
+          ],
+        ),
       ),
-    ),
-  );
+    );
+  }
 
   // ── 2. REGISTER TAB ───────────────────────────────────────────────────────
 

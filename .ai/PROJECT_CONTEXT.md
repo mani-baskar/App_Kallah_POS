@@ -1,4 +1,23 @@
 
+## 2026-12-06 — Cash Handling Overview UI Redesign
+
+**Problem (from Windows/wide screenshot):**
+- `_buildOverviewTab` in `lib/features/cash/cash_page.dart` previously used `GridView.count(crossAxisCount: 2, childAspectRatio: 1.48)`, stretching each KPI card to ~380–500px tall on desktop/tablet screens with vast empty pastel space and clipping the remaining KPIs and activity below the fold.
+- `Cash In / Out` used `cs.primary` (red in the crimson theme), coloring positive `Cash In` totals red.
+- `Recent Drawer Movements` rendered only `fin_cash_entries`, omitting confirmed POS cash bills (`data.payments`) that were already included in `totalCashInPaise`.
+
+**Changes:**
+- `lib/features/cash/cash_page.dart`:
+  - Replaced `_buildOverviewTab` and `_kpiTile` with a responsive `LayoutBuilder` layout (`isWide >= 680`, `isSplit >= 900`) preserving all 38 `CashFunctionKeys` gates.
+  - Added a compact Shift & Register Hero card showing `activeDrawerName`, shift/frozen/closed badge, branch/cashier/open timestamp, and inline actions (`Open Register`, `Cash Book`, `Cash In`, `Record Payment`, `Transfer`, `Close Shift`).
+  - Changed the KPI grid to fixed-height cards (`mainAxisExtent: 118`, 2–5 responsive columns) with crisp surface styling, semantic emerald green styling for `Cash In / Out`, and ValueKeys (`cash-kpi-<id>`).
+  - Added unified `Recent Cash Activity` merging `data.entries` and confirmed POS cash `data.payments` sorted descending by timestamp (`POS Cash Sale` + tap-to-inspect source links), paired alongside `Cash Flow Breakdown` and `Cash Workspaces` quick-jump chips in a 2-column split on wide screens.
+- `test/cash_module_test.dart`: Added `testWidgets` layout & POS cash sale activity test verifying zero exceptions at `1280×800` and `390×844` and KPI height `<= 130`.
+
+**Verification:**
+- `flutter analyze --no-fatal-infos --no-fatal-warnings lib/features/cash/cash_page.dart test/cash_module_test.dart`: **No issues found**.
+- `flutter test test/cash_module_test.dart`: **4/4 passed**.
+
 ## 2026-12-06 — Synchronous R2 Publish (`rclone`) & 1-Minute App Update Poll
 
 **Root Cause of Unseen `1.2.1+6` Build on R2 & Emulators:**
