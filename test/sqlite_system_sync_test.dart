@@ -301,6 +301,25 @@ class _ActivationRouteStore extends SecureDeviceStore {
 void main() {
   setUpAll(sqfliteFfiInit);
 
+  test('Local DEV transport preserves canonical identity and rejects other sectors', () {
+    final canonical = AppEnvironment.approvedBase(KallahDbEnv.dev);
+    const local = 'https://192.168.1.20:8443/dev';
+    expect(AppEnvironment.debugTransportBase(canonical, local, debug: true),
+        Uri.parse(local));
+    expect(AppEnvironment.debugTransportBase(canonical, local, debug: false), canonical);
+    for (final env in [KallahDbEnv.tst, KallahDbEnv.prd]) {
+      expect(() => AppEnvironment.debugTransportBase(
+          AppEnvironment.approvedBase(env), local, debug: true), throwsStateError);
+    }
+    for (final bad in ['http://192.168.1.20:8443/dev',
+        'https://example.com:8443/dev', 'https://192.168.1.20:8443/prd',
+        'https://192.168.1.20:8443/dev?x=1']) {
+      expect(() => AppEnvironment.debugTransportBase(canonical, bad, debug: true),
+          throwsFormatException);
+    }
+    expect(AppEnvironment.approvedBase(KallahDbEnv.dev), canonical);
+  });
+
   test(
     'Write leases tolerate small signed clock drift and reject unsafe claims',
     () async {

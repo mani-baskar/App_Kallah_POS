@@ -1,3 +1,8 @@
+
+## 2026-12-06 — Local DEV API transport (owner approved)
+
+Debug builds may set KALLAH_LOCAL_DEV_URL=https://<private IPv4>:8443/dev and KALLAH_LOCAL_DEV_CA_B64 to a trusted local HTTPS CA. AppEnvironment keeps the canonical hosted activation/session identity, maps only canonical DEV requests to the local transport at endpoint creation, rejects non-DEV in local mode, and locks profile/release endpoint origins to api.kallah.in. No certificate validation bypass. Switching back requires restarting with the hosting debug build (omit the local defines); do not reset SQLite or activation. Existing legacy/unmarked activation is not supported in local mode; use an LD test device. Real local DEV API, remote MySQL TLS, Flutter execution and device sync acceptance are pending. No hosting deploy or database changes.
+
 # KALLAH POS — Project Context & Decisions
 
 ## 2026-12-05 — Integration test recovery and mobile acceptance

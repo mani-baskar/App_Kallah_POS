@@ -65,7 +65,40 @@ abstract final class AppEnvironment {
     KallahDbEnv.prd => _root.replace(path: '/prd'),
   };
 
+  // Debug transport is deliberately separate from persisted activation identity.
+  static const _localUrl = String.fromEnvironment('KALLAH_LOCAL_DEV_URL');
+  static bool get localDevEnabled => kDebugMode && _localUrl.isNotEmpty;
+
+  @visibleForTesting
+  static Uri debugTransportBase(Uri canonical, String raw, {required bool debug}) {
+    if (!debug || raw.isEmpty) return canonical;
+    if (canonical != approvedBase(KallahDbEnv.dev)) {
+      throw StateError('Local API mode requires a marked DEV activation');
+    }
+    final local = Uri.parse(raw);
+    final parts = local.host.split('.');
+    final octets = parts.map(int.tryParse).toList();
+    final validIp = parts.length == 4 &&
+        octets.every((n) => n != null && n >= 0 && n <= 255);
+    final privateIp = validIp && (
+        local.host == '127.0.0.1' || octets[0] == 10 ||
+        (octets[0] == 172 && octets[1]! >= 16 && octets[1]! <= 31) ||
+        (octets[0] == 192 && octets[1] == 168));
+    if (local.scheme != 'https' || !privateIp || !local.hasPort ||
+        local.port < 1024 || local.port > 65535 || local.path != '/dev' ||
+        local.userInfo.isNotEmpty || local.hasQuery || local.hasFragment) {
+      throw const FormatException('Local DEV requires a private IPv4 HTTPS /dev URL');
+    }
+    return local;
+  }
+
   static Uri activationBase(KallahDbEnv? environment) {
+    if (localDevEnabled) {
+      if (environment != KallahDbEnv.dev) {
+        throw StateError('Local API mode accepts LD licenses only');
+      }
+      return approvedBase(KallahDbEnv.dev);
+    }
     if (environment == null || legacyBaseUri == _root ||
         legacyBaseUri == approvedBase(environment)) {
       return legacyBaseUri;
@@ -145,10 +178,15 @@ abstract final class AppEnvironment {
         )) {
       throw const FormatException('Invalid KALLAH API endpoint');
     }
-    final prefix = base.path.endsWith('/')
-        ? base.path.substring(0, base.path.length - 1)
-        : base.path;
-    return base.replace(path: '$prefix${relative.path}', queryParameters: query);
+    if (!kDebugMode && (base.host != _root.host || base.port != 443 ||
+        !['', '/', '/dev', '/tst', '/prd'].contains(base.path))) {
+      throw const FormatException('Release API must use the approved hosting origin');
+    }
+    final transport = debugTransportBase(base, _localUrl, debug: kDebugMode);
+    final prefix = transport.path.endsWith('/')
+        ? transport.path.substring(0, transport.path.length - 1)
+        : transport.path;
+    return transport.replace(path: '$prefix${relative.path}', queryParameters: query);
   }
 
   static Future<http.Response> send(
