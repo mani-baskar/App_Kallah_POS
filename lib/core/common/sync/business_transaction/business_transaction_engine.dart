@@ -590,6 +590,20 @@ class BusinessTransactionEngine {
 
   bool get compatible => replica?.domains.isNotEmpty == true;
 
+  Future<Set<String>> pendingUnavailableDomains(Set<String> enabled) async {
+    final db = await database.open();
+    final rows = await db.rawQuery(
+      'SELECT DISTINCT c.aggregate_kind FROM syn_replica_commands c '
+      'JOIN org_branches b USING(branch_id) WHERE b.tenant_uid=? AND b.branch_uid=? '
+      "AND c.installation_uid=? AND c.state='PENDING' AND c.deleted_at_ms IS NULL",
+      [database.tenantUid, database.branchUid, replica?.installation],
+    );
+    return rows
+        .map((r) => r['aggregate_kind'] as String)
+        .toSet()
+        .difference(enabled);
+  }
+
   /// Reserve the next causal revision without advancing the applied pull cursor.
   /// An APPLIED command or an earlier offline command consumes one revision;
   /// a conflict needs reconciliation before another edit can be queued.
@@ -895,7 +909,16 @@ class BusinessTransactionEngine {
               [session.branchUid, session.deviceUid, receipt.operation],
             );
           }
+          if (updated == 1 && receipt.status == 'APPLIED') {
+            await ModuleDomainAdapter.acknowledgeCommand(
+              txn,
+              branch: branch,
+              tenantUid: session.tenantUid!,
+              command: row,
+            );
+          }
         });
+        if (receipt.status == 'APPLIED') onDataApplied?.call();
       }
     }
     if (stream == null || !active()) return pushed && active();
@@ -958,13 +981,15 @@ class BusinessTransactionEngine {
           whereArgs: [session.branchUid],
           limit: 1,
         );
-        if (unsettled.isNotEmpty || legacy.isNotEmpty) {
+        if ((snapshot.changes == null && unsettled.isNotEmpty) ||
+            legacy.isNotEmpty) {
           throw const ReplicaHold('snapshot_blocked_by_local_work');
         }
       });
 
-      // Valid independent records remain readable while a damaged financial
-      // projection is held. Never acknowledge a recovery image with gaps.
+      // Itemized recovery checks each proposal below. An unrelated offline
+      // command must not stop fresh records from other devices being readable.
+      // Never acknowledge a recovery image with gaps.
       final oldEpoch = await db.query(
         'syn_replica_checkpoints',
         columns: ['record_uid'],
@@ -1069,7 +1094,8 @@ class BusinessTransactionEngine {
           whereArgs: [session.branchUid],
           limit: 1,
         );
-        if (unsettled.isNotEmpty || legacy.isNotEmpty) {
+        if ((snapshot.changes == null && unsettled.isNotEmpty) ||
+            legacy.isNotEmpty) {
           throw const ReplicaHold('snapshot_blocked_by_local_work');
         }
         final marker = await _beginApply(txn, stream, session);
@@ -1158,7 +1184,7 @@ class BusinessTransactionEngine {
             final proposals = await txn.query(
               'syn_replica_commands',
               columns: ['record_uid'],
-              where: "branch_id=? AND aggregate_kind=? AND aggregate_uid=? AND state IN ('PENDING','CONFLICT','REJECTED')",
+              where: "branch_id=? AND aggregate_kind=? AND aggregate_uid=? AND state!='APPLIED' AND deleted_at_ms IS NULL",
               whereArgs: identityArgs,
               limit: 1,
             );
@@ -2686,13 +2712,21 @@ class InventoryBusinessCommand implements LocalBusinessCommand {
   /// A retry binds to the original persisted graph, never to today's rows.
   /// The intent and all command metadata still have to match exactly.
   void restoreCapturedBody(String storedBody, String storedHash) {
-    if (_onCapture == null) return;
     final decoded = jsonDecode(storedBody);
     if (decoded is! Map<String, dynamic>) {
       throw StateError('Invalid persisted canonical command.');
     }
     final graph = decoded.remove('canonical_graph');
+    decoded.remove('local_receipt_rows');
     final intent = jsonDecode(_intentBody) as Map<String, dynamic>;
+    if (_onCapture == null) {
+      if (jsonEncode(decoded) != jsonEncode(intent) ||
+          KallahCrypto.sha256Hex(utf8.encode(storedBody)) != storedHash) {
+        throw StateError('Operation UID already belongs to another command');
+      }
+      _canonicalBody = storedBody;
+      return;
+    }
     if (graph is! Map ||
         graph['version'] != 1 ||
         graph['intent_hash'] !=
@@ -2713,7 +2747,32 @@ class InventoryBusinessCommand implements LocalBusinessCommand {
   Future<void> writeAggregateAndAudit(Transaction txn, int branch) async {
     await _onWrite(txn, branch);
     final capture = _onCapture;
-    if (capture == null) return;
+    if (capture == null) {
+      final root = ModuleDomainAdapter.typedReceiptRoots[domain];
+      if (root != null) {
+        final rows = await ModuleDomainAdapter.prepareReceiptRows(
+          txn,
+          branch: branch,
+          rows: [
+            {'table': root.$1, 'uid_col': root.$2, 'uid_val': aggregate},
+          ],
+        );
+        if (rows.isNotEmpty) {
+          _canonicalBody = jsonEncode({
+            ...jsonDecode(_intentBody) as Map<String, dynamic>,
+            'local_receipt_rows': rows,
+          });
+        }
+      }
+      return;
+    }
+    // The v2 marker suppresses legacy INSERT/UPDATE capture and its dirty
+    // trigger. Stamp the saved source explicitly before freezing its graph.
+    await ModuleDomainAdapter.prepareReceiptRows(
+      txn,
+      branch: branch,
+      rows: await capture(txn, branch),
+    );
     _canonicalBody = capturedBody(_intentBody, await capture(txn, branch));
   }
 
@@ -2767,6 +2826,252 @@ class InventoryBusinessCommand implements LocalBusinessCommand {
 abstract final class ModuleDomainAdapter {
   static const maxGraphRows = 512;
   static const maxGraphBytes = 512 * 1024;
+
+  static const typedReceiptRoots = <String, (String, String)>{
+    'inv_unit': ('mst_units', 'unit_uid'),
+    'inv_category': ('mst_categories', 'category_uid'),
+    'inv_product': ('mst_items', 'item_uid'),
+    'inv_branch_item': ('mst_branch_items', 'branch_item_uid'),
+    'inv_stock_movement': ('inv_stock_movements', 'movement_uid'),
+    'inv_unit_conversion': ('mst_unit_conversions', 'record_uid'),
+    'inv_stock_reservation': ('inv_stock_reservations', 'record_uid'),
+    'inv_stock_cost': ('inv_stock_cost_entries', 'record_uid'),
+    'customer': ('mst_parties', 'party_uid'),
+    'work_items': ('ops_work_items', 'record_uid'),
+  };
+
+  static String _receiptDigest(Map<String, Object?> row) {
+    final keys = row.keys.where((k) => k != 'sync_status').toList()..sort();
+    return KallahCrypto.sha256Hex(
+      utf8.encode(jsonEncode({for (final key in keys) key: row[key]})),
+    );
+  }
+
+  /// Local receipt metadata is bound by the command hash. The API ignores
+  /// these metadata fields; they do not authorize a write or advance a cursor.
+  static Future<List<Map<String, Object?>>> prepareReceiptRows(
+    Transaction txn, {
+    required int branch,
+    required List<Map<String, Object?>> rows,
+  }) async {
+    if (rows.length > maxGraphRows)
+      throw const FormatException('Too many receipt rows');
+    final tenant =
+        (await txn.query(
+              'org_branches',
+              columns: ['tenant_uid'],
+              where: 'branch_id=?',
+              whereArgs: [branch],
+            )).single['tenant_uid']
+            as String;
+    final result = <Map<String, Object?>>[];
+    for (final entry in rows) {
+      final table = entry['table'];
+      final uidColumn = entry['uid_col'];
+      final uid = entry['uid_val'];
+      if (table is! String ||
+          uidColumn is! String ||
+          uid is! String ||
+          SyncPolicy.tables[table]?.kind != TableClass.business ||
+          !(_uidColumn(table) == uidColumn ||
+              typedReceiptRoots.values.any(
+                (root) => root.$1 == table && root.$2 == uidColumn,
+              ))) {
+        throw const FormatException('Unregistered local receipt source');
+      }
+      final source = await txn.query(
+        table,
+        where: '$uidColumn=?',
+        whereArgs: [uid],
+      );
+      if (source.length != 1)
+        throw StateError('Saved receipt source is missing');
+      await _requireSourceScope(txn, table, source.single, branch, tenant);
+      // v7 operational tables track record_version/modified_at_ms and derive
+      // sync state from their command; only legacy tables have row metadata.
+      if (source.single['sync_status'] is! String ||
+          source.single['row_version'] is! int ||
+          source.single['last_updated'] is! int)
+        continue;
+      final now = DateTime.now().millisecondsSinceEpoch;
+      final previous = source.single['last_updated'] as int;
+      await txn.update(
+        table,
+        {
+          'sync_status': 'NOT_SYNCED',
+          'row_version': (source.single['row_version'] as int) + 1,
+          'last_updated': now > previous ? now : previous + 1,
+        },
+        where: '$uidColumn=?',
+        whereArgs: [uid],
+      );
+      final saved = (await txn.query(
+        table,
+        where: '$uidColumn=?',
+        whereArgs: [uid],
+      )).single;
+      result.add({
+        'table': table,
+        'uid_col': uidColumn,
+        'uid_val': uid,
+        'row_version': saved['row_version'],
+        'digest': _receiptDigest(saved),
+      });
+    }
+    return result;
+  }
+
+  /// A server receipt acknowledges only the immutable rows sent with that
+  /// operation. Later local edits (including another root sharing a child)
+  /// keep their dirty status. Receipt and row metadata commit atomically.
+  static Future<void> acknowledgeCommand(
+    Transaction txn, {
+    required int branch,
+    required String tenantUid,
+    required Map<String, Object?> command,
+  }) async {
+    final body = jsonDecode(command['command_body'] as String);
+    final graph = body is Map ? body['canonical_graph'] : null;
+    final localRows = body is Map ? body['local_receipt_rows'] : null;
+    final graphRows =
+        graph is Map && graph['version'] == 1 && graph['rows'] is List
+        ? graph['rows'] as List
+        : const [];
+    if (graphRows.isEmpty && localRows is! List) return;
+    final branchUid = (await txn.query(
+      'org_branches',
+      columns: ['branch_uid'],
+      where: 'branch_id=? AND tenant_uid=?',
+      whereArgs: [branch, tenantUid],
+    )).single['branch_uid'];
+    final domain = command['aggregate_kind'] as String;
+    final pending = await txn.query(
+      'syn_replica_commands',
+      columns: ['aggregate_kind', 'aggregate_uid', 'command_body'],
+      where: "branch_id=? AND state!='APPLIED' AND deleted_at_ms IS NULL",
+      whereArgs: [branch],
+      limit: 10001,
+    );
+    if (pending.length > 10000) return;
+    final blocked = <String>{};
+    for (final other in pending) {
+      final otherBody = jsonDecode(other['command_body'] as String);
+      final otherGraph = otherBody is Map ? otherBody['canonical_graph'] : null;
+      if (otherGraph is Map && otherGraph['rows'] is List) {
+        for (final row in otherGraph['rows'] as List) {
+          if (row is Map) blocked.add('${row['table']}:${row['uid_val']}');
+        }
+      }
+      final otherRows = otherBody is Map
+          ? otherBody['local_receipt_rows']
+          : null;
+      if (otherRows is List) {
+        for (final row in otherRows) {
+          if (row is Map) blocked.add('${row['table']}:${row['uid_val']}');
+        }
+      }
+    }
+    if (localRows is List) {
+      final root = typedReceiptRoots[domain];
+      for (final entry in localRows) {
+        if (entry is! Map ||
+            root == null ||
+            entry['table'] != root.$1 ||
+            entry['uid_col'] != root.$2 ||
+            entry['uid_val'] != command['aggregate_uid'] ||
+            blocked.contains('${root.$1}:${entry['uid_val']}') ||
+            pending.any(
+              (p) =>
+                  p['aggregate_kind'] == domain &&
+                  p['aggregate_uid'] == command['aggregate_uid'],
+            ))
+          continue;
+        final source = await txn.query(
+          root.$1,
+          where: '${root.$2}=?',
+          whereArgs: [entry['uid_val']],
+        );
+        if (source.length != 1 ||
+            source.single['row_version'] != entry['row_version'] ||
+            _receiptDigest(source.single) != entry['digest'])
+          continue;
+        await _requireSourceScope(
+          txn,
+          root.$1,
+          source.single,
+          branch,
+          tenantUid,
+        );
+        final legacy = await txn.query(
+          'syn_queue',
+          columns: ['id'],
+          where: "branch_uid=? AND direction='PUSH' AND status!='SYNCED' AND table_name=? AND record_uid=?",
+          whereArgs: [branchUid, root.$1, entry['uid_val']],
+          limit: 1,
+        );
+        if (legacy.isNotEmpty) continue;
+        await txn.update(
+          root.$1,
+          {'sync_status': 'SYNCED'},
+          where: '${root.$2}=? AND row_version=?',
+          whereArgs: [entry['uid_val'], entry['row_version']],
+        );
+      }
+    }
+    for (final entry in graphRows) {
+      if (entry is! Map) continue;
+      final table = entry['table'];
+      final uid = entry['uid_val'];
+      if (table is! String ||
+          uid is! String ||
+          entry['uid_col'] != _uidColumn(table) ||
+          entry['row'] is! Map ||
+          blocked.contains('$table:$uid') ||
+          !(_relationshipTables[domain]?.contains(table) == true ||
+              _operationalTables[domain]?.contains(table) == true))
+        continue;
+      if (pending.any(
+        (p) =>
+            p['aggregate_kind'] == domain &&
+            p['aggregate_uid'] == command['aggregate_uid'],
+      ))
+        continue;
+      final legacy = await txn.query(
+        'syn_queue',
+        columns: ['id'],
+        where: "branch_uid=? AND direction='PUSH' AND status!='SYNCED' AND table_name=? AND record_uid=?",
+        whereArgs: [branchUid, table, uid],
+        limit: 1,
+      );
+      if (legacy.isNotEmpty) continue;
+      final current = await captureRows(
+        txn,
+        branch: branch,
+        tenantUid: tenantUid,
+        domain: domain,
+        table: table,
+        where: '${_uidColumn(table)}=?',
+        whereArgs: [uid],
+      );
+      if (current.length != 1) continue;
+      final sent = entry['row'] as Map;
+      final saved = current.single['row'] as Map;
+      if (saved['sync_status'] is! String || saved['row_version'] is! int)
+        continue;
+      // sync_status can already have changed through another successful ACK.
+      if (sent.length != saved.length ||
+          sent.entries.any(
+            (e) => e.key != 'sync_status' && saved[e.key] != e.value,
+          ))
+        continue;
+      await txn.update(
+        table,
+        {'sync_status': 'SYNCED'},
+        where: '${_uidColumn(table)}=? AND row_version=?',
+        whereArgs: [uid, saved['row_version']],
+      );
+    }
+  }
 
   static const _graphReferences = <String, (String, String, String)>{
     'customer_id': ('mst_parties', 'party_uid', 'customer_uid'),

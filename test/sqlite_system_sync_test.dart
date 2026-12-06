@@ -1,4 +1,8 @@
 import 'package:app_kallah_pos/core/common/sync/infrastructure/infrastructure_engine.dart';
+import 'package:app_kallah_pos/core/common/controlling/controlling_engine.dart';
+
+import 'dart:async';
+
 import 'package:app_kallah_pos/core/config/app_environment.dart';
 import 'package:app_kallah_pos/core/common/notification/notification_engine.dart';
 import 'dart:convert';
@@ -105,8 +109,13 @@ class _TestReplica implements BusinessReplica {
   final domains = {'test-domain'};
   @override
   Set<String> domainsForPage(String page) =>
-      page == 'page:inventory' ? domains : {};
+      pageStreams.contains(page) ? domains : {};
+  final pageStreams = {'page:inventory'};
+  bool failInventoryPage = false;
   bool wrongBranch = false, lostReceipt = true;
+  String receiptStatus = 'APPLIED';
+  Future<void> Function()? beforeReceipt;
+  final pulls = <String>[];
   final sent = <String>[];
   final acknowledgements = <(String, int)>[];
   @override
@@ -117,10 +126,11 @@ class _TestReplica implements BusinessReplica {
     sent.add(row['record_uid'] as String);
     if (lostReceipt)
       throw StateError('Test lost connection after server commit');
+    await beforeReceipt?.call();
     return (
       operation: sent.last,
       hash: row['request_hash'] as String,
-      status: 'APPLIED',
+      status: receiptStatus,
     );
   }
 
@@ -129,37 +139,44 @@ class _TestReplica implements BusinessReplica {
     ActivationSession session,
     String stream,
     int after,
-  ) async => (
-    epoch: epoch,
-    stream: stream,
-    after: after,
-    more: false,
-    changes: after > 0
-        ? <ReplicaChange>[]
-        : [
-            (
-              sequence: 1,
-              domain: 'test-domain',
-              aggregateUid: 'record',
-              baseRevision: 0,
-              revision: 1,
-              tenantUid: session.tenantUid!,
-              branchUid: session.branchUid!,
-              aggregate: <String, Object?>{},
-            ),
-            if (wrongBranch)
+  ) async {
+    pulls.add(stream);
+    if (failInventoryPage && stream == 'page:inventory') {
+      throw TimeoutException('Synthetic page timeout');
+    }
+    return (
+      epoch: epoch,
+      stream: stream,
+      after: after,
+      more: false,
+      changes: after > 0
+          ? <ReplicaChange>[]
+          : [
               (
-                sequence: 2,
+                sequence: 1,
                 domain: 'test-domain',
                 aggregateUid: 'record',
                 baseRevision: 0,
                 revision: 1,
                 tenantUid: session.tenantUid!,
-                branchUid: 'other',
+                branchUid: session.branchUid!,
                 aggregate: <String, Object?>{},
               ),
-          ],
-  );
+              if (wrongBranch)
+                (
+                  sequence: 2,
+                  domain: 'test-domain',
+                  aggregateUid: 'record',
+                  baseRevision: 0,
+                  revision: 1,
+                  tenantUid: session.tenantUid!,
+                  branchUid: 'other',
+                  aggregate: <String, Object?>{},
+                ),
+            ],
+    );
+  }
+
   @override
   Future<void> apply(Transaction txn, int branch, ReplicaChange change) async {
     await txn.insert('sys_audit_events', {
@@ -255,6 +272,16 @@ class _RecoveryReplica extends _TestReplica implements SnapshotRecovery {
   }
 }
 
+class _SalesReceiptReplica extends _TestReplica {
+  @override
+  Set<String> get domains => {'sales_document'};
+}
+
+class _TypedReceiptReplica extends _TestReplica {
+  @override
+  Set<String> get domains => {'inv_unit'};
+}
+
 class _ActivationRouteStore extends SecureDeviceStore {
   ActivationSession? record;
 
@@ -273,6 +300,449 @@ class _ActivationRouteStore extends SecureDeviceStore {
 
 void main() {
   setUpAll(sqfliteFfiInit);
+
+  test(
+    'Write leases tolerate small signed clock drift and reject unsafe claims',
+    () async {
+      final now = DateTime.now().millisecondsSinceEpoch;
+      var ahead = 800;
+      var expired = false;
+      var device = '42';
+      final authority = WriteLeaseAuthority(
+        'installation',
+        (_) async => (
+          tenant: 'test-tenant',
+          branch: 'test-branch',
+          device: device,
+          installation: 'installation',
+          actor: '101',
+          purpose: 'business_write',
+          revision: 'policy',
+          keyId: 'key',
+          issued: now + ahead,
+          serverTime: now + ahead,
+          expires: expired ? now - 1 : now + 86400000,
+          functions: {'sales.billing.create'},
+        ),
+      );
+      Future<VerifiedWriteLease> validate() => authority.validate(
+        'verified-by-test-authority',
+        'test-tenant',
+        'test-branch',
+        '42',
+      );
+      expect((await validate()).actor, '101');
+      ahead = 6 * 60000;
+      await expectLater(validate(), throwsStateError);
+      ahead = 0;
+      expired = true;
+      await expectLater(validate(), throwsStateError);
+      expired = false;
+      device = '43';
+      await expectLater(validate(), throwsStateError);
+    },
+  );
+
+  test('APPLIED graph receipts clear only unchanged owned bill rows', () async {
+    final folder = Directory.systemTemp.createTempSync('kallah_bill_ack_');
+    final database = await _createDatabase(folder);
+    addTearDown(() async {
+      await database.close();
+      folder.deleteSync(recursive: true);
+    });
+    final db = await database.open();
+    final branch = (await db.query('org_branches')).single['branch_id'] as int;
+    await db.insert('pos_sales', {
+      'sale_uid': 'bill',
+      'branch_id': branch,
+      'sale_no': 'TEST-BILL',
+      'status': 'DRAFT',
+      'created_at_ms': 1,
+    });
+    // Production v2 commits suppress the old queue while capturing the graph.
+    await db.delete('syn_queue');
+    final replica = _SalesReceiptReplica()..lostReceipt = false;
+    final session = ActivationSession(
+      username: 'fixture',
+      licenseKey: 'fixture',
+      deviceKey: 'fixture',
+      databaseKey: 'fixture',
+      tenantUid: 'test-tenant',
+      branchUid: 'test-branch',
+      deviceUid: '42',
+      accessToken: 'fixture',
+      expiresAt: DateTime.now().add(const Duration(days: 1)),
+    );
+    final engine = BusinessTransactionEngine(
+      database,
+      () async => session,
+      replica: replica,
+    );
+    Future<void> queue(int n) async {
+      await db.transaction((txn) async {
+        final rows = await ModuleDomainAdapter.captureRows(
+          txn,
+          branch: branch,
+          tenantUid: 'test-tenant',
+          domain: 'sales_document',
+          table: 'pos_sales',
+          where: 'sale_uid=?',
+          whereArgs: ['bill'],
+        );
+        final body = InventoryBusinessCommand.capturedBody(
+          '{"action":"upsert"}',
+          rows,
+        );
+        await txn.insert('syn_replica_commands', {
+          'branch_id': branch,
+          'record_uid': 'op-$n',
+          'installation_uid': 'installation',
+          'local_seq': n,
+          'aggregate_kind': 'sales_document',
+          'aggregate_uid': 'bill',
+          'base_revision': n - 1,
+          'actor_uid': '101',
+          'policy_revision': 'policy',
+          'function_key': 'sales.billing.create',
+          'command_body': body,
+          'request_hash': KallahCrypto.sha256Hex(utf8.encode(body)),
+          'state': 'PENDING',
+          'modified_at_ms': n,
+        });
+      });
+    }
+
+    Future<String> status() async =>
+        (await db.query('pos_sales')).single['sync_status'] as String;
+    await queue(1);
+    replica.lostReceipt = true;
+    await expectLater(
+      engine.run(active: () => true, push: true),
+      throwsStateError,
+    );
+    expect(await status(), 'NOT_SYNCED');
+    replica.lostReceipt = false;
+    replica.beforeReceipt = () async {
+      await db.update(
+        'pos_sales',
+        {'sale_no': 'EDITED-DURING-UPLOAD'},
+        where: 'sale_uid=?',
+        whereArgs: ['bill'],
+      );
+      await db.delete('syn_queue');
+    };
+    await engine.run(active: () => true, push: true);
+    expect(await status(), 'NOT_SYNCED');
+    replica.beforeReceipt = null;
+    await queue(2);
+    await engine.run(active: () => true, push: true);
+    expect(await status(), 'SYNCED');
+    final version = (await db.query('pos_sales')).single['row_version'];
+    await db.update(
+      'pos_sales',
+      {'sale_no': 'LATER-EDIT'},
+      where: 'sale_uid=?',
+      whereArgs: ['bill'],
+    );
+    await db.delete('syn_queue');
+    await queue(3);
+    replica.receiptStatus = 'CONFLICT';
+    await engine.run(active: () => true, push: true);
+    expect(await status(), 'NOT_SYNCED');
+    expect(
+      (await db.query('pos_sales')).single['row_version'],
+      (version as int) + 1,
+    );
+    expect(await db.rawQuery('PRAGMA foreign_key_check'), isEmpty);
+  });
+
+  test('Typed v2 edits stay dirty through offline replay and acknowledge the current version', () async {
+    final folder = Directory.systemTemp.createTempSync('kallah_typed_ack_');
+    final database = await _createDatabase(folder);
+    addTearDown(() async {
+      await database.close();
+      folder.deleteSync(recursive: true);
+    });
+    final db = await database.open();
+    final branch = (await db.query('org_branches')).single['branch_id'] as int;
+    await db.insert('mst_units', {
+      'unit_uid': 'unit',
+      'unit_code': 'PC',
+      'unit_name': 'Piece',
+      'decimal_precision': 0,
+      'sync_status': 'SYNCED',
+    });
+    await db.delete('syn_queue');
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final VerifiedWriteLease lease = (
+      tenant: 'test-tenant',
+      branch: 'test-branch',
+      device: '42',
+      installation: 'installation',
+      actor: '101',
+      purpose: 'business_write',
+      revision: 'policy',
+      keyId: 'key',
+      issued: now,
+      expires: now + 86400000,
+      serverTime: now,
+      functions: {'inventory.categories_units.list_units'},
+    );
+    final authority = WriteLeaseAuthority('installation', (_) async => lease);
+    await db.transaction(
+      (txn) => authority.cache(txn, branch, 'fixture-lease', lease),
+    );
+    final replica = _TypedReceiptReplica();
+    final session = ActivationSession(
+      username: 'fixture',
+      licenseKey: 'fixture',
+      deviceKey: 'fixture',
+      databaseKey: 'fixture',
+      tenantUid: 'test-tenant',
+      branchUid: 'test-branch',
+      deviceUid: '42',
+      accessToken: 'fixture',
+      expiresAt: DateTime.now().add(const Duration(days: 1)),
+    );
+    final engine = BusinessTransactionEngine(
+      database,
+      () async => session,
+      replica: replica,
+      writeLeases: authority,
+    );
+    var writes = 0;
+    InventoryBusinessCommand command(String operation, String name, int base) =>
+        InventoryBusinessCommand(
+          operation: operation,
+          domain: 'inv_unit',
+          aggregate: 'unit',
+          installation: 'installation',
+          actor: '101',
+          policyRevision: 'policy',
+          function: 'inventory.categories_units.list_units',
+          baseRevision: base,
+          canonicalBody: jsonEncode({
+            'action': 'upsert',
+            'fields': {'unit_code': 'PC', 'unit_name': name},
+          }),
+          onCheckPermission: (_, _) async {},
+          onWrite: (txn, _) async {
+            writes++;
+            await txn.update(
+              'mst_units',
+              {'unit_name': name},
+              where: 'unit_uid=?',
+              whereArgs: ['unit'],
+            );
+          },
+        );
+    final first = command('first', 'Pieces', 0);
+    await engine.commit(first);
+    expect((await db.query('mst_units')).single['sync_status'], 'NOT_SYNCED');
+    expect((await db.query('mst_units')).single['row_version'], 2);
+    expect(await db.query('syn_queue'), isEmpty);
+    await engine.commit(command('first', 'Pieces', 0));
+    expect(writes, 1);
+    expect(
+      (await db.query('syn_replica_commands')).single['request_hash'],
+      first.sha256,
+    );
+    await expectLater(
+      engine.run(active: () => true, push: true),
+      throwsStateError,
+    );
+    expect((await db.query('mst_units')).single['sync_status'], 'NOT_SYNCED');
+    replica.lostReceipt = false;
+    replica.beforeReceipt = () async {
+      await engine.commit(command('second', 'Packet', 1));
+    };
+    await engine.run(active: () => true, push: true);
+    expect((await db.query('mst_units')).single['sync_status'], 'NOT_SYNCED');
+    expect((await db.query('mst_units')).single['row_version'], 3);
+    replica.beforeReceipt = null;
+    await engine.run(active: () => true, push: true);
+    expect((await db.query('mst_units')).single['sync_status'], 'SYNCED');
+    expect((await db.query('mst_units')).single['unit_name'], 'Packet');
+    expect((await db.query('mst_units')).single['row_version'], 3);
+    expect(await db.query('syn_queue'), isEmpty);
+    expect(replica.sent, ['first', 'first', 'second']);
+    await engine.commit(command('legacy-import-third', 'Packet units', 2));
+    await db.insert('syn_queue', {
+      'event_uid': 'old-import-event',
+      'direction': 'PUSH',
+      'table_name': 'mst_units',
+      'record_uid': 'unit',
+      'device_uid': '42',
+      'branch_uid': 'test-branch',
+      'created_at': now,
+      'status': 'PENDING',
+      'changes_json': jsonEncode({
+        'replica_operation_uid': 'legacy-import-third',
+      }),
+    });
+    await engine.run(active: () => true, push: true);
+    expect((await db.query('syn_queue')).single['status'], 'SYNCED');
+    expect((await db.query('mst_units')).single['sync_status'], 'SYNCED');
+  });
+
+  test(
+    'Active page polls every two seconds while media remains in flight',
+    () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      SharedPreferencesAsyncPlatform.instance =
+          InMemorySharedPreferencesAsync.empty();
+      final folder = Directory.systemTemp.createTempSync('kallah_page_poll_');
+      final database = await _createDatabase(folder);
+      final provider = AppDataProvider()..bindDatabase(database);
+      final session = ActivationSession(
+        username: 'fixture',
+        licenseKey: 'fixture',
+        deviceKey: 'fixture',
+        databaseKey: 'fixture',
+        tenantUid: 'test-tenant',
+        branchUid: 'test-branch',
+        deviceUid: '42',
+        accessToken: 'fixture',
+        expiresAt: DateTime.now().add(const Duration(days: 1)),
+      );
+      final replica = _TestReplica()..lostReceipt = false;
+      final media = Completer<void>();
+      var mediaCalls = 0;
+      var healthReady = false;
+      var healthChecks = 0;
+      final client = MockClient((request) async {
+        if (request.url.path.endsWith('/health')) {
+          healthChecks++;
+          return http.Response(
+            jsonEncode({
+              'success': true,
+              'data': {'status': 'ok'},
+            }),
+            healthReady ? 200 : 503,
+          );
+        }
+        if (request.url.path.endsWith('/sync/v2/capabilities')) {
+          return http.Response(
+            jsonEncode({
+              'success': true,
+              'data': {
+                'contract_version': 2,
+                'schema_min': 7,
+                'schema_max': 10,
+                'tenant_id': 'test-tenant',
+                'branch_id': 'test-branch',
+                'device_id': '42',
+                'installation_uid': replica.installation,
+                'epoch': replica.epoch,
+                'filter_version': 1,
+                'domains': ['test-domain'],
+                'business_writes': true,
+                'device_commands': false,
+              },
+            }),
+            200,
+          );
+        }
+        return http.Response('{}', 503);
+      });
+      final controller = ControllingEngine(
+        database: database,
+        initialSession: session,
+        sessionProvider: () async => session,
+        provider: provider,
+        onState: (_, _) {},
+        onCatalogChanged: () async {},
+        onSessionRejected: () => fail('Unexpected rejection'),
+        replica: replica,
+        client: client,
+        syncMedia: () {
+          mediaCalls++;
+          return media.future;
+        },
+      );
+      addTearDown(() async {
+        media.complete();
+        await controller.dispose();
+        client.close();
+        await database.close();
+        folder.deleteSync(recursive: true);
+      });
+      controller.selectPage('inventory');
+      controller.resume();
+      await Future<void>.delayed(const Duration(milliseconds: 4600));
+      expect(
+        replica.pulls.where((s) => s == 'page:inventory').length,
+        greaterThanOrEqualTo(3),
+      );
+      expect(mediaCalls, 1);
+      replica.failInventoryPage = true;
+      controller.request({SyncChannel.page});
+      for (
+        var attempt = 0;
+        attempt < 40 &&
+            controller.infrastructure.lastHold?.contains(
+                  'page:inventory: network_timeout',
+                ) !=
+                true;
+        attempt++
+      ) {
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
+      expect(
+        controller.infrastructure.lastHold,
+        contains('page:inventory: network_timeout'),
+      );
+      replica.pageStreams.add('page:sales');
+      controller.selectPage('sales');
+      for (
+        var attempt = 0;
+        attempt < 40 && !replica.pulls.contains('page:sales');
+        attempt++
+      ) {
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
+      expect(replica.pulls, contains('page:sales'));
+      expect(
+        controller.infrastructure.lastHold,
+        isNot(contains('page:inventory')),
+      );
+      controller.selectPage('inventory');
+      for (
+        var attempt = 0;
+        attempt < 40 &&
+            controller.infrastructure.lastHold?.contains(
+                  'page:inventory: network_timeout',
+                ) !=
+                true;
+        attempt++
+      ) {
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
+      final beforeRecovery = replica.pulls
+          .where((s) => s == 'page:inventory')
+          .length;
+      replica.failInventoryPage = false;
+      healthReady = true;
+      for (
+        var attempt = 0;
+        attempt < 120 &&
+            replica.pulls.where((s) => s == 'page:inventory').length ==
+                beforeRecovery;
+        attempt++
+      ) {
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
+      expect(healthChecks, greaterThan(0));
+      expect(
+        replica.pulls.where((s) => s == 'page:inventory').length,
+        greaterThan(beforeRecovery),
+      );
+      controller.pause();
+      final before = replica.pulls.length;
+      await Future<void>.delayed(const Duration(milliseconds: 2200));
+      expect(replica.pulls.length, before);
+    },
+  );
 
   test('DEV and TST lease verifiers use their pinned public-key defaults', () {
     final dev = SignedEnvelopeVerifier.forEnvironment('dev');
@@ -520,6 +990,7 @@ void main() {
       final first = command();
       await db.transaction((txn) => first.writeAggregateAndAudit(txn, branch));
       final frozen = first.canonicalBody;
+      final capturesBeforeReplay = captures;
       final hash = first.sha256;
       final decoded = jsonDecode(frozen) as Map;
       final saved =
@@ -536,7 +1007,7 @@ void main() {
       final replay = command()..restoreCapturedBody(frozen, hash);
       expect(replay.canonicalBody, frozen);
       expect(replay.sha256, hash);
-      expect(captures, 1);
+      expect(captures, capturesBeforeReplay);
       expect(
         () => command(action: 'void').restoreCapturedBody(frozen, hash),
         throwsStateError,
@@ -1060,6 +1531,24 @@ void main() {
         () async => session,
         replica: replica,
       );
+      final raw = await database.open();
+      final branch = (await raw.query('org_branches')).single['branch_id'];
+      await raw.insert('syn_replica_commands', {
+        'branch_id': branch,
+        'record_uid': 'offline-new-bill',
+        'installation_uid': 'installation',
+        'local_seq': 1,
+        'aggregate_kind': 'sales_document',
+        'aggregate_uid': 'another-local-bill',
+        'base_revision': 0,
+        'actor_uid': '101',
+        'policy_revision': 'policy',
+        'function_key': 'sales.billing.create',
+        'command_body': '{}',
+        'request_hash': 'fixture',
+        'state': 'PENDING',
+        'modified_at_ms': 1,
+      });
       await expectLater(
         engine.run(active: () => true, push: false, stream: 'general'),
         throwsA(
@@ -1070,7 +1559,6 @@ void main() {
           ),
         ),
       );
-      final raw = await database.open();
       expect(
         (await raw.query('mst_parties')).single['party_name'],
         'Recovered customer',
@@ -1089,10 +1577,20 @@ void main() {
       expect(await raw.query('mst_parties'), hasLength(1));
       expect(await raw.rawQuery('PRAGMA foreign_key_check'), isEmpty);
       expect(replica.acknowledgements, [('general', 217)]);
-      replica.currentEpoch='epoch-2';
-      await engine.run(active:()=>true,push:false,stream:'general');
-      expect((await raw.query('mst_parties')).single['party_name'],'Recovered after epoch');
-      expect((await raw.query('syn_replica_checkpoints')).single['epoch'],'epoch-2');
+      expect(
+        (await raw.query('syn_replica_commands')).single['state'],
+        'PENDING',
+      );
+      replica.currentEpoch = 'epoch-2';
+      await engine.run(active: () => true, push: false, stream: 'general');
+      expect(
+        (await raw.query('mst_parties')).single['party_name'],
+        'Recovered after epoch',
+      );
+      expect(
+        (await raw.query('syn_replica_checkpoints')).single['epoch'],
+        'epoch-2',
+      );
     },
   );
 
@@ -1264,7 +1762,7 @@ void main() {
       }
       expect(
         SyncPolicy.tables.values.where((p) => p.kind == TableClass.business),
-        hasLength(47),
+        hasLength(48),
       );
       expect(
         SyncPolicy.receivesControl(
@@ -1428,7 +1926,7 @@ void main() {
             .map((row) => row['name'] as String)
             .toSet();
 
-        expect(DatabaseTables.version, 9);
+        expect(DatabaseTables.version, 10);
         expect(DatabaseTables.version7TableRenames.length, 25);
         for (final entry in DatabaseTables.version7TableRenames.entries) {
           expect(tableNames, contains(entry.value), reason: entry.value);
@@ -1482,8 +1980,9 @@ void main() {
         );
         expect(await migrated.rawQuery('PRAGMA foreign_key_check'), isEmpty);
         expect(
-          (await migrated.rawQuery('PRAGMA user_version')).single['user_version'],
-          9,
+          (await migrated.rawQuery('PRAGMA user_version'))
+              .single['user_version'],
+          10,
         );
       } finally {
         await database.close();
@@ -2085,8 +2584,8 @@ void main() {
       );
       expect(creditFeatures.length, 1);
       expect(creditFeatures.single['module_key'], 'loans');
-      expect((await sql.query('app_modules',
-          where: 'module_key=?', whereArgs: ['credit'])).single['enabled'], 0);
+      expect(await sql.query('app_modules',
+          where: 'module_key=?', whereArgs: ['credit']), isEmpty);
       expect((await sql.query('app_modules',
           where: 'module_key=?', whereArgs: ['loans'])).single['title'], 'Loans');
       expect(await sql.rawQuery('PRAGMA foreign_key_check'), isEmpty);

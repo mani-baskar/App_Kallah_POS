@@ -1943,11 +1943,7 @@ class _KallahAppState extends State<KallahApp>
     }
     if (!completed && mounted) {
       _scaffoldMessengerKey.currentState?.showSnackBar(
-        SnackBar(
-          content: Text(worker.infrastructure.lastHold == null
-              ? 'Sync could not finish. Check connectivity and retry.'
-              : 'Sync incomplete. Some records need review. ${worker.infrastructure.lastHold}'),
-        ),
+        SnackBar(content: Text(worker.syncStatusMessage)),
       );
     }
   }

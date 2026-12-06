@@ -1,5 +1,6 @@
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:developer' as developer;
 import 'dart:io';
 
@@ -10,6 +11,7 @@ import 'package:http/http.dart' as http;
 import '../../../activation/activation_service.dart';
 import '../../../activation/secure_device_store.dart';
 import '../../database/app_database.dart';
+import '../../config/app_environment.dart';
 import '../app_data_provider.dart';
 import '../notification/notification_engine.dart';
 import '../device_data_access/device_data_request_engine.dart';
@@ -33,12 +35,15 @@ class ControllingEngine {
     BusinessReplica? replica,
     WriteLeaseAuthority? writeLeases,
     DeviceCommandChannel? commandChannel,
+    http.Client? client,
+    Future<void> Function()? syncMedia,
     this.notifications,
   }) : _onSessionRejected = onSessionRejected,
        _system = SystemSyncEngine(
          database: database,
          initialSession: initialSession,
          writeLeases: writeLeases,
+         client: client,
          sessionProvider: sessionProvider,
          provider: provider,
          onState: (loading, notices) {
@@ -74,19 +79,33 @@ class ControllingEngine {
            provider.notifyCatalogChanged();
          },
        ),
-       infrastructure = InfrastructureEngine(database, sessionProvider),
+       infrastructure = InfrastructureEngine(
+         database,
+         sessionProvider,
+         transport: BackendTransport(client: client),
+       ),
        _requests = DeviceDataRequestEngine(
          database,
          sessionProvider,
          channel: commandChannel,
        ),
-       _sessionProvider = sessionProvider {
+       _sessionProvider = sessionProvider,
+       _connectivityClient = client ?? http.Client(),
+       _ownsConnectivityClient = client == null,
+       _syncMedia =
+           syncMedia ??
+           (() async {
+             await MediaSyncService.instance.syncNow();
+           }) {
     MediaSyncService.instance.attachSessionProvider(sessionProvider);
     _subscription = database.outboxCommitted.listen(
       (_) => request({SyncChannel.outbox}),
     );
   }
   final Future<ActivationSession> Function() _sessionProvider;
+  final http.Client _connectivityClient;
+  final bool _ownsConnectivityClient;
+  final Future<void> Function() _syncMedia;
   final AppDataProvider _provider;
   final NotificationEngine? notifications;
   final SystemSyncEngine _system;
@@ -100,18 +119,28 @@ class ControllingEngine {
   Timer? _hourly, _pagePoll, _retry, _network;
   bool _active = false, _disposed = false, _checkingNetwork = false;
   int _generation = 0;
-  int _pagePollStep = 0;
   Future<void>? _cycle;
+  Future<void>? _mediaCycle;
+  DateTime? _lastMediaSync;
   String? _interfaces, _page;
-  static const _interfaceInterval = Duration(minutes: 1);
-  static const _pageBackoff = <Duration>[
-    Duration(seconds: 15),
-    Duration(seconds: 30),
-    Duration(seconds: 60),
-  ];
+  static const _interfaceInterval = Duration(seconds: 5);
+  static const pagePollInterval = Duration(seconds: 2);
+  static const _mediaInterval = Duration(minutes: 1);
 
   bool get canCommitBusiness => !_disposed && _active && _business.compatible;
   String? get replicaInstallationUid => _business.replica?.installation;
+
+  String get syncStatusMessage {
+    if (_businessHolds.containsKey('server_domains')) {
+      return 'Some saved changes are waiting for server support or current access permission.';
+    }
+    if (infrastructure.unresolvedCommands > infrastructure.pendingCommands ||
+        infrastructure.unresolvedLegacyRows >
+            infrastructure.pendingLegacyRows) {
+      return 'Some changes need review. Saved data has been retained.';
+    }
+    return 'Sync is pending. Saved changes will retry automatically when the connection and server are ready.';
+  }
 
   Future<void> commit(LocalBusinessCommand command) async {
     if (_disposed || !_active) throw StateError('Inactive business session');
@@ -130,7 +159,6 @@ class ControllingEngine {
   }
 
   void _resetPagePoll() {
-    _pagePollStep = 0;
     _schedulePagePoll();
   }
 
@@ -138,13 +166,9 @@ class ControllingEngine {
     _pagePoll?.cancel();
     _pagePoll = null;
     if (!_active || _disposed || _page == null) return;
-    final delay = _pageBackoff[_pagePollStep];
-    _pagePoll = Timer(delay, () {
+    _pagePoll = Timer(pagePollInterval, () {
       _pagePoll = null;
       if (!_active || _disposed || _page == null) return;
-      if (_pagePollStep + 1 < _pageBackoff.length) {
-        _pagePollStep++;
-      }
       if (_cycle == null && _retry?.isActive != true) {
         request({SyncChannel.page});
       }
@@ -200,6 +224,42 @@ class ControllingEngine {
         _retry?.cancel();
         _retry = null;
         _catchUp();
+      } else if (_retry?.isActive == true && _cycle == null) {
+        // Internet recovery does not always change the LAN address. A public
+        // health response only nudges authenticated negotiation; it grants no
+        // business access and never acknowledges pending records.
+        try {
+          final session = _system.initialSession;
+          final response = await AppEnvironment.send(
+            _connectivityClient,
+            'GET',
+            AppEnvironment.endpoint(
+              AppEnvironment.sessionBase(session),
+              '/api/v1/health',
+            ),
+            headers: {
+              'Accept': 'application/json',
+              ...AppEnvironment.sessionHeaders(session),
+            },
+          ).timeout(const Duration(seconds: 3));
+          final decoded = jsonDecode(response.body);
+          final data = decoded is Map ? decoded['data'] : null;
+          if (_active &&
+              generation == _generation &&
+              response.statusCode == 200 &&
+              decoded is Map &&
+              decoded['success'] == true &&
+              data is Map &&
+              data['status'] == 'ok' &&
+              (session.environment == null ||
+                  data['environment'] == session.environment)) {
+            _retry?.cancel();
+            _retry = null;
+            _catchUp();
+          }
+        } catch (_) {
+          // Keep the durable queue and its bounded authenticated retry.
+        }
       }
     } on SocketException {
       // The authenticated heartbeat is authoritative.
@@ -225,6 +285,12 @@ class ControllingEngine {
 
   void selectPage(String? page) {
     if (_page == page) return;
+    _businessHolds.removeWhere((key, _) => key.startsWith('page:'));
+    infrastructure.lastHold = _businessHolds.isEmpty
+        ? null
+        : _businessHolds.entries.map((e) => '${e.key}: ${e.value}').join('; ');
+    _retry?.cancel();
+    _retry = null;
     _page = page;
     _resetPagePoll();
     if (page != null) request({SyncChannel.page});
@@ -256,6 +322,11 @@ class ControllingEngine {
 
   void request(Set<SyncChannel> channels) {
     if (!_active || _disposed) return;
+    // New durable work must not wait behind an older page/network retry.
+    if (channels.contains(SyncChannel.outbox)) {
+      _retry?.cancel();
+      _retry = null;
+    }
     _pending.addAll(channels);
     _startDrain();
   }
@@ -317,6 +388,7 @@ class ControllingEngine {
           : error is FormatException
           ? 'invalid_projection'
           : 'local_apply_failed';
+      if (!active()) return false;
       _businessHolds[key] = reason;
       infrastructure.lastHold = _businessHolds.entries
           .map((e) => e.key + ': ' + e.value)
@@ -492,16 +564,18 @@ class ControllingEngine {
             (work.contains(SyncChannel.outbox) ||
                 work.contains(SyncChannel.recovery) ||
                 work.contains(SyncChannel.page))) {
-          try {
-            await MediaSyncService.instance.syncNow();
-          } catch (mediaError) {
-            developer.log(
-              'Media sync postponed: $mediaError',
-              name: 'Kallah.MediaSync',
-            );
-          }
+          _startMediaSync();
         }
         await infrastructure.refreshCounts();
+        final unavailable = await _business.pendingUnavailableDomains(
+          infrastructure.serverDomains,
+        );
+        if (unavailable.isEmpty) {
+          _businessHolds.remove('server_domains');
+        } else {
+          _businessHolds['server_domains'] =
+              'unavailable:${(unavailable.toList()..sort()).join(',')}';
+        }
         if (infrastructure.unresolvedLegacyRows > 0) {
           _businessHolds['legacy_rows'] =
               'legacy_reconciliation_required:${infrastructure.unresolvedLegacyRows}';
@@ -518,7 +592,7 @@ class ControllingEngine {
             : _businessHolds.entries
                   .map((e) => '${e.key}: ${e.value}')
                   .join('; ');
-        infrastructure.recovered();
+        if (_retry?.isActive != true) infrastructure.recovered();
       } catch (error) {
         if (error is ActivationException && error.requiresActivation) {
           infrastructure.lastHold = 'authentication_required';
@@ -564,6 +638,25 @@ class ControllingEngine {
     }
   }
 
+  void _startMediaSync() {
+    final last = _lastMediaSync;
+    if (_mediaCycle != null ||
+        (last != null && DateTime.now().difference(last) < _mediaInterval)) {
+      return;
+    }
+    _lastMediaSync = DateTime.now();
+    _mediaCycle = Future<void>.sync(_syncMedia)
+        .catchError((Object error, StackTrace stack) {
+          developer.log(
+            'Media sync postponed',
+            error: error,
+            stackTrace: stack,
+            name: 'Kallah.MediaSync',
+          );
+        })
+        .whenComplete(() => _mediaCycle = null);
+  }
+
   void pause() {
     _active = false;
     notifications?.pause();
@@ -585,6 +678,8 @@ class ControllingEngine {
     infrastructure.dispose();
     await _subscription.cancel();
     await _cycle;
+    await _mediaCycle;
+    if (_ownsConnectivityClient) _connectivityClient.close();
     await notifications?.dispose();
   }
 }

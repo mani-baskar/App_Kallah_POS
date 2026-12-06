@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:http/http.dart' as http;
+import 'package:cryptography/cryptography.dart' show Sha256, Hmac, SecretKey;
 
 import '../core/config/app_environment.dart';
 import 'secure_device_store.dart';
@@ -96,7 +97,7 @@ class ActivationService {
 
   Future<ActivationSession?> restoreSession() async {
     final session = await _secureStore.readActivation();
-    if (session == null || !session.expiresAt.isAfter(DateTime.now().toUtc())) {
+    if (session == null) {
       AppEnvironment.showSession(null);
       return null;
     }
@@ -398,11 +399,6 @@ class ActivationService {
         // Fall back to caller-provided session if secure storage read fails.
       }
     }
-    final now = DateTime.now().toUtc();
-    if (!latest.expiresAt.isAfter(now)) {
-      throw const ActivationException('License காலாவதியாகிவிட்டது.');
-    }
-
     try {
       var current = await _sessionWithFreshAccessToken(
         startingSession: latest,
@@ -619,6 +615,33 @@ class ActivationService {
       );
     }
 
+    final requestId =
+        session.pendingRefreshRequestId ?? SecureDeviceStore.generateUuidV4();
+    final installation = await _secureStore.getOrCreateInstallationInstanceId();
+    if (session.pendingRefreshRequestId == null) {
+      // Persist before sending: a timeout/process exit after server commit must
+      // retry the same rotation, including across an app restart.
+      session = session.copyWith(pendingRefreshRequestId: requestId);
+      await _secureStore.saveActivation(session);
+    }
+    final proofBytes = utf8.encode(
+      jsonEncode([
+        'kallah-device-refresh-v2',
+        deviceId.toString(),
+        installation,
+        requestId,
+        refreshToken,
+      ]),
+    );
+    Future<String> keyProof(String key) async {
+      final digest = await Sha256().hash(utf8.encode(key.trim().toUpperCase()));
+      final mac = await Hmac.sha256().calculateMac(
+        proofBytes,
+        secretKey: SecretKey(digest.bytes),
+      );
+      return mac.bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+    }
+
     final response = await AppEnvironment.send(
       _client,
       'POST',
@@ -631,6 +654,10 @@ class ActivationService {
       body: jsonEncode({
         'refresh_token': refreshToken,
         'device_id': deviceId,
+        'installation_instance_id': installation,
+        'refresh_request_id': requestId,
+        'installation_proof': await keyProof(session.deviceKey),
+        'license_proof': await keyProof(session.licenseKey),
       }),
     ).timeout(const Duration(seconds: 15));
     final data = _responseData(response, 'Session refresh');
@@ -642,9 +669,12 @@ class ActivationService {
     ]);
     final rotatedRefreshToken = _readString(data, const ['refresh_token']);
     final expiresIn = data['expires_in'];
+    final renewedLicenseExpiry = _readExpiry(data['license_expires_at']);
     if (responseDeviceId != deviceId.toString() ||
         accessToken == null ||
         rotatedRefreshToken == null ||
+        (data['refresh_protocol'] == 2 &&
+            data['refresh_request_id'] != requestId) ||
         expiresIn is! num ||
         expiresIn <= 0) {
       throw const ActivationException(
@@ -656,6 +686,8 @@ class ActivationService {
       deviceUid: responseDeviceId,
       accessToken: accessToken,
       refreshToken: rotatedRefreshToken,
+      expiresAt: renewedLicenseExpiry,
+      clearPendingRefreshRequestId: true,
       accessTokenExpiresAt: _readTokenExpiry(expiresIn),
     );
     await _secureStore.saveActivation(updated);
@@ -833,8 +865,7 @@ class ActivationService {
     ActivationSession? startingSession,
   }) async {
     var session = startingSession ?? await _secureStore.readActivation();
-    if (session == null ||
-        !session.expiresAt.isAfter(DateTime.now().toUtc())) {
+    if (session == null) {
       throw const ActivationException(
         'இந்த POS device activate செய்யப்படவில்லை அல்லது license காலாவதியாகிவிட்டது.',
       );

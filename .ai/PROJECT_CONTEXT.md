@@ -2770,3 +2770,120 @@ The reviewed workbook currently has 122 product rows: 117 SKIP and 5 UPSERT
 (BADAM MILK, BOOST, HORLICKS, VARA SUKKU, ICE CREAM - 50 Rs). Its filename's
 121 is not its current row count. Upload validation is not Hosting acceptance;
 the five UPSERT rows must still be reviewed before any live save/sync.
+
+## 2026-12-06 - Persistent activation and durable multi-device sync repair
+
+Owner preapproved investigating and implementing the sync/activation defects,
+testing both emulators, and continuing without waiting for further permission.
+Reuse existing files; preserve every encrypted database and queued command.
+POS work stays on v1.0.1. API changes belong only to the clean DEV checkout at
+D:/My Project/WebApp/api.kallah.in/dev, branch Dev_v01. Publish/PRD, TST, Admin,
+R2 releases and schema/migrations were not changed.
+
+Observed and fixed:
+- A fresh signed write lease was rejected when server time was only about
+  785 ms ahead of the device. sync_policy.dart now tolerates at most five
+  minutes of positive clock drift, retaining signature, scope, actor, function,
+  device, installation and expiry checks. Tablet network time was corrected;
+  it had drifted by hours, which this tolerance deliberately does not accept.
+- controlling_engine.dart polls the selected page every two seconds, schedules
+  committed outbox work immediately, clears stale page holds on navigation,
+  and does not let original-image synchronization block business work. A
+  five-second network check detects interface changes and probes the pinned
+  environment's public health endpoint during retries when the LAN IP stays
+  unchanged. Health only triggers authenticated negotiation, never permission
+  grants or queue acknowledgement. Media remains throttled independently.
+- business_transaction_engine.dart explicitly marks saved v2 source rows dirty
+  because the v2 PULL marker suppresses legacy dirty triggers. Typed commands
+  carry hash-bound local receipt metadata; graph commands freeze the stamped
+  saved graph. Only an authentic matching APPLIED receipt can mark unchanged
+  rows SYNCED. Later edits, other pending/shared-child commands and unresolved
+  legacy events retain dirty state. Linked legacy import events settle before
+  their row ACK. Persisted command bodies remain immutable on retry.
+- Itemized snapshot recovery can hydrate independent records while an unrelated
+  offline command remains pending. Related proposals and incomplete financial
+  projections still hold their checkpoint. Bulk snapshots retain the broader
+  local-work guard; no missing financial data is acknowledged.
+- app.dart shows pending/server-support messages separately from real review
+  cases. Unsupported domains remain queued; no fake APPLIED/SYNCED state.
+- activation_service.dart and secure_device_store.dart persist a refresh
+  request UUID before sending, reuse it after timeout/restart, and sign that
+  request with proofs derived from existing device/license keys. Raw keys and
+  passwords are not added to refresh requests. Successful rotation clears the
+  pending request in the same secure session record. An outdated cached license
+  date no longer discards registration before checking current server renewal;
+  offline use still requires the existing valid cached lease/license.
+
+DEV API dependency: auth/service.py, auth/routes.py and devices/service.py add
+registered-device refresh protocol 2. The same pending request returns the same
+successor after a lost reply; invalid/stale tokens cannot revoke another login.
+An expired 7/30-day auth-session window may renew only after checking the current
+installation, key proofs, active device/license/tenant/branch/user grants and
+finite license expiry. Explicit session revocation is never overridden. Identical
+activation retries also reuse their initial session rather than revoking it.
+Deploy this DEV API change for the complete retry/long-lived login guarantee.
+Old servers ignore the new optional refresh fields and retain old behavior.
+
+Verification actually performed:
+- 84 affected Flutter tests passed: 43 sqlite_system_sync tests in the final
+  rerun, plus 41 passing billing/inventory/media/secret-recovery tests from the
+  preceding combined run. Restored all preexisting Credit assertions, changing
+  only its obsolete expectation that an absent module remains disabled; current
+  catalog membership removes it. Updated stale schema/table-count assertions
+  to the already-existing v10/48-business-table contract; no schema change.
+  Coverage includes clock drift, replay/lost receipts, edit-in-flight ACKs,
+  pending/conflict preservation, itemized recovery, two-second polling, page
+  switch during retry, same-LAN reconnect, independent media, refresh across
+  restart, proof contract vectors and online renewal of an expired cache.
+- Final targeted analysis: zero errors, one preexisting DashboardPage.testing
+  warning, 46 informational findings. git diff --check passed.
+- DEV API's 64 related disposable-database/mocked tests passed, including 14
+  activation/registered-refresh tests with actual fixture SQL. A separate
+  synthetic contract check exercised all eight inventory handlers with the
+  added receipt metadata. These are local tests, not Hosting acceptance.
+- Android arm64/x64 debug build passed. APK SHA256:
+  302acecefc9d530a2e8872997b47fd12f3b82c4ed5904c6d661306245efb3fb7.
+  In-place install -r -t succeeded on emulator-5554 and emulator-5556. Both
+  reopened KPS Bakery/Mangal Nagar Dashboard using their retained registration,
+  without entering activation credentials. Their files/kallah.db remain present
+  (1949696 and 1933312 bytes at installation verification). Moto disconnected
+  before this final build and has not received it. No Windows build/R2 release.
+- Runtime read-only inspection: 5554 is OWNER user 2076/device 2027; 5556 is
+  EMPLOYEE user 2079/device 2028, not Owner. Both are DEV tenant
+  5886507036009367961/branch 2016. Current API capabilities advertised only 11
+  supported domains; sales_document was absent. No role escalation was done.
+- Real UI checkout saved one BADAM MILK service cash bill for Rs25 per emulator:
+  tablet online, phone with Wi-Fi/mobile data disabled and Android reporting
+  no active default network. Each SQLite bill is POSTED/NOT_SYNCED, with one
+  immutable sales_document PENDING command. Test bills are retained, not deleted.
+  Tablet manual refresh correctly reported waiting for server support/access.
+- Phone was force-stopped and reopened with no active default network and
+  reached Dashboard using its cached signed offline authorization. Wi-Fi and
+  mobile data were restored to their original enabled state afterward; runtime
+  capability negotiation then recovered automatically to compatible/ready.
+  Post-restart runtime counts retained one pending Sales command and reported
+  three unresolved legacy events on the phone; these were not deleted or
+  reconciled and still need source-event inspection. No all-clear is claimed.
+
+Remaining work / important limitation:
+The 15 broader module domains in DEV API sync/service.py, including
+sales_document, are intentionally not advertised: their complete canonical
+writers/read projections are unfinished. Graph bodies currently receive a
+repairable canonical-projection-required hold. This task's auth deployment does
+not implement those writers. Sales transfer between Moto and emulators and
+all-table convergence therefore remain incomplete; NEVER claim they passed or
+mark pending bills SYNCED to hide the gap. Inspect current DEV canonical schema
+and extend the reviewed source adapters before negotiating these domains.
+Existing ops_documents/ops_document_items/fin_payments use a different contract
+from local pos_sales/pos_sale_lines; copying graphs or replaying partial headers
+would lose or duplicate financial/stock facts.
+
+Live DEV hosting deployment is not performed: no SSH config/profile or hosting
+connector was available, and the supplied DB configuration is hosting-local.
+The original exact reason both old processes showed INVALID_SESSION is not
+proven without server logs/session metadata. Source-level refresh failure paths
+are reproduced and fixed. Already explicitly revoked sessions must not be
+silently revived; use the normal authorized reauthentication/recovery flow if
+needed. No key rotation, grant changes, queue reset or database deletion occurred.
+DEV API source was committed and pushed as d139c88 on Dev_v01; this is separate
+from hosting deployment. Its handbook contains one guarded DEV deployment block.

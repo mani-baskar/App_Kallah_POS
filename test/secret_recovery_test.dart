@@ -39,6 +39,148 @@ ActivationSession _expiredSession({String? token = 'synthetic-signed-token'}) =>
 
 void main() {
   test(
+    'A renewed license is checked online using the existing registration',
+    () async {
+      final store = _SavedDeviceStore()
+        ..saved = _liveSession().copyWith(
+          expiresAt: DateTime.now().subtract(const Duration(days: 1)),
+        );
+      final paths = <String>[];
+      final service = ActivationService(
+        secureStore: store,
+        client: MockClient((request) async {
+          paths.add(request.url.path);
+          if (request.url.path.endsWith('/auth/refresh')) {
+            final body = jsonDecode(request.body) as Map;
+            return http.Response(
+              jsonEncode({
+                'data': {
+                  'device_id': 501,
+                  'access_token': 'renewed',
+                  'refresh_token': 'renewed-refresh',
+                  'expires_in': 900,
+                  'refresh_protocol': 2,
+                  'refresh_request_id': body['refresh_request_id'],
+                  'license_expires_at': DateTime.now()
+                      .add(const Duration(days: 30))
+                      .toUtc()
+                      .toIso8601String(),
+                },
+              }),
+              200,
+            );
+          }
+          return _activeStatus();
+        }),
+      );
+      addTearDown(service.dispose);
+      final registered = await service.restoreSession();
+      expect(registered, isNotNull);
+      final verified = await service.validateDeviceSession(registered!);
+      expect(verified.expiresAt.isAfter(DateTime.now()), isTrue);
+      expect(verified.databaseKey, 'original-local-key');
+      expect(paths, ['/api/v1/auth/refresh', '/api/v1/devices/status']);
+    },
+  );
+  test(
+    'Lost refresh reply reuses its secure request after app restart',
+    () async {
+      final store = _SavedDeviceStore()..saved = _liveSession();
+      final requests = <Map<String, dynamic>>[];
+      final first = ActivationService(
+        secureStore: store,
+        client: MockClient((request) async {
+          requests.add(jsonDecode(request.body) as Map<String, dynamic>);
+          throw TimeoutException('Synthetic response lost after server commit');
+        }),
+      );
+      await expectLater(
+        first.sessionForSync(),
+        throwsA(isA<TimeoutException>()),
+      );
+      final pending = store.saved!.pendingRefreshRequestId;
+      expect(pending, isNotNull);
+      expect(store.saved!.refreshToken, 'synthetic-revoked-refresh');
+      first.dispose();
+      store.saved = ActivationSession.fromJson(
+        Map<String, dynamic>.from(store.saved!.toJson()),
+      );
+      final restarted = ActivationService(
+        secureStore: store,
+        client: MockClient((request) async {
+          expect(request.url.path.endsWith('/auth/refresh'), isTrue);
+          final body = jsonDecode(request.body) as Map<String, dynamic>;
+          requests.add(body);
+          return http.Response(
+            jsonEncode({
+              'data': {
+                'device_id': 501,
+                'access_token': 'resumed-access',
+                'refresh_token': 'resumed-refresh',
+                'expires_in': 900,
+                'refresh_protocol': 2,
+                'refresh_request_id': body['refresh_request_id'],
+              },
+            }),
+            200,
+          );
+        }),
+      );
+      addTearDown(restarted.dispose);
+      final renewed = await restarted.sessionForSync();
+      expect(requests, hasLength(2));
+      expect(requests[1], requests[0]);
+      expect(renewed.pendingRefreshRequestId, isNull);
+      expect(store.saved!.refreshToken, 'resumed-refresh');
+      expect(store.saved!.databaseKey, 'original-local-key');
+      expect(store.saved!.deviceKey, _liveSession().deviceKey);
+    },
+  );
+
+  test('Registered refresh proofs match the API Python contract vector', () async {
+    final raw = Map<String, dynamic>.from(_liveSession().toJson());
+    raw.addAll({
+      'device_key': 'ABCD-EFGH-JKLM-NPQR',
+      'license_key': 'K7MP-9XQR-4TBN-6WYZ',
+      'refresh_token':
+          '11111111-1111-4111-8111-111111111111.${List.filled(64, 's').join()}',
+      'pending_refresh_request_id': '22222222-2222-4222-8222-222222222222',
+    });
+    final store = _SavedDeviceStore()..saved = ActivationSession.fromJson(raw);
+    final service = ActivationService(
+      secureStore: store,
+      client: MockClient((request) async {
+        final body = jsonDecode(request.body) as Map<String, dynamic>;
+        expect(
+          body['installation_proof'],
+          '7ea1eba8ee7bed6398a9c84e245f11e7b4d39fa9e8ba2c17f905d102739445e2',
+        );
+        expect(
+          body['license_proof'],
+          '9ee65d3a34f9ac45d6e070fd2c2760e7ea3fc87892966ff987499616d2da5c2a',
+        );
+        expect(body.containsKey('device_key'), isFalse);
+        expect(body.containsKey('license_key'), isFalse);
+        return http.Response(
+          jsonEncode({
+            'data': {
+              'device_id': 501,
+              'access_token': 'new',
+              'refresh_token': 'rotated',
+              'expires_in': 900,
+              'refresh_protocol': 2,
+              'refresh_request_id': body['refresh_request_id'],
+            },
+          }),
+          200,
+        );
+      }),
+    );
+    addTearDown(service.dispose);
+    expect((await service.sessionForSync()).pendingRefreshRequestId, isNull);
+  });
+
+  test(
     'Status validation and background sync retain the newest rotated token',
     () async {
       final store = _SavedDeviceStore()..saved = _liveSession();
@@ -363,14 +505,15 @@ void main() {
   );
 
   test(
-    'Normal Secret Access still rejects an expired business session',
+    'Expired cached license cannot open Secret Access when renewal fails',
     () async {
       final store = _SavedDeviceStore()..saved = _expiredSession();
       var calls = 0;
       final service = ActivationService(
         secureStore: store,
-        client: MockClient((_) async {
+        client: MockClient((request) async {
           calls++;
+          expect(request.url.path.endsWith('/auth/refresh'), isTrue);
           return http.Response('{}', 500);
         }),
       );
@@ -379,7 +522,7 @@ void main() {
         service.requestSecretAccess(),
         throwsA(isA<ActivationException>()),
       );
-      expect(calls, 0);
+      expect(calls, 1);
     },
   );
 

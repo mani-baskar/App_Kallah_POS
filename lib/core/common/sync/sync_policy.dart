@@ -938,7 +938,10 @@ class WriteLeaseAuthority {
         lease.revision.isEmpty ||
         lease.purpose != 'business_write' ||
         lease.issued > lease.serverTime ||
-        lease.serverTime > now ||
+        // Signed server time may be slightly ahead of a correctly configured
+        // device. Keep scope/signature/expiry checks; bound clock skew instead
+        // of discarding every freshly issued lease for sub-second drift.
+        lease.serverTime > now + const Duration(minutes: 5).inMilliseconds ||
         lease.expires <= now ||
         lease.expires <= lease.issued) {
       throw StateError('Invalid write lease scope or expiry');

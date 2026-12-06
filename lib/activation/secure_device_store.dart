@@ -14,6 +14,7 @@ class ActivationSession {
     required this.expiresAt,
     this.accessToken,
     this.refreshToken,
+    this.pendingRefreshRequestId,
     this.tenantUid,
     this.branchUid,
     this.deviceUid,
@@ -34,6 +35,7 @@ class ActivationSession {
   final DateTime expiresAt;
   final String? accessToken;
   final String? refreshToken;
+  final String? pendingRefreshRequestId;
   final String? tenantUid;
   final String? branchUid;
   final String? deviceUid;
@@ -49,6 +51,8 @@ class ActivationSession {
   ActivationSession copyWith({
     String? accessToken,
     String? refreshToken,
+    String? pendingRefreshRequestId,
+    bool clearPendingRefreshRequestId = false,
     String? tenantUid,
     String? branchUid,
     String? deviceUid,
@@ -60,52 +64,53 @@ class ActivationSession {
     String? apiBaseUrl,
     String? legacyEnvironment,
     DateTime? expiresAt,
-  }) =>
-      ActivationSession(
-        username: username,
-        licenseKey: licenseKey,
-        deviceKey: deviceKey,
-        databaseKey: databaseKey,
-        expiresAt: expiresAt ?? this.expiresAt,
-        accessToken: accessToken ?? this.accessToken,
-        refreshToken: refreshToken ?? this.refreshToken,
-        tenantUid: tenantUid ?? this.tenantUid,
-        branchUid: branchUid ?? this.branchUid,
-        deviceUid: deviceUid ?? this.deviceUid,
-        accessTokenExpiresAt:
-            accessTokenExpiresAt ?? this.accessTokenExpiresAt,
-        offlineLease: offlineLease ?? this.offlineLease,
-        offlineLeaseExpiresAt:
-            offlineLeaseExpiresAt ?? this.offlineLeaseExpiresAt,
-        userId: userId ?? this.userId,
-        roleCode: roleCode ?? this.roleCode,
-        environment: environment,
-        apiBaseUrl: apiBaseUrl ?? this.apiBaseUrl,
-        legacyEnvironment: legacyEnvironment ?? this.legacyEnvironment,
-      );
+  }) => ActivationSession(
+    username: username,
+    licenseKey: licenseKey,
+    deviceKey: deviceKey,
+    databaseKey: databaseKey,
+    expiresAt: expiresAt ?? this.expiresAt,
+    accessToken: accessToken ?? this.accessToken,
+    refreshToken: refreshToken ?? this.refreshToken,
+    pendingRefreshRequestId: clearPendingRefreshRequestId
+        ? null
+        : pendingRefreshRequestId ?? this.pendingRefreshRequestId,
+    tenantUid: tenantUid ?? this.tenantUid,
+    branchUid: branchUid ?? this.branchUid,
+    deviceUid: deviceUid ?? this.deviceUid,
+    accessTokenExpiresAt: accessTokenExpiresAt ?? this.accessTokenExpiresAt,
+    offlineLease: offlineLease ?? this.offlineLease,
+    offlineLeaseExpiresAt: offlineLeaseExpiresAt ?? this.offlineLeaseExpiresAt,
+    userId: userId ?? this.userId,
+    roleCode: roleCode ?? this.roleCode,
+    environment: environment,
+    apiBaseUrl: apiBaseUrl ?? this.apiBaseUrl,
+    legacyEnvironment: legacyEnvironment ?? this.legacyEnvironment,
+  );
 
   Map<String, Object?> toJson() => {
-        'username': username,
-        'license_key': licenseKey,
-        'device_key': deviceKey,
-        'database_key': databaseKey,
-        'expires_at': expiresAt.toUtc().toIso8601String(),
-        'access_token': accessToken,
-        'refresh_token': refreshToken,
-        'tenant_uid': tenantUid,
-        'branch_uid': branchUid,
-        'device_id': deviceUid,
-        'access_token_expires_at':
-            accessTokenExpiresAt?.toUtc().toIso8601String(),
-        'offline_lease': offlineLease,
-        'offline_lease_expires_at':
-            offlineLeaseExpiresAt?.toUtc().toIso8601String(),
-        'user_id': userId,
-        'role_code': roleCode,
-        'environment': environment,
-        'api_base_url': apiBaseUrl,
-        'legacy_environment': legacyEnvironment,
-      };
+    'username': username,
+    'license_key': licenseKey,
+    'device_key': deviceKey,
+    'database_key': databaseKey,
+    'expires_at': expiresAt.toUtc().toIso8601String(),
+    'access_token': accessToken,
+    'refresh_token': refreshToken,
+    'pending_refresh_request_id': pendingRefreshRequestId,
+    'tenant_uid': tenantUid,
+    'branch_uid': branchUid,
+    'device_id': deviceUid,
+    'access_token_expires_at': accessTokenExpiresAt?.toUtc().toIso8601String(),
+    'offline_lease': offlineLease,
+    'offline_lease_expires_at': offlineLeaseExpiresAt
+        ?.toUtc()
+        .toIso8601String(),
+    'user_id': userId,
+    'role_code': roleCode,
+    'environment': environment,
+    'api_base_url': apiBaseUrl,
+    'legacy_environment': legacyEnvironment,
+  };
 
   static ActivationSession? fromJson(Map<String, dynamic> json) {
     String? readString(String key) {
@@ -147,6 +152,7 @@ class ActivationSession {
       expiresAt: expiresAt,
       accessToken: readString('access_token'),
       refreshToken: readString('refresh_token'),
+      pendingRefreshRequestId: readString('pending_refresh_request_id'),
       tenantUid: readString('tenant_uid'),
       branchUid: readString('branch_uid'),
       deviceUid: readString('device_id'),
@@ -185,7 +191,7 @@ class SecureDeviceStore {
   }
 
   Future<String> getOrCreateInstallationInstanceId() async {
-    final existing = await _storage.read(key: _installationInstanceKey);
+    final existing = await readInstallationInstanceId();
     if (existing != null && existing.trim().isNotEmpty) {
       return existing.trim();
     }
