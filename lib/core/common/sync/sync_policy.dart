@@ -789,12 +789,14 @@ abstract final class KallahCrypto {
 /// Verifies Ed25519-signed envelopes (`<prefix>.<b64url_json>.<b64url_sig>`)
 /// locally against a pinned 32-byte public key. Fails closed if key is absent.
 class SignedEnvelopeVerifier {
-  /// Public verification keys pinned for the non-production API environments.
+  /// Public verification keys pinned for the hosted API environments.
   /// These are public keys only; the matching Ed25519 private keys stay on Hosting.
   static const devDefaultPublicKeyHex =
       'ad7cc72aff5c543977612915f7d99b75944cf8a398439ec684dadd925fef8b59';
   static const tstDefaultPublicKeyHex =
       '9938a91ce74835ea55c21b2fe8a21230e3aee5d41d9efeb9fc4a765a50b90aaa';
+  static const prdDefaultPublicKeyHex =
+      'e41be8a909e0f223a5abf5e88d3369127b7776fb8b5c3c591da5b8102b2aaa57';
 
   static const _localDevUrl = String.fromEnvironment('KALLAH_LOCAL_DEV_URL');
   static const _localDevPublicKeyHex = String.fromEnvironment(
@@ -826,7 +828,10 @@ class SignedEnvelopeVerifier {
             const String.fromEnvironment('KALLAH_LEASE_PUBLIC_KEY_HEX_PRD')
                 .isNotEmpty
             ? const String.fromEnvironment('KALLAH_LEASE_PUBLIC_KEY_HEX_PRD')
-            : const String.fromEnvironment('KALLAH_LEASE_PUBLIC_KEY_HEX'),
+            : const String.fromEnvironment(
+                'KALLAH_LEASE_PUBLIC_KEY_HEX',
+                defaultValue: prdDefaultPublicKeyHex,
+              ),
       ),
       // Preserve the existing legacy fallback for unmarked sessions/tests.
       _ => SignedEnvelopeVerifier(),

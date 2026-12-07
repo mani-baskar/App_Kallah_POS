@@ -767,11 +767,13 @@ void main() {
     },
   );
 
-  test('DEV and TST lease verifiers use their pinned public-key defaults', () {
+  test('DEV, TST and PRD lease verifiers use their pinned public-key defaults', () {
     final dev = SignedEnvelopeVerifier.forEnvironment('dev');
     final tst = SignedEnvelopeVerifier.forEnvironment('tst');
+    final prd = SignedEnvelopeVerifier.forEnvironment('prd');
     final devNormalized = SignedEnvelopeVerifier.forEnvironment(' DEV ');
     final tstNormalized = SignedEnvelopeVerifier.forEnvironment('TST');
+    final prdNormalized = SignedEnvelopeVerifier.forEnvironment(' PRD ');
     expect(
       SignedEnvelopeVerifier.devDefaultPublicKeyHex,
       'ad7cc72aff5c543977612915f7d99b75944cf8a398439ec684dadd925fef8b59',
@@ -779,6 +781,10 @@ void main() {
     expect(
       SignedEnvelopeVerifier.tstDefaultPublicKeyHex,
       '9938a91ce74835ea55c21b2fe8a21230e3aee5d41d9efeb9fc4a765a50b90aaa',
+    );
+    expect(
+      SignedEnvelopeVerifier.prdDefaultPublicKeyHex,
+      'e41be8a909e0f223a5abf5e88d3369127b7776fb8b5c3c591da5b8102b2aaa57',
     );
     expect(
       dev.pinnedPublicKeyHex,
@@ -794,10 +800,21 @@ void main() {
         defaultValue: SignedEnvelopeVerifier.tstDefaultPublicKeyHex,
       ),
     );
+    expect(
+      prd.pinnedPublicKeyHex,
+      const String.fromEnvironment('KALLAH_LEASE_PUBLIC_KEY_HEX_PRD').isNotEmpty
+          ? const String.fromEnvironment('KALLAH_LEASE_PUBLIC_KEY_HEX_PRD')
+          : const String.fromEnvironment(
+              'KALLAH_LEASE_PUBLIC_KEY_HEX',
+              defaultValue: SignedEnvelopeVerifier.prdDefaultPublicKeyHex,
+            ),
+    );
     expect(dev.configured, isTrue);
     expect(tst.configured, isTrue);
+    expect(prd.configured, isTrue);
     expect(devNormalized.configured, isTrue);
     expect(tstNormalized.configured, isTrue);
+    expect(prdNormalized.configured, isTrue);
     expect(
       devNormalized.pinnedPublicKeyHex,
       SignedEnvelopeVerifier.devDefaultPublicKeyHex,
@@ -805,6 +822,10 @@ void main() {
     expect(
       tstNormalized.pinnedPublicKeyHex,
       SignedEnvelopeVerifier.tstDefaultPublicKeyHex,
+    );
+    expect(
+      prdNormalized.pinnedPublicKeyHex,
+      SignedEnvelopeVerifier.prdDefaultPublicKeyHex,
     );
   });
 
