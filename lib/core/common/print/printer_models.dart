@@ -190,3 +190,54 @@ class PrintDocumentData {
   final Map<String, String> fields;
   final List<Map<String, String>> rows;
 }
+
+class LanNetworkDevice {
+  const LanNetworkDevice({
+    required this.ip,
+    this.hostname,
+    this.openPrinterPort,
+    this.openWebPort = false,
+    this.latencyMs,
+  });
+
+  final String ip;
+  final String? hostname;
+  final int? openPrinterPort;
+  final bool openWebPort;
+  final int? latencyMs;
+
+  bool get isEscPosReady =>
+      openPrinterPort != null &&
+      openPrinterPort != 631 &&
+      openPrinterPort != 515;
+
+  bool get isPrinterCandidate => openPrinterPort != null;
+
+  String get displayTitle {
+    final cleanHost = hostname?.trim();
+    if (cleanHost != null && cleanHost.isNotEmpty && cleanHost != ip) {
+      return '$cleanHost ($ip)';
+    }
+    if (isEscPosReady) return 'Wi-Fi Thermal Printer ($ip)';
+    if (openPrinterPort == 631 || openPrinterPort == 515) {
+      return 'Network Printer ($ip)';
+    }
+    if (ip.endsWith('.1')) return 'Wi-Fi Router / Gateway ($ip)';
+    return 'Wi-Fi Device ($ip)';
+  }
+
+  String get statusSubtitle {
+    final parts = <String>[];
+    if (isEscPosReady) {
+      parts.add('ESC/POS Port $openPrinterPort Ready');
+    } else if (openPrinterPort != null) {
+      parts.add('Printer Port $openPrinterPort Open');
+    } else if (openWebPort) {
+      parts.add('Active on Wi-Fi (HTTP)');
+    } else {
+      parts.add('Connected on Wi-Fi');
+    }
+    if (latencyMs != null) parts.add('${latencyMs}ms');
+    return parts.join(' · ');
+  }
+}
