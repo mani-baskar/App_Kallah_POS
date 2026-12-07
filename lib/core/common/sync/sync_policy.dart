@@ -824,14 +824,21 @@ class SignedEnvelopeVerifier {
         ),
       ),
       'prd' => SignedEnvelopeVerifier(
-        publicKeyHex:
-            const String.fromEnvironment('KALLAH_LEASE_PUBLIC_KEY_HEX_PRD')
-                .isNotEmpty
-            ? const String.fromEnvironment('KALLAH_LEASE_PUBLIC_KEY_HEX_PRD')
-            : const String.fromEnvironment(
-                'KALLAH_LEASE_PUBLIC_KEY_HEX',
-                defaultValue: prdDefaultPublicKeyHex,
-              ),
+        publicKeyHex: () {
+          const prdSpecific = String.fromEnvironment(
+            'KALLAH_LEASE_PUBLIC_KEY_HEX_PRD',
+          );
+          if (prdSpecific.isNotEmpty) return prdSpecific;
+          const legacyGeneric = String.fromEnvironment(
+            'KALLAH_LEASE_PUBLIC_KEY_HEX',
+          );
+          if (legacyGeneric.isNotEmpty &&
+              legacyGeneric != devDefaultPublicKeyHex &&
+              legacyGeneric != tstDefaultPublicKeyHex) {
+            return legacyGeneric;
+          }
+          return prdDefaultPublicKeyHex;
+        }(),
       ),
       // Preserve the existing legacy fallback for unmarked sessions/tests.
       _ => SignedEnvelopeVerifier(),

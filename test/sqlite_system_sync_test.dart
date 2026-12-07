@@ -802,12 +802,19 @@ void main() {
     );
     expect(
       prd.pinnedPublicKeyHex,
-      const String.fromEnvironment('KALLAH_LEASE_PUBLIC_KEY_HEX_PRD').isNotEmpty
-          ? const String.fromEnvironment('KALLAH_LEASE_PUBLIC_KEY_HEX_PRD')
-          : const String.fromEnvironment(
-              'KALLAH_LEASE_PUBLIC_KEY_HEX',
-              defaultValue: SignedEnvelopeVerifier.prdDefaultPublicKeyHex,
-            ),
+      () {
+        const prdSpecific = String.fromEnvironment(
+          'KALLAH_LEASE_PUBLIC_KEY_HEX_PRD',
+        );
+        if (prdSpecific.isNotEmpty) return prdSpecific;
+        const generic = String.fromEnvironment('KALLAH_LEASE_PUBLIC_KEY_HEX');
+        if (generic.isNotEmpty &&
+            generic != SignedEnvelopeVerifier.devDefaultPublicKeyHex &&
+            generic != SignedEnvelopeVerifier.tstDefaultPublicKeyHex) {
+          return generic;
+        }
+        return SignedEnvelopeVerifier.prdDefaultPublicKeyHex;
+      }(),
     );
     expect(dev.configured, isTrue);
     expect(tst.configured, isTrue);

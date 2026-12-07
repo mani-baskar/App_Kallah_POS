@@ -13,7 +13,7 @@ param(
     [switch]$NoAutoBump,
     [switch]$ForceBump,
     [string]$R2WindowsDir = '',
-    [string]$LeasePublicKeyHex = $env:KALLAH_LEASE_PUBLIC_KEY_HEX
+    [string]$LeasePublicKeyHex = ''
 )
 
 Set-StrictMode -Version Latest
@@ -38,21 +38,26 @@ $hasRclone = Test-Path -LiteralPath $rcloneExe -PathType Leaf
 if ($releaseEnvironment -ne 'prd' -and $SkipFlutterBuild) {
     throw 'DEV/TST installers require a fresh Flutter build.'
 }
+$defaultLeasePublicKeys = @{
+    'dev' = 'ad7cc72aff5c543977612915f7d99b75944cf8a398439ec684dadd925fef8b59'
+    'tst' = '9938a91ce74835ea55c21b2fe8a21230e3aee5d41d9efeb9fc4a765a50b90aaa'
+    'prd' = 'e41be8a909e0f223a5abf5e88d3369127b7776fb8b5c3c591da5b8102b2aaa57'
+}
 if (-not $PSBoundParameters.ContainsKey('LeasePublicKeyHex') -or [string]::IsNullOrWhiteSpace($LeasePublicKeyHex)) {
-    $envKeyName = if ($releaseEnvironment -eq 'prd') {
-        'KALLAH_LEASE_PUBLIC_KEY_HEX'
-    } else {
-        "KALLAH_LEASE_PUBLIC_KEY_HEX_$($releaseEnvironment.ToUpperInvariant())"
-    }
+    $envKeyName = "KALLAH_LEASE_PUBLIC_KEY_HEX_$($releaseEnvironment.ToUpperInvariant())"
     $LeasePublicKeyHex = [Environment]::GetEnvironmentVariable($envKeyName)
+    if ([string]::IsNullOrWhiteSpace($LeasePublicKeyHex) -and $releaseEnvironment -eq 'prd') {
+        $legacyKey = [Environment]::GetEnvironmentVariable('KALLAH_LEASE_PUBLIC_KEY_HEX')
+        if (-not [string]::IsNullOrWhiteSpace($legacyKey) -and
+            $legacyKey.Trim() -ne $defaultLeasePublicKeys['dev'] -and
+            $legacyKey.Trim() -ne $defaultLeasePublicKeys['tst']) {
+            $LeasePublicKeyHex = $legacyKey
+        }
+    }
     if ([string]::IsNullOrWhiteSpace($LeasePublicKeyHex)) {
         # Public verification keys already pinned in sync_policy.dart.
         # Matching Ed25519 private keys stay on Hosting.
-        $LeasePublicKeyHex = switch ($releaseEnvironment) {
-            'dev' { 'ad7cc72aff5c543977612915f7d99b75944cf8a398439ec684dadd925fef8b59' }
-            'tst' { '9938a91ce74835ea55c21b2fe8a21230e3aee5d41d9efeb9fc4a765a50b90aaa' }
-            'prd' { 'e41be8a909e0f223a5abf5e88d3369127b7776fb8b5c3c591da5b8102b2aaa57' }
-        }
+        $LeasePublicKeyHex = $defaultLeasePublicKeys[$releaseEnvironment]
     }
 }
 if ($LeasePublicKeyHex -notmatch '^[0-9a-fA-F]{64}$') {
@@ -60,11 +65,10 @@ if ($LeasePublicKeyHex -notmatch '^[0-9a-fA-F]{64}$') {
 }
 $leaseDefines = @()
 foreach ($keyEnvironment in @('prd', 'dev', 'tst')) {
-    $define = if ($keyEnvironment -eq 'prd') { 'KALLAH_LEASE_PUBLIC_KEY_HEX' } else {
-        "KALLAH_LEASE_PUBLIC_KEY_HEX_$($keyEnvironment.ToUpperInvariant())"
-    }
+    $define = "KALLAH_LEASE_PUBLIC_KEY_HEX_$($keyEnvironment.ToUpperInvariant())"
     $value = if ($releaseEnvironment -eq $keyEnvironment) { $LeasePublicKeyHex } else {
-        [Environment]::GetEnvironmentVariable($define)
+        $envVal = [Environment]::GetEnvironmentVariable($define)
+        if ([string]::IsNullOrWhiteSpace($envVal)) { $defaultLeasePublicKeys[$keyEnvironment] } else { $envVal }
     }
     if ($value) { $leaseDefines += "--dart-define=$define=$($value.Trim())" }
 }
