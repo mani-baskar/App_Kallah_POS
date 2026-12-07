@@ -318,6 +318,34 @@ abstract final class PrintEngine {
       maxWidth: width,
     );
 
+    // Detect currency symbol once so the column header shows AMOUNT (₹)
+    // and every line/total row prints clean, uniform, aligned numbers.
+    final currencySymbol = detectCurrencySymbol([
+      grandTotalText,
+      subtotalText,
+      ...items.map((i) => i.amount),
+      ...items.map((i) => i.rate),
+    ]);
+    String stripCurrency(String value) =>
+        stripCurrencySymbol(value, currencySymbol);
+
+    final amountHeaderLabel = currencySymbol.isEmpty
+        ? 'AMOUNT'
+        : 'AMOUNT ($currencySymbol)';
+    final itemHeaderWidget = await localText(
+      'ITEM',
+      size: bodySize,
+      maxWidth: width * 0.5,
+      bold: true,
+    );
+    final amountHeaderWidget = await localText(
+      amountHeaderLabel,
+      size: bodySize,
+      maxWidth: width * 0.45,
+      bold: true,
+      textAlign: TextAlign.right,
+    );
+
     final itemWidgets = <pw.Widget>[];
     final nameColWidth = width * 0.56;
     final amountColWidth = width * 0.40;
@@ -329,12 +357,12 @@ abstract final class PrintEngine {
         bold: true,
       );
       final qtyRateWidget = await localText(
-        '${item.qty} x ${item.rate}',
+        '${item.qty} x ${stripCurrency(item.rate)}',
         size: bodySize - 0.5,
         maxWidth: nameColWidth,
       );
       final amtWidget = await localText(
-        item.amount,
+        stripCurrency(item.amount),
         size: bodySize,
         maxWidth: amountColWidth,
         bold: true,
@@ -361,20 +389,35 @@ abstract final class PrintEngine {
     }
 
     final subLabel = await localText('Subtotal', size: bodySize, maxWidth: width * 0.5);
-    final subVal = await localText(subtotalText, size: bodySize, maxWidth: width * 0.45);
+    final subVal = await localText(
+      stripCurrency(subtotalText),
+      size: bodySize,
+      maxWidth: width * 0.45,
+      textAlign: TextAlign.right,
+    );
     final hasDiscount = discountText != null && discountText.trim().isNotEmpty;
     final discLabel = hasDiscount
         ? await localText('Discount', size: bodySize, maxWidth: width * 0.5)
         : null;
     final discVal = hasDiscount
-        ? await localText(discountText.trim(), size: bodySize, maxWidth: width * 0.45)
+        ? await localText(
+            stripCurrency(discountText.trim()),
+            size: bodySize,
+            maxWidth: width * 0.45,
+            textAlign: TextAlign.right,
+          )
         : null;
     final hasTax = taxText.trim().isNotEmpty;
     final taxLabel = hasTax
         ? await localText('GST / Tax', size: bodySize, maxWidth: width * 0.5)
         : null;
     final taxVal = hasTax
-        ? await localText(taxText, size: bodySize, maxWidth: width * 0.45)
+        ? await localText(
+            stripCurrency(taxText),
+            size: bodySize,
+            maxWidth: width * 0.45,
+            textAlign: TextAlign.right,
+          )
         : null;
     final grandLabel = await localText(
       'TOTAL',
@@ -383,10 +426,11 @@ abstract final class PrintEngine {
       bold: true,
     );
     final grandVal = await localText(
-      grandTotalText,
+      stripCurrency(grandTotalText),
       size: totalSize,
       maxWidth: width * 0.5,
       bold: true,
+      textAlign: TextAlign.right,
     );
     final footerWidget = footerNote != null && footerNote.trim().isNotEmpty
         ? await localText(
@@ -428,22 +472,7 @@ abstract final class PrintEngine {
             dashedDivider(),
             pw.Row(
               mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
-              children: [
-                pw.Text(
-                  'ITEM',
-                  style: pw.TextStyle(
-                    fontSize: bodySize,
-                    fontWeight: pw.FontWeight.bold,
-                  ),
-                ),
-                pw.Text(
-                  'AMOUNT',
-                  style: pw.TextStyle(
-                    fontSize: bodySize,
-                    fontWeight: pw.FontWeight.bold,
-                  ),
-                ),
-              ],
+              children: [itemHeaderWidget, amountHeaderWidget],
             ),
             dashedDivider(),
             ...itemWidgets,
@@ -922,6 +951,25 @@ abstract final class PrintEngine {
   }
 
   /// Native Flutter shaping supplies local Tamil and other script glyphs.
+  static String detectCurrencySymbol(Iterable<String> candidates) {
+    for (final candidate in candidates) {
+      final match = RegExp(r'(₹|\$|€|£|Rs\.?)').firstMatch(candidate);
+      if (match != null) return match.group(1)!;
+    }
+    return '';
+  }
+
+  static String stripCurrencySymbol(String value, String currencySymbol) {
+    if (currencySymbol.isEmpty) return value.trim();
+    final escaped = RegExp.escape(currencySymbol);
+    return value
+        .replaceFirstMapped(
+          RegExp('^([-+]?)\\s*$escaped\\s*'),
+          (m) => m.group(1) ?? '',
+        )
+        .trim();
+  }
+
   /// Complex text is embedded as a transparent bounded image, so offline output
   /// works cleanly on both white thermal paper and colored invoice headers.
   static Future<pw.Widget> localText(
@@ -967,7 +1015,7 @@ abstract final class PrintEngine {
         style: TextStyle(
           color: uiColor,
           fontSize: size * scale,
-          fontWeight: bold ? FontWeight.w700 : FontWeight.w500,
+          fontWeight: bold ? FontWeight.w700 : FontWeight.w600,
           letterSpacing: 0.15,
         ),
       ),

@@ -386,4 +386,72 @@ void main() {
       expect(raw.toUpperCase().contains('KALLAH'), isFalse);
     }
   });
+
+  test('Option B ESC/POS rasterizer maps 58/80/102mm 1:1 and rejects light halo pixels', () {
+    expect(
+      (58 * PrinterEscPosAdapter.targetDpiForDots(384) / 25.4).round(),
+      384,
+    );
+    expect(
+      (80 * PrinterEscPosAdapter.targetDpiForDots(576) / 25.4).round(),
+      576,
+    );
+    expect(
+      (102 * PrinterEscPosAdapter.targetDpiForDots(832) / 25.4).round(),
+      832,
+    );
+
+    final pixels = Uint8List(128 * 4);
+    for (var i = 0; i < 128; i++) {
+      pixels.setRange(i * 4, i * 4 + 4, [255, 255, 255, 255]);
+    }
+    // Pixel 0: dark text stroke (gray 120 < 155 -> black dot)
+    pixels.setRange(0, 4, [120, 120, 120, 255]);
+    // Pixel 1: light anti-aliased edge halo (gray 180 >= 155 -> white, no bloat)
+    pixels.setRange(4, 8, [180, 180, 180, 255]);
+    final bytes = PrinterEscPosAdapter.rasterCommands(
+      rgba: pixels,
+      width: 128,
+      height: 1,
+      dots: 128,
+    );
+    expect(bytes[8], 0x80);
+  });
+
+  test('Thermal receipt strips per-line currency symbols and supports Tamil + English + numbers', () async {
+    final sym = PrintEngine.detectCurrencySymbol(const ['₹450.00', '₹400.00']);
+    expect(sym, '₹');
+    expect(PrintEngine.stripCurrencySymbol('₹400.00', sym), '400.00');
+    expect(PrintEngine.stripCurrencySymbol('-₹25.00', sym), '-25.00');
+    expect(PrintEngine.stripCurrencySymbol('₹ 50.00', sym), '50.00');
+
+    final pdf = await PrintEngine.receiptPdf(
+      shopName: 'KPS Bakery',
+      subtitle: 'Mangal Nagar',
+      invoiceNo: 'B0008',
+      dateTimeText: '06-12-2026 16:28',
+      paymentMode: 'UPI',
+      items: const [
+        ReceiptLineItem(
+          name: 'BIRTHDAY CAKE 1KG',
+          qty: '1 PCS',
+          rate: '₹400.00',
+          amount: '₹400.00',
+        ),
+        ReceiptLineItem(
+          name: 'பாதாம் பால்',
+          qty: '2 PCS',
+          rate: '₹25.00',
+          amount: '₹50.00',
+        ),
+      ],
+      subtotalText: '₹450.00',
+      taxText: '',
+      grandTotalText: '₹450.00',
+      footerNote: 'Thank you! Visit again.',
+      preset: PrintPaperPreset.thermal80,
+    );
+    PrintEngine.validatePdf(pdf);
+    expect(pdf.length, greaterThan(500));
+  });
 }
