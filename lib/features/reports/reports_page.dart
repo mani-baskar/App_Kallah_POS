@@ -7,6 +7,7 @@ import '../../core/common/controlling/controlling_engine.dart';
 import '../../core/common/document_share/document_share_engine.dart';
 import '../../core/common/module_foundation/module_foundation.dart';
 import '../../core/common/print/print_engine.dart';
+import '../../core/common/print/bill_printer_config.dart';
 import '../../core/database/app_database.dart';
 import '../../ui_kit/ui_kit.dart';
 import 'reports_service.dart';
@@ -389,6 +390,7 @@ class _ReportsPageState extends State<ReportsPage> {
           ],
       ];
       final bytes = await PrintEngine.tablePdf(
+        branding: (await BillPrinterConfig.resolveBusinessHeader(widget.database)).branding,
         title: '${p.branchName} · Reports (${data.period.label})',
         headers: const ['Metric', 'Value'],
         rows: rows,

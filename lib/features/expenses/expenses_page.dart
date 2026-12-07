@@ -10,6 +10,7 @@ import '../../core/common/dropdown_suggestion/dropdown_suggestion_engine.dart';
 import '../../core/common/image_process/image_process_engine.dart';
 import '../../core/common/module_foundation/module_foundation.dart';
 import '../../core/common/print/print_engine.dart';
+import '../../core/common/print/bill_printer_config.dart';
 import '../../core/database/app_database.dart';
 import '../../ui_kit/ui_kit.dart';
 import 'expenses_service.dart';
@@ -334,6 +335,7 @@ class _ExpensesPageState extends State<ExpensesPage> {
   Future<void> _printReport(ExpensesSnapshot data) async {
     try {
       final bytes = await PrintEngine.tablePdf(
+        branding: (await BillPrinterConfig.resolveBusinessHeader(widget.database)).branding,
         title: 'Operating Expenses Report · ${data.policy.branchName}',
         details: [
           'Total Recognized: ${ModuleFoundation.rupees(data.totalPaise)}',

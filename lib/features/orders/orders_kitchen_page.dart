@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../core/common/print/print_engine.dart';
+import '../../core/common/print/bill_printer_config.dart';
 import 'orders_service.dart';
 
 /// Persistent Kitchen / KOT board backed by `ops_document_steps` (`step_kind='KOT'`)
@@ -107,6 +108,7 @@ class _OrdersKitchenPageState extends State<OrdersKitchenPage> {
       );
       final code = OrdersService.shortOrderCode(order);
       final bytes = await PrintEngine.tablePdf(
+        branding: (await BillPrinterConfig.resolveBusinessHeader(widget.service.database)).branding,
         title: 'Kitchen order $code',
         details: [
           'Station ${widget.snapshot.kotStationFor(order)}',

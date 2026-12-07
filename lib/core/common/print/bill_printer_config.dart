@@ -1,9 +1,14 @@
 import 'dart:convert';
 import 'dart:typed_data';
+import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../database/app_database.dart';
+import '../../config/app_environment.dart';
+import '../image_process/image_process_engine.dart';
+import '../sync/sync_policy.dart';
 import 'print_engine.dart';
 import 'printer_device_discovery.dart';
 import 'printer_models.dart';
@@ -46,12 +51,14 @@ class BillBusinessHeader {
     this.subtitle,
     this.footerNote,
     this.currencySymbol = '₹',
+    this.branding,
   });
 
   final String businessName;
   final String? subtitle;
   final String? footerNote;
   final String currencySymbol;
+  final ReceiptBranding? branding;
 }
 
 class BillPrintRequest {
@@ -234,104 +241,156 @@ abstract final class BillPrinterConfig {
     return updated;
   }
 
-  /// Resolves the active tenant/business name, branch subtitle, and receipt
-  /// footer from SQLite. Never injects "KALLAH" brand text on customer bills.
+  static const receiptTemplateKey = 'admin.business.receipt_template';
+
+  static String receiptLogoPrefix(AppDatabase database) =>
+      'receipt-${KallahCrypto.sha256Hex(utf8.encode(jsonEncode([AppEnvironment.buildEnvironment.name, database.tenantUid, database.branchUid])))}-';
+
+  static Future<Map<String, Object?>> readReceiptTemplate(
+    AppDatabase database,
+  ) async {
+    final db = await database.open();
+    for (final key in [receiptTemplateKey, 'receipt.template']) {
+      final rows = await db.query(
+        'app_settings',
+        columns: ['value_json'],
+        where: "scope_type='BRANCH' AND scope_uid=? AND setting_key=? AND deleted_at_ms IS NULL",
+        whereArgs: [database.branchUid, key],
+        limit: 1,
+      );
+      if (rows.isNotEmpty) {
+        final decoded = jsonDecode(rows.single['value_json'] as String);
+        if (decoded is! Map) {
+          throw const FormatException('Invalid branch receipt settings.');
+        }
+        return Map<String, Object?>.from(decoded);
+      }
+    }
+    return {};
+  }
+
+  /// A logo is a versioned media reference, never a device file path or URL.
+  static Future<Uint8List?> loadReceiptLogo(
+    AppDatabase database,
+    ReceiptBranding brand,
+  ) async {
+    if (brand.logoUid == null) return null;
+    if (!brand.logoUid!.startsWith(receiptLogoPrefix(database))) {
+      throw const FormatException('Receipt logo belongs to another branch.');
+    }
+    try {
+      final image = await ImageProcessEngine.instance.resolveExisting(
+        entityKind: 'branch',
+        entityUid: brand.logoUid!,
+      );
+      if (image == null) return null;
+      final bytes = await File(image.originalPath).readAsBytes();
+      if (KallahCrypto.sha256Hex(bytes) != brand.logoSha256) return null;
+      final codec = await ui.instantiateImageCodec(bytes, targetWidth: 512);
+      try {
+        final frame = await codec.getNextFrame();
+        try {
+          final png = await frame.image.toByteData(
+            format: ui.ImageByteFormat.png,
+          );
+          return png?.buffer.asUint8List();
+        } finally {
+          frame.image.dispose();
+        }
+      } finally {
+        codec.dispose();
+      }
+    } on Exception {
+      // Missing, incomplete or undecodable media keeps the prior full design.
+      return null;
+    }
+  }
+
+  static Future<ReceiptBranding?> resolveReceiptBranding(
+    AppDatabase database,
+  ) async {
+    final raw = await readReceiptTemplate(database);
+    if (raw['branding'] == null) return null;
+    final requested = ReceiptBranding.fromTemplate(raw);
+    final prefs = await SharedPreferences.getInstance();
+    final cacheKey = 'kallah.receipt.complete.${receiptLogoPrefix(database)}';
+    final logo = await loadReceiptLogo(database, requested);
+    if (requested.logoUid == null || logo != null) {
+      await prefs.setString(cacheKey, jsonEncode(raw));
+      return requested.withLogoBytes(logo);
+    }
+    // Keep the complete previous design while its replacement media is pending.
+    final cached = prefs.getString(cacheKey);
+    if (cached == null) return null;
+    final previous = ReceiptBranding.fromTemplate(
+      Map<String, Object?>.from(jsonDecode(cached) as Map),
+    );
+    final oldLogo = await loadReceiptLogo(database, previous);
+    if (previous.logoUid != null && oldLogo == null) return null;
+    return previous.withLogoBytes(oldLogo);
+  }
+
+  /// Every print/reprint resolves the current branch template from SQLite.
   static Future<BillBusinessHeader> resolveBusinessHeader(
     AppDatabase database, {
     String? fallbackBranchName,
     String? fallbackBranchCode,
   }) async {
-    String? bizName;
-    String? branchName = fallbackBranchName?.trim();
-    String? headerNote;
-    String? footerNote;
-    String currencySymbol = '₹';
-
-    try {
-      bizName = (await database.readSystemBusinessName())?.trim();
-    } catch (_) {}
-
-    try {
-      final db = await database.open();
-      final branchUid = database.branchUid;
-      if ((branchName == null || branchName.isEmpty) &&
-          branchUid != null &&
-          branchUid.isNotEmpty) {
-        final bRows = await db.query(
-          'org_branches',
-          columns: ['branch_name', 'branch_code'],
-          where: 'branch_uid=? AND is_active=1',
-          whereArgs: [branchUid],
-          limit: 1,
-        );
-        if (bRows.isNotEmpty) {
-          branchName = '${bRows.single['branch_name'] ?? ''}'.trim();
-        }
+    final db = await database.open();
+    final bizName = (await database.readSystemBusinessName())?.trim();
+    final branches = await db.query(
+      'org_branches',
+      columns: ['name'],
+      where: 'branch_uid=? AND tenant_uid=? AND is_active=1',
+      whereArgs: [database.branchUid, database.tenantUid],
+      limit: 1,
+    );
+    final branchName = branches.isEmpty
+        ? fallbackBranchName
+        : branches.single['name'] as String?;
+    final name = (bizName?.isNotEmpty ?? false)
+        ? bizName!
+        : (branchName?.isNotEmpty ?? false)
+        ? branchName!
+        : 'My Business';
+    final template = await readReceiptTemplate(database);
+    final branding = await resolveReceiptBranding(database);
+    var currency = '₹';
+    for (final key in ['admin.business.tax_defaults', 'tax.defaults']) {
+      final rows = await db.query(
+        'app_settings',
+        columns: ['value_json'],
+        where: "scope_type='BRANCH' AND scope_uid=? AND setting_key=? AND deleted_at_ms IS NULL",
+        whereArgs: [database.branchUid, key],
+        limit: 1,
+      );
+      if (rows.isNotEmpty) {
+        final decoded = jsonDecode(rows.single['value_json'] as String);
+        if (decoded is Map && decoded['currency_symbol'] is String)
+          currency = decoded['currency_symbol'];
+        break;
       }
-
-      if (branchUid != null && branchUid.isNotEmpty) {
-        final rcptRows = await db.query(
-          'app_settings',
-          columns: ['value_json'],
-          where:
-              "scope_type='BRANCH' AND scope_uid=? AND setting_key='receipt.template' "
-              'AND deleted_at_ms IS NULL',
-          whereArgs: [branchUid],
-          limit: 1,
-        );
-        if (rcptRows.isNotEmpty) {
-          final decoded = jsonDecode('${rcptRows.single['value_json']}');
-          if (decoded is Map) {
-            final h = '${decoded['header_note'] ?? ''}'.trim();
-            final f = '${decoded['footer_note'] ?? ''}'.trim();
-            if (h.isNotEmpty) headerNote = h;
-            if (f.isNotEmpty) footerNote = f;
-          }
-        }
-        final taxRows = await db.query(
-          'app_settings',
-          columns: ['value_json'],
-          where:
-              "scope_type='BRANCH' AND scope_uid=? AND setting_key='tax.defaults' "
-              'AND deleted_at_ms IS NULL',
-          whereArgs: [branchUid],
-          limit: 1,
-        );
-        if (taxRows.isNotEmpty) {
-          final decoded = jsonDecode('${taxRows.single['value_json']}');
-          if (decoded is Map) {
-            final sym = '${decoded['currency_symbol'] ?? ''}'.trim();
-            if (sym.isNotEmpty) currencySymbol = sym;
-          }
-        }
-      }
-    } catch (_) {}
-
-    final resolvedName = (bizName != null && bizName.isNotEmpty)
-        ? bizName
-        : ((branchName != null && branchName.isNotEmpty)
-              ? branchName
-              : 'My Business');
-
-    final subtitleParts = <String>[];
-    if (branchName != null &&
-        branchName.isNotEmpty &&
-        branchName.toLowerCase() != resolvedName.toLowerCase()) {
-      subtitleParts.add(branchName);
     }
-    if (headerNote != null && headerNote.isNotEmpty) {
-      subtitleParts.add(headerNote);
-    }
-
-    final resolvedFooter = (footerNote != null && footerNote.isNotEmpty)
-        ? footerNote
-        : 'Thank you! Visit again.';
-
+    final waitingForLogo = template['branding'] != null && branding == null;
+    final note = waitingForLogo
+        ? ''
+        : (template['header_note'] as String? ?? '').trim();
     return BillBusinessHeader(
-      businessName: resolvedName,
-      subtitle: subtitleParts.isEmpty ? null : subtitleParts.join(' · '),
-      footerNote: resolvedFooter,
-      currencySymbol: currencySymbol,
+      businessName: branding?.businessName ?? name,
+      subtitle:
+          branding?.subtitle ??
+          [
+            if (branchName != null && branchName != name) branchName,
+            if (note.isNotEmpty) note,
+          ].join(' · '),
+      footerNote:
+          branding?.footer ??
+          (waitingForLogo
+              ? 'Thank You!'
+              : template['footer_note'] as String? ??
+                    'Thank you! Visit again.'),
+      currencySymbol: currency,
+      branding: branding,
     );
   }
 
@@ -371,6 +430,7 @@ abstract final class BillPrinterConfig {
     if (layout.isThermal) {
       return PrintEngine.receiptPdf(
         shopName: header.businessName,
+        branding: header.branding,
         subtitle: header.subtitle,
         invoiceNo: request.billCode,
         dateTimeText: dateText,
@@ -388,6 +448,7 @@ abstract final class BillPrinterConfig {
     }
 
     return PrintEngine.colorInvoicePdf(
+      branding: header.branding,
       shopName: header.businessName,
       subtitle: header.subtitle,
       invoiceNo: request.billCode,

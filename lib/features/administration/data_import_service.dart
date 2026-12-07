@@ -16,6 +16,7 @@ import '../../core/common/controlling/controlling_engine.dart';
 import '../../core/common/image_process/image_process_engine.dart';
 import '../../core/common/image_process/media_backup_bundle.dart';
 import '../../core/common/print/printer_models.dart';
+import '../../core/common/print/bill_printer_config.dart';
 import '../../core/common/sync/infrastructure/infrastructure_engine.dart';
 import '../../core/common/sync/sync_policy.dart';
 import '../../core/common/sync/business_transaction/business_transaction_engine.dart';
@@ -2683,6 +2684,7 @@ class AdministrationService {
     required String key,
     required Map<String, Object?> value,
     required bool suppressPush,
+    bool pending = false,
   }) async {
     String? markerUid;
     if (suppressPush) {
@@ -2712,7 +2714,7 @@ class AdministrationService {
     final payload = <String, Object?>{
       'value_json': jsonEncode(value),
       'deleted_at_ms': null,
-      if (suppressPush) 'sync_status': 'SYNCED',
+      if (suppressPush) 'sync_status': pending ? 'NOT_SYNCED' : 'SYNCED',
     };
     if (existing.isEmpty) {
       await txn.insert('app_settings', {
@@ -4496,6 +4498,153 @@ class AdministrationService {
     return errors;
   }
 
+  Future<void> authorizeReceiptDesign() async {
+    (await loadPolicy()).requireFunction(
+      AdminFunctionKeys.businessSettingsReceiptTemplate,
+      write: true,
+      requireManagerOrOwner: true,
+    );
+  }
+
+  Future<ReceiptBranding?> pickReceiptLogo(ReceiptBranding current) async {
+    final uid = '${BillPrinterConfig.receiptLogoPrefix(database)}${_uid()}';
+    final image = await ImageProcessEngine.instance.pickAndProcess(
+      entityKind: 'branch',
+      entityUid: uid,
+      entityName: 'Receipt logo',
+      authorize: authorizeReceiptDesign,
+    );
+    if (image == null) return null;
+    final brand = ReceiptBranding(
+      design: current.design,
+      businessName: current.businessName,
+      subtitle: current.subtitle,
+      footer: current.footer,
+      logoUid: uid,
+      logoSha256: image.sha256,
+    );
+    return brand.withLogoBytes(
+      await BillPrinterConfig.loadReceiptLogo(database, brand),
+    );
+  }
+
+  Future<void> saveReceiptBranding(ReceiptBranding brand) async {
+    brand.validate();
+    if (brand.logoUid != null &&
+        !brand.logoUid!.startsWith(
+          BillPrinterConfig.receiptLogoPrefix(database),
+        )) {
+      throw const FormatException(
+        'The receipt logo belongs to another branch.',
+      );
+    }
+    await _saveReceiptTemplatePatch(brand.toTemplatePatch());
+  }
+
+  // The shared setting and durable outbox command commit together, including
+  // offline saves. Printer endpoints never enter this branch payload.
+  Future<void> _saveReceiptTemplatePatch(Map<String, Object?> patch) async {
+    await database.transaction((txn) async {
+      final policy = await loadPolicy(txn);
+      const function = AdminFunctionKeys.businessSettingsReceiptTemplate;
+      policy.requireFunction(
+        function,
+        write: true,
+        requireManagerOrOwner: true,
+      );
+      final branchId = await _activeBranchId(txn);
+      final branch = database.branchUid!;
+      final value = <String, Object?>{
+        ...?await _readSettingJson(
+          txn,
+          scopeType: 'BRANCH',
+          scopeUid: branch,
+          key: _receiptTemplateKey,
+        ),
+        ...patch,
+      };
+      if (value['branding'] != null) {
+        ReceiptBranding.fromTemplate(value).validate();
+      }
+      Future<void> write(Transaction target) async {
+        await _upsertSettingJson(
+          target,
+          scopeType: 'BRANCH',
+          scopeUid: branch,
+          key: _receiptTemplateKey,
+          value: value,
+          suppressPush: controller != null,
+          pending: true,
+        );
+        await _insertAudit(
+          target,
+          branchId: branchId,
+          actorUserId: policy.actor.userId,
+          entityType: 'business_settings',
+          entityUid: function,
+          action: 'UPDATE',
+          details: {'function_key': function, 'device_local': false},
+        );
+      }
+
+      final engine = controller;
+      if (engine == null) {
+        await write(txn);
+        return;
+      }
+      final installation = engine.replicaInstallationUid;
+      if (installation == null || installation.isEmpty) {
+        throw StateError(
+          'Branch sync is not ready. Your design has not been saved.',
+        );
+      }
+      final aggregate = 'setting:$branch:$_receiptTemplateKey';
+      final leases = await txn.query(
+        'sys_policy_leases',
+        columns: ['policy_revision'],
+        where: "branch_id=? AND installation_uid=? AND actor_uid=? AND purpose='business_write' AND deleted_at_ms IS NULL",
+        whereArgs: [branchId, installation, '${database.userId}'],
+        orderBy: 'issued_ms DESC',
+        limit: 1,
+      );
+      final revision = await BusinessTransactionEngine.nextCommandRevision(
+        txn,
+        branch: branchId,
+        installation: installation,
+        domain: 'branch_settings',
+        aggregate: aggregate,
+      );
+      await engine.commitInTransaction(
+        txn,
+        InventoryBusinessCommand(
+          operation: 'setting-${_uid()}',
+          domain: 'branch_settings',
+          aggregate: aggregate,
+          installation: installation,
+          actor: database.userId?.toString() ?? 'owner',
+          policyRevision: leases.isEmpty
+              ? 'offline-settings'
+              : '${leases.single['policy_revision']}',
+          function: function,
+          canonicalBody: jsonEncode({
+            'action': 'upsert',
+            'setting_code': _receiptTemplateKey,
+            'value': value,
+          }),
+          baseRevision: revision,
+          onCheckPermission: (target, _) async {
+            (await loadPolicy(target)).requireFunction(
+              function,
+              write: true,
+              requireManagerOrOwner: true,
+            );
+          },
+          onWrite: (target, _) => write(target),
+        ),
+      );
+    });
+  }
+
   Future<void> saveBusinessSettings(
     AdminBusinessSettings next, {
     required String functionKey,
@@ -4503,6 +4652,15 @@ class AdministrationService {
     final validationErrors = validateBusinessSettings(next);
     if (validationErrors.isNotEmpty) {
       throw FormatException(validationErrors.first);
+    }
+    if (functionKey == AdminFunctionKeys.businessSettingsReceiptTemplate) {
+      await _saveReceiptTemplatePatch({
+        'layout': next.receiptLayout, 'show_logo': next.receiptShowLogo,
+        'show_gstin': next.receiptShowGstin, 'show_tax_breakup': next.receiptShowTaxBreakup,
+        'header_note': next.receiptHeaderNote.trim(),
+        'footer_note': next.receiptFooterNote.trim(),
+      });
+      return;
     }
     await database.transaction((txn) async {
       final policy = await loadPolicy(txn);

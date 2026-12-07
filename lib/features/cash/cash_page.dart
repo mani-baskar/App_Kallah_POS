@@ -8,6 +8,7 @@ import '../../core/common/app_data_provider.dart';
 import '../../core/common/controlling/controlling_engine.dart';
 import '../../core/common/module_foundation/module_foundation.dart';
 import '../../core/common/print/print_engine.dart';
+import '../../core/common/print/bill_printer_config.dart';
 import '../../core/database/app_database.dart';
 import '../../ui_kit/ui_kit.dart';
 import 'cash_service.dart';
@@ -398,6 +399,7 @@ class _CashPageState extends State<CashPage> {
   Future<void> _printDailyBook(CashSnapshot data) async {
     try {
       final bytes = await PrintEngine.tablePdf(
+        branding: (await BillPrinterConfig.resolveBusinessHeader(widget.database)).branding,
         title: 'Daily Cash Book · ${data.policy.branchName}',
         details: [
           'Active Drawer: ${data.activeDrawerName}',

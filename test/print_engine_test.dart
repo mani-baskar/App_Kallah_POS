@@ -1,4 +1,6 @@
 import 'dart:convert';
+import 'dart:io';
+import 'dart:ui' as ui;
 import 'dart:typed_data';
 
 import 'package:app_kallah_pos/core/common/print/bill_printer_config.dart';
@@ -12,6 +14,7 @@ import 'package:app_kallah_pos/core/common/print/printer_usb_android.dart';
 import 'package:app_kallah_pos/core/common/print/print_test_view.dart';
 import 'package:app_kallah_pos/core/common/test_page.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show FontLoader;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pdf/pdf.dart';
 import 'package:printing/printing.dart';
@@ -19,6 +22,163 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test(
+    'Four branch designs render sales and purchase on all supported papers',
+    () async {
+      expect(ReceiptDesign.cafeCurve.title, 'Caf\u00e9 Curve');
+      final recorder = ui.PictureRecorder();
+      final canvas = Canvas(recorder);
+      canvas.drawCircle(const Offset(32, 32), 30, Paint()..color = Colors.blue);
+      final picture = recorder.endRecording();
+      final image = await picture.toImage(64, 64);
+      final logo = (await image.toByteData(format: ui.ImageByteFormat.png))!
+          .buffer
+          .asUint8List();
+      image.dispose();
+      picture.dispose();
+      final output = Platform.environment['KALLAH_PRINT_QA_DIR'];
+      final qaFont = File(r'C:\Windows\Fonts\Nirmala.ttf');
+      if (output != null && await qaFont.exists()) {
+        await (FontLoader('Ahem')..addFont(
+              Future.value(ByteData.sublistView(await qaFont.readAsBytes())),
+            ))
+            .load();
+      }
+      if (output != null) await Directory(output).create(recursive: true);
+      for (final design in ReceiptDesign.values) {
+        final brand = ReceiptBranding(
+          design: design,
+          businessName: 'My Bakery',
+          subtitle: 'Bakery - Tea - Snacks',
+          footer: 'Thank You!',
+          logoBytes: logo,
+        );
+        for (final layout in PrinterLayout.values) {
+          final sales = await BillPrinterConfig.buildBillPdf(
+            layout: layout,
+            header: BillBusinessHeader(
+              businessName: brand.businessName,
+              branding: brand,
+            ),
+            request: const BillPrintRequest(
+              billCode: 'PREVIEW-001',
+              paymentModeLabel: 'CASH',
+              timestampMs: 1796620800000,
+              items: [
+                ReceiptLineItem(
+                  name: 'Butter Bun',
+                  qty: '2',
+                  rate: '12.00',
+                  amount: '24.00',
+                ),
+                ReceiptLineItem(
+                  name: 'Masala Tea',
+                  qty: '2',
+                  rate: '15.00',
+                  amount: '30.00',
+                ),
+                ReceiptLineItem(
+                  name: 'Ghee Biscuit',
+                  qty: '1',
+                  rate: '40.00',
+                  amount: '40.00',
+                ),
+              ],
+              subtotalPaise: 9400,
+              discountPaise: 0,
+              taxPaise: 0,
+              totalPaise: 9400,
+            ),
+          );
+          PrintEngine.validatePdf(sales);
+          final purchase = await PrinterLayoutRenderer.sample(
+            layout: layout,
+            documentType: 'purchase',
+            includeTamil: true,
+            includeColorStrip: false,
+            businessName: brand.businessName,
+            branding: brand,
+          );
+          PrintEngine.validatePdf(purchase);
+          if (output != null) {
+            await File('$output/${design.name}_${layout.name}.pdf')
+                .writeAsBytes(sales);
+            await File('$output/${design.name}_${layout.name}_purchase.pdf')
+                .writeAsBytes(purchase);
+          }
+        }
+      }
+    },
+  );
+
+  test(
+    'Purchase invoice four-column table fits the narrow 58mm printer',
+    () async {
+      final pdf = await PrinterLayoutRenderer.render(
+        layout: PrinterLayout.thermal58,
+        branding: const ReceiptBranding(
+          design: ReceiptDesign.chefFrame,
+          businessName: 'My Bakery',
+        ),
+        template: const PrintTemplate(
+          title: 'Purchase Invoice',
+          columns: [
+            PrintColumn('item', 'Item', weight: 3),
+            PrintColumn('qty', 'Qty', weight: 1.25, right: true),
+            PrintColumn('rate', 'Rate', weight: 2, right: true),
+            PrintColumn('amount', 'Amount', weight: 2, right: true),
+          ],
+        ),
+        data: const PrintDocumentData(
+          fields: {},
+          rows: [
+            {
+              'item': 'Flour',
+              'qty': '15.000',
+              'rate': '50.00',
+              'amount': '750.00',
+            },
+          ],
+        ),
+      );
+      PrintEngine.validatePdf(pdf);
+    },
+  );
+
+  test(
+    'Branded narrow receipt wraps long Tamil names and footer without overflow',
+    () async {
+      for (final design in ReceiptDesign.values) {
+        final brand = ReceiptBranding(
+          design: design,
+          businessName: List.filled(7, 'Bakery Name').join(' '),
+          subtitle: 'Fresh bakes - Tea - Snacks - Main Branch',
+          footer: List.filled(6, 'Thank you. Visit again!').join(' '),
+        );
+        final pdf = await PrintEngine.receiptPdf(
+          branding: brand,
+          shopName: brand.businessName,
+          invoiceNo: 'B001',
+          dateTimeText: '07-12-2026',
+          paymentMode: 'CASH',
+          items: const [
+            ReceiptLineItem(
+              name: 'பாதாம் பால் - Special Badam Milk',
+              qty: '12',
+              rate: '25.00',
+              amount: '300.00',
+            ),
+          ],
+          subtotalText: '300.00',
+          taxText: '',
+          grandTotalText: '300.00',
+          preset: PrintPaperPreset.thermal58,
+        );
+        PrintEngine.validatePdf(pdf);
+      }
+    },
+  );
 
   test('Layout selects matching physical queue instead of first queue', () {
     final devices = [

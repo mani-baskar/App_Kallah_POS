@@ -1,5 +1,98 @@
+import 'dart:typed_data';
+
 import 'package:pdf/pdf.dart';
 import 'print_engine.dart';
+
+enum ReceiptDesign {
+  classicClean('Classic Clean'),
+  cafeCurve('Café Curve'),
+  minimalRibbon('Minimal Ribbon'),
+  chefFrame('Chef Frame');
+
+  const ReceiptDesign(this.title);
+  final String title;
+}
+
+/// Branch-shared print decoration. Printer addresses and paper stay device local.
+class ReceiptBranding {
+  const ReceiptBranding({
+    required this.design,
+    required this.businessName,
+    this.subtitle = '',
+    this.footer = 'Thank You!',
+    this.logoUid,
+    this.logoSha256,
+    this.logoBytes,
+  });
+
+  final ReceiptDesign design;
+  final String businessName;
+  final String subtitle;
+  final String footer;
+  final String? logoUid;
+  final String? logoSha256;
+  final Uint8List? logoBytes;
+
+  void validate() {
+    if (businessName.trim().isEmpty ||
+        businessName.length > 140 ||
+        subtitle.length > 160 ||
+        footer.trim().isEmpty ||
+        footer.length > 240 ||
+        ((logoUid == null) != (logoSha256 == null)) ||
+        (logoUid != null &&
+            (logoUid!.length > 256 ||
+                !RegExp(r'^[a-zA-Z0-9:_-]+$').hasMatch(logoUid!))) ||
+        (logoSha256 != null &&
+            !RegExp(r'^[a-f0-9]{64}$').hasMatch(logoSha256!))) {
+      throw const FormatException(
+        'Enter a business name, valid logo and footer.',
+      );
+    }
+  }
+
+  Map<String, Object?> toTemplatePatch() => {
+    'branding': {
+      'version': 1,
+      'design': design.name,
+      'print_name': businessName.trim(),
+      'logo_uid': logoUid,
+      'logo_sha256': logoSha256,
+    },
+    'header_note': subtitle.trim(),
+    'footer_note': footer.trim(),
+    'show_logo': true,
+  };
+
+  factory ReceiptBranding.fromTemplate(Map<String, Object?> value) {
+    final raw = value['branding'];
+    if (raw is! Map || raw['version'] != 1) {
+      throw const FormatException('Unsupported receipt design settings.');
+    }
+    final result = ReceiptBranding(
+      design: ReceiptDesign.values.byName(raw['design'] as String),
+      businessName: raw['print_name'] as String,
+      subtitle: (value['header_note'] as String?) ?? '',
+      footer: (value['footer_note'] as String?) ?? 'Thank You!',
+      logoUid: value['show_logo'] == false ? null : raw['logo_uid'] as String?,
+      logoSha256: value['show_logo'] == false
+          ? null
+          : raw['logo_sha256'] as String?,
+    );
+    result.validate();
+    return result;
+  }
+
+  ReceiptBranding withLogoBytes(Uint8List? bytes) => ReceiptBranding(
+    design: design,
+    businessName: businessName,
+    subtitle: subtitle,
+    footer: footer,
+    logoUid: logoUid,
+    logoSha256: logoSha256,
+    logoBytes: bytes,
+  );
+}
 
 enum PrinterLayout {
   thermal58, thermal80, thermal102, a4Color, a5Color;

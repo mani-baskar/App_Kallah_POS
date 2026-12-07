@@ -8,6 +8,8 @@ import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
 
+import 'printer_models.dart';
+
 typedef OutputAuthorization = Future<void> Function();
 
 /// Supported paper presets covering POS thermal rolls and standard color sheets.
@@ -186,12 +188,188 @@ abstract final class PrintEngine {
     );
   }
 
+  static Future<pw.Widget> receiptBrandHeader(
+    ReceiptBranding brand,
+    double width,
+  ) async {
+    brand.validate();
+    final dark =
+        brand.design == ReceiptDesign.cafeCurve ||
+        brand.design == ReceiptDesign.minimalRibbon;
+    final color = dark ? PdfColors.white : PdfColors.black;
+    final size = width < 170
+        ? 13.0
+        : width < 300
+        ? 16.0
+        : 23.0;
+    final logoSize = width < 170 ? 30.0 : 40.0;
+    final name = await localText(
+      brand.businessName,
+      bold: true,
+      size: size,
+      color: color,
+      maxWidth: width - logoSize - 42,
+    );
+    final subtitle = brand.subtitle.isEmpty
+        ? null
+        : await localText(
+            brand.subtitle,
+            size: size * .58,
+            color: color,
+            maxWidth: width - logoSize - 42,
+          );
+    final logo = brand.logoBytes != null
+        ? pw.Container(
+            color: PdfColors.white,
+            padding: const pw.EdgeInsets.all(2),
+            child: pw.Image(
+              pw.MemoryImage(brand.logoBytes!),
+              width: logoSize,
+              height: logoSize,
+              fit: pw.BoxFit.contain,
+            ),
+          )
+        : pw.SvgImage(
+            svg: _brandLogoSvg(dark),
+            width: logoSize,
+            height: logoSize,
+          );
+    final row = pw.Row(
+      crossAxisAlignment: pw.CrossAxisAlignment.center,
+      children: [
+        logo,
+        pw.SizedBox(width: 8),
+        if (brand.design == ReceiptDesign.classicClean) ...[
+          pw.Container(width: .6, height: logoSize, color: PdfColors.black),
+          pw.SizedBox(width: 8),
+        ],
+        pw.Expanded(
+          child: pw.Column(
+            crossAxisAlignment: pw.CrossAxisAlignment.start,
+            children: [
+              name,
+              if (subtitle != null) ...[pw.SizedBox(height: 3), subtitle],
+            ],
+          ),
+        ),
+      ],
+    );
+    if (brand.design == ReceiptDesign.minimalRibbon) {
+      return pw.SizedBox(
+        width: width,
+        child: pw.Stack(
+          children: [
+            pw.Positioned.fill(
+              child: pw.SvgImage(
+                svg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" preserveAspectRatio="none"><path d="M5 0 H95 L100 100 H0 Z" fill="#000000"/></svg>',
+                fit: pw.BoxFit.fill,
+              ),
+            ),
+            pw.Padding(
+              padding: const pw.EdgeInsets.symmetric(
+                horizontal: 12,
+                vertical: 8,
+              ),
+              child: row,
+            ),
+          ],
+        ),
+      );
+    }
+    return pw.Container(
+      width: width,
+      padding: const pw.EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+      decoration: pw.BoxDecoration(
+        color: dark ? PdfColors.black : PdfColors.white,
+        border: brand.design == ReceiptDesign.chefFrame
+            ? pw.Border.all(width: 1)
+            : null,
+        borderRadius: brand.design == ReceiptDesign.cafeCurve
+            ? const pw.BorderRadius.only(
+                bottomLeft: pw.Radius.circular(24),
+                bottomRight: pw.Radius.circular(24),
+              )
+            : brand.design == ReceiptDesign.chefFrame
+            ? const pw.BorderRadius.all(pw.Radius.circular(8))
+            : null,
+      ),
+      child: row,
+    );
+  }
+
+  static String _brandLogoSvg(bool white) =>
+      '''<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+<g fill="none" stroke="${white ? '#ffffff' : '#000000'}" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+<path d="M17 29 C4 27 5 10 18 11 C22 0 40 0 44 11 C58 8 63 26 48 29 L47 53 L18 53 Z"/>
+<path d="M18 44 L47 44 M25 31 L25 40 M33 31 L33 40 M41 31 L41 40 M19 58 L47 58"/>
+</g></svg>''';
+
+  static Future<pw.Widget> receiptBrandFooter(
+    ReceiptBranding brand,
+    double width,
+  ) async {
+    final text = await localText(
+      brand.footer,
+      bold: true,
+      size: width < 170 ? 9 : 11,
+      maxWidth: width - 50,
+      textAlign: TextAlign.center,
+    );
+    pw.Widget ornament() => switch (brand.design) {
+      ReceiptDesign.classicClean => pw.Container(
+        width: 22,
+        height: .6,
+        color: PdfColors.black,
+      ),
+      ReceiptDesign.chefFrame => pw.Container(
+        width: 4,
+        height: 4,
+        decoration: const pw.BoxDecoration(
+          color: PdfColors.black,
+          shape: pw.BoxShape.circle,
+        ),
+      ),
+      ReceiptDesign.cafeCurve => pw.SvgImage(
+        width: 22,
+        height: 12,
+        svg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 44 24"><g fill="none" stroke="#000000" stroke-width="1.5"><path d="M2 20 Q22 8 42 4 M15 14 Q5 15 7 5 Q15 6 15 14 M25 9 Q20 0 32 1 Q33 7 25 9 M30 8 Q42 9 39 18 Q31 18 30 8"/></g></svg>',
+      ),
+      ReceiptDesign.minimalRibbon => pw.SvgImage(
+        width: 16,
+        height: 12,
+        svg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 24"><path d="M16 22 L3 10 C-4 -2 13 -3 16 5 C19 -3 36 -2 29 10 Z" fill="none" stroke="#000000" stroke-width="1.5"/></svg>',
+      ),
+    };
+    return pw.Container(
+      width: width,
+      margin: const pw.EdgeInsets.only(top: 7),
+      padding: const pw.EdgeInsets.symmetric(horizontal: 5, vertical: 7),
+      decoration: brand.design == ReceiptDesign.chefFrame
+          ? pw.BoxDecoration(
+              border: pw.Border.all(width: .7),
+              borderRadius: const pw.BorderRadius.all(pw.Radius.circular(5)),
+            )
+          : null,
+      child: pw.Row(
+        mainAxisAlignment: pw.MainAxisAlignment.center,
+        children: [
+          ornament(),
+          pw.SizedBox(width: 5),
+          pw.Expanded(child: pw.Center(child: text)),
+          pw.SizedBox(width: 5),
+          ornament(),
+        ],
+      ),
+    );
+  }
+
   static Future<Uint8List> tablePdf({
     required String title,
     required List<String> headers,
     required List<List<String>> rows,
     List<String> details = const [],
     PdfPageFormat format = PdfPageFormat.a4,
+    ReceiptBranding? branding,
   }) async {
     if (headers.isEmpty ||
         headers.length > 12 ||
@@ -228,16 +406,22 @@ abstract final class PrintEngine {
         ),
       );
     }
-    final document = pw.Document(title: title, author: 'KALLAH POS');
+    final brandHeader = branding == null ? null : await receiptBrandHeader(branding, width);
+    final brandFooter = branding == null ? null : await receiptBrandFooter(branding, width);
+    final document = pw.Document(title: title, author: branding?.businessName ?? title);
     document.addPage(
       pw.MultiPage(
         pageFormat: safeFormat,
         maxPages: 200,
-        header: (_) => heading,
-        footer: (context) => pw.Text(
-          '${context.pageNumber} / ${context.pagesCount}',
-          style: const pw.TextStyle(fontSize: 8),
-        ),
+        header: (_) => pw.Column(children: [
+          if (brandHeader != null) ...[brandHeader, pw.SizedBox(height: 8)],
+          heading,
+        ]),
+        footer: (context) => pw.Column(children: [
+          ?brandFooter,
+          pw.Text('${context.pageNumber} / ${context.pagesCount}',
+            style: const pw.TextStyle(fontSize: 8)),
+        ]),
         build: (_) => [
           ...description,
           pw.SizedBox(height: 12),
@@ -268,6 +452,7 @@ abstract final class PrintEngine {
     String? footerNote,
     PrintPaperPreset preset = PrintPaperPreset.thermal80,
     PdfPageFormat? customFormat,
+    ReceiptBranding? branding,
   }) async {
     final format = customFormat ??
         (preset.isThermal
@@ -451,7 +636,9 @@ abstract final class PrintEngine {
       ),
     );
 
-    final document = pw.Document(title: invoiceNo, author: shopName);
+    final brandHeader = branding == null ? null : await receiptBrandHeader(branding, width);
+    final brandFooter = branding == null ? null : await receiptBrandFooter(branding, width);
+    final document = pw.Document(title: invoiceNo, author: branding?.businessName ?? shopName);
     document.addPage(
       pw.Page(
         pageFormat: format,
@@ -459,8 +646,8 @@ abstract final class PrintEngine {
           crossAxisAlignment: pw.CrossAxisAlignment.stretch,
           mainAxisSize: pw.MainAxisSize.min,
           children: [
-            pw.Center(child: shopWidget),
-            if (subtitleWidget != null) ...[
+            if (brandHeader != null) brandHeader else pw.Center(child: shopWidget),
+            if (brandHeader == null && subtitleWidget != null) ...[
               pw.SizedBox(height: 2),
               pw.Center(child: subtitleWidget),
             ],
@@ -501,7 +688,7 @@ abstract final class PrintEngine {
               children: [grandLabel, grandVal],
             ),
             dashedDivider(),
-            if (footerWidget != null) ...[
+            if (brandFooter != null) brandFooter else if (footerWidget != null) ...[
               pw.SizedBox(height: 2),
               pw.Center(child: footerWidget),
             ],
@@ -531,6 +718,7 @@ abstract final class PrintEngine {
     String badgeLabel = 'INVOICE',
     bool includeColorCalibrationBar = true,
     PrintPaperPreset preset = PrintPaperPreset.a4Color,
+    ReceiptBranding? branding,
   }) async {
     final format = preset == PrintPaperPreset.a5Color
         ? PdfPageFormat.a5
@@ -665,13 +853,15 @@ abstract final class PrintEngine {
         ? await localText(footerNote, size: bodySize - 0.5, maxWidth: width)
         : null;
 
-    final document = pw.Document(title: invoiceNo, author: shopName);
+    final brandHeader = branding == null ? null : await receiptBrandHeader(branding, width);
+    final brandFooter = branding == null ? null : await receiptBrandFooter(branding, width);
+    final document = pw.Document(title: invoiceNo, author: branding?.businessName ?? shopName);
     document.addPage(
       pw.MultiPage(
         pageFormat: format,
         maxPages: 50,
         build: (_) => [
-          pw.Container(
+          if (brandHeader != null) brandHeader else pw.Container(
             padding: const pw.EdgeInsets.all(14),
             decoration: pw.BoxDecoration(
               color: brandPrimary,
@@ -860,7 +1050,7 @@ abstract final class PrintEngine {
               ],
             ),
           ],
-          if (footerWidget != null) ...[
+          if (brandFooter != null) brandFooter else if (footerWidget != null) ...[
             pw.SizedBox(height: 14),
             pw.Divider(color: borderCol),
             footerWidget,
@@ -878,6 +1068,7 @@ abstract final class PrintEngine {
     bool includeColorStrip = true,
     String? targetPrinterName,
     String? businessName,
+    ReceiptBranding? branding,
   }) {
     final now = DateTime.now();
     String pad2(int v) => v.toString().padLeft(2, '0');
@@ -917,6 +1108,7 @@ abstract final class PrintEngine {
 
     if (preset.isThermal) {
       return receiptPdf(
+        branding: branding,
         shopName: shopName,
         subtitle: subtitle,
         invoiceNo: 'TEST-THM-001',
@@ -932,6 +1124,7 @@ abstract final class PrintEngine {
     }
 
     return colorInvoicePdf(
+      branding: branding,
       shopName: shopName,
       subtitle: subtitle,
       invoiceNo: 'TEST-CLR-001',

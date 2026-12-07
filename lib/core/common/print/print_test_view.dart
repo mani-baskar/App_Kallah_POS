@@ -28,6 +28,7 @@ class PrintTestView extends StatefulWidget {
     this.saveProfile,
     this.authorize,
     this.businessName,
+    this.branding,
     this.initialLayout,
     this.headerTitle,
     this.topBanner,
@@ -45,6 +46,7 @@ class PrintTestView extends StatefulWidget {
   final Future<void> Function(PrinterLayout, PrinterProfile?)? saveProfile;
   final OutputAuthorization? authorize;
   final String? businessName;
+  final ReceiptBranding? branding;
   final PrinterLayout? initialLayout;
   final String? headerTitle;
   final Widget? topBanner;
@@ -418,6 +420,7 @@ class _PrintTestViewState extends State<PrintTestView> {
         includeTamil: _includeTamil, includeColorStrip: _includeColorStrip,
         targetPrinterName: _selected.name,
         businessName: widget.businessName,
+        branding: widget.branding,
       );
 
   String get _jobBaseName {

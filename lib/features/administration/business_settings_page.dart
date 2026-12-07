@@ -4,6 +4,7 @@ import '../../activation/activation_service.dart';
 import '../../core/common/controlling/controlling_engine.dart';
 import '../../core/database/app_database.dart';
 import 'data_import_service.dart';
+import 'printer_setup_page.dart';
 
 /// Administration Business Settings submodule:
 /// - Branch-scoped tax/GST, financial period, invoice numbering, receipt
@@ -819,6 +820,21 @@ class _BusinessSettingsPageState extends State<BusinessSettingsPage> {
                   ],
                 ),
                 const SizedBox(height: 10),
+                OutlinedButton.icon(
+                  onPressed: widget.database == null ? null : () async {
+                    await Navigator.of(context).push<void>(MaterialPageRoute(
+                      builder: (_) => Scaffold(
+                        appBar: AppBar(title: const Text('Printer Setup')),
+                        body: PrinterSetupPage(database: widget.database!,
+                          api: widget.api, controller: widget.controller),
+                      ),
+                    ));
+                    if (mounted) _load();
+                  },
+                  icon: const Icon(Icons.style_outlined),
+                  label: const Text('Receipt designs & branch branding'),
+                ),
+                const SizedBox(height: 12),
                 DropdownButtonFormField<String>(
                   initialValue: _draft.receiptLayout,
                   decoration: const InputDecoration(

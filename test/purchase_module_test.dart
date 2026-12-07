@@ -192,6 +192,12 @@ void main() {
       expect(finalSnap.requests.single['state'], 'APPROVED');
       expect(finalSnap.approvalHistory.length, greaterThanOrEqualTo(3));
 
+      final output = await pur.invoiceForOutput(finalSnap.purchases.single['purchase_id'] as int);
+      expect(output.invoice['purchase_uid'], invUid);
+      expect(output.invoice['total_paise'], 87000);
+      expect(output.lines.single['line_total_paise'], 87000);
+      expect(output.lines.single['qty_milli'], 15000);
+      await expectLater(pur.invoiceForOutput(-1), throwsStateError);
       final raw = await db.open();
       final fkIssues = await raw.rawQuery('PRAGMA foreign_key_check');
       expect(fkIssues, isEmpty);
@@ -218,6 +224,8 @@ void main() {
       final inv = InventoryService(db);
       final sup = SuppliersService(db);
       final pur = PurchaseService(db);
+      await expectLater(pur.authorizeInvoiceOutput(), throwsStateError);
+      await expectLater(pur.invoiceForOutput(1), throwsStateError);
 
       await inv.saveUnit(unitCode: 'PCS', unitName: 'Pieces', decimalPrecision: 0);
       final itemId = await inv.saveProduct(

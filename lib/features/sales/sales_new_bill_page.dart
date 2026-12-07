@@ -4441,6 +4441,7 @@ class _BillPrinterSetupPageState extends State<_BillPrinterSetupPage> {
         body: PrintTestView(
           headerTitle: 'Configure & Test Bill Printer',
           businessName: widget.businessHeader.businessName,
+          branding: widget.businessHeader.branding,
           initialLayout: _settings.activeLayout,
           loadProfiles: _loadProfiles,
           saveProfile: _saveProfile,

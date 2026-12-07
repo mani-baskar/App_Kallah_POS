@@ -104,6 +104,43 @@ class PurchaseService {
   final ControllingEngine? controller;
   final ModuleFoundation foundation;
 
+  Future<void> authorizeInvoiceOutput() async {
+    final policy = await foundation.loadPolicy();
+    if (!policy.canAny([
+      PurchaseFunctionKeys.supplierInvoiceHistory,
+      PurchaseFunctionKeys.historyOpen,
+    ])) {
+      throw StateError('Supplier invoice print access denied.');
+    }
+  }
+
+  Future<({Map<String, Object?> invoice, List<Map<String, Object?>> lines})>
+  invoiceForOutput(int purchaseId) => database.transaction((txn) async {
+    final policy = await foundation.loadPolicyInTransaction(txn);
+    if (!policy.canAny([
+      PurchaseFunctionKeys.supplierInvoiceHistory,
+      PurchaseFunctionKeys.historyOpen,
+    ])) {
+      throw StateError('Supplier invoice print access denied.');
+    }
+    final invoices = await txn.rawQuery(
+      'SELECT d.*,s.party_name AS supplier_name FROM pos_purchases d '
+      'LEFT JOIN mst_parties s ON s.party_id=d.supplier_id AND s.tenant_uid=? '
+      'WHERE d.purchase_id=? AND d.branch_id=? AND d.deleted_at_ms IS NULL',
+      [policy.tenantUid, purchaseId, policy.branchId],
+    );
+    if (invoices.length != 1) {
+      throw StateError('Invoice unavailable in this branch.');
+    }
+    final lines = await txn.rawQuery(
+      'SELECT l.*,i.item_name FROM pos_purchase_lines l '
+      'LEFT JOIN mst_items i ON i.item_id=l.item_id AND i.tenant_uid=? '
+      'WHERE l.purchase_id=? AND l.deleted_at_ms IS NULL ORDER BY l.line_no',
+      [policy.tenantUid, purchaseId],
+    );
+    return (invoice: invoices.single, lines: lines);
+  });
+
   Future<PurchaseSnapshot> load() => database.transaction((txn) async {
     final p = await foundation.loadPolicyInTransaction(txn);
     final suppliersPolicy = await ModuleFoundation(

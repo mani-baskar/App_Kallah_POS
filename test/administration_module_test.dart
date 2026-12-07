@@ -2,6 +2,29 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 import 'dart:typed_data';
+import 'dart:ui' as ui;
+
+import 'package:app_kallah_pos/core/common/print/bill_printer_config.dart';
+import 'package:app_kallah_pos/core/common/print/printer_models.dart';
+import 'package:app_kallah_pos/core/common/image_process/image_process_engine.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+// SharedPreferences' in-memory test backend; no additional runtime dependency.
+// ignore: depend_on_referenced_packages
+import 'package:shared_preferences_platform_interface/in_memory_shared_preferences_async.dart';
+// SharedPreferences' in-memory test backend; no additional runtime dependency.
+// ignore: depend_on_referenced_packages
+import 'package:shared_preferences_platform_interface/shared_preferences_async_platform_interface.dart';
+import 'package:flutter/services.dart' show MethodChannel;
+import 'package:flutter/material.dart';
+import 'package:printing/printing.dart';
+import 'package:printing/src/interface.dart';
+import 'package:app_kallah_pos/core/common/print/print_test_view.dart';
+import 'package:app_kallah_pos/features/administration/printer_setup_page.dart';
+import 'package:app_kallah_pos/activation/secure_device_store.dart';
+import 'package:app_kallah_pos/core/common/app_data_provider.dart';
+import 'package:app_kallah_pos/core/common/controlling/controlling_engine.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 
 import 'package:app_kallah_pos/core/database/app_database.dart';
 import 'package:app_kallah_pos/features/administration/data_import_service.dart';
@@ -15,6 +38,24 @@ import 'package:app_kallah_pos/core/common/sync/business_transaction/business_tr
 import 'package:app_kallah_pos/features/inventory/inventory_service.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+
+class _ReceiptPrintingPlatform extends PrintingPlatform {
+  @override
+  Future<PrintingInfo> info() async => PrintingInfo.unavailable;
+  @override
+  Future<List<Printer>> listPrinters() async => [];
+  @override
+  Stream<PdfRaster> raster(
+    Uint8List document,
+    List<int>? pages,
+    double dpi,
+  ) async* {
+    yield PdfRaster(1, 1, Uint8List.fromList([255, 255, 255, 255]));
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
 
 Future<({AppDatabase db, Database raw, Directory tempDir})> _seedAdminFixture({
   List<String>? disabledKeys,
@@ -287,6 +328,412 @@ Uint8List _onboardingBytes() {
 }
 
 void main() {
+
+  testWidgets(
+    'Receipt picker selects a design, saves branch branding and returns from printer console',
+    (tester) async {
+      Future<void> settleReceipt() async {
+        for (var i = 0; i < 8; i++) {
+          await tester.pump(const Duration(milliseconds: 100));
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 50)),
+          );
+        }
+      }
+
+      SharedPreferences.setMockInitialValues({});
+      final previous = PrintingPlatform.instance;
+      PrintingPlatform.instance = _ReceiptPrintingPlatform();
+      addTearDown(() => PrintingPlatform.instance = previous);
+      final fx = await tester.runAsync(
+        () => _seedAdminFixture(fileBacked: true),
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(body: PrinterSetupPage(database: fx!.db)),
+        ),
+      );
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 300)),
+      );
+      await settleReceipt();
+      expect(find.text('Branch receipt design'), findsOneWidget);
+      expect(find.text('Classic Clean'), findsOneWidget);
+      expect(find.text('Minimal Ribbon'), findsOneWidget);
+      await tester.ensureVisible(find.text('Minimal Ribbon'));
+      await tester.pump();
+      await tester.tap(find.text('Minimal Ribbon'));
+      await tester.pump();
+      expect(find.text('Customize Minimal Ribbon'), findsOneWidget);
+      final name = find.widgetWithText(TextField, 'Business name on print');
+      await tester.ensureVisible(name);
+      await tester.pump();
+      await tester.enterText(name, 'Picker Bakery');
+      final save = find.text('Save for this Branch');
+      await tester.ensureVisible(save);
+      await tester.pump();
+      await tester.tap(save);
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 400)),
+      );
+      await settleReceipt();
+      final brand = await tester.runAsync(
+        () => BillPrinterConfig.resolveReceiptBranding(fx.db),
+      );
+      expect(brand!.design, ReceiptDesign.minimalRibbon);
+      expect(brand.businessName, 'Picker Bakery');
+      final connection = find.text('Printer Connection & Test');
+      await tester.scrollUntilVisible(
+        connection,
+        -500,
+        scrollable: find.byType(Scrollable).first,
+        maxScrolls: 20,
+      );
+      await tester.pump();
+      await tester.tap(connection);
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 300)),
+      );
+      await settleReceipt();
+      expect(find.byType(PrintTestView), findsOneWidget);
+      expect(find.byType(BackButton), findsOneWidget);
+      await tester.tap(find.byType(BackButton));
+      await settleReceipt();
+      expect(find.text('Branch receipt design'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  test('Offline receipt setting and command commit atomically and survive a closed session', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    SharedPreferences.setMockInitialValues({});
+    final fx = await _seedAdminFixture(fileBacked: true);
+    await _onboardingImporter(
+      fx.db,
+    ); // Existing signed branch write-lease fixture.
+    final key = await Ed25519().newKeyPairFromSeed(
+      List.generate(32, (i) => i + 11),
+    );
+    final public = (await key.extractPublicKey()).bytes
+        .map((b) => b.toRadixString(16).padLeft(2, '0'))
+        .join();
+    final authority = WriteLeaseAuthority.pinned(
+      installation: 'import-test',
+      verifier: SignedEnvelopeVerifier(publicKeyHex: public),
+    );
+    final client = MockClient((_) async => http.Response('{}', 503));
+    final transport = BackendTransport(client: client);
+    final session = ActivationSession(
+      username: 'fixture',
+      licenseKey: 'fixture',
+      deviceKey: 'fixture',
+      databaseKey: 'fixture',
+      tenantUid: 'T1',
+      branchUid: 'B1',
+      deviceUid: '91',
+      userId: 1,
+      roleCode: 'owner',
+      accessToken: 'fixture',
+      expiresAt: DateTime.now().add(const Duration(days: 1)),
+    );
+    SharedPreferencesAsyncPlatform.instance =
+        InMemorySharedPreferencesAsync.empty();
+    final controller = ControllingEngine(
+      database: fx.db,
+      initialSession: session,
+      sessionProvider: () async => session,
+      provider: AppDataProvider()..bindDatabase(fx.db),
+      onState: (_, _) {},
+      onCatalogChanged: () async {},
+      onSessionRejected: () => fail('No reactivation'),
+      replica: HttpBusinessReplica.customerPilot(
+        transport: transport,
+        installation: 'import-test',
+      ),
+      writeLeases: authority,
+      client: client,
+      syncMedia: () async {},
+    );
+    addTearDown(() async {
+      await controller.dispose();
+      transport.close();
+      client.close();
+    });
+    controller.resume();
+    final admin = AdministrationService(fx.db, controller: controller);
+    const brand = ReceiptBranding(
+      design: ReceiptDesign.minimalRibbon,
+      businessName: 'Offline Bakery',
+    );
+    await admin.saveReceiptBranding(brand);
+    final commands = await fx.raw.query(
+      'syn_replica_commands',
+      where: 'aggregate_kind=?',
+      whereArgs: ['branch_settings'],
+    );
+    expect(commands, hasLength(1));
+    expect(commands.single['state'], 'PENDING');
+    final body = jsonDecode(commands.single['command_body'] as String) as Map;
+    expect(body['setting_code'], BillPrinterConfig.receiptTemplateKey);
+    expect(
+      (body['value'] as Map)['branding'],
+      brand.toTemplatePatch()['branding'],
+    );
+    final setting = (await fx.raw.query(
+      'app_settings',
+      where: 'setting_key=?',
+      whereArgs: [BillPrinterConfig.receiptTemplateKey],
+    )).single;
+    expect(setting['sync_status'], 'NOT_SYNCED');
+    expect(
+      await fx.raw.query(
+        'syn_queue',
+        where:
+            "direction='PUSH' AND table_name='app_settings' AND record_uid=?",
+        whereArgs: [setting['setting_uid']],
+      ),
+      isEmpty,
+    );
+    controller.pause();
+    await expectLater(
+      admin.saveReceiptBranding(
+        const ReceiptBranding(
+          design: ReceiptDesign.chefFrame,
+          businessName: 'Unsaved Bakery',
+        ),
+      ),
+      throwsStateError,
+    );
+    expect(
+      (await BillPrinterConfig.resolveReceiptBranding(fx.db))!.businessName,
+      'Offline Bakery',
+    );
+    expect(
+      await fx.raw.query(
+        'syn_replica_commands',
+        where: 'aggregate_kind=?',
+        whereArgs: ['branch_settings'],
+      ),
+      hasLength(1),
+    );
+  });
+
+  test('Receipt design round trips between branch replicas and preserves older settings', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    SharedPreferences.setMockInitialValues({});
+    final a = await _seedAdminFixture(fileBacked: true);
+    final b = await _seedAdminFixture(fileBacked: true);
+    final adminA = AdministrationService(a.db);
+    final adminB = AdministrationService(b.db);
+    const first = ReceiptBranding(
+      design: ReceiptDesign.cafeCurve,
+      businessName: 'KPS Bakery',
+      subtitle: 'Fresh every day',
+      footer: 'Thank You!',
+    );
+    await adminA.saveReceiptBranding(first);
+    final value = await BillPrinterConfig.readReceiptTemplate(a.db);
+    await b.db.transaction(
+      (txn) => BranchSettingsDomainAdapter.applyAggregate(
+        txn,
+        branchUid: 'B1',
+        deviceUid: '92',
+        aggregate: {
+          'setting_code': BillPrinterConfig.receiptTemplateKey,
+          'value': value,
+        },
+      ),
+    );
+    expect(
+      (await BillPrinterConfig.resolveReceiptBranding(b.db))!.design,
+      first.design,
+    );
+    expect(
+      (await BillPrinterConfig.resolveBusinessHeader(b.db)).businessName,
+      'KPS Bakery',
+    );
+    expect((await BillPrinterConfig.resolveBusinessHeader(b.db)).currencySymbol, '\u20b9');
+    final snapshot = await adminB.loadBusinessSettingsSnapshot();
+    await adminB.saveBusinessSettings(
+      (snapshot['settings'] as AdminBusinessSettings).copyWith(
+        receiptFooterNote: 'Come again!',
+      ),
+      functionKey: AdminFunctionKeys.businessSettingsReceiptTemplate,
+    );
+    final back = await BillPrinterConfig.readReceiptTemplate(b.db);
+    expect(back['branding'], value['branding']);
+    await a.db.transaction(
+      (txn) => BranchSettingsDomainAdapter.applyAggregate(
+        txn,
+        branchUid: 'B1',
+        deviceUid: '91',
+        aggregate: {
+          'setting_code': BillPrinterConfig.receiptTemplateKey,
+          'value': back,
+        },
+      ),
+    );
+    expect(
+      (await BillPrinterConfig.resolveReceiptBranding(a.db))!.footer,
+      'Come again!',
+    );
+    // Another branch's setting must never override the active branch.
+    await a.raw.insert('app_settings', {
+      'setting_uid': 'other-receipt',
+      'scope_type': 'BRANCH',
+      'scope_uid': 'B2',
+      'setting_key': BillPrinterConfig.receiptTemplateKey,
+      'value_json': jsonEncode(
+        const ReceiptBranding(
+          design: ReceiptDesign.chefFrame,
+          businessName: 'Other Branch',
+        ).toTemplatePatch(),
+      ),
+    });
+    expect(
+      (await BillPrinterConfig.resolveBusinessHeader(a.db)).businessName,
+      'KPS Bakery',
+    );
+    expect(await adminB.loadPrinterProfiles(), isEmpty);
+  });
+
+  test(
+    'Receipt keeps complete cached design until replacement logo is available',
+    () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      SharedPreferences.setMockInitialValues({});
+      final fx = await _seedAdminFixture();
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+            const MethodChannel('plugins.flutter.io/path_provider'),
+            (_) async => fx.tempDir.path,
+          );
+      addTearDown(
+        () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(
+              const MethodChannel('plugins.flutter.io/path_provider'),
+              null,
+            ),
+      );
+      final admin = AdministrationService(fx.db);
+      await admin.saveReceiptBranding(
+        const ReceiptBranding(
+          design: ReceiptDesign.classicClean,
+          businessName: 'Previous Bakery',
+          footer: 'Previous footer',
+        ),
+      );
+      expect(
+        (await BillPrinterConfig.resolveReceiptBranding(fx.db))!.businessName,
+        'Previous Bakery',
+      );
+      await admin.saveReceiptBranding(
+        ReceiptBranding(
+          design: ReceiptDesign.chefFrame,
+          businessName: 'New Bakery',
+          footer: 'New footer',
+          logoUid: '${BillPrinterConfig.receiptLogoPrefix(fx.db)}pending',
+          logoSha256: 'a' * 64,
+        ),
+      );
+      final held = await BillPrinterConfig.resolveReceiptBranding(fx.db);
+      expect(held!.businessName, 'Previous Bakery');
+      expect(held.footer, 'Previous footer');
+      await expectLater(
+        admin.saveReceiptBranding(
+          ReceiptBranding(
+            design: ReceiptDesign.chefFrame,
+            businessName: 'Wrong branch',
+            logoUid: 'receipt-another-branch',
+            logoSha256: 'a' * 64,
+          ),
+        ),
+        throwsFormatException,
+      );
+      final recorder = ui.PictureRecorder();
+      Canvas(recorder)
+          .drawCircle(const Offset(8, 8), 7, Paint()..color = Colors.black);
+      final picture = recorder.endRecording();
+      final image = await picture.toImage(16, 16);
+      final bytes = (await image.toByteData(format: ui.ImageByteFormat.png))!
+          .buffer
+          .asUint8List();
+      image.dispose();
+      picture.dispose();
+      final uid = '${BillPrinterConfig.receiptLogoPrefix(fx.db)}pending';
+      await ImageProcessEngine.instance.processBytes(
+        entityKind: 'branch',
+        entityUid: uid,
+        bytes: bytes,
+        extension: 'png',
+        markPendingUpload: false,
+      );
+      // A downloaded file with the wrong hash cannot replace the last complete design.
+      expect(
+        (await BillPrinterConfig.resolveReceiptBranding(fx.db))!.businessName,
+        'Previous Bakery',
+      );
+      await admin.saveReceiptBranding(
+        ReceiptBranding(
+          design: ReceiptDesign.chefFrame,
+          businessName: 'New Bakery',
+          footer: 'New footer',
+          logoUid: uid,
+          logoSha256: KallahCrypto.sha256Hex(bytes),
+        ),
+      );
+      final complete = await BillPrinterConfig.resolveReceiptBranding(fx.db);
+      expect(complete!.businessName, 'New Bakery');
+      expect(complete.logoBytes, isNotEmpty);
+      await admin.saveReceiptBranding(
+        const ReceiptBranding(
+          design: ReceiptDesign.chefFrame,
+          businessName: 'New Bakery',
+          footer: 'New footer',
+        ),
+      );
+      expect(
+        (await BillPrinterConfig.resolveReceiptBranding(fx.db))!.businessName,
+        'New Bakery',
+      );
+    },
+  );
+
+  test(
+    'Receipt design writes require owner or manager receipt permission',
+    () async {
+      final disabled = await _seedAdminFixture(
+        disabledKeys: [AdminFunctionKeys.businessSettingsReceiptTemplate],
+      );
+      await expectLater(
+        AdministrationService(disabled.db).saveReceiptBranding(
+          const ReceiptBranding(
+            design: ReceiptDesign.minimalRibbon,
+            businessName: 'Denied',
+          ),
+        ),
+        throwsA(isA<AdminAccessDeniedException>()),
+      );
+      expect(await BillPrinterConfig.readReceiptTemplate(disabled.db), isEmpty);
+      final employee = await _seedAdminFixture(
+        fileBacked: true,
+        actorUserId: 2,
+        deviceId: 92,
+      );
+      await expectLater(
+        AdministrationService(employee.db).saveReceiptBranding(
+          const ReceiptBranding(
+            design: ReceiptDesign.minimalRibbon,
+            businessName: 'Denied',
+          ),
+        ),
+        throwsA(isA<AdminAccessDeniedException>()),
+      );
+      expect(await BillPrinterConfig.readReceiptTemplate(employee.db), isEmpty);
+    },
+  );
+
   test('Onboarding export uses template sheets and local scoped values', () async {
     final fx = await _seedAdminFixture();
     final importer = await _onboardingImporter(fx.db);

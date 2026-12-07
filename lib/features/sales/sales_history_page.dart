@@ -125,6 +125,7 @@ class _SalesHistoryPageState extends State<SalesHistoryPage> {
       }
 
       final bytes = await PrintEngine.tablePdf(
+        branding: header.branding,
         title: '${header.businessName} · INVOICE $shortCode',
         details: [
           if (header.subtitle != null) header.subtitle!,
