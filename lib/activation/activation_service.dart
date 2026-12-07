@@ -120,6 +120,13 @@ class ActivationService {
       throw const ActivationException('நான்கு தகவல்களையும் நிரப்பவும்.');
     }
 
+    final canonicalLicense = AppEnvironment.normalizeLicense(licenseKey);
+    if (canonicalLicense == null) {
+      final pinned = AppEnvironment.pinnedEnvironment;
+      throw ActivationException(pinned == null
+          ? 'Enter a valid license key.'
+          : 'Enter a license key for the ${pinned.shortLabel} build.');
+    }
     final installationInstanceId =
         await _secureStore.getOrCreateInstallationInstanceId();
     final activationRequestId = SecureDeviceStore.generateUuidV4();
@@ -130,14 +137,15 @@ class ActivationService {
     } catch (_) {
       // Ignore unreadable legacy record during fresh activation.
     }
-    final marked = AppEnvironment.licenseEnvironment(licenseKey);
+    final marked = AppEnvironment.licenseEnvironment(canonicalLicense);
     final existingEnvironment = KallahDbEnv.tryParse(existingSession?.environment);
     if (existingSession != null && marked != null && marked != existingEnvironment) {
       throw const ActivationException(
         'Reset the local device setup before activating in a different environment.',
       );
     }
-    final expectedEnvironment = marked ?? existingEnvironment;
+    final expectedEnvironment =
+        AppEnvironment.pinnedEnvironment ?? marked ?? existingEnvironment;
     final savedBase = existingSession == null
         ? null
         : AppEnvironment.sessionBase(existingSession);
@@ -147,7 +155,8 @@ class ActivationService {
         'Reset the local device setup before switching activation endpoints.',
       );
     }
-    final base = _baseUriOverride ?? savedBase ?? AppEnvironment.activationBase(marked);
+    final base = _baseUriOverride ?? savedBase ??
+        AppEnvironment.activationBase(expectedEnvironment);
     final registeredDeviceId = int.tryParse(existingSession?.deviceUid ?? '');
 
     final response = await AppEnvironment.send(
@@ -165,7 +174,7 @@ class ActivationService {
           body: jsonEncode({
             'email': username.trim(),
             'password': password,
-            'activation_key': licenseKey.trim().toUpperCase(),
+            'activation_key': canonicalLicense,
             'installation_key': deviceKey.trim().toUpperCase(),
             'platform': Platform.operatingSystem,
             'installation_instance_id': installationInstanceId,
@@ -303,7 +312,7 @@ class ActivationService {
 
     return ActivationSession(
       username: username.trim(),
-      licenseKey: licenseKey.trim(),
+      licenseKey: canonicalLicense,
       deviceKey: deviceKey.trim(),
       databaseKey: databaseKey,
       expiresAt: expiresAt,

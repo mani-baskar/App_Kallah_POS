@@ -11,15 +11,30 @@
   #define MyAppVersion "1.0.0"
 #endif
 
-#define MyAppName "KALLAH POS"
+#if !Defined(MyChannel) || !Defined(MyReleaseDir)
+  #error Build the installer using Build_Windows_R2.ps1
+#endif
+
+#if MyChannel == "prd"
+  #define MyAppName "KALLAH POS"
+  #define MyAppId "{{8E4C7F2A-3D91-4B6E-9A55-2F1C8D6B4E73}"
+#elif MyChannel == "dev"
+  #define MyAppName "KALLAH POS DEV"
+  #define MyAppId "{{351C653B-9D31-4230-B694-47ABBDDB302D}"
+#elif MyChannel == "tst"
+  #define MyAppName "KALLAH POS TST"
+  #define MyAppId "{{E776B8F8-6BD8-48F5-BA94-0F9A0E9ACB0A}"
+#else
+  #error Invalid POS release channel
+#endif
+
 #define MyAppPublisher "DNA Techy"
 #define MyAppURL "https://kallah.in"
 #define MyAppExeName "KALLAH_POS.exe"
-#define MyReleaseDir "..\..\build\windows\x64\runner\Release"
 
 [Setup]
 ; Stable GUID ensures every future version upgrades in place cleanly.
-AppId={{8E4C7F2A-3D91-4B6E-9A55-2F1C8D6B4E73}
+AppId={#MyAppId}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppVerName={#MyAppName} {#MyAppVersion}

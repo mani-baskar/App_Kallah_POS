@@ -9,7 +9,7 @@ param(
     [string]$Target = '',
     [switch]$PublishToR2,
     [ValidateSet('prd', 'dev', 'tst')]
-    [string]$Environment = 'prd',
+    [string]$Environment,
     [switch]$NoAutoBump,
     [switch]$ForceBump,
     [string]$R2AndroidDir = '',
@@ -26,49 +26,16 @@ $originalPubspecContent = $null
 $pubspecBumped = $false
 $publishSucceeded = $false
 
-$releaseEnvironment = $Environment.ToLowerInvariant()
-$r2Bucket = if ($releaseEnvironment -eq 'prd') { 'kallah' } else { "kallah-$releaseEnvironment" }
-if (-not $PSBoundParameters.ContainsKey('R2AndroidDir') -or [string]::IsNullOrWhiteSpace($R2AndroidDir)) {
-    $R2AndroidDir = "R:\$r2Bucket\app-updates\kallah-pos\android"
-}
+. (Join-Path $PSScriptRoot 'Release_Channel.ps1')
+$channel = Get-KallahReleaseChannel -RepoRoot $repoRoot -RequestedEnvironment $Environment
+$releaseEnvironment = $channel.Environment
+$r2Bucket = $channel.Bucket
+$R2AndroidDir = Get-KallahReleaseMount -Bucket $r2Bucket -Platform 'android' -RequestedPath $R2AndroidDir
 $r2Remote = "r2:$r2Bucket/app-updates/kallah-pos/android"
 $rcloneCmd = Get-Command rclone.exe -ErrorAction SilentlyContinue
 $rcloneExe = if ($null -ne $rcloneCmd) { $rcloneCmd.Source } else { 'C:\Tools\rclone\rclone.exe' }
 $hasRclone = Test-Path -LiteralPath $rcloneExe -PathType Leaf
-$defaultLeasePublicKeys = @{
-    'dev' = 'ad7cc72aff5c543977612915f7d99b75944cf8a398439ec684dadd925fef8b59'
-    'tst' = '9938a91ce74835ea55c21b2fe8a21230e3aee5d41d9efeb9fc4a765a50b90aaa'
-    'prd' = 'e41be8a909e0f223a5abf5e88d3369127b7776fb8b5c3c591da5b8102b2aaa57'
-}
-if (-not $PSBoundParameters.ContainsKey('LeasePublicKeyHex') -or [string]::IsNullOrWhiteSpace($LeasePublicKeyHex)) {
-    $envKeyName = "KALLAH_LEASE_PUBLIC_KEY_HEX_$($releaseEnvironment.ToUpperInvariant())"
-    $LeasePublicKeyHex = [Environment]::GetEnvironmentVariable($envKeyName)
-    if ([string]::IsNullOrWhiteSpace($LeasePublicKeyHex) -and $releaseEnvironment -eq 'prd') {
-        $legacyKey = [Environment]::GetEnvironmentVariable('KALLAH_LEASE_PUBLIC_KEY_HEX')
-        if (-not [string]::IsNullOrWhiteSpace($legacyKey) -and
-            $legacyKey.Trim() -ne $defaultLeasePublicKeys['dev'] -and
-            $legacyKey.Trim() -ne $defaultLeasePublicKeys['tst']) {
-            $LeasePublicKeyHex = $legacyKey
-        }
-    }
-    if ([string]::IsNullOrWhiteSpace($LeasePublicKeyHex)) {
-        # Public verification keys already pinned in sync_policy.dart.
-        # Matching Ed25519 private keys stay on Hosting.
-        $LeasePublicKeyHex = $defaultLeasePublicKeys[$releaseEnvironment]
-    }
-}
-if ($LeasePublicKeyHex -notmatch '^[0-9a-fA-F]{64}$') {
-    throw "A 64-digit Ed25519 public key is required for the $releaseEnvironment build."
-}
-$leaseDefines = @()
-foreach ($keyEnvironment in @('prd', 'dev', 'tst')) {
-    $define = "KALLAH_LEASE_PUBLIC_KEY_HEX_$($keyEnvironment.ToUpperInvariant())"
-    $value = if ($releaseEnvironment -eq $keyEnvironment) { $LeasePublicKeyHex } else {
-        $envVal = [Environment]::GetEnvironmentVariable($define)
-        if ([string]::IsNullOrWhiteSpace($envVal)) { $defaultLeasePublicKeys[$keyEnvironment] } else { $envVal }
-    }
-    if ($value) { $leaseDefines += "--dart-define=$define=$($value.Trim())" }
-}
+$leaseDefines = @(Get-KallahLeaseDefine -Environment $releaseEnvironment -PublicKeyHex $LeasePublicKeyHex -RepoRoot $repoRoot)
 
 try {
     Set-Location -LiteralPath $repoRoot
@@ -77,17 +44,9 @@ try {
         throw "pubspec.yaml missing: not a Flutter project: $repoRoot"
     }
 
-    $gitCommand = Get-Command git -ErrorAction SilentlyContinue
-    if ($null -ne $gitCommand) {
-        $branchName = (& $gitCommand.Source branch --show-current).Trim()
-        if ($LASTEXITCODE -ne 0) { throw 'Could not determine Git branch.' }
-        if ($branchName -ne 'v1.0.1') {
-            throw "Only the approved v1.0.1 branch can be packaged (current: $branchName)."
-        }
-        $localChanges = @(& $gitCommand.Source status --porcelain)
-        if ($localChanges.Count -gt 0) {
-            Write-Warning 'Local uncommitted changes will be included in the build.'
-        }
+    Write-Host "Release: $($channel.Branch) -> $releaseEnvironment -> $r2Bucket" -ForegroundColor Cyan
+    if (@(git status --porcelain).Count -gt 0) {
+        Write-Warning 'Local uncommitted changes will be included in the build.'
     }
 
     # Resolve target from -Target / -PublishToR2, or ask via menu on interactive run.
@@ -244,12 +203,6 @@ try {
     }
     $displayVersion = $versionName
 
-    $gradleFile = Join-Path $repoRoot 'android\app\build.gradle.kts'
-    $gradleText = Get-Content -LiteralPath $gradleFile -Raw
-    if ($gradleText -notmatch 'applicationId\s*=\s*"com\.dnatechy\.kallahpos"') {
-        throw 'Application ID differs from the approved existing app. Stop and verify update compatibility.'
-    }
-
     # Locate Android SDK and ADB using existing local configuration.
     $sdkCandidates = @()
     $localProperties = Join-Path $repoRoot 'android\local.properties'
@@ -335,6 +288,9 @@ try {
     if ($setCount -gt 0 -and $setCount -lt 4) {
         throw 'Incomplete KALLAH_RELEASE_* signing configuration. Provide all four variables or none.'
     }
+    if ($buildTarget -eq 'PlayStore' -and $releaseEnvironment -ne 'prd') {
+        throw 'Google Play release must be built from Prd_v01.'
+    }
     if ($buildTarget -eq 'PlayStore' -and $setCount -ne 4) {
         throw 'Google Play Store AAB requires all four KALLAH_RELEASE_* variables and the production release keystore.'
     }
@@ -346,15 +302,6 @@ try {
             throw 'KALLAH_RELEASE_KEYSTORE_PATH does not point to an existing keystore.'
         }
         Write-Host 'External release keystore is configured.' -ForegroundColor Yellow
-    }
-
-    # The public key is safe to embed. The API private key must never enter this app.
-    if ([string]::IsNullOrWhiteSpace($LeasePublicKeyHex)) {
-        throw 'KALLAH_LEASE_PUBLIC_KEY_HEX is required. Set the environment variable before running this script.'
-    }
-    $LeasePublicKeyHex = $LeasePublicKeyHex.Trim()
-    if ($LeasePublicKeyHex -notmatch '^[0-9a-fA-F]{64}$') {
-        throw 'KALLAH_LEASE_PUBLIC_KEY_HEX must contain exactly 64 hexadecimal characters.'
     }
 
     Write-Host "Building KALLAH POS $displayVersion (Flutter $versionName, build $buildNumber)" -ForegroundColor Cyan
@@ -393,6 +340,18 @@ try {
     if (-not (Test-Path -LiteralPath $sourceArtifact -PathType Leaf)) {
         throw "Build artifact not found: $sourceArtifact"
     }
+
+    if ($PublishToR2) {
+        if (-not $sdkRoot) { throw 'Android SDK is required to verify the APK package before publishing.' }
+        $aapt = Get-ChildItem -Path (Join-Path $sdkRoot 'build-tools/*/aapt.exe') -File |
+            Select-Object -First 1 -ExpandProperty FullName
+        if (-not $aapt) { throw 'Android SDK build-tools aapt.exe is required to verify the APK package.' }
+        $badging = & $aapt dump badging $sourceArtifact
+        $packageLine = "^package: name='" + [regex]::Escape($channel.AndroidPackage) + "'"
+        if ($LASTEXITCODE -ne 0 -or -not ($badging -match $packageLine)) {
+            throw "Built APK does not identify as $($channel.AndroidPackage)."
+        }
+    }
     if ((Get-Item -LiteralPath $sourceArtifact).Length -le 0) {
         throw 'Build artifact is empty.'
     }
@@ -402,7 +361,7 @@ try {
         'Phone' {
             $fileName = "kallah-pos-v$versionName-b$buildNumber.apk"
             $r2ObjectKey = "app-updates/kallah-pos/android/releases/$fileName"
-            $outputRoot = Join-Path $repoRoot 'build\R2_Upload\app-updates\kallah-pos\android'
+            $outputRoot = Join-Path $repoRoot "build\R2_Upload\$r2Bucket\app-updates\kallah-pos\android"
             $outputDir = Join-Path $outputRoot 'releases'
         }
         'Emulator' {

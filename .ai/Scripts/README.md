@@ -1,71 +1,35 @@
-# KALLAH POS — Build & Direct R2 Publish Scripts
+# KALLAH POS release builds
 
-Run from the APP repository root on Windows, branch `v1.0.1`:
+Build from the release branch that matches the destination.
 
-```powershell
-git pull origin v1.0.1
-```
+| POS branch | Hosted API base | R2 bucket | License prefix |
+| --- | --- | --- | --- |
+| Dev_v01 | https://api.kallah.in/dev | kallah-dev | LD |
+| Tst_v01 | https://api.kallah.in/tst | kallah-tst | LT |
+| Prd_v01 | https://api.kallah.in/prd | kallah | LP |
 
-## DEV and TST release channels
+On Windows, run either launcher from that checkout.
 
-Pass `-Environment dev` or `-Environment tst` to either build script. DEV
-publishes to `kallah-dev`, TST publishes to `kallah-tst`, and the existing
-PRD flow uses `kallah`. Nonproduction publishing uses the configured
-`r2` rclone remote and the selected bucket name. It verifies the uploaded
-installer hash before publishing its environment-marked `latest.json`.
+- Android ARM64 phone APK — `.\.ai\Scripts\android-publish.bat`
+- Windows x64 installer — `.\.ai\Scripts\windows-publish.bat`
 
-Set the matching Ed25519 **public** key variable
-`KALLAH_LEASE_PUBLIC_KEY_HEX_DEV` or `KALLAH_LEASE_PUBLIC_KEY_HEX_TST`
-before building a nonproduction release. Include both variables when the
-same installer will be used to activate devices in both environments.
+The launchers derive the R2 bucket from the current Git branch and compare it with the embedded app channel. The rclone remote is named `r2`. The same branch can use its scoped bucket under `R:\` when rclone is unavailable. Each platform writes the versioned artifact first, then its environment-marked `latest.json` under `app-updates/kallah-pos/android` or `app-updates/kallah-pos/windows`. Publishing bumps the higher local or remote version by default. The script restores the previous local version if the build or upload fails.
 
-```powershell
-powershell.exe -NoProfile -File ".ai\Scripts\Build_Android_R2.ps1" -Target Phone -Environment dev -PublishToR2
-powershell.exe -NoProfile -File ".ai\Scripts\Build_Windows_R2.ps1" -Environment tst -PublishToR2
-```
+For local artifacts, omit `-PublishToR2`. Staged releases go under `build\R2_Upload\<bucket>\app-updates\kallah-pos\<platform>`.
 
-Omit `-PublishToR2` for local artifacts. Publish a DEV/TST build after
-its matching API and device activation are available.
-
-## 1-Click Direct Publish to Mounted R2 Drive (`R:\`)
-
-Double-click directly in Windows Explorer (requires `R:` bucket mount):
-
-- **Android:** `.ai\Scripts\android-publish.bat`
-  - Auto-bumps version by **`+0.1`** and `+1` build number (comparing `pubspec.yaml` and existing `R:\app-updates\kallah-pos\android\latest.json`, e.g. `1.0 (b3)` -> `1.1 (b4)` -> `1.2 (b5)` ... -> `1.9` -> `2.0`), updates `pubspec.yaml` automatically, and rolls back `pubspec.yaml` if the build/upload fails.
-  - Builds signed ARM64 APK + `latest.json`
-  - Copies `.apk` to `R:\app-updates\kallah-pos\android\releases\` **first**, verifies SHA-256, then updates `R:\app-updates\kallah-pos\android\latest.json`
-- **Windows:** `.ai\Scripts\windows-publish.bat`
-  - Auto-bumps version by **`+0.1`** and `+1` build number (or reuses the just-bumped `pubspec.yaml` version if Android was just published for the same release so Android & Windows stay in sync; rolls back `pubspec.yaml` on failure).
-  - Builds Windows Release (`KALLAH_POS.exe`), compiles single Inno Setup `.exe` + `latest.json`
-  - Copies `.exe` to `R:\app-updates\kallah-pos\windows\releases\` **first**, verifies SHA-256, then updates `R:\app-updates\kallah-pos\windows\latest.json`
-
-### Auto-Bump Flags (Optional)
-- Default with `-PublishToR2`: auto-bumps **`+0.1`** (and `+1` build) if `pubspec.yaml <= R2 latest.json` or no R2 manifest exists.
-- `-NoAutoBump`: keep exact `pubspec.yaml` version without bumping.
-- `-ForceBump`: force another `+0.1` bump even if `pubspec.yaml` is already ahead of R2 `latest.json`.
-
-## Manual / Advanced CLI Usage
-
-### Android — Android Studio SDK + Flutter
-
-```powershell
-# Interactive menu (Phone / Emulator / Combined / PlayStore), local output only:
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".ai\Scripts\Build_Android_R2.ps1"
-
-# Build Phone APK and publish directly to R:\app-updates\kallah-pos\android:
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".ai\Scripts\Build_Android_R2.ps1" -Target Phone -PublishToR2
-
-# Optional phone install over USB (-r preserves local data):
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".ai\Scripts\Build_Android_R2.ps1" -Target Phone -InstallOnPhone
-```
-
-### Windows — Visual Studio Desktop C++ + Inno Setup 6 + Flutter
-
-```powershell
-# Local build only:
+~~~powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".ai\Scripts\Build_Android_R2.ps1" -Target Phone
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".ai\Scripts\Build_Windows_R2.ps1"
+~~~
 
-# Build and publish directly to R:\app-updates\kallah-pos\windows:
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".ai\Scripts\Build_Windows_R2.ps1" -PublishToR2
-```
+The Android script also supports Emulator, Combined and PRD Play Store targets. Use `-InstallOnPhone` with the Phone target to install over USB. A PRD Android upgrade requires the same signing certificate as the installed app.
+
+## Activation and local data
+
+Enter the eight characters from the license body. The app supplies the branch prefix and sends uppercase `LD-XXXX-XXXX`, `LT-XXXX-XXXX`, or `LP-XXXX-XXXX`. A full key can also be pasted. A pasted historical LC license is still validated inside the selected environment. The device key keeps its DA format.
+
+Each hosted channel uses its pinned Ed25519 public key. An explicit override uses `-LeasePublicKeyHex` or the matching `KALLAH_LEASE_PUBLIC_KEY_HEX_DEV`, `KALLAH_LEASE_PUBLIC_KEY_HEX_TST`, or `KALLAH_LEASE_PUBLIC_KEY_HEX_PRD` variable. Set it only when the matching server rotates its signing key.
+
+DEV and TST install alongside PRD with separate app identities and local storage. Activate them as separate installations. PRD retains the original Android package, Windows installer ID, and PRD data paths. A saved session already bound to PRD at the older common URL is routed to `/prd` with its existing identity and database key.
+
+Promote reviewed feature commits from DEV to TST, then to PRD. Keep the target branch's value in `lib/core/config/release_channel.dart` when promoting code.

@@ -15,7 +15,7 @@ import '../core/database/database_tables.dart';
 import 'activation_service.dart';
 import 'secure_device_store.dart';
 
-/// Formats 8 alphanumeric characters as uppercase XXXX-XXXX after a fixed LC-/DA- prefix.
+/// Formats 8 alphanumeric characters as uppercase XXXX-XXXX after a fixed prefix.
 class _PrefixedKeyInputFormatter extends TextInputFormatter {
   const _PrefixedKeyInputFormatter(this.prefix);
 
@@ -42,6 +42,28 @@ class _PrefixedKeyInputFormatter extends TextInputFormatter {
       text: formatted,
       selection: TextSelection.collapsed(offset: formatted.length),
     );
+  }
+}
+
+class _LicenseKeyInputFormatter extends TextInputFormatter {
+  const _LicenseKeyInputFormatter();
+
+  @override
+  TextEditingValue formatEditUpdate(
+    TextEditingValue oldValue,
+    TextEditingValue newValue,
+  ) {
+    if (!newValue.composing.isCollapsed) return newValue;
+    final upper = newValue.text.toUpperCase();
+    if (RegExp(r'^[A-Z0-9]{5,8}$').hasMatch(upper)) {
+      final formatted = '${upper.substring(0, 4)}-${upper.substring(4)}';
+      final offset = newValue.selection.end;
+      return TextEditingValue(
+        text: formatted,
+        selection: TextSelection.collapsed(offset: offset > 4 ? offset + 1 : offset),
+      );
+    }
+    return newValue.copyWith(text: upper, composing: TextRange.empty);
   }
 }
 
@@ -218,7 +240,7 @@ class _ActivationPageState extends State<ActivationPage> {
       final archiveDir = Directory(
         path.join(support.path, 'kallah_reset_archive_$ts'),
       );
-      final documents = await getApplicationDocumentsDirectory();
+      final documents = await AppEnvironment.documentsDirectory();
       for (final directory in [
         Directory(path.join(documents.path, 'kallah_media')),
         Directory(path.join(support.path, 'voice_model')),
@@ -368,7 +390,7 @@ class _ActivationPageState extends State<ActivationPage> {
       final session = await widget.service.activate(
         username: _username.text,
         password: _password.text,
-        licenseKey: _normalizedLicense(_licenseKey.text)!,
+        licenseKey: _licenseKey.text,
         deviceKey: formatKey('DA', _deviceKey.text),
       );
       await widget.onActivated(session);
@@ -382,21 +404,6 @@ class _ActivationPageState extends State<ActivationPage> {
 
   String? _required(String? value) {
     if (value == null || value.trim().isEmpty) return 'Required';
-    return null;
-  }
-
-  String? _normalizedLicense(String? raw) {
-    final value = (raw ?? '').trim().toUpperCase();
-    final compact = value.replaceAll('-', '');
-    if (RegExp(r'^[A-Z0-9]{8}$').hasMatch(compact)) {
-      return 'LC-${compact.substring(0, 4)}-${compact.substring(4)}';
-    }
-    if (RegExp(r'^(LC|LD|LT|LP)[A-Z0-9]{8}$').hasMatch(compact)) {
-      return '${compact.substring(0, 2)}-${compact.substring(2, 6)}-${compact.substring(6)}';
-    }
-    if (RegExp(r'^[A-Z0-9]{4}(-[A-Z0-9]{4}){3}$').hasMatch(value)) {
-      return value;
-    }
     return null;
   }
 
@@ -554,11 +561,12 @@ class _ActivationPageState extends State<ActivationPage> {
                           controller: _licenseKey,
                           validator: (value) =>
                               _required(value) ??
-                              (_normalizedLicense(value) == null
-                                  ? 'Enter the full license key'
+                              (AppEnvironment.normalizeLicense(value) == null
+                                  ? 'Enter 8 characters or a matching full license key'
                                   : null),
                           autocorrect: false,
                           enableSuggestions: false,
+                          inputFormatters: const [_LicenseKeyInputFormatter()],
                           textCapitalization: TextCapitalization.characters,
                           style: const TextStyle(
                             fontWeight: FontWeight.w700,
@@ -566,9 +574,9 @@ class _ActivationPageState extends State<ActivationPage> {
                           ),
                           textInputAction: TextInputAction.next,
                           decoration: _decoration(
-                            label: 'License Key',
+                            label: 'License Key (${AppEnvironment.buildEnvironment.licensePrefix})',
                             icon: Icons.vpn_key_outlined,
-                            hintText: 'e.g. LP-XXXX-XXXX',
+                            hintText: 'XXXX-XXXX',
                           ),
                         ),
                         const SizedBox(height: 13),

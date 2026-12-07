@@ -1,5 +1,5 @@
 # KALLAH POS Windows single-installer + Cloudflare R2 release builder.
-# Run from the APP repository root on branch v1.0.1:
+# Run from the APP repository root on the matching POS release branch:
 #   powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".ai\Scripts\Build_Windows_R2.ps1"
 # Optional:
 #   powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".ai\Scripts\Build_Windows_R2.ps1" -SkipFlutterBuild
@@ -9,7 +9,7 @@ param(
     [switch]$SkipFlutterBuild,
     [switch]$PublishToR2,
     [ValidateSet('prd', 'dev', 'tst')]
-    [string]$Environment = 'prd',
+    [string]$Environment,
     [switch]$NoAutoBump,
     [switch]$ForceBump,
     [string]$R2WindowsDir = '',
@@ -26,51 +26,18 @@ $originalPubspecContent = $null
 $pubspecBumped = $false
 $publishSucceeded = $false
 
-$releaseEnvironment = $Environment.ToLowerInvariant()
-$r2Bucket = if ($releaseEnvironment -eq 'prd') { 'kallah' } else { "kallah-$releaseEnvironment" }
-if (-not $PSBoundParameters.ContainsKey('R2WindowsDir') -or [string]::IsNullOrWhiteSpace($R2WindowsDir)) {
-    $R2WindowsDir = "R:\$r2Bucket\app-updates\kallah-pos\windows"
-}
+. (Join-Path $PSScriptRoot 'Release_Channel.ps1')
+$channel = Get-KallahReleaseChannel -RepoRoot $repoRoot -RequestedEnvironment $Environment
+$releaseEnvironment = $channel.Environment
+$r2Bucket = $channel.Bucket
+$R2WindowsDir = Get-KallahReleaseMount -Bucket $r2Bucket -Platform 'windows' -RequestedPath $R2WindowsDir
 $r2Remote = "r2:$r2Bucket/app-updates/kallah-pos/windows"
 $rcloneCmd = Get-Command rclone.exe -ErrorAction SilentlyContinue
 $rcloneExe = if ($null -ne $rcloneCmd) { $rcloneCmd.Source } else { 'C:\Tools\rclone\rclone.exe' }
 $hasRclone = Test-Path -LiteralPath $rcloneExe -PathType Leaf
-if ($releaseEnvironment -ne 'prd' -and $SkipFlutterBuild) {
-    throw 'DEV/TST installers require a fresh Flutter build.'
-}
-$defaultLeasePublicKeys = @{
-    'dev' = 'ad7cc72aff5c543977612915f7d99b75944cf8a398439ec684dadd925fef8b59'
-    'tst' = '9938a91ce74835ea55c21b2fe8a21230e3aee5d41d9efeb9fc4a765a50b90aaa'
-    'prd' = 'e41be8a909e0f223a5abf5e88d3369127b7776fb8b5c3c591da5b8102b2aaa57'
-}
-if (-not $PSBoundParameters.ContainsKey('LeasePublicKeyHex') -or [string]::IsNullOrWhiteSpace($LeasePublicKeyHex)) {
-    $envKeyName = "KALLAH_LEASE_PUBLIC_KEY_HEX_$($releaseEnvironment.ToUpperInvariant())"
-    $LeasePublicKeyHex = [Environment]::GetEnvironmentVariable($envKeyName)
-    if ([string]::IsNullOrWhiteSpace($LeasePublicKeyHex) -and $releaseEnvironment -eq 'prd') {
-        $legacyKey = [Environment]::GetEnvironmentVariable('KALLAH_LEASE_PUBLIC_KEY_HEX')
-        if (-not [string]::IsNullOrWhiteSpace($legacyKey) -and
-            $legacyKey.Trim() -ne $defaultLeasePublicKeys['dev'] -and
-            $legacyKey.Trim() -ne $defaultLeasePublicKeys['tst']) {
-            $LeasePublicKeyHex = $legacyKey
-        }
-    }
-    if ([string]::IsNullOrWhiteSpace($LeasePublicKeyHex)) {
-        # Public verification keys already pinned in sync_policy.dart.
-        # Matching Ed25519 private keys stay on Hosting.
-        $LeasePublicKeyHex = $defaultLeasePublicKeys[$releaseEnvironment]
-    }
-}
-if ($LeasePublicKeyHex -notmatch '^[0-9a-fA-F]{64}$') {
-    throw "A 64-digit Ed25519 public key is required for the $releaseEnvironment build."
-}
-$leaseDefines = @()
-foreach ($keyEnvironment in @('prd', 'dev', 'tst')) {
-    $define = "KALLAH_LEASE_PUBLIC_KEY_HEX_$($keyEnvironment.ToUpperInvariant())"
-    $value = if ($releaseEnvironment -eq $keyEnvironment) { $LeasePublicKeyHex } else {
-        $envVal = [Environment]::GetEnvironmentVariable($define)
-        if ([string]::IsNullOrWhiteSpace($envVal)) { $defaultLeasePublicKeys[$keyEnvironment] } else { $envVal }
-    }
-    if ($value) { $leaseDefines += "--dart-define=$define=$($value.Trim())" }
+$leaseDefines = @(Get-KallahLeaseDefine -Environment $releaseEnvironment -PublicKeyHex $LeasePublicKeyHex -RepoRoot $repoRoot)
+if ($PublishToR2 -and $SkipFlutterBuild) {
+    throw 'Publishing requires a fresh Flutter build for the branch.'
 }
 
 try {
@@ -97,18 +64,9 @@ try {
         throw "pubspec.yaml is missing from $repoRoot"
     }
 
-    $git = Get-Command git -ErrorAction SilentlyContinue
-    if ($null -ne $git) {
-        $branch = (& $git.Source branch --show-current).Trim()
-        if ($LASTEXITCODE -ne 0) { throw 'Unable to check the current Git branch.' }
-        if ($branch -ne 'v1.0.1') {
-            throw "Build only from approved branch v1.0.1 (current: $branch)."
-        }
-        if (@(& $git.Source status --porcelain).Count -gt 0) {
-            Write-Warning 'Uncommitted local edits will be included in this build.'
-        }
-    } else {
-        Write-Warning 'Git unavailable; cannot verify branch v1.0.1.'
+    Write-Host "Release: $($channel.Branch) -> $releaseEnvironment -> $r2Bucket" -ForegroundColor Cyan
+    if (@(git status --porcelain).Count -gt 0) {
+        Write-Warning 'Local uncommitted changes will be included in the build.'
     }
 
     $pubspec = Get-Content -LiteralPath $pubspecPath -Raw
@@ -234,13 +192,6 @@ try {
         throw 'Flutter not found. Add Flutter SDK bin to PATH; run flutter doctor -v.'
     }
 
-    if (-not [string]::IsNullOrWhiteSpace($LeasePublicKeyHex)) {
-        $LeasePublicKeyHex = $LeasePublicKeyHex.Trim()
-        if ($LeasePublicKeyHex -notmatch '^[0-9a-fA-F]{64}$') {
-            throw 'KALLAH_LEASE_PUBLIC_KEY_HEX must contain exactly 64 hexadecimal characters.'
-        }
-    }
-
     Write-Host "=== KALLAH POS Windows R2 Installer Builder v$displayVersion (Flutter $versionName, build $buildNumber) ===" -ForegroundColor Cyan
 
     if (-not $SkipFlutterBuild) {
@@ -292,14 +243,18 @@ try {
             throw "Required Windows runtime file is missing: $required"
         }
     }
+    $builtProduct = (Get-Item -LiteralPath (Join-Path $releaseDir 'KALLAH_POS.exe')).VersionInfo.ProductName
+    if ($builtProduct -cne $channel.WindowsProduct) {
+        throw "Expected Windows product '$($channel.WindowsProduct)' but built '$builtProduct'."
+    }
     if (-not (Test-Path -LiteralPath (Join-Path $releaseDir 'data') -PathType Container)) {
         throw 'Windows Release data directory missing; installer cannot be packaged.'
     }
 
     # Prepare R2 folder layout matching Android:
-    #   build\R2_Upload\app-updates\kallah-pos\windows\releases\kallah-pos-setup-v<ver>-b<build>.exe
-    #   build\R2_Upload\app-updates\kallah-pos\windows\latest.json
-    $outputRoot = Join-Path $repoRoot 'build\R2_Upload\app-updates\kallah-pos\windows'
+    #   build\R2_Upload\<bucket>\app-updates\kallah-pos\windows\releases\kallah-pos-setup-v<ver>-b<build>.exe
+    #   build\R2_Upload\<bucket>\app-updates\kallah-pos\windows\latest.json
+    $outputRoot = Join-Path $repoRoot "build\R2_Upload\$r2Bucket\app-updates\kallah-pos\windows"
     $outputDir = Join-Path $outputRoot 'releases'
     New-Item -ItemType Directory -Path $outputDir -Force | Out-Null
 
@@ -317,7 +272,7 @@ try {
 
     Write-Host "Compiling single Windows installer with Inno Setup ($isccExe) ..." -ForegroundColor Yellow
     $packageTimer = [System.Diagnostics.Stopwatch]::StartNew()
-    & $isccExe "/DMyAppVersion=$versionName" "/O$outputDir" "/F$installerBaseName" $issPath
+    & $isccExe "/DMyAppVersion=$versionName" "/DMyChannel=$releaseEnvironment" "/DMyReleaseDir=$releaseDir" "/O$outputDir" "/F$installerBaseName" $issPath
     $packageTimer.Stop()
     Write-Host "Inno Setup packaging duration: $($packageTimer.Elapsed)" -ForegroundColor Cyan
     if ($LASTEXITCODE -ne 0) {

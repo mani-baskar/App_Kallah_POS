@@ -1,7 +1,10 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:math';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+
+import '../core/config/release_channel.dart';
 
 // Android Keystore / Windows protected storage-ல் activation metadata மற்றும்
 // per-device SQLCipher key மட்டும் சேமிக்கப்படும். Password சேமிக்கப்படாது.
@@ -180,9 +183,13 @@ class SecureDeviceStore {
               wOptions: WindowsOptions(),
             );
 
-  static const String _activationRecordKey = 'kallah.activation.record.v1';
-  static const String _installationInstanceKey =
-      'kallah.installation.instance_id.v1';
+  // Windows secure storage may fall back to the user-wide Credential Manager.
+  // Keep the original PRD names for an in-place upgrade of existing devices.
+  static final _storageSuffix =
+      Platform.isWindows && releaseChannel != 'prd' ? '.$releaseChannel' : '';
+  static final _activationRecordKey = 'kallah.activation.record.v1$_storageSuffix';
+  static final _installationInstanceKey =
+      'kallah.installation.instance_id.v1$_storageSuffix';
   final FlutterSecureStorage _storage;
 
   Future<String?> readInstallationInstanceId() async {

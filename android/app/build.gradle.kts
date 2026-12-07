@@ -15,6 +15,10 @@ val hasReleaseSigning = !releaseStorePath.isNullOrBlank() &&
     !releaseStorePassword.isNullOrBlank() &&
     !releaseKeyAlias.isNullOrBlank() &&
     !releaseKeyPassword.isNullOrBlank()
+val releaseChannelSource = layout.projectDirectory.file("../../lib/core/config/release_channel.dart")
+val releaseChannel = Regex("""(?m)^const releaseChannel = '(dev|tst|prd)';\s*$""")
+    .find(providers.fileContents(releaseChannelSource).asText.get())?.groupValues?.get(1)
+    ?: error("Missing POS release channel")
 
 android {
     namespace = "com.dnatechy.kallahpos"
@@ -29,8 +33,10 @@ android {
 
     defaultConfig {
         multiDexEnabled = true
-        // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
-        applicationId = "com.dnatechy.kallahpos"
+        applicationId = if (releaseChannel == "prd") "com.dnatechy.kallahpos"
+            else "com.dnatechy.kallahpos.$releaseChannel"
+        manifestPlaceholders["kallahAppLabel"] = if (releaseChannel == "prd") "KALLAH POS"
+            else "KALLAH POS ${releaseChannel.uppercase()}"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion

@@ -1,10 +1,10 @@
-name: KALLAH POS DEV sync verification
+name: KALLAH POS sync verification
 
 on:
   push:
-    branches: [v1.0.1]
+    branches: [v1.0.1, Dev_v01, Tst_v01, Prd_v01]
   pull_request:
-    branches: [v1.0.1]
+    branches: [v1.0.1, Dev_v01, Tst_v01, Prd_v01]
   workflow_dispatch:
 
 permissions:

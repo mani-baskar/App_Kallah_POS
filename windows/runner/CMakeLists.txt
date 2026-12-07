@@ -20,6 +20,21 @@ add_executable(${BINARY_NAME} WIN32
 # that need different build settings.
 apply_standard_settings(${BINARY_NAME})
 
+# The Windows data directory and the app's native title share the branch identity.
+set(RELEASE_CHANNEL_FILE "${CMAKE_CURRENT_SOURCE_DIR}/../../lib/core/config/release_channel.dart")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${RELEASE_CHANNEL_FILE}")
+file(STRINGS "${RELEASE_CHANNEL_FILE}" RELEASE_CHANNEL_DECLARATION
+     REGEX "^const releaseChannel = '(dev|tst|prd)';$")
+if(NOT RELEASE_CHANNEL_DECLARATION MATCHES "'(dev|tst|prd)'")
+  message(FATAL_ERROR "Missing POS release channel")
+endif()
+set(KALLAH_PRODUCT_NAME "KALLAH POS")
+if(NOT CMAKE_MATCH_1 STREQUAL "prd")
+  string(TOUPPER "${CMAKE_MATCH_1}" RELEASE_LABEL)
+  string(APPEND KALLAH_PRODUCT_NAME " ${RELEASE_LABEL}")
+endif()
+target_compile_definitions(${BINARY_NAME} PRIVATE "KALLAH_PRODUCT_NAME=\"${KALLAH_PRODUCT_NAME}\"")
+
 # Add preprocessor definitions for the build version.
 target_compile_definitions(${BINARY_NAME} PRIVATE "FLUTTER_VERSION=\"${FLUTTER_VERSION}\"")
 target_compile_definitions(${BINARY_NAME} PRIVATE "FLUTTER_VERSION_MAJOR=${FLUTTER_VERSION_MAJOR}")

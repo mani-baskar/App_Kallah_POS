@@ -1,18 +1,23 @@
+import 'dart:io';
+
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
+import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../activation/secure_device_store.dart';
+import 'release_channel.dart';
 
 enum KallahDbEnv {
-  dev('dev', 'DEV'),
-  tst('tst', 'TST'),
-  prd('prd', 'PRD');
+  dev('dev', 'DEV', 'LD'),
+  tst('tst', 'TST', 'LT'),
+  prd('prd', 'PRD', 'LP');
 
-  const KallahDbEnv(this.headerValue, this.shortLabel);
+  const KallahDbEnv(this.headerValue, this.shortLabel, this.licensePrefix);
 
   final String headerValue;
   final String shortLabel;
+  final String licensePrefix;
 
   static KallahDbEnv? tryParse(String? raw) {
     final normalized = raw?.trim().toLowerCase();
@@ -24,6 +29,11 @@ enum KallahDbEnv {
 }
 
 abstract final class AppEnvironment {
+  static final buildEnvironment = KallahDbEnv.values.byName(releaseChannel);
+  static bool _pinBuildEnvironment = false;
+  static KallahDbEnv? get pinnedEnvironment =>
+      _pinBuildEnvironment ? buildEnvironment : null;
+
   static const _legacyPrefKey = 'kallah_db_env';
   static final Uri legacyBaseUri = Uri.parse(
     const String.fromEnvironment(
@@ -40,6 +50,8 @@ abstract final class AppEnvironment {
   static ValueListenable<KallahDbEnv?> get current => _current;
 
   static Future<void> load() async {
+    _pinBuildEnvironment = true;
+    _current.value = buildEnvironment;
     try {
       final prefs = await SharedPreferences.getInstance();
       _legacyEnvironment =
@@ -51,12 +63,40 @@ abstract final class AppEnvironment {
 
   static KallahDbEnv? licenseEnvironment(String licenseKey) {
     final prefix = licenseKey.trim().toUpperCase().split('-').first;
-    return switch (prefix) {
-      'LD' => KallahDbEnv.dev,
-      'LT' => KallahDbEnv.tst,
-      'LP' => KallahDbEnv.prd,
-      _ => null,
-    };
+    for (final environment in KallahDbEnv.values) {
+      if (environment.licensePrefix == prefix) return environment;
+    }
+    return null;
+  }
+
+  static String? normalizeLicense(String? raw) {
+    final value = (raw ?? '').trim().toUpperCase();
+    final expected = pinnedEnvironment;
+    final parts = RegExp(
+      r'^(LC|LD|LT|LP)?([A-Z0-9]{4})([A-Z0-9]{4})$',
+    ).firstMatch(value.replaceAll('-', ''));
+    if (parts != null) {
+      final prefix = parts[1] ?? expected?.licensePrefix ?? 'LC';
+      final marked = licenseEnvironment('$prefix-');
+      if (expected != null && marked != null && marked != expected) return null;
+      return '$prefix-${parts[2]}-${parts[3]}';
+    }
+    // Historical fully formatted keys may still exist in a scoped database.
+    if (RegExp(r'^[A-Z0-9]{4}(-[A-Z0-9]{4}){3}$').hasMatch(value)) {
+      return value;
+    }
+    return null;
+  }
+
+  static Future<Directory> documentsDirectory() {
+    // Windows Documents is shared by all executables. DEV/TST media belongs
+    // beside their app data, while PRD retains the existing Documents path.
+    if (Platform.isWindows &&
+        pinnedEnvironment != null &&
+        pinnedEnvironment != KallahDbEnv.prd) {
+      return getApplicationSupportDirectory();
+    }
+    return getApplicationDocumentsDirectory();
   }
 
   static Uri approvedBase(KallahDbEnv environment) => switch (environment) {
@@ -69,7 +109,8 @@ abstract final class AppEnvironment {
   // it shares the DEV license format and wire header.
   static final Uri localIdentity = Uri.parse('https://local-dev.kallah.invalid/dev');
   static const _localUrl = String.fromEnvironment('KALLAH_LOCAL_DEV_URL');
-  static bool get localDevEnabled => kDebugMode && _localUrl.isNotEmpty;
+  static bool get localDevEnabled =>
+      kDebugMode && buildEnvironment == KallahDbEnv.dev && _localUrl.isNotEmpty;
 
   @visibleForTesting
   static Uri debugTransportBase(Uri canonical, String raw, {required bool debug}) {
@@ -100,6 +141,13 @@ abstract final class AppEnvironment {
   }
 
   static Uri activationBase(KallahDbEnv? environment) {
+    final pinned = pinnedEnvironment;
+    if (pinned != null) {
+      if (environment != pinned) {
+        throw StateError('License must match the ${pinned.shortLabel} build');
+      }
+      return approvedBase(pinned);
+    }
     if (localDevEnabled) {
       if (environment != KallahDbEnv.dev) {
         throw StateError('Local API mode accepts LD licenses only');
@@ -118,12 +166,15 @@ abstract final class AppEnvironment {
       session.apiBaseUrl == _root.toString();
 
   static void showSession(ActivationSession? session) {
-    _current.value = KallahDbEnv.tryParse(
-      session?.environment ?? session?.legacyEnvironment,
-    );
+    _current.value = pinnedEnvironment ??
+        KallahDbEnv.tryParse(session?.environment ?? session?.legacyEnvironment);
   }
 
   static ActivationSession pinLegacySession(ActivationSession session) {
+    if (pinnedEnvironment == KallahDbEnv.prd && usesPreviousProductionRoot(session)) {
+      return session.copyWith(apiBaseUrl: approvedBase(KallahDbEnv.prd).toString());
+    }
+    if (pinnedEnvironment != null) return session;
     if (session.apiBaseUrl != null) return session;
     return session.copyWith(
       apiBaseUrl: legacyBaseUri.toString(),
@@ -134,6 +185,16 @@ abstract final class AppEnvironment {
   static Uri sessionBase(ActivationSession session) {
     final raw = session.apiBaseUrl;
     final environment = KallahDbEnv.tryParse(session.environment);
+    final pinned = pinnedEnvironment;
+    if (pinned != null) {
+      final approved = approvedBase(pinned);
+      if (environment == pinned &&
+          (raw == approved.toString() ||
+              (pinned == KallahDbEnv.prd && usesPreviousProductionRoot(session)))) {
+        return approved;
+      }
+      throw StateError('Saved activation does not match this ${pinned.shortLabel} build');
+    }
     if (session.environment != null && environment == null) {
       throw StateError('Invalid saved activation environment');
     }
@@ -156,6 +217,11 @@ abstract final class AppEnvironment {
   }
 
   static Map<String, String> sessionHeaders(ActivationSession session) {
+    final pinned = pinnedEnvironment;
+    if (pinned != null) {
+      sessionBase(session);
+      return {'X-Kallah-Env': pinned.headerValue};
+    }
     final value = session.environment ??
         session.legacyEnvironment ??
         (session.apiBaseUrl == null ? _legacyEnvironment.headerValue : null);
@@ -171,13 +237,17 @@ abstract final class AppEnvironment {
           sessionHeaders(second)['X-Kallah-Env'];
 
   static Uri transportBase(Uri base) =>
-      debugTransportBase(base, _localUrl, debug: kDebugMode);
+      debugTransportBase(base, _localUrl, debug: localDevEnabled);
 
   static Uri endpoint(
     Uri base,
     String path, {
     Map<String, String>? query,
   }) {
+    final pinned = pinnedEnvironment;
+    if (pinned != null && base != approvedBase(pinned)) {
+      throw StateError('API URL does not match this ${pinned.shortLabel} build');
+    }
     final relative = Uri.parse(path);
     if (base.scheme != 'https' ||
         base.host.isEmpty ||

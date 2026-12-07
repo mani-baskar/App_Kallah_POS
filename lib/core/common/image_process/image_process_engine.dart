@@ -9,8 +9,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
 
+import '../../config/app_environment.dart';
 import '../sync/sync_policy.dart';
 import 'image_prompt_builder.dart';
 
@@ -210,7 +210,7 @@ class ProcessedEntityImage {
 class ImageProcessEngine {
   ImageProcessEngine({Future<Directory> Function()? documentsDirectory})
     : _documentsDirectory =
-          documentsDirectory ?? getApplicationDocumentsDirectory;
+          documentsDirectory ?? AppEnvironment.documentsDirectory;
   ImageProcessEngine._() : this();
   final Future<Directory> Function() _documentsDirectory;
   static final ImageProcessEngine instance = ImageProcessEngine._();
