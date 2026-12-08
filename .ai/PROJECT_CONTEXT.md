@@ -3205,3 +3205,26 @@ DEV validation and handoff:
 ## 2026-12-09 - Deployment Tracker
 
 Added branch-local [Deployment Tracker](<../Deployment Tracker.md>) and linked it from AGENT_RULES.md. Owner requested this documentation in all three POS/API environment branches. Future migrations require a pinned source/target comparison, Tamil/Tanglish per-file impact approval, one promotion commit per repo and actual owner command-output confirmation before the next layer. No features or hosting/database/device changes are performed by this documentation setup. The tracker records the verified DEV hosting handoff and still-unverified device/Windows acceptance separately; read its current ledger before proceeding.
+
+
+## 2026-12-09 - Windows build cache recovery (DEV)
+
+- Owner reported Windows debug build MSB3073 at INSTALL.vcxproj. The native executable had compiled, but CMakeCache.txt retained `CMAKE_INSTALL_PREFIX:PATH=C:/Program Files/app_kallah_pos`; generated install rules consequently targeted Program Files instead of the per-configuration runner directory. An earlier interrupted configuration can retain this default before the existing installation guard executes.
+- Reconfigured the existing DEV build with `cmake -S windows -B build/windows/x64 -U CMAKE_INSTALL_PREFIX`. Trace confirmed the existing windows/CMakeLists.txt guard reset it to `$<TARGET_FILE_DIR:KALLAH_POS>`. No source, dependencies, system permissions or other environment configuration was changed. Initial sandbox-only MSBuild FileTracker access denial was resolved by rerunning the build outside the sandbox; it is separate from the owner's cached install-path problem.
+- Actual `flutter build windows --debug --no-pub` passed (33.5s); `flutter build windows --release --no-pub` passed (162.9s). Both bundles contain the executable, Flutter/PDFium/SQLCipher DLLs and data/assets; all 53 release install manifest entries exist inside the DEV Release directory. Release PE resources confirm KALLAH POS DEV / 1.3.9+15. Previous PDFium dependency-download blockage did not recur with the current dependency cache.
+- Build source: Dev_v01@7aee4b9ed130746a18d8f179725b2e254e1fe20b (application implementation remains 89664f7; later commits are documentation). Release: `build/windows/x64/runner/Release/KALLAH_POS.exe`, SHA256 `fe87c2565d1763babeaad99934f811d1c518e6565d4a410de28e907ff36d5ee1`. Debug SHA256 `b808852664563f4860027933a91b6e59106cf5f271813c84889faef6b1348a3c`.
+- Use the complete Release folder with its DLLs/data. These are actual local build/bundle checks, not GUI, printer or current bidirectional live-sync acceptance. Overall device G5/G6 remain pending. No installer was generated, app launched, SQLite data changed, or hosting operation performed.
+
+Recovery if the same stale-prefix error recurs (PowerShell; no flutter clean or dependency upgrades needed):
+
+```powershell
+$ErrorActionPreference = 'Stop'
+Set-Location -LiteralPath 'D:\My Project\Flutter\App_Kallah_POS\Dev'
+if ((git branch --show-current) -ne 'Dev_v01') { throw 'Expected DEV checkout' }
+$cmakePath = ((Get-Content 'build/windows/x64/CMakeCache.txt' | Where-Object { $_ -match '^CMAKE_COMMAND:INTERNAL=' }) -split '=', 2)[1]
+if (-not $cmakePath -or -not (Test-Path -LiteralPath $cmakePath)) { throw 'CMake executable missing from existing build cache' }
+& $cmakePath -S windows -B build/windows/x64 -U CMAKE_INSTALL_PREFIX
+if ($LASTEXITCODE -ne 0) { throw 'CMake configure failed; stop here and inspect output' }
+& 'C:\Users\mani1\develop\flutter\bin\flutter.bat' build windows --release --no-pub
+if ($LASTEXITCODE -ne 0) { throw 'Windows build failed; inspect the first actual error' }
+```

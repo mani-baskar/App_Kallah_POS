@@ -75,6 +75,7 @@ Repository: **mani-baskar/App_Kallah_POS**; this checkout: **DEV / Dev_v01**. Le
 | ID / date | Source | Target base | Target commit | Scope / approval | Verification |
 | --- | --- | --- | --- | --- | --- |
 | DOC-20261209-POS-DEV / 2026-12-09 | N/A (documentation setup) | Dev_v01@89664f724e9833128a8f26c638e40975760b78ed | SELF:DOC-20261209-POS-DEV | Owner requested tracker in all three branches; docs only | Branch/remote baseline and documentation checks; no feature promotion or hosting/DB/device operation |
+| CHK-20261209-POS-DEV-WINDOWS / 2026-12-09 | Dev_v01@7aee4b9ed130746a18d8f179725b2e254e1fe20b (local build source; no feature promotion) | Dev_v01@7aee4b9ed130746a18d8f179725b2e254e1fe20b | SELF:CHK-20261209-POS-DEV-WINDOWS | Owner requested Windows build-error recovery; documentation checkpoint only | Debug/Release builds PASS; release manifest 53/53 entries; full G5/G6 still pending |
 
 ### Known feature baseline (before tracker setup; not a promotion approval)
 
@@ -82,3 +83,7 @@ Repository: **mani-baskar/App_Kallah_POS**; this checkout: **DEV / Dev_v01**. Le
 - Owner-supplied cPanel transcript (attachment `1cf8f09f-a0c7-4ff3-8e35-45471f5a1e4c`, `Pasted text.txt`) confirms DEV API `1516da6` deployed, regional table created, schema_max=11, API health/protected diagnostics/environment/DB/R2 checks and `DEV_DEPLOY_AND_MIGRATION_OK`. Earlier context saying this deployment is pending is historical; this evidence supersedes that status only.
 - DEV APK 1.3.9+15 built; owner reports app print OK. New feature A <-> hosting <-> B, offline recovery/custom-font delivery and exact installed-version acceptance remain unverified. Windows build blocked by PDFium dependency download. Do not infer full G5/G6 PASS from printing or hosting health.
 - This docs-only setup does **not** promote these features to TST/PRD and does not deploy anything. Historical sync tests do not prove current feature acceptance. Future promotion must resolve remaining DEV evidence, re-read all heads and obtain the scoped report approval.
+
+### 2026-12-09 - DEV Windows verification checkpoint
+
+The stale generated CMake install prefix was reset without changing source/dependencies. Actual Debug (33.5s) and Release (162.9s) builds passed; Release identity is KALLAH POS DEV 1.3.9+15 and all 53 install manifest entries exist within its bundle. The earlier Windows build blocker is resolved for this local build. Recovery command, build source and artifact hashes are in [.ai/PROJECT_CONTEXT.md](.ai/PROJECT_CONTEXT.md). GUI/device/printer and current bidirectional sync acceptance remain pending; this checkpoint does not mark G5/G6 accepted or deploy/promote anything.
