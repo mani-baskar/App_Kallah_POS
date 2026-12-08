@@ -3114,3 +3114,7 @@ they are not complete. Moto disconnected. Hosting/TST/PRD/Publish/.env/keys unto
   - `.ai/Scripts/KALLAH_R2_Connect_All_v2.bat` and `KALLAH_Stable_Backup.bat` (local R2 mount and snapshot backup scripts; verified no embedded secrets).
   - `lib/core/common/print/printer_models.dart` and `lib/core/common/print/printer_device_discovery.dart` (Wi-Fi/LAN ESC/POS printer discovery models and subnet scanner helpers; UI picker wiring in `print_test_view.dart` remains optional follow-up).
 - Verification: `dart analyze lib/core/common/print/printer_models.dart lib/core/common/print/printer_device_discovery.dart` (0 issues) and `flutter test test/print_engine_test.dart` (15/15 passed).
+
+## 2026-12-09 - Deployment Tracker
+
+Added branch-local [Deployment Tracker](<../Deployment Tracker.md>) and linked it from AGENT_RULES.md. Owner requested this documentation in all three POS/API environment branches. Future migrations require a pinned source/target comparison, Tamil/Tanglish per-file impact approval, one promotion commit per repo and actual owner command-output confirmation before the next layer. No features or hosting/database/device changes are performed by this documentation setup. The tracker records the verified DEV hosting handoff and still-unverified device/Windows acceptance separately; read its current ledger before proceeding.
