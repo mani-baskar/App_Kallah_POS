@@ -1,14 +1,24 @@
+import 'dart:async';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show FontLoader, rootBundle;
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
 
 import 'printer_models.dart';
+import '../sync/sync_policy.dart';
+
+class _ReceiptFontContext {
+  const _ReceiptFontContext(this.english, this.regional, this.englishData);
+  final String english;
+  final String regional;
+  final ByteData englishData;
+}
 
 typedef OutputAuthorization = Future<void> Function();
 
@@ -104,6 +114,97 @@ class ReceiptLineItem {
 /// Rendering and OS output share a permission callback owned by the module.
 /// This engine never posts a transaction or marks a document delivered.
 abstract final class PrintEngine {
+  static final _fontContextKey = Object();
+  static final _fontBytes = <ReceiptFont, Future<Uint8List>>{};
+  static final _fontFamilies = <String, Future<String>>{};
+
+  static Future<Uint8List> bundledReceiptFont(ReceiptFont font) =>
+      _fontBytes.putIfAbsent(font, () async {
+        final data = await rootBundle.load(font.assetPath);
+        final bytes = data.buffer.asUint8List(
+          data.offsetInBytes,
+          data.lengthInBytes,
+        );
+        ReceiptFont.validateBytes(bytes, requireTamil: font.isRegional);
+        return bytes;
+      });
+
+  static Future<String> registerReceiptFont(
+    Uint8List bytes, {
+    bool requireTamil = false,
+  }) async {
+    ReceiptFont.validateBytes(bytes, requireTamil: requireTamil);
+    final hash = KallahCrypto.sha256Hex(bytes);
+    try {
+      return await _fontFamilies.putIfAbsent(hash, () async {
+        final family = 'KallahReceipt_$hash';
+        final loader = FontLoader(family)
+          ..addFont(Future.value(ByteData.sublistView(bytes)));
+        await loader.load();
+        return family;
+      });
+    } catch (_) {
+      _fontFamilies.remove(hash);
+      rethrow;
+    }
+  }
+
+  static Future<String> bundledReceiptFontFamily(ReceiptFont font) async =>
+      registerReceiptFont(
+        await bundledReceiptFont(font),
+        requireTamil: font.isRegional,
+      );
+
+  /// A zone binds font choices to one document even during concurrent prints.
+  static Future<T> withReceiptFonts<T>(
+    ReceiptBranding? brand,
+    Future<T> Function() render,
+  ) async {
+    if (brand == null || !brand.hasTypography) {
+      return runZoned(render, zoneValues: {_fontContextKey: null});
+    }
+    brand.validate();
+    final english = await bundledReceiptFont(
+      brand.englishFont ?? ReceiptFont.roboto,
+    );
+    final Uint8List regional;
+    if (brand.customFontUid != null) {
+      if (brand.customFontBytes == null ||
+          KallahCrypto.sha256Hex(brand.customFontBytes!) !=
+              brand.customFontSha256) {
+        throw StateError(
+          'Branch font is still downloading. Keep the previous complete design.',
+        );
+      }
+      regional = brand.customFontBytes!;
+    } else {
+      regional = await bundledReceiptFont(
+        brand.regionalFont ?? ReceiptFont.notoSansTamil,
+      );
+    }
+    final families = await Future.wait([
+      registerReceiptFont(english),
+      registerReceiptFont(regional, requireTamil: true),
+    ]);
+    return runZoned(
+      render,
+      zoneValues: {
+        _fontContextKey: _ReceiptFontContext(
+          families[0],
+          families[1],
+          ByteData.sublistView(english),
+        ),
+      },
+    );
+  }
+
+  static pw.ThemeData? get receiptPdfTheme {
+    final fonts = Zone.current[_fontContextKey] as _ReceiptFontContext?;
+    if (fonts == null) return null;
+    final font = pw.Font.ttf(fonts.englishData);
+    return pw.ThemeData.withFont(base: font, bold: font);
+  }
+
   static final RegExp _thermalHint = RegExp(
     r'thermal|receipt|pos[\s_-]?\d*|58\s?mm|80\s?mm|xprinter|epson\s*tm|'
     r'star\s*tsp|bixolon|rugtek|tvs[\s_-]?rp|rongta|gprinter|hoin|sewoo|'
@@ -448,7 +549,7 @@ abstract final class PrintEngine {
     List<String> details = const [],
     PdfPageFormat format = PdfPageFormat.a4,
     ReceiptBranding? branding,
-  }) async {
+  }) => withReceiptFonts(branding, () async {
     if (headers.isEmpty ||
         headers.length > 12 ||
         title.length > 160 ||
@@ -486,7 +587,7 @@ abstract final class PrintEngine {
     }
     final brandHeader = branding == null ? null : await receiptBrandHeader(branding, width);
     final brandFooter = branding == null ? null : await receiptBrandFooter(branding, width);
-    final document = pw.Document(title: title, author: branding?.businessName ?? title);
+    final document = pw.Document(theme: receiptPdfTheme, title: title, author: branding?.businessName ?? title);
     document.addPage(
       pw.MultiPage(
         pageFormat: safeFormat,
@@ -512,7 +613,7 @@ abstract final class PrintEngine {
       ),
     );
     return document.save();
-  }
+  });
 
   /// Generates a monochrome continuous-roll thermal receipt (58mm, 80mm, or 102mm).
   static Future<Uint8List> receiptPdf({
@@ -531,7 +632,7 @@ abstract final class PrintEngine {
     PrintPaperPreset preset = PrintPaperPreset.thermal80,
     PdfPageFormat? customFormat,
     ReceiptBranding? branding,
-  }) async {
+  }) => withReceiptFonts(branding, () async {
     final format = customFormat ??
         (preset.isThermal
             ? preset.pageFormat
@@ -716,7 +817,7 @@ abstract final class PrintEngine {
 
     final brandHeader = branding == null ? null : await receiptBrandHeader(branding, width);
     final brandFooter = branding == null ? null : await receiptBrandFooter(branding, width);
-    final document = pw.Document(title: invoiceNo, author: branding?.businessName ?? shopName);
+    final document = pw.Document(theme: receiptPdfTheme, title: invoiceNo, author: branding?.businessName ?? shopName);
     document.addPage(
       pw.Page(
         pageFormat: format,
@@ -776,7 +877,7 @@ abstract final class PrintEngine {
       ),
     );
     return document.save();
-  }
+  });
 
   /// Generates a full-color A4 or A5 invoice ideal for Canon / Inkjet / Laser printers.
   static Future<Uint8List> colorInvoicePdf({
@@ -797,7 +898,7 @@ abstract final class PrintEngine {
     bool includeColorCalibrationBar = true,
     PrintPaperPreset preset = PrintPaperPreset.a4Color,
     ReceiptBranding? branding,
-  }) async {
+  }) => withReceiptFonts(branding, () async {
     final format = preset == PrintPaperPreset.a5Color
         ? PdfPageFormat.a5
         : PdfPageFormat.a4;
@@ -933,7 +1034,7 @@ abstract final class PrintEngine {
 
     final brandHeader = branding == null ? null : await receiptBrandHeader(branding, width);
     final brandFooter = branding == null ? null : await receiptBrandFooter(branding, width);
-    final document = pw.Document(title: invoiceNo, author: branding?.businessName ?? shopName);
+    final document = pw.Document(theme: receiptPdfTheme, title: invoiceNo, author: branding?.businessName ?? shopName);
     document.addPage(
       pw.MultiPage(
         pageFormat: format,
@@ -1137,7 +1238,7 @@ abstract final class PrintEngine {
       ),
     );
     return document.save();
-  }
+  });
 
   /// Builds a ready-to-print sample document for testing Thermal or Color printers.
   static Future<Uint8List> buildTestDocument({
@@ -1257,7 +1358,9 @@ abstract final class PrintEngine {
     if (value.length > 2000 || !maxWidth.isFinite || maxWidth < 10) {
       throw ArgumentError('Text exceeds print limits');
     }
-    if (value.runes.every((r) => (r >= 32 && r <= 126) || r == 10)) {
+    final fonts = Zone.current[_fontContextKey] as _ReceiptFontContext?;
+    if (fonts == null &&
+        value.runes.every((r) => (r >= 32 && r <= 126) || r == 10)) {
       final pwAlign = switch (textAlign) {
         TextAlign.center => pw.TextAlign.center,
         TextAlign.right || TextAlign.end => pw.TextAlign.right,
@@ -1284,9 +1387,15 @@ abstract final class PrintEngine {
       text: TextSpan(
         text: value,
         style: TextStyle(
+          fontFamily: fonts?.english,
+          fontFamilyFallback: fonts == null ? null : [fonts.regional],
           color: uiColor,
           fontSize: size * scale,
-          fontWeight: bold ? FontWeight.w700 : FontWeight.w600,
+          fontWeight: bold
+              ? FontWeight.w700
+              : fonts == null
+              ? FontWeight.w600
+              : FontWeight.w500,
           letterSpacing: 0.15,
         ),
       ),

@@ -306,6 +306,34 @@ abstract final class BillPrinterConfig {
     }
   }
 
+  static String receiptFontPrefix(AppDatabase database) =>
+      'font-${receiptLogoPrefix(database)}';
+
+  static Future<Uint8List?> loadReceiptFont(
+    AppDatabase database,
+    ReceiptBranding brand,
+  ) async {
+    if (brand.customFontUid == null) return null;
+    if (!brand.customFontUid!.startsWith(receiptFontPrefix(database))) {
+      throw const FormatException('Receipt font belongs to another branch.');
+    }
+    try {
+      final media = await ImageProcessEngine.instance.resolveExisting(
+        entityKind: 'receipt_font',
+        entityUid: brand.customFontUid!,
+      );
+      if (media == null) return null;
+      final file = File(media.originalPath);
+      if (await file.length() > ReceiptFont.maxBytes) return null;
+      final bytes = await file.readAsBytes();
+      if (KallahCrypto.sha256Hex(bytes) != brand.customFontSha256) return null;
+      ReceiptFont.validateBytes(bytes, requireTamil: true);
+      return bytes;
+    } on Exception {
+      return null;
+    }
+  }
+
   static Future<ReceiptBranding?> resolveReceiptBranding(
     AppDatabase database,
   ) async {
@@ -315,9 +343,11 @@ abstract final class BillPrinterConfig {
     final prefs = await SharedPreferences.getInstance();
     final cacheKey = 'kallah.receipt.complete.${receiptLogoPrefix(database)}';
     final logo = await loadReceiptLogo(database, requested);
-    if (requested.logoUid == null || logo != null) {
+    final font = await loadReceiptFont(database, requested);
+    if ((requested.logoUid == null || logo != null) &&
+        (requested.customFontUid == null || font != null)) {
       await prefs.setString(cacheKey, jsonEncode(raw));
-      return requested.withLogoBytes(logo);
+      return requested.withLogoBytes(logo).withFontBytes(font);
     }
     // Keep the complete previous design while its replacement media is pending.
     final cached = prefs.getString(cacheKey);
@@ -326,8 +356,10 @@ abstract final class BillPrinterConfig {
       Map<String, Object?>.from(jsonDecode(cached) as Map),
     );
     final oldLogo = await loadReceiptLogo(database, previous);
+    final oldFont = await loadReceiptFont(database, previous);
     if (previous.logoUid != null && oldLogo == null) return null;
-    return previous.withLogoBytes(oldLogo);
+    if (previous.customFontUid != null && oldFont == null) return null;
+    return previous.withLogoBytes(oldLogo).withFontBytes(oldFont);
   }
 
   /// Every print/reprint resolves the current branch template from SQLite.
@@ -371,8 +403,8 @@ abstract final class BillPrinterConfig {
         break;
       }
     }
-    final waitingForLogo = template['branding'] != null && branding == null;
-    final note = waitingForLogo
+    final waitingForAssets = template['branding'] != null && branding == null;
+    final note = waitingForAssets
         ? ''
         : (template['header_note'] as String? ?? '').trim();
     return BillBusinessHeader(
@@ -385,7 +417,7 @@ abstract final class BillPrinterConfig {
           ].join(' · '),
       footerNote:
           branding?.footer ??
-          (waitingForLogo
+          (waitingForAssets
               ? 'Thank You!'
               : template['footer_note'] as String? ??
                     'Thank you! Visit again.'),

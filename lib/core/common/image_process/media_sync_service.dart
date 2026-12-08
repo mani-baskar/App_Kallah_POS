@@ -9,6 +9,7 @@ import 'package:http/http.dart' as http;
 import '../../../activation/secure_device_store.dart';
 import '../../config/app_environment.dart';
 import '../sync/sync_policy.dart';
+import '../print/printer_models.dart';
 import 'image_process_engine.dart';
 
 /// Result of one offline-first media sync pass.
@@ -119,6 +120,13 @@ class MediaSyncService {
     }
   }
 
+  bool _fontBelongsToSession(ActivationSession session, String uid) {
+    final scope = KallahCrypto.sha256Hex(utf8.encode(jsonEncode([
+      AppEnvironment.buildEnvironment.name, session.tenantUid, session.branchUid,
+    ])));
+    return uid.startsWith('font-receipt-$scope-');
+  }
+
   Map<String, dynamic> _decodeApiData(http.Response response) {
     if (response.statusCode < 200 || response.statusCode >= 300) {
       final snippet = response.body.length > 240
@@ -194,6 +202,9 @@ class MediaSyncService {
 
       for (final item in pending) {
         final meta = item.meta;
+        if (meta.entityKind == 'receipt_font' && !_fontBelongsToSession(session, meta.entityUid)) {
+          continue; // Another branch's pending file waits for its own session.
+        }
         try {
           if (meta.activeSha256.isEmpty) {
             manifestBatch.add({
@@ -218,6 +229,12 @@ class MediaSyncService {
           final origPath = item.activeOriginalPath;
           if (origPath == null || !await File(origPath).exists()) continue;
           final originalBytes = await File(origPath).readAsBytes();
+          if (meta.entityKind == 'receipt_font') {
+            ReceiptFont.validateBytes(originalBytes, requireTamil: true);
+            if (KallahCrypto.sha256Hex(originalBytes) != meta.activeSha256) {
+              throw const FormatException('Local receipt font hash mismatch.');
+            }
+          }
           final ext = meta.activeExtension.isEmpty ? 'jpg' : meta.activeExtension;
 
           final uploadResp = await _api(
@@ -300,6 +317,7 @@ class MediaSyncService {
       // 2. PULL: inspect branch manifest and download missing newer originals.
       final pullResp = await _api(
                 client, session, 'GET', '/api/v1/media/manifest',
+                query: const {'include_receipt_fonts': '1'},
           );
       final pullData = _decodeApiData(pullResp);
       final rawEntries = (pullData['entries'] as List?) ?? const [];
@@ -314,6 +332,7 @@ class MediaSyncService {
         final remoteKey = raw['object_key']?.toString() ?? '';
         final remoteUpdatedAtMs = (raw['updated_at_ms'] as num?)?.toInt() ?? 0;
         if (entityKind.isEmpty || entityUid.isEmpty) continue;
+        if (entityKind == 'receipt_font' && !_fontBelongsToSession(session, entityUid)) continue;
 
         final localMeta = await _engine.readEntityMeta(
           entityKind: entityKind,

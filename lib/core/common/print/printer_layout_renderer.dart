@@ -15,7 +15,7 @@ abstract final class PrinterLayoutRenderer {
     required PrintTemplate template,
     required PrintDocumentData data,
     ReceiptBranding? branding,
-  }) async {
+  }) => PrintEngine.withReceiptFonts(branding, () async {
     final columns = template.columns;
     if (columns.isEmpty || columns.length > 12 || data.rows.length > 1000 ||
         columns.any((c) => !c.weight.isFinite || c.weight <= 0) ||
@@ -60,6 +60,7 @@ abstract final class PrinterLayoutRenderer {
     final brandHeader = branding == null ? null : await PrintEngine.receiptBrandHeader(branding, width);
     final brandFooter = branding == null ? null : await PrintEngine.receiptBrandFooter(branding, width);
     final doc = pw.Document(
+      theme: PrintEngine.receiptPdfTheme,
       title: template.title,
       author: branding?.businessName ?? ((data.fields['business'] ?? '').trim().isNotEmpty
           ? data.fields['business']!.trim()
@@ -82,7 +83,7 @@ abstract final class PrinterLayoutRenderer {
       pw.SizedBox(height: 5), ...footer,
     ]));
     return doc.save();
-  }
+  });
 
   static Future<Uint8List> imagePdf(Uint8List image, PrinterLayout layout) async {
     if (image.isEmpty || image.length > 10 * 1024 * 1024) {

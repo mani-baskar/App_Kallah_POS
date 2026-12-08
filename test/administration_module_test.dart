@@ -6,6 +6,7 @@ import 'dart:ui' as ui;
 
 import 'package:app_kallah_pos/core/common/print/bill_printer_config.dart';
 import 'package:app_kallah_pos/core/common/print/printer_models.dart';
+import 'package:app_kallah_pos/core/common/print/print_engine.dart';
 import 'package:app_kallah_pos/core/common/image_process/image_process_engine.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 // SharedPreferences' in-memory test backend; no additional runtime dependency.
@@ -328,6 +329,14 @@ Uint8List _onboardingBytes() {
 }
 
 void main() {
+  setUpAll(() async {
+    // Native font loading must finish outside a widget test's fake clock.
+    // These shared renderer caches are also used by the later file-sync tests.
+    await Future.wait([
+      for (final font in ReceiptFont.values)
+        PrintEngine.bundledReceiptFontFamily(font),
+    ]);
+  });
 
   testWidgets(
     'Receipt picker selects a design, saves branch branding and returns from printer console',
@@ -358,6 +367,24 @@ void main() {
       );
       await settleReceipt();
       expect(find.text('Branch receipt design'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('receipt-english-font')));
+      await settleReceipt();
+      await tester.tap(find.text('Montserrat').last);
+      await settleReceipt();
+      final regional = find.byKey(const ValueKey('receipt-regional-font'));
+      await tester.tap(regional);
+      await settleReceipt();
+      await tester.tap(find.text('Noto Serif Tamil').last);
+      await settleReceipt();
+      await tester.tap(regional);
+      await settleReceipt();
+      await tester.tap(find.text('Add custom font...').last);
+      await settleReceipt();
+      expect(find.text('Custom regional font'), findsOneWidget);
+      expect(find.text('Download fonts'), findsOneWidget);
+      expect(find.text('Set downloaded font'), findsOneWidget);
+      await tester.tap(find.byType(BackButton));
+      await settleReceipt();
       expect(find.text('Classic Clean'), findsOneWidget);
       expect(find.text('Minimal Ribbon'), findsOneWidget);
       await tester.ensureVisible(find.text('Minimal Ribbon'));
@@ -382,6 +409,9 @@ void main() {
       );
       expect(brand!.design, ReceiptDesign.minimalRibbon);
       expect(brand.businessName, 'Picker Bakery');
+      expect(brand.englishFont, ReceiptFont.montserrat);
+      expect(brand.regionalFont, ReceiptFont.notoSerifTamil);
+      expect(brand.customFontUid, isNull, reason: 'Cancelled import changes no font reference');
       final connection = find.text('Printer Connection & Test');
       await tester.scrollUntilVisible(
         connection,
@@ -531,6 +561,8 @@ void main() {
       businessName: 'KPS Bakery',
       subtitle: 'Fresh every day',
       footer: 'Thank You!',
+      englishFont: ReceiptFont.lato,
+      regionalFont: ReceiptFont.notoSerifTamil,
     );
     await adminA.saveReceiptBranding(first);
     final value = await BillPrinterConfig.readReceiptTemplate(a.db);
@@ -554,6 +586,8 @@ void main() {
       'KPS Bakery',
     );
     expect((await BillPrinterConfig.resolveBusinessHeader(b.db)).currencySymbol, '\u20b9');
+    expect((await BillPrinterConfig.resolveReceiptBranding(b.db))!.englishFont, ReceiptFont.lato);
+    expect((await BillPrinterConfig.resolveReceiptBranding(b.db))!.regionalFont, ReceiptFont.notoSerifTamil);
     final snapshot = await adminB.loadBusinessSettingsSnapshot();
     await adminB.saveBusinessSettings(
       (snapshot['settings'] as AdminBusinessSettings).copyWith(
@@ -699,6 +733,119 @@ void main() {
       );
     },
   );
+
+  test('Custom receipt fonts preserve pending designs and reject wrong hashes, branches and permissions', () async {
+    SharedPreferences.setMockInitialValues({});
+    final fx = await _seedAdminFixture();
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+          const MethodChannel('plugins.flutter.io/path_provider'),
+          (_) async => fx.tempDir.path,
+        );
+    addTearDown(
+      () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+            const MethodChannel('plugins.flutter.io/path_provider'),
+            null,
+          ),
+    );
+    final admin = AdministrationService(fx.db);
+    const previous = ReceiptBranding(
+      design: ReceiptDesign.classicClean,
+      businessName: 'Previous Font',
+    );
+    await admin.saveReceiptBranding(previous);
+    await BillPrinterConfig.resolveReceiptBranding(fx.db);
+    final bytes = await PrintEngine.bundledReceiptFont(
+      ReceiptFont.notoSansTamil,
+    );
+    final other = await PrintEngine.bundledReceiptFont(
+      ReceiptFont.notoSerifTamil,
+    );
+    final uid = '${BillPrinterConfig.receiptFontPrefix(fx.db)}pending-font';
+    final pending = ReceiptBranding(
+      design: ReceiptDesign.cafeCurve,
+      businessName: 'Next Font',
+      englishFont: ReceiptFont.openSans,
+      regionalFont: ReceiptFont.notoSansTamil,
+      customFontUid: uid,
+      customFontSha256: KallahCrypto.sha256Hex(bytes),
+      customFontName: 'My Tamil',
+    );
+    await admin.saveReceiptBranding(pending);
+    expect(
+      (await BillPrinterConfig.resolveReceiptBranding(fx.db))!.businessName,
+      'Previous Font',
+    );
+    await ImageProcessEngine.instance.processBytes(
+      entityKind: 'receipt_font',
+      entityUid: uid,
+      bytes: other,
+      extension: 'ttf',
+      markPendingUpload: false,
+    );
+    expect(
+      (await BillPrinterConfig.resolveReceiptBranding(fx.db))!.businessName,
+      'Previous Font',
+    );
+    await ImageProcessEngine.instance.processBytes(
+      entityKind: 'receipt_font',
+      entityUid: uid,
+      bytes: bytes,
+      extension: 'ttf',
+      markPendingUpload: false,
+    );
+    final resolved = await BillPrinterConfig.resolveReceiptBranding(fx.db);
+    expect(resolved!.businessName, 'Next Font');
+    expect(resolved.customFontBytes, bytes);
+    final imported = await admin.importReceiptFont(
+      resolved,
+      other,
+      'Downloaded Tamil.ttf',
+    );
+    expect(
+      imported.customFontUid,
+      startsWith(BillPrinterConfig.receiptFontPrefix(fx.db)),
+    );
+    expect(imported.customFontSha256, KallahCrypto.sha256Hex(other));
+    expect(imported.englishFont, ReceiptFont.openSans);
+    expect(imported.customFontName, 'Downloaded Tamil');
+    await admin.saveReceiptBranding(imported);
+    final raw = await BillPrinterConfig.readReceiptTemplate(fx.db);
+    expect(jsonEncode(raw).length, lessThan(1500));
+    expect(
+      (await BillPrinterConfig.resolveReceiptBranding(fx.db))!.customFontBytes,
+      other,
+    );
+    await expectLater(
+      admin.importReceiptFont(
+        resolved,
+        await PrintEngine.bundledReceiptFont(ReceiptFont.lato),
+        'Latin.ttf',
+      ),
+      throwsFormatException,
+    );
+    await expectLater(
+      admin.saveReceiptBranding(
+        ReceiptBranding(
+          design: ReceiptDesign.classicClean,
+          businessName: 'Wrong branch',
+          customFontUid: 'font-another-branch',
+          customFontSha256: KallahCrypto.sha256Hex(bytes),
+          customFontName: 'Wrong Tamil',
+        ),
+      ),
+      throwsFormatException,
+    );
+    final denied = await _seedAdminFixture(
+      disabledKeys: [AdminFunctionKeys.businessSettingsReceiptTemplate],
+    );
+    await expectLater(
+      AdministrationService(denied.db)
+          .importReceiptFont(previous, bytes, 'Tamil.ttf'),
+      throwsA(isA<AdminAccessDeniedException>()),
+    );
+  });
 
   test(
     'Receipt design writes require owner or manager receipt permission',

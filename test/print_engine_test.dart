@@ -17,11 +17,180 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show FontLoader;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pdf/pdf.dart';
+import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test(
+    'Bundled receipt fonts validate and reject malformed or legacy Tamil input',
+    () async {
+      for (final font in ReceiptFont.values) {
+        final bytes = await PrintEngine.bundledReceiptFont(font);
+        ReceiptFont.validateBytes(bytes, requireTamil: font.isRegional);
+      }
+      final latin = await PrintEngine.bundledReceiptFont(ReceiptFont.lato);
+      expect(
+        () => ReceiptFont.validateBytes(latin, requireTamil: true),
+        throwsFormatException,
+      );
+      expect(
+        () => ReceiptFont.validateBytes(Uint8List(12)),
+        throwsFormatException,
+      );
+      expect(
+        () => ReceiptFont.validateBytes(Uint8List(ReceiptFont.maxBytes + 1)),
+        throwsFormatException,
+      );
+      final invalid = Uint8List.fromList(
+        await PrintEngine.bundledReceiptFont(ReceiptFont.notoSansTamil),
+      );
+      ByteData.sublistView(invalid).setUint32(12 + 8, invalid.length + 1);
+      expect(
+        () => ReceiptFont.validateBytes(invalid, requireTamil: true),
+        throwsFormatException,
+      );
+    },
+  );
+
+  test('Font selections render distinct glyphs and concurrent documents keep their own fonts', () async {
+    Future<String> pixels(
+      ReceiptFont english,
+      ReceiptFont regional,
+      String text, {
+      bool bold = false,
+    }) => PrintEngine.withReceiptFonts(
+      ReceiptBranding(
+        design: ReceiptDesign.classicClean,
+        businessName: 'Bakery',
+        englishFont: english,
+        regionalFont: regional,
+      ),
+      () async {
+        final widget = await PrintEngine.localText(
+          text,
+          size: 16,
+          maxWidth: 280,
+          bold: bold,
+        );
+        expect(widget, isA<pw.Image>());
+        return base64Encode(
+          ((widget as pw.Image).image as pw.MemoryImage).bytes,
+        );
+      },
+    );
+    const text = 'Bakery Invoice 123';
+    final english = ReceiptFont.values
+        .where((font) => !font.isRegional)
+        .toList();
+    final serial = [
+      for (final font in english)
+        await pixels(font, ReceiptFont.notoSansTamil, text),
+    ];
+    expect(
+      serial.toSet().length,
+      4,
+      reason: 'Every English choice must change rendered glyphs',
+    );
+    final concurrent = await Future.wait([
+      for (final font in english) pixels(font, ReceiptFont.notoSansTamil, text),
+    ]);
+    expect(concurrent, serial);
+    final regional = await Future.wait([
+      pixels(ReceiptFont.roboto, ReceiptFont.notoSansTamil, 'தமிழ் எழுத்து'),
+      pixels(ReceiptFont.roboto, ReceiptFont.notoSerifTamil, 'தமிழ் எழுத்து'),
+    ]);
+    expect(regional.toSet().length, 2);
+    expect(
+      await pixels(
+        ReceiptFont.roboto,
+        ReceiptFont.notoSansTamil,
+        text,
+        bold: true,
+      ),
+      isNot(serial.first),
+    );
+    expect(
+      await pixels(
+        ReceiptFont.roboto,
+        ReceiptFont.notoSansTamil,
+        'தமிழ் எழுத்து',
+        bold: true,
+      ),
+      isNot(regional.first),
+    );
+    expect(
+      await PrintEngine.localText(text),
+      isA<pw.Text>(),
+      reason: 'No document font leaks to legacy prints',
+    );
+  });
+
+  test(
+    'Every English and Tamil combination prints on narrow and sheet layouts',
+    () async {
+      for (final english in ReceiptFont.values.where(
+        (font) => !font.isRegional,
+      )) {
+        for (final regional in ReceiptFont.values.where(
+          (font) => font.isRegional,
+        )) {
+          for (final layout in [
+            PrinterLayout.thermal58,
+            PrinterLayout.thermal80,
+            PrinterLayout.a5Color,
+          ]) {
+            final pdf = await PrinterLayoutRenderer.sample(
+              layout: layout,
+              documentType: 'sales',
+              includeTamil: true,
+              includeColorStrip: false,
+              branding: ReceiptBranding(
+                design: ReceiptDesign.cafeCurve,
+                businessName: 'KPS Bakery · தமிழ்',
+                subtitle: 'Fresh bakes',
+                englishFont: english,
+                regionalFont: regional,
+              ),
+            );
+            PrintEngine.validatePdf(pdf);
+          }
+        }
+      }
+    },
+  );
+
+  test('Branch typography serializes only small references and survives asset copies', () {
+    final brand = ReceiptBranding(
+      design: ReceiptDesign.minimalRibbon,
+      businessName: 'Bakery',
+      englishFont: ReceiptFont.montserrat,
+      regionalFont: ReceiptFont.notoSerifTamil,
+      customFontUid: 'font-branch-version',
+      customFontSha256: 'a' * 64,
+      customFontName: 'Tamil custom',
+      customFontBytes: Uint8List.fromList([1, 2, 3]),
+    );
+    final restored = ReceiptBranding.fromTemplate(brand.toTemplatePatch());
+    expect(restored.englishFont, ReceiptFont.montserrat);
+    expect(restored.customFontUid, brand.customFontUid);
+    expect(restored.customFontBytes, isNull);
+    expect(jsonEncode(brand.toTemplatePatch()).length, lessThan(1024));
+    expect(
+      brand.withLogoBytes(Uint8List(1)).customFontBytes,
+      same(brand.customFontBytes),
+    );
+    expect(brand.withFontBytes(null).englishFont, ReceiptFont.montserrat);
+    expect(
+      const ReceiptBranding(
+        design: ReceiptDesign.classicClean,
+        businessName: 'Legacy',
+      ).hasTypography,
+      isFalse,
+    );
+  });
 
   test('Dark receipt logo follows alpha with a thin white contour', () async {
     final recorder = ui.PictureRecorder();

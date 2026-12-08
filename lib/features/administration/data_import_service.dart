@@ -6,6 +6,7 @@ import 'dart:typed_data';
 
 import 'package:csv/csv.dart';
 import 'package:excel/excel.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:local_auth/local_auth.dart';
 import 'package:path/path.dart' as path;
 import 'package:path_provider/path_provider.dart';
@@ -4522,14 +4523,83 @@ class AdministrationService {
       footer: current.footer,
       logoUid: uid,
       logoSha256: image.sha256,
+      englishFont: current.englishFont,
+      regionalFont: current.regionalFont,
+      customFontUid: current.customFontUid,
+      customFontSha256: current.customFontSha256,
+      customFontName: current.customFontName,
+      customFontBytes: current.customFontBytes,
     );
     return brand.withLogoBytes(
       await BillPrinterConfig.loadReceiptLogo(database, brand),
     );
   }
 
+  Future<ReceiptBranding?> pickReceiptFont(ReceiptBranding current) async {
+    await authorizeReceiptDesign();
+    final scope = BillPrinterConfig.receiptFontPrefix(database);
+    final file = await FilePicker.pickFile(
+      type: FileType.custom,
+      allowedExtensions: const ['ttf', 'otf'],
+      dialogTitle: 'Select a downloaded Unicode Tamil font',
+    );
+    if (file == null) return null;
+    if (scope != BillPrinterConfig.receiptFontPrefix(database)) {
+      throw StateError('Branch changed. Open printer settings again.');
+    }
+    if ((await file.length() ?? 0) > ReceiptFont.maxBytes) {
+      throw const FormatException('Choose a font up to 5 MB.');
+    }
+    return importReceiptFont(current, await file.readAsBytes(), file.name);
+  }
+
+  Future<ReceiptBranding> importReceiptFont(
+    ReceiptBranding current,
+    Uint8List bytes,
+    String filename,
+  ) async {
+    await authorizeReceiptDesign();
+    ReceiptFont.validateBytes(bytes, requireTamil: true);
+    var name = String.fromCharCodes(
+      path
+          .basenameWithoutExtension(filename)
+          .replaceAll(RegExp(r'[\x00-\x1f\x7f]'), '')
+          .trim()
+          .runes
+          .take(60),
+    );
+    if (name.isEmpty) name = 'Regional Font';
+    final uid = '${BillPrinterConfig.receiptFontPrefix(database)}${_uid()}';
+    final media = await ImageProcessEngine.instance.processBytes(
+      entityKind: 'receipt_font',
+      entityUid: uid,
+      entityName: name,
+      bytes: bytes,
+      extension: bytes[0] == 0x4f ? 'otf' : 'ttf',
+    );
+    return ReceiptBranding(
+      design: current.design,
+      businessName: current.businessName,
+      subtitle: current.subtitle,
+      footer: current.footer,
+      logoUid: current.logoUid,
+      logoSha256: current.logoSha256,
+      logoBytes: current.logoBytes,
+      englishFont: current.englishFont ?? ReceiptFont.roboto,
+      regionalFont: current.regionalFont ?? ReceiptFont.notoSansTamil,
+      customFontUid: uid,
+      customFontSha256: media.sha256,
+      customFontName: name,
+      customFontBytes: bytes,
+    );
+  }
+
   Future<void> saveReceiptBranding(ReceiptBranding brand) async {
     brand.validate();
+    if (brand.customFontUid != null &&
+        !brand.customFontUid!.startsWith(BillPrinterConfig.receiptFontPrefix(database))) {
+      throw const FormatException('The receipt font belongs to another branch.');
+    }
     if (brand.logoUid != null &&
         !brand.logoUid!.startsWith(
           BillPrinterConfig.receiptLogoPrefix(database),

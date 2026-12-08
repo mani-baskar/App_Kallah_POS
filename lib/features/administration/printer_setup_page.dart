@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:printing/printing.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../activation/activation_service.dart';
 import '../../core/common/app_data_provider.dart';
@@ -42,6 +43,11 @@ class _PrinterSetupPageState extends State<PrinterSetupPage> {
   ReceiptDesign _design = ReceiptDesign.classicClean;
   String? _logoUid, _logoHash, _error, _message;
   Uint8List? _logo;
+  ReceiptFont _englishFont = ReceiptFont.roboto;
+  ReceiptFont _regionalFont = ReceiptFont.notoSansTamil;
+  String? _fontUid, _fontHash, _fontName, _customFamily;
+  Uint8List? _font;
+  late final _fontFamilies = _loadFontFamilies();
   bool _loading = true, _busy = false, _canEdit = false, _dirty = false;
   Map<ReceiptDesign, Future<Uint8List>> _previews = {};
   Timer? _debounce;
@@ -97,6 +103,13 @@ class _PrinterSetupPageState extends State<PrinterSetupPage> {
         widget.database,
         brand,
       );
+      final font = await BillPrinterConfig.loadReceiptFont(
+        widget.database,
+        brand,
+      );
+      final family = font == null
+          ? null
+          : await PrintEngine.registerReceiptFont(font, requireTamil: true);
       if (!mounted || _dirty || _busy) return;
       _name.text = brand.businessName;
       _subtitle.text = brand.subtitle;
@@ -106,10 +119,19 @@ class _PrinterSetupPageState extends State<PrinterSetupPage> {
         _logoUid = brand.logoUid;
         _logoHash = brand.logoSha256;
         _logo = logo;
+        _englishFont = brand.englishFont ?? ReceiptFont.roboto;
+        _regionalFont = brand.regionalFont ?? ReceiptFont.notoSansTamil;
+        _fontUid = brand.customFontUid;
+        _fontHash = brand.customFontSha256;
+        _fontName = brand.customFontName;
+        _font = font;
+        _customFamily = family;
         _canEdit = canEdit;
         _loading = false;
         _error = null;
-        _message = brand.logoUid != null && logo == null
+        _message = brand.customFontUid != null && font == null
+            ? 'Font is downloading. Printing keeps the last complete design.'
+            : brand.logoUid != null && logo == null
             ? 'Logo is downloading. Printing keeps the last complete design.'
             : null;
         _refreshPreviews();
@@ -132,6 +154,12 @@ class _PrinterSetupPageState extends State<PrinterSetupPage> {
     logoUid: _logoUid,
     logoSha256: _logoHash,
     logoBytes: _logo,
+    englishFont: _englishFont,
+    regionalFont: _regionalFont,
+    customFontUid: _fontUid,
+    customFontSha256: _fontHash,
+    customFontName: _fontName,
+    customFontBytes: _font,
   );
 
   Future<Uint8List> _preview(ReceiptBranding brand) async {
@@ -186,6 +214,12 @@ class _PrinterSetupPageState extends State<PrinterSetupPage> {
             subtitle: _subtitle.text.trim(),
             footer: footer.isEmpty ? 'Thank You!' : footer,
             logoBytes: _logo,
+            englishFont: _englishFont,
+            regionalFont: _regionalFont,
+            customFontUid: _fontUid,
+            customFontSha256: _fontHash,
+            customFontName: _fontName,
+            customFontBytes: _font,
           ),
         ),
     };
@@ -198,6 +232,171 @@ class _PrinterSetupPageState extends State<PrinterSetupPage> {
       if (mounted) setState(_refreshPreviews);
     });
   }
+
+  Future<Map<ReceiptFont, String>> _loadFontFamilies() async => Map.fromEntries(
+    await Future.wait(
+      ReceiptFont.values.map(
+        (font) async =>
+            MapEntry(font, await PrintEngine.bundledReceiptFontFamily(font)),
+      ),
+    ),
+  );
+
+  Future<void> _openFontImport() async {
+    try {
+      await _service.authorizeReceiptDesign();
+      if (!mounted) return;
+      final result = await Navigator.of(context).push<ReceiptBranding>(
+        MaterialPageRoute(
+          builder: (_) =>
+              _ReceiptFontImportPage(service: _service, brand: _brand()),
+        ),
+      );
+      if (result == null || !mounted) return;
+      final family = await PrintEngine.registerReceiptFont(
+        result.customFontBytes!,
+        requireTamil: true,
+      );
+      if (!mounted) return;
+      setState(() {
+        _fontUid = result.customFontUid;
+        _fontHash = result.customFontSha256;
+        _fontName = result.customFontName;
+        _font = result.customFontBytes;
+        _customFamily = family;
+        _dirty = true;
+        _error = null;
+        _refreshPreviews();
+      });
+    } catch (error) {
+      if (mounted) setState(() => _error = '$error');
+    }
+  }
+
+  Widget _fontControls() => FutureBuilder<Map<ReceiptFont, String>>(
+    future: _fontFamilies,
+    builder: (context, snapshot) {
+      final families = snapshot.data ?? const <ReceiptFont, String>{};
+      final enabled = _canEdit && !_busy && snapshot.hasData;
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('Receipt fonts', style: Theme.of(context).textTheme.titleMedium),
+          const SizedBox(height: 10),
+          InputDecorator(
+            decoration: const InputDecoration(
+              labelText: 'English font',
+              border: OutlineInputBorder(),
+            ),
+            child: DropdownButtonHideUnderline(
+              child: DropdownButton<ReceiptFont>(
+                key: const ValueKey('receipt-english-font'),
+                value: _englishFont,
+                isExpanded: true,
+                isDense: true,
+                items: [
+                  for (final font in ReceiptFont.values.where(
+                    (f) => !f.isRegional,
+                  ))
+                    DropdownMenuItem(
+                      value: font,
+                      child: Text(
+                        font.title,
+                        style: TextStyle(fontFamily: families[font]),
+                      ),
+                    ),
+                ],
+                onChanged: !enabled
+                    ? null
+                    : (font) {
+                        if (font == null) return;
+                        setState(() {
+                          _englishFont = font;
+                          _dirty = true;
+                          _refreshPreviews();
+                        });
+                      },
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          InputDecorator(
+            decoration: const InputDecoration(
+              labelText: 'Tamil / regional font',
+              border: OutlineInputBorder(),
+            ),
+            child: DropdownButtonHideUnderline(
+              child: DropdownButton<String>(
+                key: const ValueKey('receipt-regional-font'),
+                value: _fontUid == null ? _regionalFont.name : 'custom',
+                isExpanded: true,
+                isDense: true,
+                items: [
+                  for (final font in ReceiptFont.values.where(
+                    (f) => f.isRegional,
+                  ))
+                    DropdownMenuItem(value: font.name, child: Text(font.title)),
+                  DropdownMenuItem(
+                    value: 'custom',
+                    child: Text(
+                      _fontUid == null
+                          ? 'Add custom font...'
+                          : 'Custom: $_fontName',
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ],
+                onChanged: !enabled
+                    ? null
+                    : (value) {
+                        if (value == 'custom') {
+                          _openFontImport();
+                          return;
+                        }
+                        if (value == null) return;
+                        setState(() {
+                          _regionalFont = ReceiptFont.values.byName(value);
+                          _fontUid = null;
+                          _fontHash = null;
+                          _fontName = null;
+                          _font = null;
+                          _customFamily = null;
+                          _dirty = true;
+                          _refreshPreviews();
+                        });
+                      },
+              ),
+            ),
+          ),
+          if (_fontUid != null)
+            TextButton.icon(
+              onPressed: !enabled ? null : _openFontImport,
+              icon: const Icon(Icons.font_download_outlined),
+              label: const Text('Manage custom font'),
+            ),
+          const SizedBox(height: 10),
+          Text(
+            'Bakery 12345',
+            style: TextStyle(fontFamily: families[_englishFont], fontSize: 18),
+          ),
+          Text(
+            'தமிழ் எழுத்து மாதிரி',
+            style: TextStyle(
+              fontFamily: _customFamily ?? families[_regionalFont],
+              fontSize: 18,
+            ),
+          ),
+          const SizedBox(height: 6),
+          const Text(
+            'Fonts apply to the whole receipt. Save for this Branch to share your selection.',
+            style: TextStyle(fontSize: 12),
+          ),
+          if (snapshot.hasError)
+            Text('Font preview unavailable: ${snapshot.error}'),
+        ],
+      );
+    },
+  );
 
   Future<void> _pickLogo() async {
     setState(() {
@@ -294,6 +493,8 @@ class _PrinterSetupPageState extends State<PrinterSetupPage> {
           icon: const Icon(Icons.print_outlined),
           label: const Text('Printer Connection & Test'),
         ),
+        const SizedBox(height: 20),
+        _fontControls(),
         const SizedBox(height: 20),
         Text(
           'Branch receipt design',
@@ -498,4 +699,121 @@ class _PrinterSetupPageState extends State<PrinterSetupPage> {
       ],
     );
   }
+}
+
+class _ReceiptFontImportPage extends StatefulWidget {
+  const _ReceiptFontImportPage({required this.service, required this.brand});
+  final AdministrationService service;
+  final ReceiptBranding brand;
+  @override
+  State<_ReceiptFontImportPage> createState() => _ReceiptFontImportPageState();
+}
+
+class _ReceiptFontImportPageState extends State<_ReceiptFontImportPage> {
+  ReceiptBranding? _selected;
+  String? _family, _error;
+  bool _busy = false;
+
+  Future<void> _pick() async {
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final brand = await widget.service.pickReceiptFont(widget.brand);
+      if (brand == null) return;
+      final family = await PrintEngine.registerReceiptFont(
+        brand.customFontBytes!,
+        requireTamil: true,
+      );
+      if (mounted) {
+        setState(() {
+          _selected = brand;
+          _family = family;
+        });
+      }
+    } catch (error) {
+      if (mounted) setState(() => _error = '$error');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _download() async {
+    try {
+      final opened = await launchUrl(
+        Uri.https('fonts.google.com', '/', {'subset': 'tamil'}),
+        mode: LaunchMode.externalApplication,
+      );
+      if (!opened) {
+        throw StateError('Could not open the font download page.');
+      }
+    } catch (error) {
+      if (mounted) setState(() => _error = '$error');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('Custom regional font')),
+    body: ListView(
+      padding: const EdgeInsets.all(20),
+      children: [
+        const Text(
+          'Download a Unicode Tamil font, then select its TTF or OTF file (up to 5 MB). '
+          'If the download is a ZIP, extract it first.',
+        ),
+        const SizedBox(height: 16),
+        OutlinedButton.icon(
+          onPressed: _busy ? null : _download,
+          icon: const Icon(Icons.download_outlined),
+          label: const Text('Download fonts'),
+        ),
+        const SizedBox(height: 12),
+        FilledButton.tonalIcon(
+          onPressed: _busy ? null : _pick,
+          icon: const Icon(Icons.file_open_outlined),
+          label: const Text('Set downloaded font'),
+        ),
+        if (_busy)
+          const Padding(
+            padding: EdgeInsets.all(16),
+            child: LinearProgressIndicator(),
+          ),
+        if (_selected != null) ...[
+          const SizedBox(height: 20),
+          Text(
+            _selected!.customFontName!,
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
+          const SizedBox(height: 12),
+          Text(
+            'தமிழ் எழுத்து மாதிரி\nஅ ஆ இ ஈ • 123',
+            style: TextStyle(fontFamily: _family, fontSize: 24),
+          ),
+        ],
+        if (_error != null)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 12),
+            child: Text(
+              _error!,
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            ),
+          ),
+        const SizedBox(height: 16),
+        FilledButton.icon(
+          onPressed: _busy || _selected == null
+              ? null
+              : () => Navigator.pop(context, _selected),
+          icon: const Icon(Icons.check),
+          label: const Text('Use this font'),
+        ),
+        const SizedBox(height: 10),
+        const Text(
+          'After choosing the font, tap Save for this Branch. '
+          'Other branch devices receive the font through sync, and keep their previous design until it is ready.',
+        ),
+      ],
+    ),
+  );
 }

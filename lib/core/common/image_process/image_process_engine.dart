@@ -12,6 +12,8 @@ import 'package:path/path.dart' as p;
 
 import '../../config/app_environment.dart';
 import '../sync/sync_policy.dart';
+import '../print/print_engine.dart';
+import '../print/printer_models.dart';
 import 'image_prompt_builder.dart';
 
 /// One curated photo returned from the server's R2 catalog (`catalog/products/`
@@ -345,7 +347,9 @@ class ImageProcessEngine {
   Future<Directory> _mediaDir(String entityKind, String entityUid) async {
     _validateIdentity(entityKind, entityUid);
     final docs = await _documentsDirectory();
-    final encoded = utf8
+    final encoded = entityKind == 'receipt_font'
+        ? KallahCrypto.sha256Hex(utf8.encode(entityUid))
+        : utf8
         .encode(entityUid)
         .map((v) => v.toRadixString(16).padLeft(2, '0'))
         .join();
@@ -527,17 +531,24 @@ class ImageProcessEngine {
   }) async {
     _validateIdentity(entityKind, entityUid);
     final normalizedExt = extension.toLowerCase().replaceAll('.', '');
+    final receiptFont = entityKind == 'receipt_font';
     if (bytes.isEmpty ||
-        bytes.length > maxBytes ||
-        !const {
+        bytes.length > (receiptFont ? ReceiptFont.maxBytes : maxBytes) ||
+        !(receiptFont ? const {'ttf', 'otf'} : const {
           'jpg',
           'jpeg',
           'png',
           'webp',
           'gif',
           'bmp',
-        }.contains(normalizedExt)) {
-      throw ArgumentError('Invalid image format or size');
+        }).contains(normalizedExt)) {
+      throw ArgumentError('Invalid media format or size');
+    }
+    if (receiptFont) {
+      ReceiptFont.validateBytes(bytes, requireTamil: true);
+      if ((normalizedExt == 'otf') != (bytes[0] == 0x4f)) {
+        throw const FormatException('Font extension does not match its contents.');
+      }
     }
 
     final sha256 = KallahCrypto.sha256Hex(bytes);
@@ -606,24 +617,28 @@ class ImageProcessEngine {
     ui.Codec? codec;
     ui.Image? sourceImage;
     try {
-      descriptor = await ui.ImageDescriptor.encoded(buffer);
-      if (descriptor.width * descriptor.height > maxPixels) {
-        throw ArgumentError('Image exceeds 24 megapixels');
+      if (receiptFont) {
+        sourceImage = await _receiptFontPreview(bytes);
+      } else {
+        descriptor = await ui.ImageDescriptor.encoded(buffer);
+        if (descriptor.width * descriptor.height > maxPixels) {
+          throw ArgumentError('Image exceeds 24 megapixels');
+        }
+        final longest = max(descriptor.width, descriptor.height);
+        final scale = longest > 1536 ? 1536 / longest : 1.0;
+        codec = await descriptor.instantiateCodec(
+          targetWidth: max(1, (descriptor.width * scale).round()),
+          targetHeight: max(1, (descriptor.height * scale).round()),
+        );
+        sourceImage = (await codec.getNextFrame()).image;
       }
-      final longest = max(descriptor.width, descriptor.height);
-      final scale = longest > 1536 ? 1536 / longest : 1.0;
-      codec = await descriptor.instantiateCodec(
-        targetWidth: max(1, (descriptor.width * scale).round()),
-        targetHeight: max(1, (descriptor.height * scale).round()),
-      );
-      sourceImage = (await codec.getNextFrame()).image;
       // Decode and validate both thumbnails locally; only original goes to R2.
       final win = await _cropAndResize(sourceImage, windowsThumbSize);
       final mob = await _cropAndResize(sourceImage, mobileThumbSize);
       final slug = sanitizeNameSlug(resolvedName, fallback: entityKind);
-      final shortHash = sha256.substring(0, 8);
+      final shortHash = sha256.substring(0, receiptFont ? 16 : 8);
       final names = [
-        '${slug}_$shortHash.$normalizedExt',
+        receiptFont ? 'font_$shortHash.$normalizedExt' : '${slug}_$shortHash.$normalizedExt',
         'win_$shortHash.png',
         'mob_$shortHash.png',
       ];
@@ -713,6 +728,39 @@ class ImageProcessEngine {
       codec?.dispose();
       descriptor?.dispose();
       buffer.dispose();
+    }
+  }
+
+  Future<ui.Image> _receiptFontPreview(Uint8List bytes) async {
+    final family = await PrintEngine.registerReceiptFont(
+      bytes,
+      requireTamil: true,
+    );
+    final painter = TextPainter(
+      text: TextSpan(
+        text: 'தமிழ்\nAa 123',
+        style: TextStyle(
+          fontFamily: family,
+          color: Colors.black,
+          fontSize: 76,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+      textAlign: TextAlign.center,
+    )..layout(maxWidth: 480);
+    final recorder = ui.PictureRecorder();
+    final canvas = Canvas(recorder)..drawColor(Colors.white, BlendMode.src);
+    painter.paint(
+      canvas,
+      Offset((512 - painter.width) / 2, (512 - painter.height) / 2),
+    );
+    final picture = recorder.endRecording();
+    try {
+      return await picture.toImage(512, 512);
+    } finally {
+      picture.dispose();
+      painter.dispose();
     }
   }
 
@@ -853,7 +901,17 @@ class ImageProcessEngine {
         final dirName = p.basename(entityDir.path);
         String? decodedUid;
         var targetDir = entityDir;
-        if (dirName.startsWith('uid_')) {
+        if (kind == 'receipt_font' && dirName.startsWith('uid_')) {
+          // Font UIDs include a scope hash. Hash their directory names too,
+          // keeping native Windows paths below its common 260-character limit.
+          try {
+            final raw = jsonDecode(await File(p.join(entityDir.path, 'meta.json')).readAsString());
+            if (raw is Map && raw['entity_kind'] == kind && raw['entity_uid'] is String) {
+              final uid = raw['entity_uid'] as String;
+              if (dirName == 'uid_${KallahCrypto.sha256Hex(utf8.encode(uid))}') decodedUid = uid;
+            }
+          } catch (_) { /* A partial download remains unavailable. */ }
+        } else if (dirName.startsWith('uid_')) {
           final hex = dirName.substring(4);
           if (hex.length.isEven && RegExp(r'^[0-9a-f]+$').hasMatch(hex)) {
             try {
@@ -1090,7 +1148,7 @@ class ImageProcessEngine {
     // Lazily upgrade older 160px/256px local thumbnails once in the background
     // from the already-local original file (zero network, zero blocking).
     final upgradeKey = _cacheKey(entityKind, entityUid);
-    if (!_upgradedThumbKeys.contains(upgradeKey) && await dir.exists()) {
+    if (entityKind != 'receipt_font' && !_upgradedThumbKeys.contains(upgradeKey) && await dir.exists()) {
       final meta = await _readMetaInDir(dir, entityKind, entityUid);
       if (meta != null && meta.thumbVersion < currentThumbVersion) {
         _upgradedThumbKeys.add(upgradeKey);
