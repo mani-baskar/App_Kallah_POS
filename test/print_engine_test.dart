@@ -23,6 +23,106 @@ import 'package:shared_preferences/shared_preferences.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  test('Dark receipt logo follows alpha with a thin white contour', () async {
+    final recorder = ui.PictureRecorder();
+    final canvas = Canvas(recorder);
+    canvas.drawCircle(
+      const Offset(32, 32),
+      16,
+      Paint()..color = const Color(0xff1f5599),
+    );
+    canvas.drawCircle(
+      const Offset(32, 32),
+      8,
+      Paint()..blendMode = BlendMode.clear,
+    );
+    final picture = recorder.endRecording();
+    final original = await picture.toImage(64, 64);
+    final source = (await original.toByteData(format: ui.ImageByteFormat.png))!
+        .buffer
+        .asUint8List();
+    original.dispose();
+    picture.dispose();
+    final prepared = await PrintEngine.prepareReceiptLogo(
+      source,
+      darkBackground: true,
+    );
+    final codec = await ui.instantiateImageCodec(prepared);
+    final image = (await codec.getNextFrame()).image;
+    codec.dispose();
+    final rgba = (await image.toByteData(format: ui.ImageByteFormat.rawRgba))!
+        .buffer
+        .asUint8List();
+    List<int> pixel(int x, int y) =>
+        rgba.sublist((y * image.width + x) * 4, (y * image.width + x + 1) * 4);
+    expect(pixel(8, 8)[3], 0, reason: 'No rectangular white backing');
+    expect(pixel(96, 96)[3], 0, reason: 'Transparent logo holes stay open');
+    expect(pixel(128, 96), [
+      31,
+      85,
+      153,
+      255,
+    ], reason: 'Original color retained');
+    expect(pixel(144, 96), [255, 255, 255, 255], reason: 'White outer contour');
+    expect(pixel(150, 96)[3], 0, reason: 'Contour stays thin');
+    image.dispose();
+  });
+
+  test(
+    'Logo preparation preserves light headers and image proportions',
+    () async {
+      for (final size in [const Size(80, 20), const Size(20, 80)]) {
+        final recorder = ui.PictureRecorder();
+        Canvas(recorder).drawRect(
+          Offset.zero & size,
+          Paint()..color = const Color(0xffcc2211),
+        );
+        final picture = recorder.endRecording();
+        final original = await picture.toImage(
+          size.width.toInt(),
+          size.height.toInt(),
+        );
+        final source = (await original.toByteData(
+          format: ui.ImageByteFormat.png,
+        ))!.buffer.asUint8List();
+        original.dispose();
+        picture.dispose();
+        expect(
+          await PrintEngine.prepareReceiptLogo(source, darkBackground: false),
+          same(source),
+        );
+        final prepared = await PrintEngine.prepareReceiptLogo(
+          source,
+          darkBackground: true,
+        );
+        final codec = await ui.instantiateImageCodec(prepared);
+        final image = (await codec.getNextFrame()).image;
+        codec.dispose();
+        final rgba = (await image.toByteData(
+          format: ui.ImageByteFormat.rawRgba,
+        ))!.buffer.asUint8List();
+        List<int> pixel(int x, int y) => rgba.sublist(
+          (y * image.width + x) * 4,
+          (y * image.width + x + 1) * 4,
+        );
+        expect(pixel(96, 96), [204, 34, 17, 255]);
+        expect(pixel(8, 8)[3], 0);
+        expect(size.width > size.height ? pixel(20, 96) : pixel(96, 20), [
+          204,
+          34,
+          17,
+          255,
+        ]);
+        expect(
+          (size.width > size.height ? pixel(96, 65) : pixel(65, 96))[3],
+          0,
+          reason: 'Wide and tall logos keep their aspect ratio',
+        );
+        image.dispose();
+      }
+    },
+  );
+
   test(
     'Four branch designs render sales and purchase on all supported papers',
     () async {

@@ -218,12 +218,14 @@ abstract final class PrintEngine {
             color: color,
             maxWidth: width - logoSize - 42,
           );
-    final logo = brand.logoBytes != null
-        ? pw.Container(
-            color: PdfColors.white,
+    final logoBytes = brand.logoBytes == null
+        ? null
+        : await prepareReceiptLogo(brand.logoBytes!, darkBackground: dark);
+    final logo = logoBytes != null
+        ? pw.Padding(
             padding: const pw.EdgeInsets.all(2),
             child: pw.Image(
-              pw.MemoryImage(brand.logoBytes!),
+              pw.MemoryImage(logoBytes),
               width: logoSize,
               height: logoSize,
               fit: pw.BoxFit.contain,
@@ -295,6 +297,82 @@ abstract final class PrintEngine {
       ),
       child: row,
     );
+  }
+
+  /// Keep alpha intact; dark headers need an outline around the logo itself.
+  static Future<Uint8List> prepareReceiptLogo(
+    Uint8List source, {
+    required bool darkBackground,
+  }) async {
+    if (!darkBackground) return source;
+    const side = 192;
+    const outline = 4.0; // About 2-3 dots on a 203 DPI thermal receipt.
+    const contentSize = side - outline * 2;
+    final buffer = await ui.ImmutableBuffer.fromUint8List(source);
+    final codec = await ui.instantiateImageCodecWithSize(
+      buffer,
+      getTargetSize: (width, height) => width >= height
+          ? ui.TargetImageSize(width: math.min(width, contentSize.toInt()))
+          : ui.TargetImageSize(height: math.min(height, contentSize.toInt())),
+    );
+    final ui.FrameInfo frame;
+    try {
+      frame = await codec.getNextFrame();
+    } finally {
+      codec.dispose();
+    }
+    try {
+      final image = frame.image;
+      final scale = contentSize / math.max(image.width, image.height);
+      final destination = Rect.fromLTWH(
+        (side - image.width * scale) / 2,
+        (side - image.height * scale) / 2,
+        image.width * scale,
+        image.height * scale,
+      );
+      final bounds = Rect.fromLTWH(
+        0,
+        0,
+        image.width.toDouble(),
+        image.height.toDouble(),
+      );
+      final recorder = ui.PictureRecorder();
+      final canvas = Canvas(recorder);
+      final stroke = Paint()
+        ..filterQuality = FilterQuality.high
+        ..colorFilter = const ColorFilter.mode(Colors.white, BlendMode.srcIn);
+      // Offset the alpha silhouette, never the rectangular image bounds.
+      for (var i = 0; i < 24; i++) {
+        final angle = i * math.pi / 12;
+        canvas.drawImageRect(
+          image,
+          bounds,
+          destination.shift(Offset(math.cos(angle), math.sin(angle)) * outline),
+          stroke,
+        );
+      }
+      canvas.drawImageRect(
+        image,
+        bounds,
+        destination,
+        Paint()..filterQuality = FilterQuality.high,
+      );
+      final picture = recorder.endRecording();
+      try {
+        final outlined = await picture.toImage(side, side);
+        try {
+          final png = await outlined.toByteData(format: ui.ImageByteFormat.png);
+          if (png == null) throw StateError('Unable to render receipt logo.');
+          return png.buffer.asUint8List();
+        } finally {
+          outlined.dispose();
+        }
+      } finally {
+        picture.dispose();
+      }
+    } finally {
+      frame.image.dispose();
+    }
   }
 
   static String _brandLogoSvg(bool white) =>
