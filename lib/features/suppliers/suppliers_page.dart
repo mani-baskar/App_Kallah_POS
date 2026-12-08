@@ -645,16 +645,17 @@ class _SuppliersPageState extends State<SuppliersPage> {
                 end: Alignment.bottomRight,
               ),
               borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: cs.outlineVariant.withValues(alpha: 0.5)),
+              border: Border.all(
+                color: cs.outlineVariant.withValues(alpha: 0.5),
+              ),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
                   'Suppliers & Sourcing',
-                  style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                    fontWeight: FontWeight.w800,
-                  ),
+                  style: Theme.of(context).textTheme.titleLarge
+                      ?.copyWith(fontWeight: FontWeight.w800),
                 ),
                 const SizedBox(height: 2),
                 Text(
@@ -684,13 +685,19 @@ class _SuppliersPageState extends State<SuppliersPage> {
                     if (p.can(SuppliersFunctionKeys.prepareRfq))
                       OutlinedButton.icon(
                         onPressed: () => _openRfqDialog(data),
-                        icon: const Icon(Icons.request_quote_outlined, size: 18),
+                        icon: const Icon(
+                          Icons.request_quote_outlined,
+                          size: 18,
+                        ),
                         label: const Text('Prepare RFQ'),
                       ),
                     if (p.can(SuppliersFunctionKeys.requestConfirmation))
                       OutlinedButton.icon(
                         onPressed: () => _openCoordRequestDialog(data),
-                        icon: const Icon(Icons.local_shipping_outlined, size: 18),
+                        icon: const Icon(
+                          Icons.local_shipping_outlined,
+                          size: 18,
+                        ),
                         label: const Text('Coordinate PO'),
                       ),
                   ],
@@ -699,71 +706,91 @@ class _SuppliersPageState extends State<SuppliersPage> {
             ),
           ),
           const SizedBox(height: 14),
-          GridView.count(
-            crossAxisCount: 2,
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            mainAxisSpacing: 10,
-            crossAxisSpacing: 10,
-            childAspectRatio: 1.48,
-            children: [
-              if (p.can(SuppliersFunctionKeys.supplierCount))
-                _kpiTile(
-                  context,
-                  title: 'Total Suppliers',
-                  value: '${data.supplierCount}',
-                  subtitle: '${data.catalogLines.length} active offers',
-                  icon: Icons.local_shipping_outlined,
-                  tint: cs.primary,
-                  onTap: () => setState(() => _selectedId = 'directory'),
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final textScale =
+                  (MediaQuery.textScalerOf(context).scale(14) / 14)
+                      .clamp(1.0, double.infinity)
+                      .toDouble();
+              final width = constraints.maxWidth / textScale;
+              final columns = width >= 1400
+                  ? 5
+                  : width >= 1100
+                  ? 4
+                  : width >= 780
+                  ? 3
+                  : width >= 320
+                  ? 2
+                  : 1;
+              return GridView(
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: columns,
+                  mainAxisExtent: 148 * textScale,
+                  mainAxisSpacing: 10,
+                  crossAxisSpacing: 10,
                 ),
-              if (p.can(SuppliersFunctionKeys.supplierStatusSummary))
-                _kpiTile(
-                  context,
-                  title: 'Active Eligible',
-                  value: '${data.activeSuppliersCount}',
-                  subtitle: 'Branch sourcing ready',
-                  icon: Icons.verified_outlined,
-                  tint: const Color(0xFF15803D),
-                  onTap: () => setState(() => _selectedId = 'directory'),
-                ),
-              if (p.can(SuppliersFunctionKeys.deliveryAttention))
-                _kpiTile(
-                  context,
-                  title: 'Delivery Attention',
-                  value: '${data.deliveryAttentionCount}',
-                  subtitle: 'Open POs & proposals',
-                  icon: Icons.pending_actions_rounded,
-                  tint: data.deliveryAttentionCount > 0
-                      ? const Color(0xFFB45309)
-                      : const Color(0xFF15803D),
-                  onTap: () => setState(() => _selectedId = 'coordination'),
-                ),
-              if (p.can(SuppliersFunctionKeys.performanceSnapshot))
-                _kpiTile(
-                  context,
-                  title: 'Quality Score',
-                  value: data.avgQualityScore == 0
-                      ? '-'
-                      : '${data.avgQualityScore.toStringAsFixed(1)} ★',
-                  subtitle: '${data.qualityScores.length} ratings logged',
-                  icon: Icons.star_outline,
-                  tint: const Color(0xFF0369A1),
-                  onTap: () => setState(() => _selectedId = 'performance'),
-                ),
-              if (data.creditAvailable)
-                _kpiTile(
-                  context,
-                  title: 'Payables',
-                  value: ModuleFoundation.rupees(data.totalPayablePaise),
-                  subtitle: '${data.payables.length} open bills',
-                  icon: Icons.account_balance_wallet_outlined,
-                  tint: data.totalPayablePaise > 0
-                      ? cs.error
-                      : const Color(0xFF15803D),
-                  onTap: () => setState(() => _selectedId = 'credit'),
-                ),
-            ],
+                children: [
+                  if (p.can(SuppliersFunctionKeys.supplierCount))
+                    _kpiTile(
+                      context,
+                      title: 'Total Suppliers',
+                      value: '${data.supplierCount}',
+                      subtitle: '${data.catalogLines.length} active offers',
+                      icon: Icons.local_shipping_outlined,
+                      tint: cs.primary,
+                      onTap: () => setState(() => _selectedId = 'directory'),
+                    ),
+                  if (p.can(SuppliersFunctionKeys.supplierStatusSummary))
+                    _kpiTile(
+                      context,
+                      title: 'Active Eligible',
+                      value: '${data.activeSuppliersCount}',
+                      subtitle: 'Branch sourcing ready',
+                      icon: Icons.verified_outlined,
+                      tint: const Color(0xFF15803D),
+                      onTap: () => setState(() => _selectedId = 'directory'),
+                    ),
+                  if (p.can(SuppliersFunctionKeys.deliveryAttention))
+                    _kpiTile(
+                      context,
+                      title: 'Delivery Attention',
+                      value: '${data.deliveryAttentionCount}',
+                      subtitle: 'Open POs & proposals',
+                      icon: Icons.pending_actions_rounded,
+                      tint: data.deliveryAttentionCount > 0
+                          ? const Color(0xFFB45309)
+                          : const Color(0xFF15803D),
+                      onTap: () => setState(() => _selectedId = 'coordination'),
+                    ),
+                  if (p.can(SuppliersFunctionKeys.performanceSnapshot))
+                    _kpiTile(
+                      context,
+                      title: 'Quality Score',
+                      value: data.avgQualityScore == 0
+                          ? '-'
+                          : '${data.avgQualityScore.toStringAsFixed(1)} ★',
+                      subtitle: '${data.qualityScores.length} ratings logged',
+                      icon: Icons.star_outline,
+                      tint: const Color(0xFF0369A1),
+                      onTap: () => setState(() => _selectedId = 'performance'),
+                    ),
+                  if (data.creditAvailable)
+                    _kpiTile(
+                      context,
+                      title: 'Payables',
+                      value: ModuleFoundation.rupees(data.totalPayablePaise),
+                      subtitle: '${data.payables.length} open bills',
+                      icon: Icons.account_balance_wallet_outlined,
+                      tint: data.totalPayablePaise > 0
+                          ? cs.error
+                          : const Color(0xFF15803D),
+                      onTap: () => setState(() => _selectedId = 'credit'),
+                    ),
+                ],
+              );
+            },
           ),
         ],
       ),
@@ -801,9 +828,8 @@ class _SuppliersPageState extends State<SuppliersPage> {
                   title,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                    fontWeight: FontWeight.w700,
-                  ),
+                  style: Theme.of(context).textTheme.labelMedium
+                      ?.copyWith(fontWeight: FontWeight.w700),
                 ),
               ),
             ],
@@ -812,10 +838,8 @@ class _SuppliersPageState extends State<SuppliersPage> {
             value,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: Theme.of(context).textTheme.titleMedium?.copyWith(
-              fontWeight: FontWeight.w800,
-              color: tint,
-            ),
+            style: Theme.of(context).textTheme.headlineSmall
+                ?.copyWith(fontWeight: FontWeight.w800, color: tint),
           ),
           Text(
             subtitle,

@@ -3228,3 +3228,12 @@ if ($LASTEXITCODE -ne 0) { throw 'CMake configure failed; stop here and inspect 
 & 'C:\Users\mani1\develop\flutter\bin\flutter.bat' build windows --release --no-pub
 if ($LASTEXITCODE -ne 0) { throw 'Windows build failed; inspect the first actual error' }
 ```
+
+
+## 2026-12-09 - Compact customer and supplier overview cards (DEV)
+
+- Owner screenshots showed the desktop Customer/Supplier overview KPI cards around 600px tall. Both pages used a fixed two-column GridView with childAspectRatio 1.48, so widening the window increased card height and pushed the remaining metrics below the viewport.
+- Updated only the overview sections of lib/features/customers/customers_page.dart and lib/features/suppliers/suppliers_page.dart. Reused the existing Inventory overview LayoutBuilder + fixed-main-axis grid pattern. Available widths >=1400/1100/780/320 use 5/4/3/2 columns; narrower views use one. Normal card height is 148 logical pixels, independent of window width; accessibility text scaling increases height and reduces columns. Existing page scroll, permission checks, KPI data and card navigation callbacks are retained. Metric values now use headlineSmall for readability.
+- Verification: targeted Flutter analysis on both pages reported No issues found; existing customers_module_test.dart and suppliers_module_test.dart passed 6/6 lifecycle/permission/redaction regression cases using disposable in-memory databases. Diff review confirms code outside overview/tile sections is unchanged. No new tests or project files were added.
+- Actual Windows Release build passed in 89.4s with --no-pub. All 54 install-manifest entries exist inside the DEV Release bundle. Updated application code is in data/app.so (SHA256 5150a0e2a8f225bfe72c879176ed98608b6c5284f803ec44062b5c6f2c05b8aa); the native EXE may retain its earlier hash because this fix changes Dart UI only. Use the complete build/windows/x64/runner/Release folder.
+- The running Windows Debug instance was left open and still contains its previous code; close/relaunch the updated Release app or hot-reload the IDE session to see the fix. Actual post-fix GUI viewport checks have not been performed in this tool session. Responsive behavior was reviewed from constraints/breakpoints; the six service tests are not visual layout tests. No API, SQL, activation, printer, hosting, TST/PRD/Publish or business-data changes are needed for this UI fix.
