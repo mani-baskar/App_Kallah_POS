@@ -1,3 +1,4 @@
+import '../../core/common/regional_name_service.dart';
 import 'dart:convert';
 import 'dart:math';
 
@@ -890,6 +891,7 @@ class SalesService {
           resolved.add({
             'item_id': line.itemId,
             'item_name_snapshot': item['item_name'],
+            'regional_names_snapshot_json': await RegionalNameService.snapshot(txn, branchId, database.tenantUid!, RegionalEntity.product, item['item_uid'] as String, item['item_name'] as String),
             'unit_code_snapshot': item['unit_code'],
             'qty_milli': line.qtyMilli,
             'unit_price_paise': unitPrice,

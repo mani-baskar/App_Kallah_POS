@@ -1,3 +1,4 @@
+import '../regional_name_service.dart';
 import 'dart:typed_data';
 
 import 'package:pdf/pdf.dart';
@@ -19,7 +20,12 @@ enum ReceiptFont {
   lato('Lato', 'Lato', false),
   montserrat('Montserrat', 'Montserrat', false),
   notoSansTamil('Noto Sans Tamil', 'NotoSansTamil', true),
-  notoSerifTamil('Noto Serif Tamil', 'NotoSerifTamil', true);
+  notoSerifTamil('Noto Serif Tamil', 'NotoSerifTamil', true),
+  notoSansDevanagari('Noto Sans Hindi / Marathi', 'NotoSansDevanagari', true),
+  notoSansMalayalam('Noto Sans Malayalam', 'NotoSansMalayalam', true),
+  notoSansTelugu('Noto Sans Telugu', 'NotoSansTelugu', true),
+  notoSansKannada('Noto Sans Kannada', 'NotoSansKannada', true),
+  notoSansBengali('Noto Sans Bengali', 'NotoSansBengali', true);
 
   const ReceiptFont(this.title, this.assetName, this.isRegional);
   final String title;
@@ -27,13 +33,21 @@ enum ReceiptFont {
   final bool isRegional;
   String get assetPath => 'assets/receipt_fonts/$assetName.ttf';
 
+  static ReceiptFont forLanguage(RegionalLanguage language) => values.firstWhere((font) => font.assetName == language.fontAsset);
+  int? get scriptGlyph => switch(this) {
+    notoSansTamil || notoSerifTamil => 0x0ba4,
+    notoSansDevanagari => 0x0924, notoSansMalayalam => 0x0d24,
+    notoSansTelugu => 0x0c24, notoSansKannada => 0x0ca4, notoSansBengali => 0x09a4,
+    _ => null,
+  };
+
   static const maxBytes = 5 * 1024 * 1024;
 
   /// Validate a standalone Unicode SFNT before native font loading or syncing.
   /// Collections, WOFF and legacy non-Unicode Tamil encodings are not accepted.
-  static void validateBytes(Uint8List bytes, {bool requireTamil = false}) {
+  static void validateBytes(Uint8List bytes, {bool requireTamil = false, int? requiredGlyph}) {
     void invalid() => throw const FormatException(
-      'Choose a valid Unicode TTF/OTF font, up to 5 MB. Tamil fonts must include Tamil Unicode glyphs.',
+      'Choose a valid Unicode TTF/OTF font, up to 5 MB, with glyphs for the selected regional language.',
     );
     if (bytes.length < 12 || bytes.length > maxBytes) {
       invalid();
@@ -152,9 +166,10 @@ enum ReceiptFont {
       return false;
     }
 
-    if (!hasGlyph(0x41) && !hasGlyph(0x0b85)) {
+    if (![0x41, 0x0ba4, 0x0924, 0x0d24, 0x0c24, 0x0ca4, 0x09a4].any(hasGlyph)) {
       invalid();
     }
+    if (requiredGlyph != null && !hasGlyph(requiredGlyph)) invalid();
     if (requireTamil && ![0x0b85, 0x0ba4, 0x0bbf, 0x0bcd].every(hasGlyph)) {
       invalid();
     }
@@ -177,8 +192,12 @@ class ReceiptBranding {
     this.customFontSha256,
     this.customFontName,
     this.customFontBytes,
+    this.language = RegionalLanguage.tamil,
+    this.nameMode = NameDisplayMode.english,
   });
 
+  final RegionalLanguage language;
+  final NameDisplayMode nameMode;
   final ReceiptDesign design;
   final String businessName;
   final String subtitle;
@@ -194,7 +213,7 @@ class ReceiptBranding {
   final Uint8List? customFontBytes;
 
   bool get hasTypography =>
-      englishFont != null || regionalFont != null || customFontUid != null;
+      englishFont != null || regionalFont != null || customFontUid != null || nameMode != NameDisplayMode.english;
 
   void validate() {
     if ((englishFont?.isRegional ?? false) ||
@@ -238,6 +257,8 @@ class ReceiptBranding {
       'font_sha256': customFontSha256,
       'font_name': customFontName,
     },
+    'regional_language': language.code,
+    'name_display_mode': nameMode.name,
     'header_note': subtitle.trim(),
     'footer_note': footer.trim(),
     'show_logo': true,
@@ -249,6 +270,8 @@ class ReceiptBranding {
       throw const FormatException('Unsupported receipt design settings.');
     }
     final result = ReceiptBranding(
+      language: RegionalLanguage.parse(value['regional_language'] as String? ?? 'ta'),
+      nameMode: NameDisplayMode.values.byName(value['name_display_mode'] as String? ?? 'english'),
       design: ReceiptDesign.values.byName(raw['design'] as String),
       businessName: raw['print_name'] as String,
       subtitle: (value['header_note'] as String?) ?? '',
@@ -272,6 +295,7 @@ class ReceiptBranding {
   }
 
   ReceiptBranding withLogoBytes(Uint8List? bytes) => ReceiptBranding(
+    language: language, nameMode: nameMode,
     design: design,
     businessName: businessName,
     subtitle: subtitle,
@@ -288,6 +312,7 @@ class ReceiptBranding {
   );
 
   ReceiptBranding withFontBytes(Uint8List? bytes) => ReceiptBranding(
+    language: language, nameMode: nameMode,
     design: design,
     businessName: businessName,
     subtitle: subtitle,

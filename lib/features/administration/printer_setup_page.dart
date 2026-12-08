@@ -1,3 +1,4 @@
+import '../../core/common/regional_name_service.dart';
 import 'dart:async';
 import 'dart:typed_data';
 
@@ -40,6 +41,8 @@ class _PrinterSetupPageState extends State<PrinterSetupPage> {
   final _name = TextEditingController();
   final _subtitle = TextEditingController();
   final _footer = TextEditingController();
+  RegionalLanguage _language = RegionalLanguage.tamil;
+  NameDisplayMode _nameMode = NameDisplayMode.english;
   ReceiptDesign _design = ReceiptDesign.classicClean;
   String? _logoUid, _logoHash, _error, _message;
   Uint8List? _logo;
@@ -93,6 +96,8 @@ class _PrinterSetupPageState extends State<PrinterSetupPage> {
       final raw = await BillPrinterConfig.readReceiptTemplate(widget.database);
       final brand = raw['branding'] == null
           ? ReceiptBranding(
+              language: RegionalLanguage.parse(raw['regional_language'] as String? ?? 'ta'),
+              nameMode: NameDisplayMode.values.byName(raw['name_display_mode'] as String? ?? 'english'),
               design: ReceiptDesign.classicClean,
               businessName: header.businessName,
               subtitle: header.subtitle ?? '',
@@ -109,18 +114,19 @@ class _PrinterSetupPageState extends State<PrinterSetupPage> {
       );
       final family = font == null
           ? null
-          : await PrintEngine.registerReceiptFont(font, requireTamil: true);
+          : await PrintEngine.registerReceiptFont(font, requiredGlyph: ReceiptFont.forLanguage(brand.language).scriptGlyph);
       if (!mounted || _dirty || _busy) return;
       _name.text = brand.businessName;
       _subtitle.text = brand.subtitle;
       _footer.text = brand.footer;
       setState(() {
+        _language = brand.language; _nameMode = brand.nameMode;
         _design = brand.design;
         _logoUid = brand.logoUid;
         _logoHash = brand.logoSha256;
         _logo = logo;
         _englishFont = brand.englishFont ?? ReceiptFont.roboto;
-        _regionalFont = brand.regionalFont ?? ReceiptFont.notoSansTamil;
+        _regionalFont = brand.regionalFont?.scriptGlyph == ReceiptFont.forLanguage(brand.language).scriptGlyph ? brand.regionalFont! : ReceiptFont.forLanguage(brand.language);
         _fontUid = brand.customFontUid;
         _fontHash = brand.customFontSha256;
         _fontName = brand.customFontName;
@@ -147,6 +153,7 @@ class _PrinterSetupPageState extends State<PrinterSetupPage> {
   }
 
   ReceiptBranding _brand([ReceiptDesign? design]) => ReceiptBranding(
+    language: _language, nameMode: _nameMode,
     design: design ?? _design,
     businessName: _name.text.trim(),
     subtitle: _subtitle.text.trim(),
@@ -209,6 +216,7 @@ class _PrinterSetupPageState extends State<PrinterSetupPage> {
       for (final design in ReceiptDesign.values)
         design: _preview(
           ReceiptBranding(
+            language: _language, nameMode: _nameMode,
             design: design,
             businessName: name.isEmpty ? 'My Bakery' : name,
             subtitle: _subtitle.text.trim(),
@@ -255,7 +263,7 @@ class _PrinterSetupPageState extends State<PrinterSetupPage> {
       if (result == null || !mounted) return;
       final family = await PrintEngine.registerReceiptFont(
         result.customFontBytes!,
-        requireTamil: true,
+        requiredGlyph: ReceiptFont.forLanguage(result.language).scriptGlyph,
       );
       if (!mounted) return;
       setState(() {
@@ -322,7 +330,7 @@ class _PrinterSetupPageState extends State<PrinterSetupPage> {
           const SizedBox(height: 12),
           InputDecorator(
             decoration: const InputDecoration(
-              labelText: 'Tamil / regional font',
+              labelText: 'Regional font',
               border: OutlineInputBorder(),
             ),
             child: DropdownButtonHideUnderline(
@@ -333,7 +341,7 @@ class _PrinterSetupPageState extends State<PrinterSetupPage> {
                 isDense: true,
                 items: [
                   for (final font in ReceiptFont.values.where(
-                    (f) => f.isRegional,
+                    (f) => f.scriptGlyph == ReceiptFont.forLanguage(_language).scriptGlyph,
                   ))
                     DropdownMenuItem(value: font.name, child: Text(font.title)),
                   DropdownMenuItem(
@@ -380,7 +388,7 @@ class _PrinterSetupPageState extends State<PrinterSetupPage> {
             style: TextStyle(fontFamily: families[_englishFont], fontSize: 18),
           ),
           Text(
-            'தமிழ் எழுத்து மாதிரி',
+            '${_language.sample} 123',
             style: TextStyle(
               fontFamily: _customFamily ?? families[_regionalFont],
               fontSize: 18,
@@ -724,7 +732,7 @@ class _ReceiptFontImportPageState extends State<_ReceiptFontImportPage> {
       if (brand == null) return;
       final family = await PrintEngine.registerReceiptFont(
         brand.customFontBytes!,
-        requireTamil: true,
+        requiredGlyph: ReceiptFont.forLanguage(brand.language).scriptGlyph,
       );
       if (mounted) {
         setState(() {
@@ -760,7 +768,7 @@ class _ReceiptFontImportPageState extends State<_ReceiptFontImportPage> {
       padding: const EdgeInsets.all(20),
       children: [
         const Text(
-          'Download a Unicode Tamil font, then select its TTF or OTF file (up to 5 MB). '
+          'Download a Unicode font for your selected regional language, then select its TTF or OTF file (up to 5 MB). '
           'If the download is a ZIP, extract it first.',
         ),
         const SizedBox(height: 16),
@@ -788,7 +796,7 @@ class _ReceiptFontImportPageState extends State<_ReceiptFontImportPage> {
           ),
           const SizedBox(height: 12),
           Text(
-            'தமிழ் எழுத்து மாதிரி\nஅ ஆ இ ஈ • 123',
+            '${widget.brand.language.sample} 123',
             style: TextStyle(fontFamily: _family, fontSize: 24),
           ),
         ],

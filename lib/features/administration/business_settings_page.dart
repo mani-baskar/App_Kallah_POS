@@ -1,3 +1,4 @@
+import '../../core/common/regional_name_service.dart';
 import 'package:flutter/material.dart';
 
 import '../../activation/activation_service.dart';
@@ -326,6 +327,18 @@ class _BusinessSettingsPageState extends State<BusinessSettingsPage> {
             ),
           ],
         ),
+        if (widget.database != null) Card(child: ListTile(
+          leading: const Icon(Icons.translate), title: const Text('Names & regional language'),
+          subtitle: const Text('Product, customer, category and supplier names; branch print language'),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () async {
+            final settings = await RegionalNameService.settings(widget.database!);
+            if (!context.mounted) return;
+            await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => RegionalNamesPage(
+              service: RegionalNameService(widget.database!, controller: widget.controller),
+              language: settings.language, mode: settings.mode, saveSettings: _service!.saveRegionalSettings)));
+          },
+        )),
         if (_loading) const LinearProgressIndicator(),
         if (_message != null) ...[
           const SizedBox(height: 8),

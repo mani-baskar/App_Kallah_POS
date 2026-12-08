@@ -1101,7 +1101,9 @@ void main() {
     for (final name in DataExportService.sheets) {
       expect(
         book[name].rows.first.map((c) => c?.value.toString()).toList(),
-        template[name].rows.first.map((c) => c?.value.toString()).toList(),
+        [...template[name].rows.first.map((c) => c?.value.toString()),
+          if (const {'03_CATEGORIES_UNITS','04_PRODUCTS_PRICING','06_CUSTOMERS_GROUPS','07_SUPPLIERS'}.contains(name))
+            ...DataImportService.regionalColumns],
         reason: name,
       );
     }
@@ -1399,6 +1401,38 @@ void main() {
       expect(await fx.raw.query('mst_units'), hasLength(1));
     },
   );
+
+  test('Regional import columns keep preview atomic and export saved common names', () async {
+    final fx=await _seedAdminFixture(seedImportDevicePolicy:false);
+    final importer=await _onboardingImporter(fx.db);
+    final book=Excel.decodeBytes(_onboardingBytes());
+    final sheet=book['04_PRODUCTS_PRICING'];
+    final col=sheet.rows.first.length;
+    sheet.updateCell(CellIndex.indexByColumnRow(columnIndex:col,rowIndex:0),TextCellValue('regional_name'));
+    sheet.updateCell(CellIndex.indexByColumnRow(columnIndex:col+1,rowIndex:0),TextCellValue('regional_language'));
+    sheet.updateCell(CellIndex.indexByColumnRow(columnIndex:col,rowIndex:1),TextCellValue('கேக்'));
+    sheet.updateCell(CellIndex.indexByColumnRow(columnIndex:col+1,rowIndex:1),TextCellValue('ta'));
+    final draft=importer.inspect('regional.xlsx',Uint8List.fromList(book.save()!));
+    expect(draft.errors,isEmpty);
+    await importer.preview(draft);
+    expect(await fx.raw.query('mst_regional_names'),isEmpty);
+    expect(await fx.raw.query('syn_replica_commands'),isEmpty);
+    await importer.commit(draft,bindToActiveBranch:true,expectedBranchUid:'B1');
+    final names=await fx.raw.query('mst_regional_names');
+    expect(names,hasLength(1));
+    expect(names.single['entity_type'],'PRODUCT');
+    expect(names.single['regional_language'],'ta');
+    expect(names.single['sync_status'],'NOT_SYNCED');
+    final commands=await fx.raw.query('syn_replica_commands',where:'aggregate_kind=?',whereArgs:['regional_name_product']);
+    expect(commands,hasLength(1));
+    expect(commands.single['state'],'PENDING');
+    final exported=await DataExportService(fx.db).exportWorkbook(sheetName:'04_PRODUCTS_PRICING');
+    final again=Excel.decodeBytes(exported.bytes)['04_PRODUCTS_PRICING'];
+    final columns=again.rows.first.map((c)=>c?.value.toString().replaceAll('*','')).toList();
+    final nameIndex=columns.indexOf('regional_name');
+    expect(nameIndex,greaterThanOrEqualTo(0));
+    expect(again.rows[1][nameIndex]?.value.toString(),names.single['regional_name']);
+  });
 
   test('Onboarding preview rolls back, typed import repeats safely and failures stay atomic', () async {
     final fx = await _seedAdminFixture(seedImportDevicePolicy: false);

@@ -113,6 +113,8 @@ abstract final class SyncPolicy {
       ['org_branches'],
       'restricted',
     ),
+    'mst_regional_names': TablePolicy(TableClass.business, 'regional_names',
+      'mst_regional_names', ['org_branches'], 'internal'),
     'mst_categories': TablePolicy(
       TableClass.business,
       'inventory',

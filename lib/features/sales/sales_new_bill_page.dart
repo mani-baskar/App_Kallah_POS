@@ -1254,6 +1254,16 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
           }
         } catch (_) {}
 
+        final savedLines = await widget.service.billLines(saleId);
+        printItems.clear();
+        for (final row in savedLines) {
+          printItems.add(ReceiptLineItem(name: row['item_name_snapshot'] as String,
+            regionalNamesSnapshot: row['regional_names_snapshot_json'] as String?,
+            qty: SalesService.qty(SalesService.integer(row['qty_milli'])),
+            rate: SalesService.money(SalesService.integer(row['unit_price_paise'])),
+            amount: SalesService.money(SalesService.integer(row['line_total_paise']))));
+        }
+
         final modeLabel = switch (mode) {
           'CASH' => 'CASH',
           'UPI' => 'UPI',

@@ -1,3 +1,4 @@
+import 'package:app_kallah_pos/core/common/regional_name_service.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
@@ -24,12 +25,25 @@ import 'package:shared_preferences/shared_preferences.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  test('Every regional script renders offline and saved names honor branch print mode', () async {
+    const samples = {'ta':'பன்','hi':'बन','ml':'ബൺ','te':'బన్','kn':'ಬನ್','mr':'बन','bn':'বান'};
+    for(final language in RegionalLanguage.values) {
+      final brand=ReceiptBranding(design:ReceiptDesign.classicClean,businessName:'Bakery',language:language,nameMode:NameDisplayMode.regional);
+      final item=ReceiptLineItem(name:'Bun',qty:'1',rate:'10',amount:'10',regionalNamesSnapshot:jsonEncode(samples));
+      expect(item.displayName(brand),samples[language.code]);
+      final bytes=await PrintEngine.receiptPdf(shopName:'Bakery',invoiceNo:'1',dateTimeText:'Today',paymentMode:'CASH',items:[item],subtotalText:'10',taxText:'0',grandTotalText:'10',branding:brand);
+      expect(bytes.length,greaterThan(1000));
+      expect(brand.withLogoBytes(null).language,language);
+      expect(ReceiptBranding.fromTemplate(brand.toTemplatePatch()).nameMode,NameDisplayMode.regional);
+    }
+  });
+
   test(
     'Bundled receipt fonts validate and reject malformed or legacy Tamil input',
     () async {
       for (final font in ReceiptFont.values) {
         final bytes = await PrintEngine.bundledReceiptFont(font);
-        ReceiptFont.validateBytes(bytes, requireTamil: font.isRegional);
+        ReceiptFont.validateBytes(bytes, requiredGlyph: font.scriptGlyph);
       }
       final latin = await PrintEngine.bundledReceiptFont(ReceiptFont.lato);
       expect(

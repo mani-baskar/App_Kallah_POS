@@ -1,3 +1,4 @@
+import '../../core/common/regional_name_service.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -1498,7 +1499,7 @@ class _PurchasePageState extends State<PurchasePage> {
           rows: [
             for (final line in snapshot.lines)
               {
-                'item': '${line['item_name'] ?? 'Item'}',
+                'item': RegionalNameService.snapshotDisplay('${line['item_name'] ?? 'Item'}', line['regional_names_snapshot_json'] as String?, header.branding?.language ?? RegionalLanguage.tamil, header.branding?.nameMode ?? NameDisplayMode.english),
                 'qty': (ModuleFoundation.number(line['qty_milli']) / 1000)
                     .toStringAsFixed(3),
                 'rate': (ModuleFoundation.number(line['unit_cost_paise']) / 100)

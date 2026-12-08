@@ -1,3 +1,4 @@
+import '../regional_name_service.dart';
 import 'dart:convert';
 import 'dart:typed_data';
 import 'dart:io';
@@ -327,7 +328,7 @@ abstract final class BillPrinterConfig {
       if (await file.length() > ReceiptFont.maxBytes) return null;
       final bytes = await file.readAsBytes();
       if (KallahCrypto.sha256Hex(bytes) != brand.customFontSha256) return null;
-      ReceiptFont.validateBytes(bytes, requireTamil: true);
+      ReceiptFont.validateBytes(bytes, requiredGlyph: ReceiptFont.forLanguage(brand.language).scriptGlyph);
       return bytes;
     } on Exception {
       return null;
@@ -386,7 +387,13 @@ abstract final class BillPrinterConfig {
         ? branchName!
         : 'My Business';
     final template = await readReceiptTemplate(database);
-    final branding = await resolveReceiptBranding(database);
+    var branding = await resolveReceiptBranding(database);
+    if (branding == null && template['branding'] == null && template['name_display_mode'] != null) {
+      branding = ReceiptBranding(design: ReceiptDesign.classicClean, businessName: name,
+        subtitle: template['header_note'] as String? ?? '', footer: template['footer_note'] as String? ?? 'Thank You!',
+        language: RegionalLanguage.parse(template['regional_language'] as String? ?? 'ta'),
+        nameMode: NameDisplayMode.values.byName(template['name_display_mode'] as String));
+    }
     var currency = '₹';
     for (final key in ['admin.business.tax_defaults', 'tax.defaults']) {
       final rows = await db.query(

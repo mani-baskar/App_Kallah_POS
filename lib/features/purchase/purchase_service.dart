@@ -1,3 +1,4 @@
+import '../../core/common/regional_name_service.dart';
 import '../../core/common/controlling/controlling_engine.dart';
 import '../../core/common/module_foundation/module_foundation.dart';
 import '../../core/database/app_database.dart';
@@ -133,7 +134,7 @@ class PurchaseService {
       throw StateError('Invoice unavailable in this branch.');
     }
     final lines = await txn.rawQuery(
-      'SELECT l.*,i.item_name FROM pos_purchase_lines l '
+      'SELECT l.*,COALESCE(l.item_name_snapshot,i.item_name) AS item_name FROM pos_purchase_lines l '
       'LEFT JOIN mst_items i ON i.item_id=l.item_id AND i.tenant_uid=? '
       'WHERE l.purchase_id=? AND l.deleted_at_ms IS NULL ORDER BY l.line_no',
       [policy.tenantUid, purchaseId],
@@ -923,7 +924,7 @@ class PurchaseService {
           );
         }
         final lines = await txn.rawQuery(
-          'SELECT l.*,i.item_id FROM ops_step_lines l JOIN mst_items i USING(item_uid) '
+          'SELECT l.*,i.item_id,i.item_name FROM ops_step_lines l JOIN mst_items i USING(item_uid) '
           "WHERE l.branch_id=? AND l.step_uid=? AND l.line_state='ACCEPTED' AND l.deleted_at_ms IS NULL",
           [p.branchId, receiptUid],
         );
@@ -962,6 +963,8 @@ class PurchaseService {
         });
         await txn.insert('pos_purchase_lines', {
           'purchase_line_uid': 'line-$uid',
+          'item_name_snapshot': line['item_name'],
+          'regional_names_snapshot_json': await RegionalNameService.snapshot(txn, p.branchId, database.tenantUid!, RegionalEntity.product, line['item_uid'] as String, line['item_name'] as String),
           'purchase_id': id,
           'line_no': 1,
           'item_id': line['item_id'],

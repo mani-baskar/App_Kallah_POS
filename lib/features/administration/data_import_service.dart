@@ -1,3 +1,4 @@
+import '../../core/common/regional_name_service.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
@@ -396,6 +397,7 @@ class DataImportService {
     '11_DISCOUNTS_OFFERS',
     '12_ASSETS_EQUIPMENT',
   };
+  static const regionalColumns = {'regional_name', 'regional_language'};
   static const onboardingMasterColumns = {
     'row_action',
     'record_type',
@@ -471,8 +473,8 @@ class DataImportService {
           ? onboardingProductColumns
           : null;
       if (expected != null &&
-          (header.length != expected.length ||
-              !expected.every(header.contains))) {
+          (!expected.every(header.contains) ||
+              !header.every((key) => expected.contains(key) || regionalColumns.contains(key)))) {
         errors.add('${entry.key}: columns do not match the v3 template.');
         continue;
       }
@@ -539,6 +541,7 @@ class DataImportService {
               'Extra columns or a value longer than 250 characters.',
             );
           }
+          _validateRegionalColumns(d);
           void requiredValue(String key, int max) {
             if (d[key]!.isEmpty || d[key]!.length > max) {
               throw FormatException(
@@ -924,7 +927,7 @@ class DataImportService {
             code: d['existing_code'],
           );
           await quota(row.type, old != null);
-          await inventory.saveCategory(
+          final savedCategoryId = await inventory.saveCategory(
             categoryId: old?['category_id'] as int?,
             newRecordUid: _sourceUid('cat', _matchName(d['display_name']!)),
             categoryCode: old == null
@@ -933,6 +936,10 @@ class DataImportService {
             name: d['display_name']!,
             parentCategoryId: parent?['category_id'] as int?,
           );
+          if ((d['regional_name'] ?? '').isNotEmpty) {
+            final parent = (await txn.query('mst_categories', where: 'category_id=?', whereArgs: [savedCategoryId])).single;
+            await _saveRegionalImport(txn, ImportRecord(row.type, row.line, {...d, 'category_code': parent['category_code'] as String}));
+          }
           remaining.remove(row);
           progressed = true;
         }
@@ -1055,6 +1062,10 @@ class DataImportService {
               ? null
               : InventoryService.parseMilli(d['reorder_qty']!),
         );
+        if ((d['regional_name'] ?? '').isNotEmpty) {
+          final parent = (await txn.query('mst_items', where: 'item_id=?', whereArgs: [id])).single;
+          await _saveRegionalImport(txn, ImportRecord(row.type, row.line, {...d, 'item_code': parent['item_code'] as String}));
+        }
       }
       final branch = (await txn.query(
         'org_branches',
@@ -1100,8 +1111,8 @@ class DataImportService {
     if (data.isEmpty) return;
     final header = data.first.map((e) => e.toString().trim().toLowerCase()).toList();
     if (header.toSet().length != header.length ||
-        header.length != type.headers.length ||
-        !type.headers.every(header.contains)) {
+!type.headers.every(header.contains) ||
+        !header.every((key) => type.headers.contains(key) || regionalColumns.contains(key))) {
       errors.add('${type.title}: wrong CSV/Excel columns. Download the sample.');
       return;
     }
@@ -1118,6 +1129,8 @@ class DataImportService {
       for (var j = 0; j < header.length; j++) {
         values[header[j]] = j < raw.length ? raw[j] : '';
       }
+      try { _validateRegionalColumns(values); }
+      catch (e) { errors.add('${type.title} row ${i + 1}: $e'); continue; }
       final row = ImportRecord(type, i + 1, values);
       final key = row.key.toLowerCase();
       final label = '${type.title} row ${row.line}';
@@ -1144,6 +1157,37 @@ class DataImportService {
         out.add(row);
       }
     }
+  }
+
+  static void _validateRegionalColumns(Map<String, String> data) {
+    final name = data['regional_name'] ?? '', code = data['regional_language'] ?? '';
+    if (name.isEmpty && code.isEmpty) return;
+    RegionalLanguage.parse(code);
+    if (name.isEmpty || name.length > 180 || RegExp(r'[\x00-\x1f\x7f]').hasMatch(name)) {
+      throw const FormatException('A regional name up to 180 characters and its language code are required.');
+    }
+  }
+
+  Future<void> _saveRegionalImport(Transaction txn, ImportRecord row) async {
+    if ((row.data['regional_name'] ?? '').isEmpty) return;
+    final entity = switch(row.type) {
+      ImportType.products => RegionalEntity.product, ImportType.categories => RegionalEntity.category,
+      ImportType.customers => RegionalEntity.customer, ImportType.suppliers => RegionalEntity.supplier,
+      _ => throw const FormatException('Regional names are supported for product, customer, category and supplier records.'),
+    };
+    final writer = commandWriter ?? controller?.commitInTransaction;
+    final type = entity == RegionalEntity.product ? 'mst_items' : entity == RegionalEntity.category ? 'mst_categories' : 'mst_parties';
+    final field = entity == RegionalEntity.product ? 'item_uid' : entity == RegionalEntity.category ? 'category_uid' : 'party_uid';
+    final key = entity == RegionalEntity.product ? 'item_code' : entity == RegionalEntity.category ? 'category_code' : 'phone';
+    final records = await txn.query(type, where: 'tenant_uid=? AND $key=? AND deleted_at_ms IS NULL', whereArgs: [database.tenantUid, row.key]);
+    if (records.length != 1) throw StateError('Regional name parent is ambiguous: ${row.key}');
+    final uid = records.single[field] as String;
+    final source = await RegionalNameService.entityName(txn, await _branchId(txn), database.tenantUid!, entity, uid);
+    if (source == null) throw StateError('Regional name parent is unavailable in this branch.');
+    final language = RegionalLanguage.parse(row.data['regional_language']!);
+    final service = RegionalNameService(database, controller: controller);
+    await service.save(RegionalName(uid: service.recordUid(entity, uid, language), entity: entity, entityUid: uid,
+      name: source.trim(), regionalName: row.data['regional_name']!, language: language), transaction: txn, writer: writer);
   }
 
   Future<Map<String, Object?>?> _get(Transaction txn, String table,
@@ -1304,6 +1348,7 @@ class DataImportService {
           await _checkLocalQuota(txn, row.type, limits, counts);
         }
         await _saveRow(txn, row);
+        await _saveRegionalImport(txn, row);
         if (existed) { updated++; } else { added++; }
       }
       final branchId = await _branchId(txn);
@@ -4517,6 +4562,7 @@ class AdministrationService {
     );
     if (image == null) return null;
     final brand = ReceiptBranding(
+      language: current.language, nameMode: current.nameMode,
       design: current.design,
       businessName: current.businessName,
       subtitle: current.subtitle,
@@ -4559,7 +4605,7 @@ class AdministrationService {
     String filename,
   ) async {
     await authorizeReceiptDesign();
-    ReceiptFont.validateBytes(bytes, requireTamil: true);
+    ReceiptFont.validateBytes(bytes, requiredGlyph: ReceiptFont.forLanguage(current.language).scriptGlyph);
     var name = String.fromCharCodes(
       path
           .basenameWithoutExtension(filename)
@@ -4578,6 +4624,7 @@ class AdministrationService {
       extension: bytes[0] == 0x4f ? 'otf' : 'ttf',
     );
     return ReceiptBranding(
+      language: current.language, nameMode: current.nameMode,
       design: current.design,
       businessName: current.businessName,
       subtitle: current.subtitle,
@@ -4593,6 +4640,9 @@ class AdministrationService {
       customFontBytes: bytes,
     );
   }
+
+  Future<void> saveRegionalSettings(RegionalLanguage language, NameDisplayMode mode) =>
+      _saveReceiptTemplatePatch({'regional_language': language.code, 'name_display_mode': mode.name});
 
   Future<void> saveReceiptBranding(ReceiptBranding brand) async {
     brand.validate();
@@ -4624,15 +4674,14 @@ class AdministrationService {
       );
       final branchId = await _activeBranchId(txn);
       final branch = database.branchUid!;
-      final value = <String, Object?>{
-        ...?await _readSettingJson(
-          txn,
-          scopeType: 'BRANCH',
-          scopeUid: branch,
-          key: _receiptTemplateKey,
-        ),
-        ...patch,
-      };
+      final previous = await _readSettingJson(txn, scopeType: 'BRANCH', scopeUid: branch, key: _receiptTemplateKey) ?? {};
+      final value = <String, Object?>{...previous, ...patch};
+      if (patch.containsKey('regional_language') && (previous['regional_language'] ?? 'ta') != value['regional_language'] && value['branding'] is Map) {
+        final language = RegionalLanguage.parse(value['regional_language'] as String);
+        value['branding'] = {...Map<String, Object?>.from(value['branding'] as Map),
+          'regional_font': ReceiptFont.forLanguage(language).name,
+          'font_uid': null, 'font_sha256': null, 'font_name': null};
+      }
       if (value['branding'] != null) {
         ReceiptBranding.fromTemplate(value).validate();
       }

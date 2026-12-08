@@ -545,7 +545,7 @@ class ImageProcessEngine {
       throw ArgumentError('Invalid media format or size');
     }
     if (receiptFont) {
-      ReceiptFont.validateBytes(bytes, requireTamil: true);
+      ReceiptFont.validateBytes(bytes);
       if ((normalizedExt == 'otf') != (bytes[0] == 0x4f)) {
         throw const FormatException('Font extension does not match its contents.');
       }
@@ -734,7 +734,7 @@ class ImageProcessEngine {
   Future<ui.Image> _receiptFontPreview(Uint8List bytes) async {
     final family = await PrintEngine.registerReceiptFont(
       bytes,
-      requireTamil: true,
+
     );
     final painter = TextPainter(
       text: TextSpan(

@@ -1,3 +1,4 @@
+import '../regional_name_service.dart';
 import 'dart:async';
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -103,8 +104,12 @@ class ReceiptLineItem {
     required this.qty,
     required this.rate,
     required this.amount,
+    this.regionalNamesSnapshot,
   });
 
+  final String? regionalNamesSnapshot;
+  String displayName(ReceiptBranding? brand) => RegionalNameService.snapshotDisplay(
+      name, regionalNamesSnapshot, brand?.language ?? RegionalLanguage.tamil, brand?.nameMode ?? NameDisplayMode.english);
   final String name;
   final String qty;
   final String rate;
@@ -125,15 +130,16 @@ abstract final class PrintEngine {
           data.offsetInBytes,
           data.lengthInBytes,
         );
-        ReceiptFont.validateBytes(bytes, requireTamil: font.isRegional);
+        ReceiptFont.validateBytes(bytes, requiredGlyph: font.scriptGlyph);
         return bytes;
       });
 
   static Future<String> registerReceiptFont(
     Uint8List bytes, {
     bool requireTamil = false,
+    int? requiredGlyph,
   }) async {
-    ReceiptFont.validateBytes(bytes, requireTamil: requireTamil);
+    ReceiptFont.validateBytes(bytes, requireTamil: requireTamil, requiredGlyph: requiredGlyph);
     final hash = KallahCrypto.sha256Hex(bytes);
     try {
       return await _fontFamilies.putIfAbsent(hash, () async {
@@ -152,7 +158,7 @@ abstract final class PrintEngine {
   static Future<String> bundledReceiptFontFamily(ReceiptFont font) async =>
       registerReceiptFont(
         await bundledReceiptFont(font),
-        requireTamil: font.isRegional,
+        requiredGlyph: font.scriptGlyph,
       );
 
   /// A zone binds font choices to one document even during concurrent prints.
@@ -179,12 +185,13 @@ abstract final class PrintEngine {
       regional = brand.customFontBytes!;
     } else {
       regional = await bundledReceiptFont(
-        brand.regionalFont ?? ReceiptFont.notoSansTamil,
+        brand.regionalFont?.scriptGlyph == ReceiptFont.forLanguage(brand.language).scriptGlyph
+            ? brand.regionalFont! : ReceiptFont.forLanguage(brand.language),
       );
     }
     final families = await Future.wait([
       registerReceiptFont(english),
-      registerReceiptFont(regional, requireTamil: true),
+      registerReceiptFont(regional, requiredGlyph: ReceiptFont.forLanguage(brand.language).scriptGlyph),
     ]);
     return runZoned(
       render,
@@ -715,7 +722,7 @@ abstract final class PrintEngine {
     final amountColWidth = width * 0.40;
     for (final item in items) {
       final nameWidget = await localText(
-        item.name,
+        item.displayName(branding),
         size: bodySize,
         maxWidth: nameColWidth,
         bold: true,
@@ -977,7 +984,7 @@ abstract final class PrintEngine {
             pw.Padding(
               padding: const pw.EdgeInsets.all(6),
               child: await localText(
-                item.name,
+                item.displayName(branding),
                 size: bodySize,
                 maxWidth: width * 0.44,
               ),

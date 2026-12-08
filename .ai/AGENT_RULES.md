@@ -91,11 +91,11 @@ For future work, keep module-specific screens and functionality in the correspon
 
 ### 5.2 Sync v2 schema version & Hosting compatibility rule (mandatory — added 2026-12-02)
 
-- **Current SQLite schema version:** `DatabaseTables.version = 9` (`lib/core/database/database_tables.dart`).
+- **Current SQLite schema version:** `DatabaseTables.version = 11` (`lib/core/database/database_tables.dart`).
 - **Why this rule exists:** `InfrastructureEngine.checkCompatibility()` (`lib/core/common/sync/infrastructure/infrastructure_engine.dart`) enforces `schema_min <= DatabaseTables.version <= schema_max` against Hosting `GET /api/v1/sync/v2/capabilities`. If `DatabaseTables.version` is bumped above Hosting's `V2_SCHEMA_MAX` (even for local-only tables such as notification tables), `checkCompatibility()` fails closed (`Contract: 2 · v2 Business Writes: Disabled · Enabled v2 Domains: None reported`) and **halts all v2 multi-device PUSH/PULL sync** across Owner, Manager, and Employee devices.
 - **Mandatory checklist whenever `DatabaseTables.version` is increased:**
-  1. **Coordinate Hosting `V2_SCHEMA_MAX`:** Update `V2_SCHEMA_MAX` in Hosting `api.kallah.in/Publish/app/modules/sync/service.py` to `>= DatabaseTables.version` (keep `V2_SCHEMA_MIN = 7` for backward compatibility unless explicitly deprecating older builds).
-  2. **Document in BOTH handbooks:** Record the schema bump (`vOld -> vNew`, date, and reason) in this section (`5.2`) AND in Hosting `api.kallah.in/Publish/.ai/ChatGPTHandBook.md`.
+  1. **Coordinate Hosting `V2_SCHEMA_MAX`:** Update `V2_SCHEMA_MAX` in authorized DEV Hosting `api.kallah.in/dev/app/modules/sync/service.py` to `>= DatabaseTables.version` (keep `V2_SCHEMA_MIN = 7` for backward compatibility unless explicitly deprecating older builds).
+  2. **Document in BOTH handbooks:** Record the schema bump (`vOld -> vNew`, date, and reason) in this section (`5.2`) AND in authorized DEV Hosting `api.kallah.in/dev/.ai/ChatGPTHandBook.md`.
   3. **Notify the user for Hosting deployment:** Explicitly remind the user to deploy `app/modules/sync/service.py` and restart Passenger on Hosting so live multi-device Sync v2 stays enabled.
 - **Sync v2 command payload contract rule:**
   - Whenever any POS module writes a new `action` or `fields` shape to `syn_replica_commands` (`ModuleFoundation.commitEnvelope` / `saveBranchParty`), verify the corresponding `_v2_apply_<domain>` handler in Hosting `app/modules/sync/service.py` accepts that `action` and normalizes/validates the payload. A `REJECTED` receipt blocks all subsequent `local_seq` commands for that `(aggregate_kind, aggregate_uid)`.
@@ -134,3 +134,10 @@ At the beginning of every Antigravity task, explicitly instruct the agent to rea
 These Markdown files are the project-level working agreement, **not** a guarantee that every agent automatically loads them. If an agent cannot read these files, give it their contents before asking for changes.
 
 **Conflict rule:** The latest explicit user instruction takes precedence, but never infer authorization for extra paths or scope.
+
+
+## 2026-12-08 - Current regional-name task scope correction
+
+The owner explicitly corrected the active feature scope to POS Dev_v01 and API Dev_v01. Complete and test DEV, then give the owner a DEV build. Do not promote, commit or push this feature to TST. Earlier explicit TST wording was superseded. Both TST source checkouts were restored to their original HEAD content; this task has made no TST commit/push/deployment/device installation.
+
+SQLite v10 -> v11 adds mst_regional_names and optional immutable sale/purchase name snapshot fields; no business records are deleted. Existing checkpoint snapshot identities are invalidated during the upgrade to obtain a signed snapshot including newly negotiated name domains; checkpoints and pending commands are retained. Coordinate DEV V2_SCHEMA_MAX=11 before installing the new APK. The reusable hosting migration targets existing DEV dnatechy_kallah, not a new database, and must be applied only after verifying the configured DEV DB. No PRD/Publish edit or deployment is authorized.
