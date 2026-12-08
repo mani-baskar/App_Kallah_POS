@@ -1,3 +1,7 @@
+## 2026-12-09 - Deployment Tracker
+
+Read [Deployment Tracker](<../Deployment Tracker.md>) before any migration, promotion or deployment. It defines the owner-approved environment branch map, Tamil/Tanglish file impact report, approval before promotion, one promotion commit per repository and mandatory owner-output verification at each hosting/DB/API/device layer. The current explicit authorization adds documentation to DEV/TST/PRD only; it does not authorize feature promotion, runtime deployment or Publish changes. Older v1.0.1-only notes below do not replace the current explicit branch scope.
+
 # KALLAH POS — AI Agent Development Rules
 
 **Applies to:** Google Antigravity, ChatGPT, Codex, Gemini and any other AI or human contributor working on this project.
