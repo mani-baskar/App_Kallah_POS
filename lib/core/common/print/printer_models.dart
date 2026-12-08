@@ -149,13 +149,13 @@ class PrinterProfile {
   final bool autoCut;
   int get dots => printableDots ?? layout.defaultDots;
 
-  PrinterProfile copyWith({bool? autoCut}) => PrinterProfile(
+  PrinterProfile copyWith({bool? autoCut, int? printableDots}) => PrinterProfile(
     layout: layout,
     transport: transport,
     name: name,
     endpoint: endpoint,
     port: port,
-    printableDots: printableDots,
+    printableDots: printableDots ?? this.printableDots,
     autoCut: autoCut ?? this.autoCut,
   );
 

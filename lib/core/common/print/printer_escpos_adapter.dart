@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
+import 'package:pdf/pdf.dart';
 import 'package:printing/printing.dart';
 import 'print_engine.dart';
 import 'printer_bluetooth_android.dart';
@@ -26,12 +27,24 @@ abstract final class PrinterEscPosAdapter {
   /// Computes the exact raster DPI so standard POS thermal PDF widths
   /// (58mm / 80mm / 102mm) rasterize 1:1 onto the printer's native dot grid
   /// (384 / 576 / 832 dots) with zero fractional resampling.
-  static double targetDpiForDots(int dots) => switch (dots) {
-    384 => 384 * 25.4 / 58.0,
-    576 => 576 * 25.4 / 80.0,
-    832 => 832 * 25.4 / 102.0,
-    _ => 203.0,
-  };
+  static double targetDpiForDots(int dots, {double? paperWidthMm}) {
+    if (paperWidthMm != null) {
+      if (!paperWidthMm.isFinite ||
+          paperWidthMm <= 0 ||
+          dots < 128 ||
+          dots > 1024 ||
+          dots % 8 != 0) {
+        throw ArgumentError('Invalid paper width or printable dots');
+      }
+      return dots * 25.4 / paperWidthMm;
+    }
+    return switch (dots) {
+      384 => 384 * 25.4 / 58.0,
+      576 => 576 * 25.4 / 80.0,
+      832 => 832 * 25.4 / 102.0,
+      _ => 203.0,
+    };
+  }
 
   static const int _directThreshold = 155;
   static const int _scaledThreshold = 160;
@@ -121,11 +134,12 @@ abstract final class PrinterEscPosAdapter {
     Uint8List pdf,
     int dots, {
     bool autoCut = true,
+    double? paperWidthMm,
   }) async {
     PrintEngine.validatePdf(pdf);
     final output = BytesBuilder(copy: false)..add([0x1b, 0x40]);
     var pages = 0;
-    final dpi = targetDpiForDots(dots);
+    final dpi = targetDpiForDots(dots, paperWidthMm: paperWidthMm);
     await for (final page in Printing.raster(pdf, dpi: dpi)
         .timeout(const Duration(seconds: 25))) {
       if (++pages > 30) throw ArgumentError('Too many receipt pages');
@@ -152,7 +166,8 @@ abstract final class PrinterEscPosAdapter {
       throw ArgumentError('Not an ESC/POS network profile');
     }
     await authorize();
-    final bytes = await encodePdf(pdf, profile.dots, autoCut: profile.autoCut);
+    final bytes = await encodePdf(pdf, profile.dots, autoCut: profile.autoCut,
+        paperWidthMm: profile.layout.format.width / PdfPageFormat.mm);
     await authorize();
     final socket = await Socket.connect(
       profile.endpoint,
@@ -184,7 +199,8 @@ abstract final class PrinterEscPosAdapter {
         'USB printer permission denied or printer disconnected. Reconnect OTG cable and allow USB access.',
       );
     }
-    final bytes = await encodePdf(pdf, profile.dots, autoCut: profile.autoCut);
+    final bytes = await encodePdf(pdf, profile.dots, autoCut: profile.autoCut,
+        paperWidthMm: profile.layout.format.width / PdfPageFormat.mm);
     await authorize();
     await AndroidUsbPrinter.writeBytes(
       endpoint: profile.endpoint,
@@ -208,7 +224,8 @@ abstract final class PrinterEscPosAdapter {
         'Bluetooth permission denied. Allow Nearby Devices / Bluetooth access and try again.',
       );
     }
-    final bytes = await encodePdf(pdf, profile.dots, autoCut: profile.autoCut);
+    final bytes = await encodePdf(pdf, profile.dots, autoCut: profile.autoCut,
+        paperWidthMm: profile.layout.format.width / PdfPageFormat.mm);
     await authorize();
     await AndroidBluetoothPrinter.writeBytes(
       address: profile.endpoint,

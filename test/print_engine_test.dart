@@ -397,6 +397,107 @@ void main() {
     expect(restored.copyWith(autoCut: true).autoCut, isTrue);
   });
 
+  test(
+    'Custom printer dots round trip and rasterize without fractional scaling',
+    () {
+      for (final profile in [
+        PrinterProfile.bluetooth(
+          layout: PrinterLayout.thermal80,
+          name: 'Thermal',
+          address: '66:12:34:56:78:9A',
+        ),
+        PrinterProfile.usb(
+          layout: PrinterLayout.thermal80,
+          name: 'Thermal',
+          endpoint: '0416:5011',
+        ),
+        const PrinterProfile(
+          layout: PrinterLayout.thermal80,
+          transport: PrinterTransport.escposNetwork,
+          name: 'Thermal',
+          endpoint: '192.168.1.20',
+        ),
+      ]) {
+        final updated = PrinterProfile.fromJson(
+          profile.copyWith(printableDots: 560).toJson(),
+        );
+        expect(updated.dots, 560);
+        expect(updated.transport, profile.transport);
+        expect(updated.endpoint, profile.endpoint);
+        expect(updated.copyWith(autoCut: false).dots, 560);
+        expect(
+          () => updated.copyWith(printableDots: 561).validate(),
+          throwsArgumentError,
+        );
+      }
+      for (final width in [58.0, 80.0, 102.0]) {
+        expect(
+          width *
+              PrinterEscPosAdapter.targetDpiForDots(560, paperWidthMm: width) /
+              25.4,
+          closeTo(560, .000001),
+        );
+      }
+      expect(
+        () => PrinterEscPosAdapter.targetDpiForDots(561, paperWidthMm: 80),
+        throwsArgumentError,
+      );
+      expect(
+        () => PrinterEscPosAdapter.targetDpiForDots(560, paperWidthMm: 0),
+        throwsArgumentError,
+      );
+    },
+  );
+
+  testWidgets(
+    'Edited Bluetooth dots save and invalid dots cannot overwrite the profile',
+    (tester) async {
+      final saved = <PrinterProfile?>[];
+      final bluetooth = PrinterProfile.bluetooth(
+        layout: PrinterLayout.thermal80,
+        name: 'Thermal BT',
+        address: '66:12:34:56:78:9A',
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: PrintTestView(
+              loadCapabilities: () async => PrintingInfo.unavailable,
+              loadPrinters: () async => [],
+              loadUsbPrinters: () async => [],
+              hasBluetoothPermission: () async => true,
+              loadBluetoothPrinters: () async => [],
+              loadProfiles: () async => {PrinterLayout.thermal80: bluetooth},
+              saveProfile: (_, profile) async => saved.add(profile),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final field = find.byKey(const ValueKey('printer-printable-dots'));
+      await tester.ensureVisible(field);
+      await tester.pumpAndSettle();
+      await tester.enterText(field, '560');
+      final save = find.text('Save layout default');
+      await tester.ensureVisible(save);
+      await tester.pumpAndSettle();
+      await tester.tap(save);
+      await tester.pumpAndSettle();
+      expect(saved.single?.dots, 560);
+      expect(saved.single?.transport, PrinterTransport.escposBluetooth);
+      expect(find.textContaining('Default: 576 dots'), findsOneWidget);
+      await tester.ensureVisible(field);
+      await tester.pumpAndSettle();
+      await tester.enterText(field, '561');
+      await tester.ensureVisible(save);
+      await tester.pumpAndSettle();
+      await tester.tap(save);
+      await tester.pumpAndSettle();
+      expect(saved.length, 1);
+      expect(find.textContaining('valid dot width'), findsOneWidget);
+    },
+  );
+
   test('Generic supplier and purchase templates render at 4-inch width', () async {
     for (final type in ['purchase', 'supplier']) {
       final pdf = await PrinterLayoutRenderer.sample(
