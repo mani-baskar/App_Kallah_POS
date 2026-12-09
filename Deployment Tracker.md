@@ -4,6 +4,14 @@ Read [Testing Check list](<Testing Check list.md>) for preserved regression case
 
 AI entry rule: **`migrate`, `promote`, `deploy` sonnaal mudhalil PREVIEW_ONLY.** Current source/target compare panni Tamil/Tanglish impact report koduthu owner approval vaanganum. Approval varum varai target files, commits, pushes, hosting, SQL, app release/install execute panna koodathu. Read-only inspection allowed. Existing explicit approval-ai adhe scope-kku marubadi ketka vendam.
 
+## Promotion / release test gate
+
+- **TST entry:** before target edits, read source DEV Testing Check list; verify ACCEPTED Run-ID matches the exact proposed POS code, deployed API/schema and tested artifacts. No older PASS substitution.
+- **PRD entry:** same check against exact TST candidate + scoped owner production approval. Target environment gets its own tests after promotion.
+- **R2:** PRD A/B/W + offline + required API/regressions accepted first; then publish only the identical tested artifacts. Source/build/API change makes evidence stale. Strict docs-only evidence exception: [runner design](<Deployment Testing/README.md>).
+- Runner/R2 BAT enforcement is NOT_IMPLEMENTED in this documentation update; current BATs still invoke publishing. Future scripts must check a fail-closed acceptance gate before version bump/build/upload/notifications, including direct PowerShell publish paths. No publication is authorized by a checklist entry alone.
+- Use [short checklist](<Testing Check list.md>) + [40 cases](<Deployment Testing/First Level 40.md>); missing device/offline/output means WAITING, not PASS. Historical G0..G6 rules below still apply.
+
 ## 1. Branch / environment map
 
 | Repository | DEV | TST | PRD |
@@ -96,3 +104,8 @@ The stale generated CMake install prefix was reset without changing source/depen
 - Tracker-ID: DOC-QA-20261209-POS-DEV; target base Dev_v01@dc1f13eab318d78127825ac01138ce595016be06; documentation commit SELF:DOC-QA-20261209-POS-DEV. Owner requested Testing Check list in all three POS branches; this approval is documentation-only.
 - Added [Testing Check list](<Testing Check list.md>): stable IDs/revisions, unchanged regressions before changed/new tests within each layer, API/DB/System/Business/Infrastructure Sync checks, append-only per-deployment results and evidence, and explicit failure/pending/acceptance status. G0..G6 and current approval requirements remain in force.
 - Documentation links/catalogue/scope/history preservation validated. No app/API implementation, promotion, build, hosting command, schema/data change or actual deployment testing is performed by this checkpoint.
+
+
+### 2026-12-09 - Short checklist and reusable test plan
+
+Tracker-ID: DOC-QA-V2-20261209-POS-DEV; base Dev_v01@9e4465c44c383f68cdf1376776b0646c091c712a; SELF:DOC-QA-V2-20261209-POS-DEV. Owner authorized documentation/data updates in all three POS checkouts. Added exact-candidate DEV/TST/PRD/R2 policy, short main checklist, preserved prior catalogue/history, first-level 40-case definitions and runner/device/offline design. Verified documentation only; runner, script enforcement, live tests and deployment NOT_IMPLEMENTED/NOT_STARTED as applicable.

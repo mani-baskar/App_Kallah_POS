@@ -1,3 +1,7 @@
+## 2026-12-09 - Short deployment testing entry
+
+Read [short checklist](<../Testing Check list.md>) first; [Deployment Testing](<../Deployment Testing/README.md>) holds reusable 40-case runner/device/offline and exact-source promotion/R2 requirements. Preserve historical results; current source/build/API evidence gates each environment. Missing A/B/W or offline control means explicit WAITING and precise user action, never PASS. This owner request authorizes documentation/case-data in all three POS branches; executable runner/R2 BAT gate remain NOT_IMPLEMENTED, not claimed enabled.
+
 ## 2026-12-09 - Testing Check list
 
 Read [Testing Check list](<../Testing Check list.md>) with [Deployment Tracker](<../Deployment Tracker.md>) before deployment or testing. Preserve test definitions/revisions and branch-local results; rerun existing regressions before changed/new tests within each applicable layer. POS testing includes API/DB and live System/Business/Infrastructure Sync evidence. No inherited PASS, silent exclusions, or acceptance without verified output and owner confirmation. The owner explicitly authorizes this documentation in POS DEV/TST/PRD; it does not authorize feature promotion or runtime/hosting/DB/device changes.
