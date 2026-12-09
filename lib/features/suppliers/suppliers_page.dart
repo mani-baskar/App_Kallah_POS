@@ -706,91 +706,65 @@ class _SuppliersPageState extends State<SuppliersPage> {
             ),
           ),
           const SizedBox(height: 14),
-          LayoutBuilder(
-            builder: (context, constraints) {
-              final textScale =
-                  (MediaQuery.textScalerOf(context).scale(14) / 14)
-                      .clamp(1.0, double.infinity)
-                      .toDouble();
-              final width = constraints.maxWidth / textScale;
-              final columns = width >= 1400
-                  ? 5
-                  : width >= 1100
-                  ? 4
-                  : width >= 780
-                  ? 3
-                  : width >= 320
-                  ? 2
-                  : 1;
-              return GridView(
-                shrinkWrap: true,
-                physics: const NeverScrollableScrollPhysics(),
-                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                  crossAxisCount: columns,
-                  mainAxisExtent: 148 * textScale,
-                  mainAxisSpacing: 10,
-                  crossAxisSpacing: 10,
+          UiOverviewGrid(
+            children: [
+              if (p.can(SuppliersFunctionKeys.supplierCount))
+                _kpiTile(
+                  context,
+                  title: 'Total Suppliers',
+                  value: '${data.supplierCount}',
+                  subtitle: '${data.catalogLines.length} active offers',
+                  icon: Icons.local_shipping_outlined,
+                  tint: cs.primary,
+                  onTap: () => setState(() => _selectedId = 'directory'),
                 ),
-                children: [
-                  if (p.can(SuppliersFunctionKeys.supplierCount))
-                    _kpiTile(
-                      context,
-                      title: 'Total Suppliers',
-                      value: '${data.supplierCount}',
-                      subtitle: '${data.catalogLines.length} active offers',
-                      icon: Icons.local_shipping_outlined,
-                      tint: cs.primary,
-                      onTap: () => setState(() => _selectedId = 'directory'),
-                    ),
-                  if (p.can(SuppliersFunctionKeys.supplierStatusSummary))
-                    _kpiTile(
-                      context,
-                      title: 'Active Eligible',
-                      value: '${data.activeSuppliersCount}',
-                      subtitle: 'Branch sourcing ready',
-                      icon: Icons.verified_outlined,
-                      tint: const Color(0xFF15803D),
-                      onTap: () => setState(() => _selectedId = 'directory'),
-                    ),
-                  if (p.can(SuppliersFunctionKeys.deliveryAttention))
-                    _kpiTile(
-                      context,
-                      title: 'Delivery Attention',
-                      value: '${data.deliveryAttentionCount}',
-                      subtitle: 'Open POs & proposals',
-                      icon: Icons.pending_actions_rounded,
-                      tint: data.deliveryAttentionCount > 0
-                          ? const Color(0xFFB45309)
-                          : const Color(0xFF15803D),
-                      onTap: () => setState(() => _selectedId = 'coordination'),
-                    ),
-                  if (p.can(SuppliersFunctionKeys.performanceSnapshot))
-                    _kpiTile(
-                      context,
-                      title: 'Quality Score',
-                      value: data.avgQualityScore == 0
-                          ? '-'
-                          : '${data.avgQualityScore.toStringAsFixed(1)} ★',
-                      subtitle: '${data.qualityScores.length} ratings logged',
-                      icon: Icons.star_outline,
-                      tint: const Color(0xFF0369A1),
-                      onTap: () => setState(() => _selectedId = 'performance'),
-                    ),
-                  if (data.creditAvailable)
-                    _kpiTile(
-                      context,
-                      title: 'Payables',
-                      value: ModuleFoundation.rupees(data.totalPayablePaise),
-                      subtitle: '${data.payables.length} open bills',
-                      icon: Icons.account_balance_wallet_outlined,
-                      tint: data.totalPayablePaise > 0
-                          ? cs.error
-                          : const Color(0xFF15803D),
-                      onTap: () => setState(() => _selectedId = 'credit'),
-                    ),
-                ],
-              );
-            },
+              if (p.can(SuppliersFunctionKeys.supplierStatusSummary))
+                _kpiTile(
+                  context,
+                  title: 'Active Eligible',
+                  value: '${data.activeSuppliersCount}',
+                  subtitle: 'Branch sourcing ready',
+                  icon: Icons.verified_outlined,
+                  tint: const Color(0xFF15803D),
+                  onTap: () => setState(() => _selectedId = 'directory'),
+                ),
+              if (p.can(SuppliersFunctionKeys.deliveryAttention))
+                _kpiTile(
+                  context,
+                  title: 'Delivery Attention',
+                  value: '${data.deliveryAttentionCount}',
+                  subtitle: 'Open POs & proposals',
+                  icon: Icons.pending_actions_rounded,
+                  tint: data.deliveryAttentionCount > 0
+                      ? const Color(0xFFB45309)
+                      : const Color(0xFF15803D),
+                  onTap: () => setState(() => _selectedId = 'coordination'),
+                ),
+              if (p.can(SuppliersFunctionKeys.performanceSnapshot))
+                _kpiTile(
+                  context,
+                  title: 'Quality Score',
+                  value: data.avgQualityScore == 0
+                      ? '-'
+                      : '${data.avgQualityScore.toStringAsFixed(1)} ★',
+                  subtitle: '${data.qualityScores.length} ratings logged',
+                  icon: Icons.star_outline,
+                  tint: const Color(0xFF0369A1),
+                  onTap: () => setState(() => _selectedId = 'performance'),
+                ),
+              if (data.creditAvailable)
+                _kpiTile(
+                  context,
+                  title: 'Payables',
+                  value: ModuleFoundation.rupees(data.totalPayablePaise),
+                  subtitle: '${data.payables.length} open bills',
+                  icon: Icons.account_balance_wallet_outlined,
+                  tint: data.totalPayablePaise > 0
+                      ? cs.error
+                      : const Color(0xFF15803D),
+                  onTap: () => setState(() => _selectedId = 'credit'),
+                ),
+            ],
           ),
         ],
       ),
@@ -1055,7 +1029,7 @@ class _SuppliersPageState extends State<SuppliersPage> {
                   child: Icon(Icons.local_offer_outlined, size: 20),
                 ),
                 title: Text(
-                  '${line['item_name'] ?? line['item_uid']} · ${line['supplier_name'] ?? ''}',
+                  '${ModuleFoundation.displayReference(line['item_name'], fallback: 'Item')} · ${line['supplier_name'] ?? ''}',
                   style: const TextStyle(fontWeight: FontWeight.w700),
                 ),
                 subtitle: Text(
@@ -1358,7 +1332,7 @@ class _SuppliersPageState extends State<SuppliersPage> {
           Card(
             child: ListTile(
               leading: const Icon(Icons.account_balance_wallet_outlined),
-              title: Text('${pay['source_uid'] ?? pay['record_uid']}'),
+              title: Text(ModuleFoundation.documentLabel(pay)),
               subtitle: Text('State: ${pay['state']}'),
               trailing: Text(
                 ModuleFoundation.rupees(

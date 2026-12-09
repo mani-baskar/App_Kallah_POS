@@ -283,7 +283,7 @@ class _CustomersPageState extends State<CustomersPage> {
   Future<void> _reverseReward(Map<String, Object?> entry) async {
     final decision = await showModuleDecision(
       context,
-      title: 'Reverse ${entry['points_delta']} pts (${entry['source_uid']})',
+      title: 'Reverse ${entry['points_delta']} pts (${ModuleFoundation.documentLabel(entry, fallback: 'Reward')})',
       confirmLabel: 'Reverse Points',
       fieldLabel: 'Return / void bill reason *',
     );
@@ -663,88 +663,62 @@ class _CustomersPageState extends State<CustomersPage> {
             ),
           ),
           const SizedBox(height: 14),
-          LayoutBuilder(
-            builder: (context, constraints) {
-              final textScale =
-                  (MediaQuery.textScalerOf(context).scale(14) / 14)
-                      .clamp(1.0, double.infinity)
-                      .toDouble();
-              final width = constraints.maxWidth / textScale;
-              final columns = width >= 1400
-                  ? 5
-                  : width >= 1100
-                  ? 4
-                  : width >= 780
-                  ? 3
-                  : width >= 320
-                  ? 2
-                  : 1;
-              return GridView(
-                shrinkWrap: true,
-                physics: const NeverScrollableScrollPhysics(),
-                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                  crossAxisCount: columns,
-                  mainAxisExtent: 148 * textScale,
-                  mainAxisSpacing: 10,
-                  crossAxisSpacing: 10,
+          UiOverviewGrid(
+            children: [
+              if (p.can(CustomersFunctionKeys.customerCount))
+                _kpiTile(
+                  context,
+                  title: 'Total Customers',
+                  value: '${data.customerCount}',
+                  subtitle: '${data.groups.length} active groups',
+                  icon: Icons.people_outline,
+                  tint: cs.primary,
+                  onTap: () => setState(() => _selectedId = 'directory'),
                 ),
-                children: [
-                  if (p.can(CustomersFunctionKeys.customerCount))
-                    _kpiTile(
-                      context,
-                      title: 'Total Customers',
-                      value: '${data.customerCount}',
-                      subtitle: '${data.groups.length} active groups',
-                      icon: Icons.people_outline,
-                      tint: cs.primary,
-                      onTap: () => setState(() => _selectedId = 'directory'),
-                    ),
-                  if (p.can(CustomersFunctionKeys.newCustomerCount))
-                    _kpiTile(
-                      context,
-                      title: 'New (30 Days)',
-                      value: '+${data.newCustomerCount}',
-                      subtitle: 'Recently added profiles',
-                      icon: Icons.person_add_outlined,
-                      tint: const Color(0xFF15803D),
-                      onTap: () => setState(() => _selectedId = 'directory'),
-                    ),
-                  if (p.can(CustomersFunctionKeys.repeatCustomerRate))
-                    _kpiTile(
-                      context,
-                      title: 'Repeat Rate',
-                      value:
-                          '${data.repeatCustomerRatePct.toStringAsFixed(0)}%',
-                      subtitle: 'Returning billed buyers',
-                      icon: Icons.repeat_rounded,
-                      tint: const Color(0xFF0369A1),
-                      onTap: () => setState(() => _selectedId = 'feedback'),
-                    ),
-                  if (p.can(CustomersFunctionKeys.loyaltyProgramRules))
-                    _kpiTile(
-                      context,
-                      title: 'Loyalty Points',
-                      value: '${data.totalLoyaltyPoints}',
-                      subtitle: '${data.rewards.length} reward entries',
-                      icon: Icons.card_giftcard_outlined,
-                      tint: const Color(0xFFB45309),
-                      onTap: () => setState(() => _selectedId = 'loyalty'),
-                    ),
-                  if (data.creditAvailable)
-                    _kpiTile(
-                      context,
-                      title: 'Receivables',
-                      value: ModuleFoundation.rupees(data.totalReceivablePaise),
-                      subtitle: '${data.obligations.length} open dues',
-                      icon: Icons.account_balance_wallet_outlined,
-                      tint: data.totalReceivablePaise > 0
-                          ? cs.error
-                          : const Color(0xFF15803D),
-                      onTap: () => setState(() => _selectedId = 'credit'),
-                    ),
-                ],
-              );
-            },
+              if (p.can(CustomersFunctionKeys.newCustomerCount))
+                _kpiTile(
+                  context,
+                  title: 'New (30 Days)',
+                  value: '+${data.newCustomerCount}',
+                  subtitle: 'Recently added profiles',
+                  icon: Icons.person_add_outlined,
+                  tint: const Color(0xFF15803D),
+                  onTap: () => setState(() => _selectedId = 'directory'),
+                ),
+              if (p.can(CustomersFunctionKeys.repeatCustomerRate))
+                _kpiTile(
+                  context,
+                  title: 'Repeat Rate',
+                  value:
+                      '${data.repeatCustomerRatePct.toStringAsFixed(0)}%',
+                  subtitle: 'Returning billed buyers',
+                  icon: Icons.repeat_rounded,
+                  tint: const Color(0xFF0369A1),
+                  onTap: () => setState(() => _selectedId = 'feedback'),
+                ),
+              if (p.can(CustomersFunctionKeys.loyaltyProgramRules))
+                _kpiTile(
+                  context,
+                  title: 'Loyalty Points',
+                  value: '${data.totalLoyaltyPoints}',
+                  subtitle: '${data.rewards.length} reward entries',
+                  icon: Icons.card_giftcard_outlined,
+                  tint: const Color(0xFFB45309),
+                  onTap: () => setState(() => _selectedId = 'loyalty'),
+                ),
+              if (data.creditAvailable)
+                _kpiTile(
+                  context,
+                  title: 'Receivables',
+                  value: ModuleFoundation.rupees(data.totalReceivablePaise),
+                  subtitle: '${data.obligations.length} open dues',
+                  icon: Icons.account_balance_wallet_outlined,
+                  tint: data.totalReceivablePaise > 0
+                      ? cs.error
+                      : const Color(0xFF15803D),
+                  onTap: () => setState(() => _selectedId = 'credit'),
+                ),
+            ],
           ),
         ],
       ),
@@ -1172,7 +1146,7 @@ class _CustomersPageState extends State<CustomersPage> {
                       style: const TextStyle(fontWeight: FontWeight.w700),
                     ),
                     subtitle: Text(
-                      '$kind · Ref ${r['source_uid'] ?? ''}\n'
+                      '$kind · ${ModuleFoundation.documentLabel(r, fallback: 'Reward')}\n'
                       '${ModuleFoundation.formatDate(ModuleFoundation.number(r['event_ms']))}',
                     ),
                     isThreeLine: true,
@@ -1209,7 +1183,7 @@ class _CustomersPageState extends State<CustomersPage> {
           Card(
             child: ListTile(
               leading: const Icon(Icons.account_balance_wallet_outlined),
-              title: Text('${o['source_uid'] ?? o['record_uid']}'),
+              title: Text(ModuleFoundation.documentLabel(o)),
               subtitle: Text('State: ${o['state']}'),
               trailing: Text(
                 ModuleFoundation.rupees(

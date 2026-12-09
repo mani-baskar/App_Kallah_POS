@@ -478,13 +478,13 @@ class _CashPageState extends State<CashPage> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'Source Link Inspector',
+                          'Transaction Details',
                           style: Theme.of(ctx).textTheme.titleMedium?.copyWith(
                             fontWeight: FontWeight.w700,
                           ),
                         ),
                         Text(
-                          '$sourceKind · $direction',
+                          '${_humanSourceLabel(sourceKind)} · ${direction == 'IN' ? 'Money received' : 'Money paid'}',
                           style: Theme.of(ctx).textTheme.bodySmall,
                         ),
                       ],
@@ -502,10 +502,11 @@ class _CashPageState extends State<CashPage> {
                 ],
               ),
               const Divider(height: 22),
-              _detailRow('Source Kind', sourceKind),
-              _detailRow('Source Reference', sourceUid),
-              if (sessionUid != null && sessionUid.isNotEmpty)
-                _detailRow('Shift Session', sessionUid),
+              _detailRow('Transaction', _humanSourceLabel(sourceKind)),
+              if (_cashReference(data, sourceUid).isNotEmpty)
+                _detailRow('Bill / Reference', _cashReference(data, sourceUid)),
+              if (data.sessions.any((s) => s['cash_session_uid'] == sessionUid))
+                _detailRow('Shift', CashService.shortSessionCode(data.sessions.firstWhere((s) => s['cash_session_uid'] == sessionUid))),
               _detailRow('Recorded By', actor),
               _detailRow('Timestamp', ModuleFoundation.formatDate(eventMs)),
               _detailRow('Narration', note.isEmpty ? '-' : note),
@@ -979,6 +980,24 @@ class _CashPageState extends State<CashPage> {
     );
   }
 
+  String _paymentTitle(Map<String, Object?> payment) =>
+      payment['sale_id'] != null
+      ? 'POS Cash Sale'
+      : payment['purchase_id'] != null
+      ? 'Supplier Payment'
+      : payment['return_id'] != null
+      ? 'Cash Refund'
+      : 'Expense Payment';
+
+  String _cashReference(CashSnapshot data, String uid) {
+    for (final payment in data.payments) {
+      if ('${payment['payment_uid']}' == uid) {
+        return ModuleFoundation.documentLabel(payment, fallback: '');
+      }
+    }
+    return ModuleFoundation.displayReference(uid);
+  }
+
   String _humanSourceLabel(String sourceKind) => switch (sourceKind) {
     'CASH_IN' => 'Cash In',
     'CASH_OUT' => 'Cash Out',
@@ -1032,7 +1051,7 @@ class _CashPageState extends State<CashPage> {
               ].join(' · '),
               direction: '${e['direction'] ?? 'IN'}',
               amountPaise: ModuleFoundation.number(e['amount_paise']),
-              actor: 'User #${e['actor_uid'] ?? ''}',
+              actor: data.staffName('${e['actor_uid'] ?? ''}'),
               note: '${e['note'] ?? ''}',
               sessionUid: '${e['session_uid'] ?? ''}',
             ),
@@ -1041,12 +1060,10 @@ class _CashPageState extends State<CashPage> {
               timestampMs: ModuleFoundation.number(py['occurred_at_ms']),
               sourceKind: 'POS_CASH_PAYMENT',
               sourceUid: '${py['payment_uid'] ?? ''}',
-              title: 'POS Cash Sale',
+              title: _paymentTitle(py),
               subtitle: [
-                if ('${py['reference_code'] ?? ''}'.trim().isNotEmpty)
-                  '${py['reference_code']}'.trim()
-                else if ('${py['payment_uid'] ?? ''}'.trim().isNotEmpty)
-                  '${py['payment_uid']}'.trim(),
+                if (ModuleFoundation.documentLabel(py, fallback: '').isNotEmpty)
+                  ModuleFoundation.documentLabel(py, fallback: ''),
                 ModuleFoundation.formatDate(
                   ModuleFoundation.number(py['occurred_at_ms']),
                 ),
@@ -1054,7 +1071,7 @@ class _CashPageState extends State<CashPage> {
               direction: '${py['direction'] ?? 'IN'}',
               amountPaise: ModuleFoundation.number(py['amount_paise']),
               actor: 'POS Counter',
-              note: '${py['reference_code'] ?? 'POS Tender'}',
+              note: ModuleFoundation.documentLabel(py, fallback: _paymentTitle(py)),
               sessionUid: null,
             ),
         ]..sort((a, b) => b.timestampMs.compareTo(a.timestampMs));
@@ -1980,7 +1997,7 @@ class _CashPageState extends State<CashPage> {
     );
     final sessionLabel = matchedSession.isNotEmpty
         ? CashService.shortSessionCode(matchedSession.first)
-        : '${c['source_uid']}';
+        : 'Shift';
 
     return Card(
       child: Padding(
@@ -2375,7 +2392,7 @@ class _CashPageState extends State<CashPage> {
           direction: '${e['direction']}',
           amountPaise: amt,
           eventMs: ModuleFoundation.number(e['event_ms']),
-          actor: 'User #${e['actor_uid'] ?? ''}',
+          actor: data.staffName('${e['actor_uid'] ?? ''}'),
           note: '${e['note'] ?? ''}',
           sessionUid: '${e['session_uid'] ?? ''}',
         ),
@@ -2425,7 +2442,7 @@ class _CashPageState extends State<CashPage> {
           amountPaise: amt,
           eventMs: ModuleFoundation.number(py['occurred_at_ms']),
           actor: 'POS Counter',
-          note: '${py['reference_code'] ?? 'POS Tender'}',
+          note: ModuleFoundation.documentLabel(py, fallback: _paymentTitle(py)),
         ),
         leading: CircleAvatar(
           backgroundColor: color.withValues(alpha: 0.12),
@@ -2436,11 +2453,11 @@ class _CashPageState extends State<CashPage> {
           ),
         ),
         title: Text(
-          'POS Cash · ${py['payment_status']}',
+          '${_paymentTitle(py)} · ${py['payment_status']}',
           style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
         ),
         subtitle: Text(
-          '${py['reference_code'] ?? py['payment_uid']} · ${ModuleFoundation.formatDate(ModuleFoundation.number(py['occurred_at_ms']))}',
+          '${ModuleFoundation.documentLabel(py, fallback: _paymentTitle(py))} · ${ModuleFoundation.formatDate(ModuleFoundation.number(py['occurred_at_ms']))}',
         ),
         trailing: Text(
           '${isIn ? '+' : '-'}${ModuleFoundation.rupees(amt)}',

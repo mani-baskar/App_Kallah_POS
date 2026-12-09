@@ -1518,6 +1518,8 @@ class _ReportsPageState extends State<ReportsPage> {
               Builder(
                 builder: (_) {
                   final active = '${s['state']}'.toUpperCase() == 'ACTIVE';
+                  final savedReport = data.savedReports.where((r) => r['record_uid'] == s['source_uid']).firstOrNull;
+                  final reportName = ModuleFoundation.displayReference(savedReport?['name'], fallback: 'Scheduled report');
                   return Card(
                     margin: const EdgeInsets.only(bottom: 6),
                     child: ListTile(
@@ -1527,7 +1529,7 @@ class _ReportsPageState extends State<ReportsPage> {
                             ? Icons.event_repeat_outlined
                             : Icons.pause_circle_outline,
                       ),
-                      title: Text('${s['cadence']} · ${s['source_uid']}'),
+                      title: Text('$reportName · ${s['cadence']}'),
                       subtitle: Text('State: ${s['state']} · Local device run'),
                       trailing: TextButton(
                         onPressed: () async {

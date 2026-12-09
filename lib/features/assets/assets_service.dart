@@ -175,21 +175,21 @@ class AssetsSnapshot {
         return '${a['resource_name']} (${a['resource_code']})';
       }
     }
-    return uid;
+    return uid.trim().isEmpty ? '' : 'Asset';
   }
 
   String staffName(String uid) {
     for (final s in staff) {
       if ('${s['user_uid']}' == uid) return '${s['full_name']}';
     }
-    return uid;
+    return uid.trim().isEmpty ? '' : 'Staff member';
   }
 
   String supplierName(String uid) {
     for (final s in suppliers) {
       if ('${s['party_uid']}' == uid) return '${s['party_name']}';
     }
-    return uid;
+    return uid.trim().isEmpty ? '' : 'Supplier';
   }
 
   static Map<String, dynamic> parseDetails(Map<String, Object?> asset) {

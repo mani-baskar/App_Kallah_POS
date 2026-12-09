@@ -575,7 +575,7 @@ class _InventoryStockBalancePageState extends State<InventoryStockBalancePage> {
                         style: const TextStyle(fontWeight: FontWeight.w700),
                       ),
                       subtitle: Text(
-                        '${r['bucket']} · Ref: ${r['source_line_uid']}',
+                        '${r['bucket']}'.replaceAll('_', ' '),
                       ),
                       trailing: widget.service == null
                           ? null

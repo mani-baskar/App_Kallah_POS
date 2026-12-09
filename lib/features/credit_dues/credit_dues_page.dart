@@ -280,7 +280,7 @@ class _CreditDuesPageState extends State<CreditDuesPage> {
                 ListTile(
                   dense: true,
                   contentPadding: EdgeInsets.zero,
-                  title: Text('${o['source_uid']} · ${o['state']}'),
+                  title: Text('${ModuleFoundation.documentLabel(o)} · ${o['state']}'),
                   subtitle: Text(
                     'Due: ${ModuleFoundation.formatDate(ModuleFoundation.number(o['due_ms']))}',
                   ),
@@ -304,7 +304,7 @@ class _CreditDuesPageState extends State<CreditDuesPage> {
                 ListTile(
                   dense: true,
                   contentPadding: EdgeInsets.zero,
-                  title: Text('${a['evidence_kind']} · ${a['source_uid']}'),
+                  title: Text('${a['evidence_kind']} · ${ModuleFoundation.documentLabel(a , fallback: 'Payment')}'),
                   subtitle: Text(
                     ModuleFoundation.formatDate(
                       ModuleFoundation.number(a['effective_ms']),
@@ -758,13 +758,7 @@ class _CreditDuesPageState extends State<CreditDuesPage> {
             child: ListTile(title: Text('No overview KPIs enabled.')),
           )
         else
-          GridView.count(
-            crossAxisCount: 2,
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            mainAxisSpacing: 10,
-            crossAxisSpacing: 10,
-            childAspectRatio: 1.48,
+          UiOverviewGrid(
             children: kpis,
           ),
       ],
@@ -1155,7 +1149,7 @@ class _CreditDuesPageState extends State<CreditDuesPage> {
               children: [
                 Expanded(
                   child: Text(
-                    '${ob['party_name'] ?? data.partyName('${ob['party_uid']}')} · ${ob['source_uid']}',
+                    '${ob['party_name'] ?? data.partyName('${ob['party_uid']}')} · ${ModuleFoundation.documentLabel(ob)}',
                     style: Theme.of(context).textTheme.titleSmall?.copyWith(
                       fontWeight: FontWeight.w700,
                     ),
@@ -1292,7 +1286,7 @@ class _CreditDuesPageState extends State<CreditDuesPage> {
                 title: Text(
                   '${ModuleFoundation.rupees(ModuleFoundation.number(w['amount_paise']))} · ${w['state']}',
                 ),
-                subtitle: Text('${w['reason'] ?? w['source_uid']}'),
+                subtitle: Text(ModuleFoundation.displayReference(w['reason'], fallback: 'Balance adjustment')),
                 trailing: _StatusChip(
                   label: '${w['state']}',
                   color: w['state'] == 'REQUESTED'
@@ -1453,7 +1447,7 @@ class _CreditDuesPageState extends State<CreditDuesPage> {
                     color: Colors.red,
                   ),
                   title: Text(
-                    '${ob['party_name'] ?? data.partyName('${ob['party_uid']}')} · ${ob['source_uid']}',
+                    '${ob['party_name'] ?? data.partyName('${ob['party_uid']}')} · ${ModuleFoundation.documentLabel(ob)}',
                   ),
                   subtitle: Text(
                     '${CreditDuesSnapshot.overdueDays(ob)}d overdue · ${ob['side']}',
@@ -1826,7 +1820,7 @@ class _CreditDuesPageState extends State<CreditDuesPage> {
                   '${a['evidence_kind']} · ${data.partyName('${a['party_uid']}')}',
                 ),
                 subtitle: Text(
-                  '${a['source_uid']} · ${ModuleFoundation.formatDate(ModuleFoundation.number(a['effective_ms']))}',
+                  '${ModuleFoundation.documentLabel(a , fallback: 'Payment')} · ${ModuleFoundation.formatDate(ModuleFoundation.number(a['effective_ms']))}',
                 ),
                 trailing: Text(
                   ModuleFoundation.rupees(
@@ -2024,7 +2018,7 @@ class _ObligationDialogState extends State<_ObligationDialog> {
   );
   late final _ref = TextEditingController(
     text: widget.eligibleSales.isNotEmpty
-        ? '${widget.eligibleSales.first['sale_no'] ?? widget.eligibleSales.first['sale_uid']}'
+        ? ModuleFoundation.documentLabel(widget.eligibleSales.first, fallback: 'Sale')
         : '',
   );
   String? _selectedSaleUid;
@@ -2063,7 +2057,7 @@ class _ObligationDialogState extends State<_ObligationDialog> {
                   DropdownMenuItem(
                     value: '${s['sale_uid']}',
                     child: Text(
-                      '${s['sale_no'] ?? s['sale_uid']} · ${s['party_name']} (${ModuleFoundation.rupees(ModuleFoundation.number(s['total_paise']))})',
+                      '${ModuleFoundation.documentLabel(s, fallback: 'Sale')} · ${s['party_name']} (${ModuleFoundation.rupees(ModuleFoundation.number(s['total_paise']))})',
                       overflow: TextOverflow.ellipsis,
                     ),
                   ),
@@ -2076,7 +2070,7 @@ class _ObligationDialogState extends State<_ObligationDialog> {
                 setState(() {
                   _selectedSaleUid = v;
                   _partyUid = '${s['party_uid']}';
-                  _ref.text = '${s['sale_no'] ?? s['sale_uid']}';
+                  _ref.text = ModuleFoundation.documentLabel(s, fallback: 'Sale');
                   _amt.text =
                       (ModuleFoundation.number(s['total_paise']) / 100.0)
                           .toStringAsFixed(2);
@@ -2133,11 +2127,17 @@ class _ObligationDialogState extends State<_ObligationDialog> {
                   _error = null;
                 });
                 try {
+                  final selectedSale = widget.eligibleSales.where(
+                    (sale) => sale['sale_uid'] == _selectedSaleUid,
+                  ).firstOrNull;
+                  final sourceReference = selectedSale != null &&
+                      _ref.text.trim() == ModuleFoundation.documentLabel(selectedSale, fallback: 'Sale')
+                      ? '${selectedSale['sale_uid']}' : _ref.text;
                   await widget.service.createObligation(
                     partyUid: _partyUid,
                     direction: 'RECEIVABLE',
                     totalPaise: ModuleFoundation.parsePaise(_amt.text),
-                    sourceRef: _ref.text,
+                    sourceRef: sourceReference,
                   );
                   if (context.mounted) Navigator.pop(context, true);
                 } catch (e) {
@@ -2729,7 +2729,7 @@ class _AdvanceAllocDialogState extends State<_AdvanceAllocDialog> {
                 DropdownMenuItem(
                   value: '${r['record_uid']}',
                   child: Text(
-                    '${r['party_name'] ?? r['party_uid']} · ${r['source_uid']}',
+                    '${ModuleFoundation.displayReference(r['party_name'], fallback: 'Account')} · ${ModuleFoundation.documentLabel(r)} · ${ModuleFoundation.rupees(ModuleFoundation.number(r['outstanding_paise'] ?? r['principal_paise']))}',
                     overflow: TextOverflow.ellipsis,
                   ),
                 ),
@@ -2832,7 +2832,7 @@ class _ExtendDueDialogState extends State<_ExtendDueDialog> {
                 DropdownMenuItem(
                   value: '${o['record_uid']}',
                   child: Text(
-                    '${o['party_name'] ?? o['party_uid']} · ${o['source_uid']}',
+                    '${ModuleFoundation.displayReference(o['party_name'], fallback: 'Account')} · ${ModuleFoundation.documentLabel(o)} · ${ModuleFoundation.rupees(ModuleFoundation.number(o['outstanding_paise'] ?? o['principal_paise']))}',
                     overflow: TextOverflow.ellipsis,
                   ),
                 ),
@@ -3161,7 +3161,7 @@ class _DisputeDialogState extends State<_DisputeDialog> {
                 DropdownMenuItem(
                   value: '${r['record_uid']}',
                   child: Text(
-                    '${r['party_name'] ?? r['party_uid']} · ${r['source_uid']}',
+                    '${ModuleFoundation.displayReference(r['party_name'], fallback: 'Account')} · ${ModuleFoundation.documentLabel(r)} · ${ModuleFoundation.rupees(ModuleFoundation.number(r['outstanding_paise'] ?? r['principal_paise']))}',
                     overflow: TextOverflow.ellipsis,
                   ),
                 ),
@@ -3383,7 +3383,7 @@ class _ReturnCreditDialogState extends State<_ReturnCreditDialog> {
                 DropdownMenuItem(
                   value: '${r['record_uid']}',
                   child: Text(
-                    '${r['party_name'] ?? r['party_uid']} · ${r['source_uid']}',
+                    '${ModuleFoundation.displayReference(r['party_name'], fallback: 'Account')} · ${ModuleFoundation.documentLabel(r)} · ${ModuleFoundation.rupees(ModuleFoundation.number(r['outstanding_paise'] ?? r['principal_paise']))}',
                     overflow: TextOverflow.ellipsis,
                   ),
                 ),
@@ -3486,7 +3486,7 @@ class _WriteOffDialogState extends State<_WriteOffDialog> {
                 DropdownMenuItem(
                   value: '${r['record_uid']}',
                   child: Text(
-                    '${r['party_name'] ?? r['party_uid']} · ${r['source_uid']}',
+                    '${ModuleFoundation.displayReference(r['party_name'], fallback: 'Account')} · ${ModuleFoundation.documentLabel(r)} · ${ModuleFoundation.rupees(ModuleFoundation.number(r['outstanding_paise'] ?? r['principal_paise']))}',
                     overflow: TextOverflow.ellipsis,
                   ),
                 ),

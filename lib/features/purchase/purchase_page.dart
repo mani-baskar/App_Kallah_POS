@@ -849,7 +849,7 @@ class _PurchasePageState extends State<PurchasePage> {
                       Row(
                         children: [
                           Text(
-                            '${pr['document_no'] ?? pr['record_uid']}',
+                            ModuleFoundation.documentLabel(pr, fallback: 'Purchase document'),
                             style: theme.textTheme.titleSmall?.copyWith(
                               fontWeight: FontWeight.w800,
                             ),
@@ -990,7 +990,7 @@ class _PurchasePageState extends State<PurchasePage> {
                                 Row(
                                   children: [
                                     Text(
-                                      '${o['document_no'] ?? o['record_uid']}',
+                                      ModuleFoundation.documentLabel(o, fallback: 'Purchase document'),
                                       style: theme.textTheme.titleSmall?.copyWith(
                                         fontWeight: FontWeight.w800,
                                       ),
@@ -1418,7 +1418,7 @@ class _PurchasePageState extends State<PurchasePage> {
                               Row(
                                 children: [
                                   Text(
-                                    '${h['source_kind']} · ${h['document_no'] ?? h['source_uid']}',
+                                    '${h['source_kind']} · ${ModuleFoundation.documentLabel(h, fallback: 'Purchase document')}',
                                     style: theme.textTheme.titleSmall?.copyWith(
                                       fontWeight: FontWeight.w700,
                                     ),

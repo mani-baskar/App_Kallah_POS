@@ -114,7 +114,7 @@ class BranchesSnapshot {
     for (final s in staff) {
       if ('${s['user_uid']}' == userUid) return '${s['full_name']}';
     }
-    return userUid;
+    return userUid.trim().isEmpty ? '' : 'Staff member';
   }
 
   List<ReadinessCheckItem> get readinessChecks => [

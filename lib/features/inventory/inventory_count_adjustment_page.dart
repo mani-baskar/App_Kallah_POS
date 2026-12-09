@@ -453,7 +453,7 @@ class _InventoryCountAdjustmentPageState
                    leading: Icon(Icons.pending_actions_outlined,
                        color: colors.primary),
                   title: Text(
-                    '${details['item_name'] ?? wi['source_uid']} · '
+                    '${details['item_name'] ?? 'Item'} · '
                     'Delta ${delta > 0 ? '+' : ''}${InventoryService.quantity(delta)}',
                   ),
                   subtitle: Text(

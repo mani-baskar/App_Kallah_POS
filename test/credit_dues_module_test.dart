@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'package:app_kallah_pos/core/common/module_foundation/module_foundation.dart';
 import 'package:app_kallah_pos/core/database/app_database.dart';
 import 'package:app_kallah_pos/features/credit_dues/credit_dues_service.dart';
+import 'package:app_kallah_pos/features/credit_dues/credit_dues_page.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
@@ -151,6 +153,31 @@ _seedCreditFixture({List<String>? disabledKeys, int actorUserId = 1}) async {
 }
 
 void main() {
+  testWidgets('Readable invoice selection still captures the original canonical sale', (tester) async {
+    final fx = await _seedCreditFixture();
+    const saleUid = 'abcdef0123456789abcdef0123456789';
+    await fx.raw.update('pos_sales', {'sale_uid': saleUid, 'sale_no': 'POS-A0001-abcdef'},
+      where: 'sale_id=?', whereArgs: [fx.saleId]);
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: CreditDuesPage(database: fx.db))));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Capture Due').first);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('BA0001'), findsWidgets);
+    expect(find.textContaining(saleUid), findsNothing);
+    await tester.tap(find.text('Capture'));
+    await tester.pumpAndSettle();
+    final obligations = await fx.raw.query('crd_obligations', where: 'branch_id=?', whereArgs: [fx.branchId]);
+    expect(obligations, hasLength(1));
+    expect(obligations.single['source_uid'], saleUid);
+    expect(obligations.single['principal_paise'], 100000);
+    expect(tester.takeException(), isNull);
+  });
+
+
   test('Credit & Dues full lifecycle covers all 7 submodules & 37 keys', () async {
     final fx = await _seedCreditFixture();
     final crd = CreditDuesService(fx.db);

@@ -134,7 +134,7 @@ class CustomersSnapshot {
     for (final c in customers) {
       if ('${c['party_uid']}' == partyUid) return '${c['party_name']}';
     }
-    return partyUid;
+    return partyUid.trim().isEmpty ? '' : 'Customer';
   }
 
   List<String> groupsForParty(String partyUid) {

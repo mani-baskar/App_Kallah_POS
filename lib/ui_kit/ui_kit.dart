@@ -11,6 +11,51 @@ export 'scrolling/vertical_scroll.dart';
 export 'sub_module_navigation.dart';
 export 'vertical_gallery.dart';
 
+/// Compact overview metrics sized from their local viewport, not an aspect ratio.
+class UiOverviewGrid extends StatelessWidget {
+  const UiOverviewGrid({super.key, required this.children});
+
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    if (children.isEmpty) return const SizedBox.shrink();
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final textScale = (MediaQuery.textScalerOf(context).scale(14) / 14)
+            .clamp(1.0, double.infinity)
+            .toDouble();
+        final width = constraints.maxWidth / textScale;
+        final columns =
+            (width >= 1400
+                    ? 5
+                    : width >= 1100
+                    ? 4
+                    : width >= 780
+                    ? 3
+                    : width >= 320
+                    ? 2
+                    : 1)
+                .clamp(1, children.length)
+                .toInt();
+        return GridView(
+          primary: false,
+          padding: EdgeInsets.zero,
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: columns,
+            mainAxisExtent: 148 * textScale,
+            mainAxisSpacing: 10,
+            crossAxisSpacing: 10,
+          ),
+          children: children,
+        );
+      },
+    );
+  }
+}
+
 /// Optional developer preview of all 14 styles.
 ///
 /// This page is NOT linked from KALLAH navigation or customer Layout settings.

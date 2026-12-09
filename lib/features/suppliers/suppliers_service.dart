@@ -122,14 +122,14 @@ class SuppliersSnapshot {
     for (final s in suppliers) {
       if ('${s['party_uid']}' == partyUid) return '${s['party_name']}';
     }
-    return partyUid;
+    return partyUid.trim().isEmpty ? '' : 'Supplier';
   }
 
   String itemName(String itemUid) {
     for (final i in items) {
       if ('${i['item_uid']}' == itemUid) return '${i['item_name']}';
     }
-    return itemUid;
+    return itemUid.trim().isEmpty ? '' : 'Item';
   }
 
   static int landedCostPaise(Map<String, Object?> offer) {

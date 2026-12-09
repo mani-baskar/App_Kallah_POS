@@ -1,3 +1,4 @@
+import '../../core/common/module_foundation/module_foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../../core/common/image_process/image_process_engine.dart';
@@ -92,7 +93,7 @@ class _InventoryReorderAlertsPageState
                   else
                     for (final step in handoff.openSteps)
                       Text(
-                        '· ${step['step_kind']} ${step['document_no'] ?? step['step_uid']} '
+                        '· ${step['step_kind']} ${ModuleFoundation.documentLabel(step, fallback: 'Stock transfer')} '
                         '(${step['state']}) · Qty ${InventoryService.quantity(InventoryService.number(step['qty_milli']))}',
                       ),
                 ],

@@ -159,7 +159,7 @@ class EmployeesSnapshot {
     for (final u in users) {
       if ('${u['user_uid']}' == userUid) return '${u['full_name']}';
     }
-    return userUid;
+    return userUid.trim().isEmpty ? '' : 'Staff member';
   }
 
   /// Remaining leave minutes for [userUid] = Accrued - Approved Requests.

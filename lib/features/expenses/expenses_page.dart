@@ -410,7 +410,6 @@ class _ExpensesPageState extends State<ExpensesPage> {
                 ],
               ),
               const Divider(height: 20),
-              _detailRow('Expense UID', '${e['expense_uid']}'),
               _detailRow('Cost Scope', 'OPERATING (Branch Expense)'),
               _detailRow('Ledger Status', '${e['status']}'),
               _detailRow(
@@ -599,13 +598,7 @@ class _ExpensesPageState extends State<ExpensesPage> {
             ),
           ),
           const SizedBox(height: 14),
-          GridView.count(
-            crossAxisCount: 2,
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            mainAxisSpacing: 10,
-            crossAxisSpacing: 10,
-            childAspectRatio: 1.48,
+          UiOverviewGrid(
             children: [
               if (p.can(ExpensesFunctionKeys.branchExpenseSummary))
                 _kpiTile(
@@ -761,7 +754,7 @@ class _ExpensesPageState extends State<ExpensesPage> {
             value,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: Theme.of(context).textTheme.titleMedium?.copyWith(
+            style: Theme.of(context).textTheme.headlineSmall?.copyWith(
               fontWeight: FontWeight.w800,
               color: tint,
             ),
