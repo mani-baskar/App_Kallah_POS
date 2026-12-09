@@ -3118,3 +3118,8 @@ they are not complete. Moto disconnected. Hosting/TST/PRD/Publish/.env/keys unto
 ## 2026-12-09 - Deployment Tracker
 
 Added branch-local [Deployment Tracker](<../Deployment Tracker.md>) and linked it from AGENT_RULES.md. Owner requested this documentation in all three POS/API environment branches. Future migrations require a pinned source/target comparison, Tamil/Tanglish per-file impact approval, one promotion commit per repo and actual owner command-output confirmation before the next layer. No features or hosting/database/device changes are performed by this documentation setup. The tracker records the verified DEV hosting handoff and still-unverified device/Windows acceptance separately; read its current ledger before proceeding.
+
+
+## 2026-12-09 - Preserved deployment testing checklist
+
+Added [Testing Check list](<../Testing Check list.md>) in this TST/Tst_v01 checkout, linked from Deployment Tracker and AGENT_RULES. Owner requested documentation in all three POS environment branches. Stable Test-ID revisions preserve old definitions/results; updated/new cases append at the end, unchanged regressions run first per layer, and every deployment gets fresh evidence/results. The starter catalogue indexes all 35 existing test suites plus live API/DB/session/System/Business/Infrastructure Sync, bidirectional/offline/pending/idempotency/isolation/media/device checks. Documentation setup is NOT_STARTED for runtime testing; no environment inherits another environment PASS. This change is four documentation files only; existing histories and application code are preserved. Tracker-ID: DOC-QA-20261209-POS-TST.

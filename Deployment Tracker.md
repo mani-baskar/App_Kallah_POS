@@ -1,5 +1,7 @@
 # Deployment Tracker
 
+Read [Testing Check list](<Testing Check list.md>) for preserved regression cases, new/updated test revisions and per-deployment POS/API/sync evidence. G1/G4/G5/G6 must link the applicable Run-ID; historical PASS does not verify a new build.
+
 AI entry rule: **`migrate`, `promote`, `deploy` sonnaal mudhalil PREVIEW_ONLY.** Current source/target compare panni Tamil/Tanglish impact report koduthu owner approval vaanganum. Approval varum varai target files, commits, pushes, hosting, SQL, app release/install execute panna koodathu. Read-only inspection allowed. Existing explicit approval-ai adhe scope-kku marubadi ketka vendam.
 
 ## 1. Branch / environment map
@@ -82,3 +84,10 @@ Repository: **mani-baskar/App_Kallah_POS**; this checkout: **TST / Tst_v01**. Le
 - Owner-supplied cPanel transcript (attachment `1cf8f09f-a0c7-4ff3-8e35-45471f5a1e4c`, `Pasted text.txt`) confirms DEV API `1516da6` deployed, regional table created, schema_max=11, API health/protected diagnostics/environment/DB/R2 checks and `DEV_DEPLOY_AND_MIGRATION_OK`. Earlier context saying this deployment is pending is historical; this evidence supersedes that status only.
 - DEV APK 1.3.9+15 built; owner reports app print OK. New feature A <-> hosting <-> B, offline recovery/custom-font delivery and exact installed-version acceptance remain unverified. Windows build blocked by PDFium dependency download. Do not infer full G5/G6 PASS from printing or hosting health.
 - This docs-only setup does **not** promote these features to TST/PRD and does not deploy anything. Historical sync tests do not prove current feature acceptance. Future promotion must resolve remaining DEV evidence, re-read all heads and obtain the scoped report approval.
+
+
+### 2026-12-09 - Testing Check list documentation checkpoint
+
+- Tracker-ID: DOC-QA-20261209-POS-TST; target base Tst_v01@f4d3240445a667d54740b34d827c9b0e65e71f45; documentation commit SELF:DOC-QA-20261209-POS-TST. Owner requested Testing Check list in all three POS branches; this approval is documentation-only.
+- Added [Testing Check list](<Testing Check list.md>): stable IDs/revisions, unchanged regressions before changed/new tests within each layer, API/DB/System/Business/Infrastructure Sync checks, append-only per-deployment results and evidence, and explicit failure/pending/acceptance status. G0..G6 and current approval requirements remain in force.
+- Documentation links/catalogue/scope/history preservation validated. No app/API implementation, promotion, build, hosting command, schema/data change or actual deployment testing is performed by this checkpoint.
