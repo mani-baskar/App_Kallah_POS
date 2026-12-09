@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb, TargetPlatform;
 import 'package:flutter/material.dart';
 
 import 'core/ui_item.dart';
@@ -117,10 +118,16 @@ class _UiSubModuleNavigationState<T> extends State<UiSubModuleNavigation<T>> {
     super.dispose();
   }
 
+  bool get _keepNavigationVisible =>
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.windows;
+
+  bool get _showNavigation => _keepNavigationVisible || _tabsVisible;
+
   void _restartIdleTimer() {
     _idleTimer?.cancel();
+    if (_keepNavigationVisible) return;
     _idleTimer = Timer(_idleDelay, () {
-      if (!mounted) return;
+      if (!mounted || _keepNavigationVisible) return;
       if (_draggingTab || _activePointers > 0) {
         _restartIdleTimer();
         return;
@@ -155,7 +162,7 @@ class _UiSubModuleNavigationState<T> extends State<UiSubModuleNavigation<T>> {
   // which cannot find a fourth or fifth tab until it has been built.
   void _scheduleActiveTabScroll({bool jump = false}) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !_tabsVisible || !_tabScrollController.hasClients) return;
+      if (!mounted || !_showNavigation || !_tabScrollController.hasClients) return;
       final items = _available;
       if (items.isEmpty || _selectedIndex >= items.length) return;
       final viewport = _tabScrollController.position.viewportDimension;
@@ -966,6 +973,9 @@ class _UiSubModuleNavigationState<T> extends State<UiSubModuleNavigation<T>> {
         onReorderStart: _beginTabDrag,
         onReorderEnd: _endTabDrag,
         itemCount: items.length,
+        // Exact extents avoid an underestimated initial scroll range when
+        // the selected last tab is wider than the lazily built earlier tabs.
+        itemExtentBuilder: (index, _) => _horizontalWidth(context, items[index]) + 8,
         onReorderItem: _reorder,
         proxyDecorator: (child, index, animation) =>
             Material(type: MaterialType.transparency, child: child),
@@ -1111,8 +1121,14 @@ class _UiSubModuleNavigationState<T> extends State<UiSubModuleNavigation<T>> {
                 duration: _slideDuration,
                 curve: Curves.easeInOutCubic,
                 alignment: Alignment.topCenter,
-                child: _tabsVisible
-                    ? _horizontalNavigation(items)
+                child: _showNavigation
+                    ? NotificationListener<ScrollMetricsNotification>(
+                        onNotification: (_) {
+                          _scheduleActiveTabScroll();
+                          return false;
+                        },
+                        child: _horizontalNavigation(items),
+                      )
                     : const SizedBox.shrink(),
               ),
               if (fillHeight)
@@ -1140,7 +1156,7 @@ class _UiSubModuleNavigationState<T> extends State<UiSubModuleNavigation<T>> {
                 duration: _slideDuration,
                 curve: Curves.easeInOutCubic,
                 alignment: Alignment.topCenter,
-                child: _tabsVisible
+                child: _showNavigation
                     ? SizedBox(height: 160, child: _verticalNavigation(items))
                     : const SizedBox.shrink(),
               ),
@@ -1160,7 +1176,7 @@ class _UiSubModuleNavigationState<T> extends State<UiSubModuleNavigation<T>> {
                 duration: _slideDuration,
                 curve: Curves.easeInOutCubic,
                 alignment: Alignment.centerLeft,
-                child: _tabsVisible
+                child: _showNavigation
                     ? SizedBox(
                         width: widget.navigationWidth,
                         height: widget.contentHeight,
@@ -1168,7 +1184,7 @@ class _UiSubModuleNavigationState<T> extends State<UiSubModuleNavigation<T>> {
                       )
                     : SizedBox(height: widget.contentHeight),
               ),
-              if (_tabsVisible) const VerticalDivider(width: 1),
+              if (_showNavigation) const VerticalDivider(width: 1),
               Expanded(child: _pages(items)),
             ],
           ),

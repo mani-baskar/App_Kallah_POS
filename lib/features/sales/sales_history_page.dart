@@ -1,3 +1,4 @@
+import '../../core/common/regional_name_service.dart';
 import 'package:flutter/material.dart';
 
 import '../../core/common/document_share/document_share_engine.dart';
@@ -95,6 +96,7 @@ class _SalesHistoryPageState extends State<SalesHistoryPage> {
               for (final row in snapshot.lines)
                 ReceiptLineItem(
                   name: row['item_name_snapshot'].toString(),
+                  regionalNamesSnapshot: row['regional_names_snapshot_json'] as String?,
                   qty: SalesService.qty(SalesService.integer(row['qty_milli'])),
                   rate: '${header.currencySymbol}${money(row['unit_price_paise'])}',
                   amount: '${header.currencySymbol}${money(row['line_total_paise'])}',
@@ -125,6 +127,7 @@ class _SalesHistoryPageState extends State<SalesHistoryPage> {
       }
 
       final bytes = await PrintEngine.tablePdf(
+        branding: header.branding,
         title: '${header.businessName} · INVOICE $shortCode',
         details: [
           if (header.subtitle != null) header.subtitle!,
@@ -135,7 +138,7 @@ class _SalesHistoryPageState extends State<SalesHistoryPage> {
         rows: [
           for (final row in snapshot.lines)
             [
-              row['item_name_snapshot'].toString(),
+              RegionalNameService.snapshotDisplay(row['item_name_snapshot'].toString(), row['regional_names_snapshot_json'] as String?, header.branding?.language ?? RegionalLanguage.tamil, header.branding?.nameMode ?? NameDisplayMode.english),
               SalesService.qty(SalesService.integer(row['qty_milli'])),
               money(row['unit_price_paise']),
               money(row['line_total_paise']),

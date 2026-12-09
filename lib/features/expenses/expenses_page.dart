@@ -10,6 +10,7 @@ import '../../core/common/dropdown_suggestion/dropdown_suggestion_engine.dart';
 import '../../core/common/image_process/image_process_engine.dart';
 import '../../core/common/module_foundation/module_foundation.dart';
 import '../../core/common/print/print_engine.dart';
+import '../../core/common/print/bill_printer_config.dart';
 import '../../core/database/app_database.dart';
 import '../../ui_kit/ui_kit.dart';
 import 'expenses_service.dart';
@@ -334,6 +335,7 @@ class _ExpensesPageState extends State<ExpensesPage> {
   Future<void> _printReport(ExpensesSnapshot data) async {
     try {
       final bytes = await PrintEngine.tablePdf(
+        branding: (await BillPrinterConfig.resolveBusinessHeader(widget.database)).branding,
         title: 'Operating Expenses Report · ${data.policy.branchName}',
         details: [
           'Total Recognized: ${ModuleFoundation.rupees(data.totalPaise)}',
@@ -408,7 +410,6 @@ class _ExpensesPageState extends State<ExpensesPage> {
                 ],
               ),
               const Divider(height: 20),
-              _detailRow('Expense UID', '${e['expense_uid']}'),
               _detailRow('Cost Scope', 'OPERATING (Branch Expense)'),
               _detailRow('Ledger Status', '${e['status']}'),
               _detailRow(
@@ -597,13 +598,7 @@ class _ExpensesPageState extends State<ExpensesPage> {
             ),
           ),
           const SizedBox(height: 14),
-          GridView.count(
-            crossAxisCount: 2,
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            mainAxisSpacing: 10,
-            crossAxisSpacing: 10,
-            childAspectRatio: 1.48,
+          UiOverviewGrid(
             children: [
               if (p.can(ExpensesFunctionKeys.branchExpenseSummary))
                 _kpiTile(
@@ -759,7 +754,7 @@ class _ExpensesPageState extends State<ExpensesPage> {
             value,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: Theme.of(context).textTheme.titleMedium?.copyWith(
+            style: Theme.of(context).textTheme.headlineSmall?.copyWith(
               fontWeight: FontWeight.w800,
               color: tint,
             ),

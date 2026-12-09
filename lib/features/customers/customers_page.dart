@@ -283,7 +283,7 @@ class _CustomersPageState extends State<CustomersPage> {
   Future<void> _reverseReward(Map<String, Object?> entry) async {
     final decision = await showModuleDecision(
       context,
-      title: 'Reverse ${entry['points_delta']} pts (${entry['source_uid']})',
+      title: 'Reverse ${entry['points_delta']} pts (${ModuleFoundation.documentLabel(entry, fallback: 'Reward')})',
       confirmLabel: 'Reverse Points',
       fieldLabel: 'Return / void bill reason *',
     );
@@ -602,16 +602,17 @@ class _CustomersPageState extends State<CustomersPage> {
                 end: Alignment.bottomRight,
               ),
               borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: cs.outlineVariant.withValues(alpha: 0.5)),
+              border: Border.all(
+                color: cs.outlineVariant.withValues(alpha: 0.5),
+              ),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
                   'Customers & Loyalty',
-                  style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                    fontWeight: FontWeight.w800,
-                  ),
+                  style: Theme.of(context).textTheme.titleLarge
+                      ?.copyWith(fontWeight: FontWeight.w800),
                 ),
                 const SizedBox(height: 2),
                 Text(
@@ -626,7 +627,10 @@ class _CustomersPageState extends State<CustomersPage> {
                     if (p.can(CustomersFunctionKeys.addCustomer))
                       FilledButton.icon(
                         onPressed: () => _openCustomerDialog(),
-                        icon: const Icon(Icons.person_add_alt_1_outlined, size: 18),
+                        icon: const Icon(
+                          Icons.person_add_alt_1_outlined,
+                          size: 18,
+                        ),
                         label: const Text('Add Customer'),
                       ),
                     if (p.can(CustomersFunctionKeys.createGroup))
@@ -638,13 +642,18 @@ class _CustomersPageState extends State<CustomersPage> {
                     if (p.can(CustomersFunctionKeys.earnPointsOnEligibleSale))
                       OutlinedButton.icon(
                         onPressed: () => _openEarnPointsDialog(data),
-                        icon: const Icon(Icons.card_giftcard_outlined, size: 18),
+                        icon: const Icon(
+                          Icons.card_giftcard_outlined,
+                          size: 18,
+                        ),
                         label: const Text('Award Points'),
                       ),
                     if (p.can(CustomersFunctionKeys.recordCustomerFeedback))
                       OutlinedButton.icon(
-                        onPressed: () =>
-                            _openInteractionDialog(data.customers, feedback: true),
+                        onPressed: () => _openInteractionDialog(
+                          data.customers,
+                          feedback: true,
+                        ),
                         icon: const Icon(Icons.star_outline, size: 18),
                         label: const Text('Feedback'),
                       ),
@@ -654,13 +663,7 @@ class _CustomersPageState extends State<CustomersPage> {
             ),
           ),
           const SizedBox(height: 14),
-          GridView.count(
-            crossAxisCount: 2,
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            mainAxisSpacing: 10,
-            crossAxisSpacing: 10,
-            childAspectRatio: 1.48,
+          UiOverviewGrid(
             children: [
               if (p.can(CustomersFunctionKeys.customerCount))
                 _kpiTile(
@@ -686,7 +689,8 @@ class _CustomersPageState extends State<CustomersPage> {
                 _kpiTile(
                   context,
                   title: 'Repeat Rate',
-                  value: '${data.repeatCustomerRatePct.toStringAsFixed(0)}%',
+                  value:
+                      '${data.repeatCustomerRatePct.toStringAsFixed(0)}%',
                   subtitle: 'Returning billed buyers',
                   icon: Icons.repeat_rounded,
                   tint: const Color(0xFF0369A1),
@@ -752,9 +756,8 @@ class _CustomersPageState extends State<CustomersPage> {
                   title,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                    fontWeight: FontWeight.w700,
-                  ),
+                  style: Theme.of(context).textTheme.labelMedium
+                      ?.copyWith(fontWeight: FontWeight.w700),
                 ),
               ),
             ],
@@ -763,10 +766,8 @@ class _CustomersPageState extends State<CustomersPage> {
             value,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: Theme.of(context).textTheme.titleMedium?.copyWith(
-              fontWeight: FontWeight.w800,
-              color: tint,
-            ),
+            style: Theme.of(context).textTheme.headlineSmall
+                ?.copyWith(fontWeight: FontWeight.w800, color: tint),
           ),
           Text(
             subtitle,
@@ -1145,7 +1146,7 @@ class _CustomersPageState extends State<CustomersPage> {
                       style: const TextStyle(fontWeight: FontWeight.w700),
                     ),
                     subtitle: Text(
-                      '$kind · Ref ${r['source_uid'] ?? ''}\n'
+                      '$kind · ${ModuleFoundation.documentLabel(r, fallback: 'Reward')}\n'
                       '${ModuleFoundation.formatDate(ModuleFoundation.number(r['event_ms']))}',
                     ),
                     isThreeLine: true,
@@ -1182,7 +1183,7 @@ class _CustomersPageState extends State<CustomersPage> {
           Card(
             child: ListTile(
               leading: const Icon(Icons.account_balance_wallet_outlined),
-              title: Text('${o['source_uid'] ?? o['record_uid']}'),
+              title: Text(ModuleFoundation.documentLabel(o)),
               subtitle: Text('State: ${o['state']}'),
               trailing: Text(
                 ModuleFoundation.rupees(

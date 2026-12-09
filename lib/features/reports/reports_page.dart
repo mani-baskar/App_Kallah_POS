@@ -7,6 +7,7 @@ import '../../core/common/controlling/controlling_engine.dart';
 import '../../core/common/document_share/document_share_engine.dart';
 import '../../core/common/module_foundation/module_foundation.dart';
 import '../../core/common/print/print_engine.dart';
+import '../../core/common/print/bill_printer_config.dart';
 import '../../core/database/app_database.dart';
 import '../../ui_kit/ui_kit.dart';
 import 'reports_service.dart';
@@ -389,6 +390,7 @@ class _ReportsPageState extends State<ReportsPage> {
           ],
       ];
       final bytes = await PrintEngine.tablePdf(
+        branding: (await BillPrinterConfig.resolveBusinessHeader(widget.database)).branding,
         title: '${p.branchName} · Reports (${data.period.label})',
         headers: const ['Metric', 'Value'],
         rows: rows,
@@ -1516,6 +1518,8 @@ class _ReportsPageState extends State<ReportsPage> {
               Builder(
                 builder: (_) {
                   final active = '${s['state']}'.toUpperCase() == 'ACTIVE';
+                  final savedReport = data.savedReports.where((r) => r['record_uid'] == s['source_uid']).firstOrNull;
+                  final reportName = ModuleFoundation.displayReference(savedReport?['name'], fallback: 'Scheduled report');
                   return Card(
                     margin: const EdgeInsets.only(bottom: 6),
                     child: ListTile(
@@ -1525,7 +1529,7 @@ class _ReportsPageState extends State<ReportsPage> {
                             ? Icons.event_repeat_outlined
                             : Icons.pause_circle_outline,
                       ),
-                      title: Text('${s['cadence']} · ${s['source_uid']}'),
+                      title: Text('$reportName · ${s['cadence']}'),
                       subtitle: Text('State: ${s['state']} · Local device run'),
                       trailing: TextButton(
                         onPressed: () async {

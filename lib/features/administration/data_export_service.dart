@@ -1,3 +1,5 @@
+import '../../core/common/regional_name_service.dart';
+import '../../core/common/sync/sync_policy.dart';
 import 'dart:convert';
 import 'dart:isolate';
 import 'dart:typed_data';
@@ -65,14 +67,14 @@ class DataExportService {
           'notes',
         ],
         '03_CATEGORIES_UNITS': List<String>.unmodifiable(
-          DataImportService.onboardingMasterColumns.map(
+          {...DataImportService.onboardingMasterColumns, ...DataImportService.regionalColumns}.map(
             (c) => {'row_action', 'record_type', 'display_name'}.contains(c)
                 ? '$c*'
                 : c,
           ),
         ),
         '04_PRODUCTS_PRICING': List<String>.unmodifiable(
-          DataImportService.onboardingProductColumns.map(
+          {...DataImportService.onboardingProductColumns, ...DataImportService.regionalColumns}.map(
             (c) =>
                 {
                   'row_action',
@@ -116,6 +118,8 @@ class DataExportService {
           'active_status',
           'existing_customer_code',
           'notes',
+          'regional_name',
+          'regional_language',
         ],
         '07_SUPPLIERS': const [
           'row_action*',
@@ -131,6 +135,8 @@ class DataExportService {
           'active_status',
           'existing_supplier_code',
           'notes',
+          'regional_name',
+          'regional_language',
         ],
         '08_OPENING_DUES': const [
           'row_action*',
@@ -573,9 +579,23 @@ class _ExportReader {
     ];
   }
 
+  Future<List<Map<String, Object?>>>? _regionalRows;
+  Future<Map<String, Object?>> regional(RegionalEntity entity, String uid, String name) async {
+    final settings = await db.query('app_settings', columns: ['value_json'],
+      where: "scope_type='BRANCH' AND scope_uid=? AND setting_key='admin.business.receipt_template' AND deleted_at_ms IS NULL",
+      whereArgs: [await _branchUid()], limit: 1);
+    final language = settings.isEmpty ? 'ta' : json(settings.single['value_json'])['regional_language'] ?? 'ta';
+    final rows = await (_regionalRows ??= db.query('mst_regional_names',
+      where: 'tenant_uid=? AND branch_id=? AND deleted_at_ms IS NULL', whereArgs: [tenant, branchId]));
+    final hash = KallahCrypto.sha256Hex(utf8.encode(name.trim()));
+    final row = rows.where((r) => r['entity_type']==entity.code && r['entity_uid']==uid &&
+      r['regional_language']==language && r['source_name_hash']==hash).firstOrNull;
+    return row == null ? {} : {'regional_name':row['regional_name'],'regional_language':language};
+  }
+
   Future<List<Map<String, Object?>>> masters() async {
     final categories = await db.rawQuery(
-      '''SELECT c.category_code,c.name,c.is_active,p.name AS parent_name
+      '''SELECT c.category_uid,c.category_code,c.name,c.is_active,p.name AS parent_name
       FROM mst_categories c LEFT JOIN mst_categories p ON p.category_id=c.parent_category_id AND p.tenant_uid=c.tenant_uid AND p.deleted_at_ms IS NULL
       WHERE c.tenant_uid=? AND c.deleted_at_ms IS NULL ORDER BY c.sort_order,c.category_code''',
       [tenant],
@@ -589,6 +609,7 @@ class _ExportReader {
     return [
       for (final r in categories)
         row({
+          ...await regional(RegionalEntity.category, r['category_uid'] as String, r['name'] as String),
           'record_type': 'CATEGORY',
           'display_name': r['name'],
           'parent_category_name': r['parent_name'],
@@ -609,7 +630,7 @@ class _ExportReader {
 
   Future<List<Map<String, Object?>>> products() async {
     final rows = await db.rawQuery(
-      '''SELECT i.item_code,i.item_name,i.item_type,i.barcode,i.description,i.is_active,
+      '''SELECT i.item_uid,i.item_code,i.item_name,i.item_type,i.barcode,i.description,i.is_active,
       u.unit_name,c.name AS category_name,bi.selling_price_paise,bi.cost_price_paise,bi.reorder_level_milli,bi.is_available
       FROM mst_branch_items bi JOIN mst_items i ON i.item_id=bi.item_id AND i.tenant_uid=?
       JOIN mst_units u ON u.unit_id=i.unit_id AND u.deleted_at_ms IS NULL
@@ -620,6 +641,7 @@ class _ExportReader {
     return [
       for (final r in rows)
         row({
+          ...await regional(RegionalEntity.product, r['item_uid'] as String, r['item_name'] as String),
           'product_name': r['item_name'],
           'product_type': r['item_type'],
           'category_name': r['category_name'],
@@ -695,6 +717,7 @@ class _ExportReader {
     return [
       for (final r in rows)
         row({
+          ...await regional(side=='CUSTOMER' ? RegionalEntity.customer : RegionalEntity.supplier, r['party_uid'] as String, r['party_name'] as String),
           side == 'CUSTOMER' ? 'customer_name' : 'supplier_name':
               r['party_name'],
           'phone_e164': r['phone'],

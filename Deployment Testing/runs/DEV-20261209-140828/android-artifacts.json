@@ -1,0 +1,18 @@
+{
+  "observed_at": "2026-12-09T14:25:23.011304+05:30",
+  "build_source": "750e7f8",
+  "devices": {
+    "emulator-5554": {
+      "pid": 14058,
+      "package": "com.dnatechy.kallahpos.dev",
+      "apk_sha256": "5d0541db7a0ff3b20bde1ee8cd62fd25165142d93acfcf987d05766eca1105d5",
+      "in_place_update": true
+    },
+    "emulator-5556": {
+      "pid": 14054,
+      "package": "com.dnatechy.kallahpos.dev",
+      "apk_sha256": "5d0541db7a0ff3b20bde1ee8cd62fd25165142d93acfcf987d05766eca1105d5",
+      "in_place_update": true
+    }
+  }
+}

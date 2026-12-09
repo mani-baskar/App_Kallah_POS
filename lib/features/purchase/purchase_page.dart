@@ -1,3 +1,4 @@
+import '../../core/common/regional_name_service.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -5,6 +6,9 @@ import 'package:flutter/material.dart';
 import '../../core/common/app_data_provider.dart';
 import '../../core/common/controlling/controlling_engine.dart';
 import '../../core/common/module_foundation/module_foundation.dart';
+import '../../core/common/print/bill_printer_config.dart';
+import '../../core/common/print/printer_models.dart';
+import '../../core/common/print/printer_service.dart';
 import '../../core/database/app_database.dart';
 import '../../ui_kit/ui_kit.dart';
 import 'purchase_service.dart';
@@ -845,7 +849,7 @@ class _PurchasePageState extends State<PurchasePage> {
                       Row(
                         children: [
                           Text(
-                            '${pr['document_no'] ?? pr['record_uid']}',
+                            ModuleFoundation.documentLabel(pr, fallback: 'Purchase document'),
                             style: theme.textTheme.titleSmall?.copyWith(
                               fontWeight: FontWeight.w800,
                             ),
@@ -986,7 +990,7 @@ class _PurchasePageState extends State<PurchasePage> {
                                 Row(
                                   children: [
                                     Text(
-                                      '${o['document_no'] ?? o['record_uid']}',
+                                      ModuleFoundation.documentLabel(o, fallback: 'Purchase document'),
                                       style: theme.textTheme.titleSmall?.copyWith(
                                         fontWeight: FontWeight.w800,
                                       ),
@@ -1414,7 +1418,7 @@ class _PurchasePageState extends State<PurchasePage> {
                               Row(
                                 children: [
                                   Text(
-                                    '${h['source_kind']} · ${h['document_no'] ?? h['source_uid']}',
+                                    '${h['source_kind']} · ${ModuleFoundation.documentLabel(h, fallback: 'Purchase document')}',
                                     style: theme.textTheme.titleSmall?.copyWith(
                                       fontWeight: FontWeight.w700,
                                     ),
@@ -1441,6 +1445,90 @@ class _PurchasePageState extends State<PurchasePage> {
         ],
       ],
     );
+  }
+
+  Future<void> _printInvoice(Map<String, Object?> row) async {
+    try {
+      final snapshot = await _service.invoiceForOutput(
+        ModuleFoundation.number(row['purchase_id']),
+      );
+      final invoice = snapshot.invoice;
+      final charges = snapshot.lines.fold<int>(0,
+        (sum, line) => sum + ModuleFoundation.number(line['tax_paise']));
+      final settings = await BillPrinterConfig.load(database: widget.database);
+      final header = await BillPrinterConfig.resolveBusinessHeader(
+        widget.database,
+      );
+      final submitted = await PrinterService.printDocument(
+        layout: settings.activeLayout,
+        defaults: settings.profiles,
+        branding: header.branding,
+        name: 'Purchase_${invoice['purchase_no']}',
+        authorize: _service.authorizeInvoiceOutput,
+        template: const PrintTemplate(
+          title: 'Purchase Invoice',
+          headerFields: {
+            'business': '',
+            'reference': 'Invoice',
+            'supplier': 'Supplier',
+            'status': 'Status',
+            'date': 'Date',
+          },
+          columns: [
+            PrintColumn('item', 'Item', weight: 3),
+            PrintColumn('qty', 'Qty', weight: 1.25, right: true),
+            PrintColumn('rate', 'Rate', weight: 2, right: true),
+            PrintColumn('amount', 'Amount', weight: 2, right: true),
+          ],
+          footerFields: {'charges': 'Additional charges', 'total': 'Total'},
+        ),
+        data: PrintDocumentData(
+          fields: {
+            'business': header.businessName,
+            'reference': '${invoice['purchase_no']}',
+            'supplier': '${invoice['supplier_name'] ?? 'Supplier'}',
+            'status': '${invoice['status']}',
+            'date': ModuleFoundation.formatDate(
+              ModuleFoundation.number(invoice['created_at_ms']),
+            ),
+            'total': ModuleFoundation.rupees(
+              ModuleFoundation.number(invoice['total_paise']),
+            ),
+            if (charges > 0) 'charges': ModuleFoundation.rupees(charges),
+          },
+          rows: [
+            for (final line in snapshot.lines)
+              {
+                'item': RegionalNameService.snapshotDisplay('${line['item_name'] ?? 'Item'}', line['regional_names_snapshot_json'] as String?, header.branding?.language ?? RegionalLanguage.tamil, header.branding?.nameMode ?? NameDisplayMode.english),
+                'qty': (ModuleFoundation.number(line['qty_milli']) / 1000)
+                    .toStringAsFixed(3),
+                'rate': (ModuleFoundation.number(line['unit_cost_paise']) / 100)
+                    .toStringAsFixed(2),
+                'amount':
+                    ((ModuleFoundation.number(line['line_total_paise']) -
+                        ModuleFoundation.number(line['tax_paise'])) / 100)
+                        .toStringAsFixed(2),
+              },
+          ],
+        ),
+      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              submitted
+                  ? 'Purchase invoice sent to printer.'
+                  : 'Print cancelled.',
+            ),
+          ),
+        );
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('$error')));
+      }
+    }
   }
 
   Widget _buildInvoiceCard(
@@ -1523,6 +1611,10 @@ class _PurchasePageState extends State<PurchasePage> {
                         ],
                       ),
                     ),
+                    if (p.canAny([PurchaseFunctionKeys.supplierInvoiceHistory,
+                        PurchaseFunctionKeys.historyOpen]))
+                      IconButton(onPressed: () => _printInvoice(r),
+                        tooltip: 'Print purchase invoice', icon: const Icon(Icons.print_outlined)),
                     Text(
                       ModuleFoundation.rupees(
                         ModuleFoundation.number(r['total_paise']),

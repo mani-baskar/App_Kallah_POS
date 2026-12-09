@@ -1,0 +1,2344 @@
+{
+  "run_id": "DEV-20261209-133322-01-import",
+  "acceptance": "BLOCKED",
+  "promotion_allowed": false,
+  "local_regression": {
+    "framework_completed": false,
+    "framework_success": null,
+    "status": "INCOMPLETE",
+    "totals": {
+      "PASS": 352,
+      "FAIL": 22,
+      "INCOMPLETE": 1
+    },
+    "tests": [
+      {
+        "suite": "test/administration_module_test.dart",
+        "name": "Receipt picker selects a design, saves branch branding and returns from printer console",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/assets_module_test.dart",
+        "name": "Assets full lifecycle covers all 7 submodules & 40 canonical keys",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/assets_module_test.dart",
+        "name": "Assets fail-closed feature gating blocks disabled canonical keys",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/branches_module_test.dart",
+        "name": "Branches full lifecycle covers all 6 submodules & 18 canonical keys",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/assets_module_test.dart",
+        "name": "Non-supervisor employee enforces Assets role boundaries",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/branches_module_test.dart",
+        "name": "Branches fail-closed feature gating blocks disabled keys even for OWNER",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/cash_module_test.dart",
+        "name": "Presentation preserves business references and hides opaque identities",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/cash_module_test.dart",
+        "name": "Cash document labels never join a sale from another branch",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/branches_module_test.dart",
+        "name": "Non-supervisor employee can log inbound/discrepancy & request transfer but is blocked from supervisor config/approvals",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/cash_module_test.dart",
+        "name": "Cash Handling full lifecycle covers all 7 submodules & 38 keys",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/common_engines_test.dart",
+        "name": "Code formats validate checksums and generate printable labels",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/cash_module_test.dart",
+        "name": "Cash Handling enforces fail-closed feature gating even for Owner",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/common_engines_test.dart",
+        "name": "Invalid replacement preserves image and distinct UIDs have distinct media",
+        "status": "FAIL"
+      },
+      {
+        "suite": "test/credit_dues_module_test.dart",
+        "name": "Readable invoice selection still captures the original canonical sale",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/cash_module_test.dart",
+        "name": "Employee role cannot execute supervisor-only payouts or overrides",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/common_engines_test.dart",
+        "name": "Shared writes use real schema and parent denial overrides explicit grants",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/cash_module_test.dart",
+        "name": "Cash Overview renders compact responsive KPI cards and includes POS cash sales",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/common_engines_test.dart",
+        "name": "Relationship and expense registries match the approved owner catalog",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/common_engines_test.dart",
+        "name": "Customer lifecycle, corrections and denied reads stay branch scoped",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/customers_module_test.dart",
+        "name": "Customers full lifecycle covers all 7 submodules & 27 keys",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/common_engines_test.dart",
+        "name": "Supplier offers validate parents, dates, composite permissions and credit owner gates",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/customers_module_test.dart",
+        "name": "Customers enforces search-only redaction & fail-closed feature gating",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/common_engines_test.dart",
+        "name": "Expense draft, independent approval and recognition never confirm a payment",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/customers_module_test.dart",
+        "name": "Employee role cannot execute supervisor-only merge, rules, or point corrections",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/dashboard_module_test.dart",
+        "name": "DashboardFunctionKeys covers all 9 unique canonical keys",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/dashboard_module_test.dart",
+        "name": "DashboardService computes accurate Profit Preview, Payment Pie & Attention signals",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/common_engines_test.dart",
+        "name": "Selected replica domains use v7 columns and reject cross-branch mutation",
+        "status": "FAIL"
+      },
+      {
+        "suite": "test/credit_dues_module_test.dart",
+        "name": "Credit & Dues full lifecycle covers all 7 submodules & 37 keys",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/common_engines_test.dart",
+        "name": "Remaining six operational registries match the approved owner catalog",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/common_engines_test.dart",
+        "name": "Branches stays read-only for current branch and Cash enforces sealed-count variance review",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/dashboard_module_test.dart",
+        "name": "Dashboard feature keys enforce fail-closed gating even on Primary OWNER",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/device_data_request_engine_test.dart",
+        "name": "Scoped device diagnostic is read-only and rejects expired or unapproved commands",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/common_engines_test.dart",
+        "name": "Employees enforces branch roster, attendance pairs, leave overlap and independent payroll finalize",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/credit_dues_module_test.dart",
+        "name": "Credit & Dues fail-closed feature gating blocks disabled keys even for OWNER",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/credit_dues_module_test.dart",
+        "name": "Non-supervisor employee can log reminders/requests but is blocked from supervisor approvals & write-offs",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/device_data_request_engine_test.dart",
+        "name": "Pinned Ed25519 write lease verifies Python-signed token and enables customer pilot commit",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/common_engines_test.dart",
+        "name": "Purchase PO -> GRN inspect adds stock once -> Invoice approval creates Credit payable",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/dashboard_module_test.dart",
+        "name": "DashboardQuickAccessPage renders grid, large_cards, compact and Customize with zero overflow on 360px mobile",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/employees_module_test.dart",
+        "name": "Employees full lifecycle covers all 7 submodules & 34 keys",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/credit_dues_module_test.dart",
+        "name": "Legacy disabled 1-part credit feature row does not block explicitly enabled canonical 3-part keys",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/common_engines_test.dart",
+        "name": "Returns quote -> approve -> sellable restock & Credit preserves principal across allocations",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/employees_module_test.dart",
+        "name": "Employees fail-closed feature gating blocks disabled keys even for OWNER",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/common_engines_test.dart",
+        "name": "Six operational replica domains enforce v7 dialects, scope and posted immutability",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/employees_module_test.dart",
+        "name": "Non-supervisor employee can act on self only and is blocked from supervisor actions",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/expenses_module_test.dart",
+        "name": "Expenses full lifecycle covers all 7 submodules & 25 keys",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/common_engines_test.dart",
+        "name": "Remaining six operational registries match the approved owner catalog",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/common_engines_test.dart",
+        "name": "Branches stays read-only for current branch and Cash enforces sealed-count variance review",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/common_engines_test.dart",
+        "name": "Employees enforces branch roster, attendance pairs, leave overlap and independent payroll finalize",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/expenses_module_test.dart",
+        "name": "Expenses enforces fail-closed feature gating even for Owner",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/common_engines_test.dart",
+        "name": "Purchase PO -> GRN inspect adds stock once -> Invoice approval creates Credit payable",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/inventory_module_test.dart",
+        "name": "Common regional names retain scoped offline commands and immutable print snapshots",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/expenses_module_test.dart",
+        "name": "Employee role can submit claims & drafts but cannot approve or recognize claims",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/common_engines_test.dart",
+        "name": "Returns quote -> approve -> sellable restock & Credit preserves principal across allocations",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/inventory_module_test.dart",
+        "name": "Regional suggestions cache by branch and language; offline/quota never replace names",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/dashboard_module_test.dart",
+        "name": "DashboardPage live SQLite flow renders Privacy Guard, Attention Strip, Profit Preview, Payment Pie & Drilldowns",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/inventory_products_redesign_test.dart",
+        "name": "ProductSocialCaptionPromptBuilder generates platform captions and composes price/availability",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/inventory_products_redesign_test.dart",
+        "name": "InventoryProductsPage filters Active/Inactive/All + dynamic category pills and opens full-page detail",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/inventory_module_test.dart",
+        "name": "canonical InventoryFunctionKeys covers all 37 unique keys",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/inventory_module_test.dart",
+        "name": "stock balance uses fixed milli units, precision checks and exact ratios",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/common_engines_test.dart",
+        "name": "Six operational replica domains enforce v7 dialects, scope and posted immutability",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/inventory_module_test.dart",
+        "name": "branch stock and low alerts exclude unpriced tenant products",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/inventory_module_test.dart",
+        "name": "SQLCipher control-first gating: device lock, expired lease, granular feature deny, and plan quota",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/inventory_module_test.dart",
+        "name": "Full 37-function offline workflow + Device A -> Device B v2 sync with zero v1 double-capture",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/media_sync_engine_test.dart",
+        "name": "Custom Tamil fonts survive offline restart and transfer both ways as original files",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/administration_module_test.dart",
+        "name": "Offline receipt setting and command commit atomically and survive a closed session",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/inventory_module_test.dart",
+        "name": "overview displays current stock KPIs and respects permission filtering",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/media_sync_engine_test.dart",
+        "name": "Corrupt pending font never blocks unrelated photo uploads",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/media_sync_engine_test.dart",
+        "name": "Multi-device original-only sync, Device B replacement, local history, and R2 delete safety",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/administration_module_test.dart",
+        "name": "Receipt design round trips between branch replicas and preserves older settings",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/media_sync_engine_test.dart",
+        "name": "Legacy kallah_media/<kind>/<uid>/original.<ext> folder auto-migrates and syncs to other devices",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/media_sync_engine_test.dart",
+        "name": "Fetch Online Photos searches server catalog and saves original locally for offline use",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/media_sync_engine_test.dart",
+        "name": "MediaBackupBundle exports and restores encrypted DB together with all local photos",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/administration_module_test.dart",
+        "name": "Receipt keeps complete cached design until replacement logo is available",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/inventory_module_test.dart",
+        "name": "alerts suggest a top-up without recording a purchase",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/media_sync_engine_test.dart",
+        "name": "EntityImagePickerField displays Fetch Online Photos and switches local Recommended history",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/inventory_products_redesign_test.dart",
+        "name": "Feature keys hide restricted controls (Add, Lookup, Price, Instagram, WhatsApp, Edit)",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/inventory_module_test.dart",
+        "name": "auto-generates sequential CAT/PRD/UNT codes, sort_order, and blocks silent overwrite",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/administration_module_test.dart",
+        "name": "Custom receipt fonts preserve pending designs and reject wrong hashes, branches and permissions",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/inventory_products_redesign_test.dart",
+        "name": "Instagram share sheet copies AI caption prompt to clipboard",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/inventory_products_redesign_test.dart",
+        "name": "CategorySocialCaptionPromptBuilder generates platform prompt and composes item count/highlights",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/inventory_products_redesign_test.dart",
+        "name": "InventoryCategoriesUnitsPage renders HD grid, frozen controls, and opens full-page Category detail",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/administration_module_test.dart",
+        "name": "Receipt design writes require owner or manager receipt permission",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/menu_style_test.dart",
+        "name": "Menu style IDs and unknown preference fallback preserve premium UI",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/inventory_products_redesign_test.dart",
+        "name": "EntityImagePromptBuilder generates dedicated Unit of Measure prompt",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/menu_style_test.dart",
+        "name": "Menu preference is independent of existing theme and shortcuts",
+        "status": "FAIL"
+      },
+      {
+        "suite": "test/menu_style_test.dart",
+        "name": "Layout selects Classic and restores Premium Curve navigation",
+        "status": "FAIL"
+      },
+      {
+        "suite": "test/notification_engine_test.dart",
+        "name": "duplicate, persistent receipt and branch isolation",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/administration_module_test.dart",
+        "name": "Onboarding export uses template sheets and local scoped values",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/notification_engine_test.dart",
+        "name": "schedule, expiry, role, feature, mandatory and action",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/notification_engine_test.dart",
+        "name": "native schedule is deduplicated, retained on normal dispose and cancelled",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/notification_engine_test.dart",
+        "name": "native tap is scoped, read and does not execute business action",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/notification_native_adapter_test.dart",
+        "name": "OS text and click token are generic",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/administration_module_test.dart",
+        "name": "Onboarding export denies disabled feature and employee without business reads",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/notification_engine_test.dart",
+        "name": "denied native permission keeps local entry and no native dispatch",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/administration_module_test.dart",
+        "name": "Import Owner authorization reuses roster without legacy cache and denies revoked devices",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/notification_engine_test.dart",
+        "name": "authoritative system projection and preferences persist",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/orders_module_test.dart",
+        "name": "OrdersFunctionKeys covers all 28 unique canonical keys",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/orders_module_test.dart",
+        "name": "full Orders lifecycle: tables, reservations, dine-in/delivery/instructions, KOT, waiter, transfer, merge, billing & history",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/administration_module_test.dart",
+        "name": "Onboarding works offline with devices-only limits",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/media_sync_engine_test.dart",
+        "name": "EntityImagePickerField requires valid entity name before opening unified Edit Image dialog",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/media_sync_engine_test.dart",
+        "name": "EntityImagePromptBuilder uses bottom-right Text 1 alignment and adapts per entityKind",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/media_sync_engine_test.dart",
+        "name": "Unified Edit Image dialog defaults Text 1 to product name and copies prompt to clipboard",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/administration_module_test.dart",
+        "name": "Onboarding works offline with no row-cap snapshot",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/print_engine_test.dart",
+        "name": "Every regional script renders offline and saved names honor branch print mode",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/orders_module_test.dart",
+        "name": "fail-closed gating blocks disabled Orders canonical keys",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/orders_redesign_test.dart",
+        "name": "OrdersService.shortOrderCode formats sale_id into memorable 5-char O0001 code",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/orders_redesign_test.dart",
+        "name": "OrdersService.shortOrderCode caps large sale_id to at most 5 characters",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/administration_module_test.dart",
+        "name": "Onboarding enforces explicit SQLite caps atomically and permits updates at capacity",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/orders_redesign_test.dart",
+        "name": "OrdersService.shortOrderCode falls back to displayDocCode when sale_id is missing",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/print_engine_test.dart",
+        "name": "Bundled receipt fonts validate and reject malformed or legacy Tamil input",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/print_engine_test.dart",
+        "name": "Font selections render distinct glyphs and concurrent documents keep their own fonts",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/purchase_module_test.dart",
+        "name": "PurchaseFunctionKeys covers all 20 unique canonical keys",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/purchase_module_test.dart",
+        "name": "full Purchase lifecycle: PR, PO amend/cancel, partial GRN, invoice additional charges, approval history & FK integrity",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/administration_module_test.dart",
+        "name": "Legacy CSV uses optional local caps and retains duplicate updates offline",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/print_engine_test.dart",
+        "name": "Every English and Tamil combination prints on narrow and sheet layouts",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/release_channel_test.dart",
+        "name": "License input uses the branch prefix and accepts existing full keys",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/administration_module_test.dart",
+        "name": "Regional import columns keep preview atomic and export saved common names",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/release_channel_test.dart",
+        "name": "Activation binds only to the branch URL and restores without a request",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/reports_module_test.dart",
+        "name": "ReportsFunctionKeys covers all 23 unique canonical keys",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/reports_module_test.dart",
+        "name": "full cross-module Reports analytics, pivots, definitions, schedules, CSV & FK check",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/administration_module_test.dart",
+        "name": "Onboarding preview rolls back, typed import repeats safely and failures stay atomic",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/purchase_module_test.dart",
+        "name": "fail-closed feature gating and non-supervisor boundaries on Purchase",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/returns_module_test.dart",
+        "name": "ReturnsService helpers shortReturnCode formats memorable max-5-char code",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/returns_module_test.dart",
+        "name": "ReturnsService helpers calculateExchangeDifference computes upgrade, equal & refund delta",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/returns_module_test.dart",
+        "name": "Returns & Refunds end-to-end lifecycle Partial return -> Owner approve -> SELLABLE restock -> Cash + UPI refund & cap guard -> Exchange -> Damaged supplier return & dispatch",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/administration_module_test.dart",
+        "name": "Onboarding UPSERT reuses the existing unit code without duplicate PCS records",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/reports_module_test.dart",
+        "name": "fail-closed gating and non-supervisor payroll privacy masking in Reports",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/administration_module_test.dart",
+        "name": "Onboarding SKIP reuses the existing unit code without duplicate PCS records",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sales_billing_test.dart",
+        "name": "paise and thousandths avoid floating point money quantities",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sales_billing_test.dart",
+        "name": "historical sales template validates CSV without writing a DB",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sales_billing_test.dart",
+        "name": "drafts are not counted as sales or credit balances",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sales_billing_test.dart",
+        "name": "sales overview only displays branch snapshot KPIs",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/reports_module_test.dart",
+        "name": "ReportsPage renders all 7 submodules cleanly on mobile width",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/administration_module_test.dart",
+        "name": "Onboarding SKIP unit_symbol resolves duplicate Cup names by code",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sales_redesign_test.dart",
+        "name": "Customer pricing long press updates totals and clears on walk-in",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sales_billing_test.dart",
+        "name": "quotation page renders empty branch state cleanly",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sales_billing_test.dart",
+        "name": "New Bill workspace renders split pane, SQLite catalog, cart math, and mobile max-4 grid selector",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/administration_module_test.dart",
+        "name": "Onboarding SKIP existing_code resolves duplicate Cup names by code",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/secret_db_service_test.dart",
+        "name": "Secret Console reuses SQLCipher, audits master CRUD, soft-deletes and exports",
+        "status": "FAIL"
+      },
+      {
+        "suite": "test/secret_db_service_test.dart",
+        "name": "Secret Console auto-closes at 30 seconds idle and returns Home",
+        "status": "FAIL"
+      },
+      {
+        "suite": "test/administration_module_test.dart",
+        "name": "Onboarding SKIP rejects no alias without partial writes",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/administration_module_test.dart",
+        "name": "Onboarding SKIP rejects missing code without partial writes",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sales_billing_test.dart",
+        "name": "New Bill grid column popup offers up to 8 columns on desktop layout",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sales_billing_test.dart",
+        "name": "End-to-end SQLite checkout: Hold, Cash (drawer link), UPI (pending -> confirm), and Credit (receivable -> collect)",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sales_redesign_test.dart",
+        "name": "shortBillCode & shortDocCode always return memorable max-5-char codes",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sales_redesign_test.dart",
+        "name": "Multi-device short codes prefix A, B, C across bills, drafts, quotes, orders, returns, and shifts",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/administration_module_test.dart",
+        "name": "Onboarding SKIP rejects unknown code without partial writes",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sales_redesign_test.dart",
+        "name": "decodeQuotationNote parses itemized JSON lines and plain legacy text",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sales_redesign_test.dart",
+        "name": "SalesQuotationBuilderPage adds catalog products and computes live total",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/secret_recovery_test.dart",
+        "name": "A renewed license is checked online using the existing registration",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sales_redesign_test.dart",
+        "name": "SalesNewBillPage pre-fills cart items & customer from initialQuotation",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/secret_recovery_test.dart",
+        "name": "Lost refresh reply reuses its secure request after app restart",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/secret_recovery_test.dart",
+        "name": "Registered refresh proofs match the API Python contract vector",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/secret_recovery_test.dart",
+        "name": "Status validation and background sync retain the newest rotated token",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/secret_recovery_test.dart",
+        "name": "Concurrent sync readers share one token rotation",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/administration_module_test.dart",
+        "name": "Onboarding SKIP rejects different unit without partial writes",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/secret_recovery_test.dart",
+        "name": "HTML gateway failure retains a valid offline lease",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/secret_recovery_test.dart",
+        "name": "Late rejection reuses the current rotation without replaying refresh",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/secret_recovery_test.dart",
+        "name": "Revoked session stays rejected and the queue permits fresh activation",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/secret_recovery_test.dart",
+        "name": "Gateway failure cannot extend an expired offline lease",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/secret_recovery_test.dart",
+        "name": "Recovery requests OTP with saved identity without refreshing login",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/secret_recovery_test.dart",
+        "name": "Recovery OTP verification uses the same installation and no refresh",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/secret_recovery_test.dart",
+        "name": "Rejected recovery OTP is never accepted locally",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/secret_recovery_test.dart",
+        "name": "Missing saved token or installation denies recovery before network",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/secret_recovery_test.dart",
+        "name": "Expired cached license cannot open Secret Access when renewal fails",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/secret_recovery_test.dart",
+        "name": "Fresh re-activation validation ignores stale expired/revoked stored session",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/administration_module_test.dart",
+        "name": "Onboarding SKIP rejects inactive unit without partial writes",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/administration_module_test.dart",
+        "name": "Onboarding SKIP rejects duplicate aliases without partial writes",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/speech_to_text_engine_test.dart",
+        "name": "normalization preserves Tamil and applies explicit corrections",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/speech_to_text_engine_test.dart",
+        "name": "ranking prefers exact, then prefix and alias; keeps distinct IDs",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/speech_to_text_engine_test.dart",
+        "name": "fuzzy Tamil spelling and empty query",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/speech_to_text_engine_test.dart",
+        "name": "silence stops after speech and 1 second of silence",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/speech_to_text_engine_test.dart",
+        "name": "WAV header and samples correspond to captured PCM",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/speech_to_text_engine_test.dart",
+        "name": "training scope rejects path traversal",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/speech_to_text_engine_test.dart",
+        "name": "five voice test products resolve from their Tamil names",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/speech_to_text_engine_test.dart",
+        "name": "preferred microphone selector skips VB-Audio and Stereo Mix virtual loopbacks",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sales_billing_test.dart",
+        "name": "Customer pricing v9 migration preserves encrypted bills and defaults",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/print_engine_test.dart",
+        "name": "Branch typography serializes only small references and survives asset copies",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/print_engine_test.dart",
+        "name": "Dark receipt logo follows alpha with a thin white contour",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/print_engine_test.dart",
+        "name": "Logo preparation preserves light headers and image proportions",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/print_engine_test.dart",
+        "name": "Four branch designs render sales and purchase on all supported papers",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/administration_module_test.dart",
+        "name": "Onboarding category reference CAT016 preserves SKIP masters",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sales_billing_test.dart",
+        "name": "SalesFunctionKeys covers all 27 unique keys and enforces fail-closed gating",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/administration_module_test.dart",
+        "name": "Onboarding category reference no code preserves SKIP masters",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/print_engine_test.dart",
+        "name": "Purchase invoice four-column table fits the narrow 58mm printer",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/print_engine_test.dart",
+        "name": "Branded narrow receipt wraps long Tamil names and footer without overflow",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/print_engine_test.dart",
+        "name": "Layout selects matching physical queue instead of first queue",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/print_engine_test.dart",
+        "name": "Network profile validates and round trips",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/print_engine_test.dart",
+        "name": "USB ESC/POS profile validates VID:PID and round trips JSON",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/print_engine_test.dart",
+        "name": "Bluetooth ESC/POS profile validates MAC and round trips JSON",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/print_engine_test.dart",
+        "name": "ESC/POS raster packs opaque black, ignores transparent pixel",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/print_engine_test.dart",
+        "name": "ESC/POS autoCut appends feed + GS V 1 cut and round trips in profile",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/print_engine_test.dart",
+        "name": "Custom printer dots round trip and rasterize without fractional scaling",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/print_engine_test.dart",
+        "name": "Edited Bluetooth dots save and invalid dots cannot overwrite the profile",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sub_module_navigation_test.dart",
+        "name": "Windows keeps navigation visible while idle and scrolling: sub_compact_pills",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sqlite_system_sync_test.dart",
+        "name": "LOCAL DEV transport rejects hosted identity and cannot escape to hosting",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sqlite_system_sync_test.dart",
+        "name": "Write leases tolerate small signed clock drift and reject unsafe claims",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sqlite_system_sync_test.dart",
+        "name": "APPLIED graph receipts clear only unchanged owned bill rows",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/administration_module_test.dart",
+        "name": "Onboarding category reference DEMO preserves SKIP masters",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sqlite_system_sync_test.dart",
+        "name": "Typed v2 edits stay dirty through offline replay and acknowledge the current version",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/suppliers_module_test.dart",
+        "name": "Suppliers full lifecycle covers all 7 submodules & 25 keys",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/administration_module_test.dart",
+        "name": "Onboarding category reference unknown code preserves SKIP masters",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sqlite_system_sync_test.dart",
+        "name": "Active page polls every two seconds while media remains in flight",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sub_module_navigation_test.dart",
+        "name": "Windows keeps navigation visible while idle and scrolling: sub_vertical_pills",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sub_module_navigation_test.dart",
+        "name": "Overview cards stay compact and readable at Size(1920.0, 1080.0) / 1.0",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sub_module_navigation_test.dart",
+        "name": "Overview cards stay compact and readable at Size(1024.0, 768.0) / 1.0",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/suppliers_module_test.dart",
+        "name": "Suppliers enforces rate redaction & fail-closed feature gating",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sub_module_navigation_test.dart",
+        "name": "Overview cards stay compact and readable at Size(390.0, 844.0) / 1.0",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sub_module_navigation_test.dart",
+        "name": "Overview cards stay compact and readable at Size(390.0, 844.0) / 1.8",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sub_module_navigation_test.dart",
+        "name": "Compact pills justify the full width without icons or extra height",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/suppliers_module_test.dart",
+        "name": "Employee role cannot approve inbound supplier catalog proposals",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/administration_module_test.dart",
+        "name": "Onboarding category reference different category preserves SKIP masters",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sub_module_navigation_test.dart",
+        "name": "Compact pills show full selected long label at text scale 1.0",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sub_module_navigation_test.dart",
+        "name": "Compact pills show full selected long label at text scale 1.8",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sub_module_navigation_test.dart",
+        "name": "Compact pill slides between tabs and follows a content swipe",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/print_engine_test.dart",
+        "name": "Generic supplier and purchase templates render at 4-inch width",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/print_engine_test.dart",
+        "name": "PrintEngine classifies Thermal, Canon Color, and Virtual PDF printers",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/print_engine_test.dart",
+        "name": "PrintEngine builds valid Thermal 58mm, Thermal 80mm, A4 and A5 Color PDFs",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sub_module_navigation_test.dart",
+        "name": "Compact pill follows theme colors and ignores item accent colors",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/print_engine_test.dart",
+        "name": "PrintEngine.tablePdf handles infinite thermal roll page format safely",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/print_engine_test.dart",
+        "name": "TestPage exposes Print Test button and renders PrintTestView",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/administration_module_test.dart",
+        "name": "Onboarding category reference inactive category preserves SKIP masters",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sub_module_navigation_test.dart",
+        "name": "sub-module styles have 18 stable unique IDs and preserve old styles",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sub_module_navigation_test.dart",
+        "name": "portrait card has a large top icon: sub_segmented_cards",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sub_module_navigation_test.dart",
+        "name": "portrait card has a large top icon: sub_glass_cards",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sub_module_navigation_test.dart",
+        "name": "full poster with overlaid text: sub_cinematic_poster",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sub_module_navigation_test.dart",
+        "name": "full poster with overlaid text: sub_center_headline_poster",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sub_module_navigation_test.dart",
+        "name": "full poster with overlaid text: sub_editorial_strip_poster",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sub_module_navigation_test.dart",
+        "name": "renders module navigator sub_pill_tabs",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sub_module_navigation_test.dart",
+        "name": "renders module navigator sub_segmented_cards",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sub_module_navigation_test.dart",
+        "name": "renders module navigator sub_icon_label_tabs",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sub_module_navigation_test.dart",
+        "name": "renders module navigator sub_underlined_tabs",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sub_module_navigation_test.dart",
+        "name": "renders module navigator sub_glass_cards",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sub_module_navigation_test.dart",
+        "name": "renders module navigator sub_compact_chips",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sub_module_navigation_test.dart",
+        "name": "renders module navigator sub_feature_cards",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/print_engine_test.dart",
+        "name": "PrintTestView lets user switch between Thermal and Canon Color printers",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sub_module_navigation_test.dart",
+        "name": "renders module navigator sub_vertical_pills",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sub_module_navigation_test.dart",
+        "name": "renders module navigator sub_icon_rail",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/administration_module_test.dart",
+        "name": "Onboarding SKIP fails atomically when its referenced local unit is absent",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/ui_kit_vertical_scroll_test.dart",
+        "name": "vertical style registry has 14 stable unique IDs",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sub_module_navigation_test.dart",
+        "name": "renders module navigator sub_stacked_cards",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/ui_kit_vertical_scroll_test.dart",
+        "name": "renders icon-first vertical style: vertical_circle_outline",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sub_module_navigation_test.dart",
+        "name": "renders module navigator sub_accordion",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sub_module_navigation_test.dart",
+        "name": "renders module navigator sub_stepped",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sub_module_navigation_test.dart",
+        "name": "renders module navigator sub_category_tiles",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/print_engine_test.dart",
+        "name": "PrintTestView shows connected Android USB OTG printer and grants selection",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sub_module_navigation_test.dart",
+        "name": "renders module navigator sub_hybrid_cards",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sub_module_navigation_test.dart",
+        "name": "renders module navigator sub_cinematic_poster",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sub_module_navigation_test.dart",
+        "name": "renders module navigator sub_center_headline_poster",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sub_module_navigation_test.dart",
+        "name": "renders module navigator sub_editorial_strip_poster",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sub_module_navigation_test.dart",
+        "name": "renders module navigator sub_compact_pills",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sub_module_navigation_test.dart",
+        "name": "Template 04 shows full Administration titles without fixed-width cutoff",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sub_module_navigation_test.dart",
+        "name": "Template 04 scrolls complete last title into narrow viewport",
+        "status": "FAIL"
+      },
+      {
+        "suite": "test/print_engine_test.dart",
+        "name": "PrintTestView shows paired Android Bluetooth printer and allows selection",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/administration_module_test.dart",
+        "name": "Onboarding reuses unique local product names across SKU changes and rejects ambiguous names",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sub_module_navigation_test.dart",
+        "name": "tab selection changes the matching existing content page",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/ui_kit_vertical_scroll_test.dart",
+        "name": "renders icon-first vertical style: vertical_rounded_tiles",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/print_engine_test.dart",
+        "name": "BillPrinterConfig persists auto-print toggle & builds business-branded PDF without KALLAH text",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sub_module_navigation_test.dart",
+        "name": "swiping a content page updates the selected sub-module",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/ui_kit_vertical_scroll_test.dart",
+        "name": "renders icon-first vertical style: vertical_premium_cards",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/print_engine_test.dart",
+        "name": "Option B ESC/POS rasterizer maps 58/80/102mm 1:1 and rejects light halo pixels",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/print_engine_test.dart",
+        "name": "Thermal receipt strips per-line currency symbols and supports Tamil + English + numbers",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sub_module_navigation_test.dart",
+        "name": "disabled sub-module is absent from navigation",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/ui_kit_vertical_scroll_test.dart",
+        "name": "renders icon-first vertical style: vertical_pill_chips",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sub_module_navigation_test.dart",
+        "name": "horizontal reorder preserves pinned Overview and active ID",
+        "status": "FAIL"
+      },
+      {
+        "suite": "test/ui_kit_vertical_scroll_test.dart",
+        "name": "renders icon-first vertical style: vertical_image_badge_tiles",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/ui_kit_vertical_scroll_test.dart",
+        "name": "renders icon-first vertical style: vertical_minimal_tiles",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sub_module_navigation_test.dart",
+        "name": "vertical reorder leaves Overview first and preserves item IDs",
+        "status": "FAIL"
+      },
+      {
+        "suite": "test/ui_kit_vertical_scroll_test.dart",
+        "name": "renders icon-first vertical style: vertical_gradient_cards",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/ui_kit_vertical_scroll_test.dart",
+        "name": "renders icon-first vertical style: vertical_soft_glass_chips",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/ui_kit_vertical_scroll_test.dart",
+        "name": "renders icon-first vertical style: vertical_circular_filled_avatars",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sub_module_navigation_test.dart",
+        "name": "accordion navigation remains reorderable",
+        "status": "FAIL"
+      },
+      {
+        "suite": "test/ui_kit_vertical_scroll_test.dart",
+        "name": "renders icon-first vertical style: vertical_editorial_mini_cards",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/ui_kit_vertical_scroll_test.dart",
+        "name": "renders icon-first vertical style: vertical_ticket_promo_cards",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sub_module_navigation_test.dart",
+        "name": "reorder can be disabled without losing normal navigation",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/ui_kit_vertical_scroll_test.dart",
+        "name": "renders icon-first vertical style: vertical_double_layer_cards",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/ui_kit_vertical_scroll_test.dart",
+        "name": "renders icon-first vertical style: vertical_icon_top_squares",
+        "status": "FAIL"
+      },
+      {
+        "suite": "test/sub_module_navigation_test.dart",
+        "name": "incoming order always pins Overview at index zero",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sub_module_navigation_test.dart",
+        "name": "long-press cannot drag pinned Overview",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sub_module_navigation_test.dart",
+        "name": "active distant tab automatically scrolls into view: sub_pill_tabs",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/administration_module_test.dart",
+        "name": "Legacy inventory import receives one v2 command per saved record",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sub_module_navigation_test.dart",
+        "name": "active distant tab automatically scrolls into view: sub_cinematic_poster",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/ui_kit_vertical_scroll_test.dart",
+        "name": "renders icon-first vertical style: vertical_mixed_media_cards",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/ui_kit_vertical_scroll_test.dart",
+        "name": "tap exposes original typed item to parent",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sub_module_navigation_test.dart",
+        "name": "active distant tab automatically scrolls into view: sub_vertical_pills",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sqlite_system_sync_test.dart",
+        "name": "DEV, TST and PRD lease verifiers use their pinned public-key defaults",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sqlite_system_sync_test.dart",
+        "name": "Common activation binds and restores dev only",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/administration_module_test.dart",
+        "name": "Administration full lifecycle covers all 7 submodules & 49 canonical keys",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sqlite_system_sync_test.dart",
+        "name": "Common activation binds and restores tst only",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sqlite_system_sync_test.dart",
+        "name": "LP maps to the PRD mount without making a production request",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sqlite_system_sync_test.dart",
+        "name": "Canonical upload waits for explicit server graph negotiation",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sub_module_navigation_test.dart",
+        "name": "tabs hide after five idle seconds, swipe reveals: sub_pill_tabs",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sqlite_system_sync_test.dart",
+        "name": "Canonical capture freezes saved facts and binds immutable replay",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sub_module_navigation_test.dart",
+        "name": "tabs hide after five idle seconds, swipe reveals: sub_vertical_pills",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sub_module_navigation_test.dart",
+        "name": "content button restarts five-second idle countdown",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/ui_kit_vertical_scroll_test.dart",
+        "name": "disabled item cannot be tapped",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sub_module_navigation_test.dart",
+        "name": "vertical content scroll reveals an auto-hidden tab strip",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/ui_kit_vertical_scroll_test.dart",
+        "name": "long press can reorder and notify parent",
+        "status": "FAIL"
+      },
+      {
+        "suite": "test/sub_module_navigation_test.dart",
+        "name": "bounded module content expands when the strip slides up",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sub_module_navigation_test.dart",
+        "name": "common Test page swaps its three previews in place",
+        "status": "FAIL"
+      },
+      {
+        "suite": "test/sqlite_system_sync_test.dart",
+        "name": "Cash and credit capture actual writes and reject untracked mutations",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/ui_kit_vertical_scroll_test.dart",
+        "name": "non-reorderable mode still scrolls and taps",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/ui_kit_vertical_scroll_test.dart",
+        "name": "new parent list snapshot replaces old order",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/ui_kit_vertical_scroll_test.dart",
+        "name": "developer gallery keeps one active vertical list",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/voice_model_engine_test.dart",
+        "name": "VoiceDsp trims silence, applies noise cancel, and extracts MFCC+Delta",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sqlite_system_sync_test.dart",
+        "name": "Canonical graphs apply atomically with portable cash parents",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/voice_model_engine_test.dart",
+        "name": "VoiceModelStore trains incrementally (existing + new) and matches via DTW",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sqlite_system_sync_test.dart",
+        "name": "Repeated offline edits reserve revisions without advancing pull identity",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/voice_model_engine_test.dart",
+        "name": "Hybrid neural partial-phrase matches \"aavin paal\" against trained \"aavin paal 100 ml\"",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/administration_module_test.dart",
+        "name": "Administration fail-closed gating blocks disabled keys without cascading crashes",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/voice_model_engine_test.dart",
+        "name": "VoiceModelStore syncPendingToR2 uploads pending WAV clips and trained model",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/administration_module_test.dart",
+        "name": "Employee on non-owner device enforces strict Administration role boundaries",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sqlite_system_sync_test.dart",
+        "name": "System Sync retains TLS failure without rejecting activation",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sqlite_system_sync_test.dart",
+        "name": "Legacy sync counts retain history and expose unresolved branch work",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sqlite_system_sync_test.dart",
+        "name": "Backend transport renews a rejected token once with the same command body",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sqlite_system_sync_test.dart",
+        "name": "Backend transport stops repeated auth rejection and rejects changed scope",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sqlite_system_sync_test.dart",
+        "name": "Compatibility reports schema mismatch and clears stale negotiation",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/widget_test.dart",
+        "name": "Activation page requests all four required credentials",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sqlite_system_sync_test.dart",
+        "name": "Recovery hydrates customers without acknowledging incomplete invoices",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sqlite_system_sync_test.dart",
+        "name": "Signed recovery rejects changed content and mismatched metadata",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sqlite_system_sync_test.dart",
+        "name": "Session notification access uses the real branch scoped schema",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sqlite_system_sync_test.dart",
+        "name": "ActivationSession retains the authenticated user identity",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sqlite_system_sync_test.dart",
+        "name": "Policy inventory, durable replay and independent scoped checkpoints",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sqlite_system_sync_test.dart",
+        "name": "SQLite v6 to v7 migration renames tables and preserves queued references",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/widget_test.dart",
+        "name": "AppDatabase uses SQLCipher and rejects a wrong per-device key",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/widget_test.dart",
+        "name": "15-module UI loads with bottom navigation and layout",
+        "status": "FAIL"
+      },
+      {
+        "suite": "test/sqlite_system_sync_test.dart",
+        "name": "Invalid limits roll back the roster and catalog in the same system snapshot",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sqlite_system_sync_test.dart",
+        "name": "Device-to-user assignment and plan limits stay in scoped local SQLite",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sqlite_system_sync_test.dart",
+        "name": "Authoritative catalog removes obsolete rows and preserves flags and IDs",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/widget_test.dart",
+        "name": "More About identifies KALLAH POS developer and support",
+        "status": "FAIL"
+      },
+      {
+        "suite": "test/widget_test.dart",
+        "name": "Header notifications open the animated right drawer and Help opens Test Page",
+        "status": "FAIL"
+      },
+      {
+        "suite": "test/sqlite_system_sync_test.dart",
+        "name": "Catalog reparenting handles duplicates and preserves other branch controls",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sqlite_system_sync_test.dart",
+        "name": "Exact catalog cache refetches old installations and advances only after commit",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/widget_test.dart",
+        "name": "Added themes apply one dark and three light palettes",
+        "status": "FAIL"
+      },
+      {
+        "suite": "test/sqlite_system_sync_test.dart",
+        "name": "SQLite module title, order and visibility survive catalog refresh",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sqlite_system_sync_test.dart",
+        "name": "New Hosting Credit group and denied feature appear in real SQLite",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/widget_test.dart",
+        "name": "Shared main header uses selected-theme gradient on mobile and desktop",
+        "status": "FAIL"
+      },
+      {
+        "suite": "test/sqlite_system_sync_test.dart",
+        "name": "Old version 4 device rows upgrade without being deleted",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/widget_test.dart",
+        "name": "Dashboard Quick Access preferences stay isolated by branch and user",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/widget_test.dart",
+        "name": "Dashboard has the two approved submodules in a fixed order",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sqlite_system_sync_test.dart",
+        "name": "R2 app update check populates notice, downloads APK and invokes Android installer",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/widget_test.dart",
+        "name": "Dashboard reads three periods and KPI values from JSON",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sqlite_system_sync_test.dart",
+        "name": "Windows R2 app update checks platform=windows, verifies SHA-256 and invokes Windows installer",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sqlite_system_sync_test.dart",
+        "name": "SystemNoticeBar renders Update button for R2 app update notices",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/widget_test.dart",
+        "name": "Redesigned dashboard keeps sourced KPIs and trend selection",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/widget_test.dart",
+        "name": "Dashboard KPI icon sizes remain readable on mobile",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/widget_test.dart",
+        "name": "KPI cards show title first, icon and value second, description last",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/widget_test.dart",
+        "name": "Dashboard keeps KPI & Trends hidden until authentication",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/widget_test.dart",
+        "name": "Dashboard privacy unlocks after OS authentication and hides after 30 seconds",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sqlite_system_sync_test.dart",
+        "name": "Module.submodule catalog flags expose only enabled tabs",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sqlite_system_sync_test.dart",
+        "name": "Hosting tenant_name is cached without adding a table or PUSH event",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/widget_test.dart",
+        "name": "Failed or cancelled dashboard authentication stays hidden",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sqlite_system_sync_test.dart",
+        "name": "Activation + SystemSyncEngine populates all expected SQLite tables even if write lease is rejected",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/widget_test.dart",
+        "name": "Dashboard privacy hides immediately on app background or screen lock",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sqlite_system_sync_test.dart",
+        "name": "AdministrationService enforces all 49 keys, Owner Device Management, dynamic quota, settings, exports, encrypted backups, and cache cleanup",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/widget_test.dart",
+        "name": "Dashboard screen activity restarts the 30-second privacy idle timer",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/widget_test.dart",
+        "name": "Common provider reads modules, business and dashboard data",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sqlite_system_sync_test.dart",
+        "name": "AdministrationPage uses compact text pills with 7 fixed tabs and navigates cleanly",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/widget_test.dart",
+        "name": "Premium drawer preserves active modules, footer, and exit confirmation",
+        "status": "FAIL"
+      },
+      {
+        "suite": "test/widget_test.dart",
+        "name": "Windows starts expanded and tablet sidebar keeps manual themed toggles",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sqlite_system_sync_test.dart",
+        "name": "SystemSyncEngine persists owner_device_id and branch_settings without generating PUSH events",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sqlite_system_sync_test.dart",
+        "name": "AdministrationService.restoreEncryptedBackup safely restores SQLCipher snapshot and logs audit",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sqlite_system_sync_test.dart",
+        "name": "Business Sync v2 BranchSettingsDomainAdapter and WorkItemsDomainAdapter apply changes cleanly",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/sqlite_system_sync_test.dart",
+        "name": "POS enforces Single vs Multiple Owner Device Policy and fail-closed canonical write permissions",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/widget_test.dart",
+        "name": "More drawer KALLAH POS triggers only on 15 consecutive taps",
+        "status": "FAIL"
+      },
+      {
+        "suite": "test/widget_test.dart",
+        "name": "Secret Page opens only after the OTP verifier accepts the code",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/widget_test.dart",
+        "name": "Wrong OTP or unavailable internet never opens Secret Page",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/widget_test.dart",
+        "name": "SQLite outbox and inbound PULL are atomic and do not echo",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/widget_test.dart",
+        "name": "System notice is under header and each notice can be closed",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/widget_test.dart",
+        "name": "System Sync indicator appears only while the request runs",
+        "status": "FAIL"
+      },
+      {
+        "suite": "test/widget_test.dart",
+        "name": "Server system catalog is applied without creating a new PUSH",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/widget_test.dart",
+        "name": "System Sync populates real org_devices, org_users and assignments",
+        "status": "PASS"
+      },
+      {
+        "suite": "test/widget_test.dart",
+        "name": "SQLite menu label and disable state are reflected in the drawer",
+        "status": "FAIL"
+      },
+      {
+        "suite": "test/secret_db_service_test.dart",
+        "name": "SQLite records render as a two-axis scrollable table with Edit first",
+        "status": "INCOMPLETE"
+      },
+      {
+        "suite": "test/widget_test.dart",
+        "name": "Administration uses compact text pills with seven fixed pages",
+        "status": "PASS"
+      }
+    ],
+    "process_exit_code": null,
+    "raw_log_sha256": "2e47fd34775ea104000fc6ae89f60299134cbadc06389f9644a03bce7a96bf4c",
+    "unobserved_suites": [],
+    "full_baseline_requested": true
+  },
+  "cases": [
+    {
+      "id": "FL-01",
+      "revision": 1,
+      "status": "NOT_STARTED",
+      "required_platforms": [
+        "Android A",
+        "Android B",
+        "Windows W",
+        "API/DB"
+      ],
+      "note": "Local suite evidence alone does not establish live case acceptance"
+    },
+    {
+      "id": "FL-02",
+      "revision": 1,
+      "status": "NOT_STARTED",
+      "required_platforms": [
+        "Android A",
+        "Android B",
+        "Windows W",
+        "API/DB"
+      ],
+      "note": "Local suite evidence alone does not establish live case acceptance"
+    },
+    {
+      "id": "FL-03",
+      "revision": 1,
+      "status": "NOT_STARTED",
+      "required_platforms": [
+        "Android A",
+        "Android B",
+        "Windows W",
+        "API/DB"
+      ],
+      "note": "Local suite evidence alone does not establish live case acceptance"
+    },
+    {
+      "id": "FL-04",
+      "revision": 1,
+      "status": "NOT_STARTED",
+      "required_platforms": [
+        "Android A",
+        "Android B",
+        "Windows W",
+        "API/DB"
+      ],
+      "note": "Local suite evidence alone does not establish live case acceptance"
+    },
+    {
+      "id": "FL-05",
+      "revision": 1,
+      "status": "NOT_STARTED",
+      "required_platforms": [
+        "Android",
+        "Windows"
+      ],
+      "note": "Local suite evidence alone does not establish live case acceptance"
+    },
+    {
+      "id": "FL-06",
+      "revision": 1,
+      "status": "NOT_STARTED",
+      "required_platforms": [
+        "Android A",
+        "Android B",
+        "Windows W",
+        "API/DB"
+      ],
+      "note": "Local suite evidence alone does not establish live case acceptance"
+    },
+    {
+      "id": "FL-07",
+      "revision": 1,
+      "status": "NOT_STARTED",
+      "required_platforms": [
+        "Android A",
+        "Android B",
+        "Windows W",
+        "API/DB"
+      ],
+      "note": "Local suite evidence alone does not establish live case acceptance"
+    },
+    {
+      "id": "FL-08",
+      "revision": 1,
+      "status": "NOT_STARTED",
+      "required_platforms": [
+        "Android A",
+        "Android B",
+        "Windows W",
+        "API/DB"
+      ],
+      "note": "Local suite evidence alone does not establish live case acceptance"
+    },
+    {
+      "id": "FL-09",
+      "revision": 1,
+      "status": "NOT_STARTED",
+      "required_platforms": [
+        "Android",
+        "Windows"
+      ],
+      "note": "Local suite evidence alone does not establish live case acceptance"
+    },
+    {
+      "id": "FL-10",
+      "revision": 1,
+      "status": "NOT_STARTED",
+      "required_platforms": [
+        "Android",
+        "Windows"
+      ],
+      "note": "Local suite evidence alone does not establish live case acceptance"
+    },
+    {
+      "id": "FL-11",
+      "revision": 1,
+      "status": "NOT_STARTED",
+      "required_platforms": [
+        "Android",
+        "Windows"
+      ],
+      "note": "Local suite evidence alone does not establish live case acceptance"
+    },
+    {
+      "id": "FL-12",
+      "revision": 1,
+      "status": "NOT_STARTED",
+      "required_platforms": [
+        "Android",
+        "Windows"
+      ],
+      "note": "Local suite evidence alone does not establish live case acceptance"
+    },
+    {
+      "id": "FL-13",
+      "revision": 1,
+      "status": "NOT_STARTED",
+      "required_platforms": [
+        "Android",
+        "Windows"
+      ],
+      "note": "Local suite evidence alone does not establish live case acceptance"
+    },
+    {
+      "id": "FL-14",
+      "revision": 1,
+      "status": "NOT_STARTED",
+      "required_platforms": [
+        "Android",
+        "Windows"
+      ],
+      "note": "Local suite evidence alone does not establish live case acceptance"
+    },
+    {
+      "id": "FL-15",
+      "revision": 1,
+      "status": "NOT_STARTED",
+      "required_platforms": [
+        "Android",
+        "Windows"
+      ],
+      "note": "Local suite evidence alone does not establish live case acceptance"
+    },
+    {
+      "id": "FL-16",
+      "revision": 1,
+      "status": "NOT_STARTED",
+      "required_platforms": [
+        "Android",
+        "Windows"
+      ],
+      "note": "Local suite evidence alone does not establish live case acceptance"
+    },
+    {
+      "id": "FL-17",
+      "revision": 1,
+      "status": "NOT_STARTED",
+      "required_platforms": [
+        "Android",
+        "Windows"
+      ],
+      "note": "Local suite evidence alone does not establish live case acceptance"
+    },
+    {
+      "id": "FL-18",
+      "revision": 1,
+      "status": "NOT_STARTED",
+      "required_platforms": [
+        "Android",
+        "Windows"
+      ],
+      "note": "Local suite evidence alone does not establish live case acceptance"
+    },
+    {
+      "id": "FL-19",
+      "revision": 1,
+      "status": "NOT_STARTED",
+      "required_platforms": [
+        "Android",
+        "Windows"
+      ],
+      "note": "Local suite evidence alone does not establish live case acceptance"
+    },
+    {
+      "id": "FL-20",
+      "revision": 1,
+      "status": "NOT_STARTED",
+      "required_platforms": [
+        "Android",
+        "Windows"
+      ],
+      "note": "Local suite evidence alone does not establish live case acceptance"
+    },
+    {
+      "id": "FL-21",
+      "revision": 1,
+      "status": "NOT_STARTED",
+      "required_platforms": [
+        "Android",
+        "Windows"
+      ],
+      "note": "Local suite evidence alone does not establish live case acceptance"
+    },
+    {
+      "id": "FL-22",
+      "revision": 1,
+      "status": "NOT_STARTED",
+      "required_platforms": [
+        "Android",
+        "Windows"
+      ],
+      "note": "Local suite evidence alone does not establish live case acceptance"
+    },
+    {
+      "id": "FL-23",
+      "revision": 1,
+      "status": "NOT_STARTED",
+      "required_platforms": [
+        "Android",
+        "Windows"
+      ],
+      "note": "Local suite evidence alone does not establish live case acceptance"
+    },
+    {
+      "id": "FL-24",
+      "revision": 1,
+      "status": "NOT_STARTED",
+      "required_platforms": [
+        "Android",
+        "Windows"
+      ],
+      "note": "Local suite evidence alone does not establish live case acceptance"
+    },
+    {
+      "id": "FL-25",
+      "revision": 1,
+      "status": "NOT_STARTED",
+      "required_platforms": [
+        "Android",
+        "Windows"
+      ],
+      "note": "Local suite evidence alone does not establish live case acceptance"
+    },
+    {
+      "id": "FL-26",
+      "revision": 1,
+      "status": "NOT_STARTED",
+      "required_platforms": [
+        "Android",
+        "Windows"
+      ],
+      "note": "Local suite evidence alone does not establish live case acceptance"
+    },
+    {
+      "id": "FL-27",
+      "revision": 1,
+      "status": "NOT_STARTED",
+      "required_platforms": [
+        "Android",
+        "Windows"
+      ],
+      "note": "Local suite evidence alone does not establish live case acceptance"
+    },
+    {
+      "id": "FL-28",
+      "revision": 1,
+      "status": "NOT_STARTED",
+      "required_platforms": [
+        "Android A",
+        "Android B",
+        "Windows W",
+        "API/DB"
+      ],
+      "note": "Local suite evidence alone does not establish live case acceptance"
+    },
+    {
+      "id": "FL-29",
+      "revision": 1,
+      "status": "NOT_STARTED",
+      "required_platforms": [
+        "Android A",
+        "Android B",
+        "Windows W",
+        "API/DB"
+      ],
+      "note": "Local suite evidence alone does not establish live case acceptance"
+    },
+    {
+      "id": "FL-30",
+      "revision": 1,
+      "status": "NOT_STARTED",
+      "required_platforms": [
+        "Android A",
+        "Android B",
+        "Windows W",
+        "API/DB"
+      ],
+      "note": "Local suite evidence alone does not establish live case acceptance"
+    },
+    {
+      "id": "FL-31",
+      "revision": 1,
+      "status": "NOT_STARTED",
+      "required_platforms": [
+        "Android A",
+        "Android B",
+        "Windows W",
+        "API/DB"
+      ],
+      "note": "Local suite evidence alone does not establish live case acceptance"
+    },
+    {
+      "id": "FL-32",
+      "revision": 1,
+      "status": "NOT_STARTED",
+      "required_platforms": [
+        "Android A",
+        "Android B",
+        "Windows W",
+        "API/DB"
+      ],
+      "note": "Local suite evidence alone does not establish live case acceptance"
+    },
+    {
+      "id": "FL-33",
+      "revision": 1,
+      "status": "NOT_STARTED",
+      "required_platforms": [
+        "Android A",
+        "Android B",
+        "Windows W",
+        "API/DB"
+      ],
+      "note": "Local suite evidence alone does not establish live case acceptance"
+    },
+    {
+      "id": "FL-34",
+      "revision": 1,
+      "status": "NOT_STARTED",
+      "required_platforms": [
+        "Android A",
+        "Android B",
+        "Windows W",
+        "API/DB"
+      ],
+      "note": "Local suite evidence alone does not establish live case acceptance"
+    },
+    {
+      "id": "FL-35",
+      "revision": 1,
+      "status": "NOT_STARTED",
+      "required_platforms": [
+        "Android A",
+        "Android B",
+        "Windows W",
+        "API/DB"
+      ],
+      "note": "Local suite evidence alone does not establish live case acceptance"
+    },
+    {
+      "id": "FL-36",
+      "revision": 1,
+      "status": "NOT_STARTED",
+      "required_platforms": [
+        "Android A",
+        "Android B",
+        "Windows W",
+        "API/DB"
+      ],
+      "note": "Local suite evidence alone does not establish live case acceptance"
+    },
+    {
+      "id": "FL-37",
+      "revision": 1,
+      "status": "NOT_STARTED",
+      "required_platforms": [
+        "Android A",
+        "Android B",
+        "Windows W",
+        "API/DB"
+      ],
+      "note": "Local suite evidence alone does not establish live case acceptance"
+    },
+    {
+      "id": "FL-38",
+      "revision": 1,
+      "status": "NOT_STARTED",
+      "required_platforms": [
+        "Android A",
+        "Android B",
+        "Windows W",
+        "API/DB"
+      ],
+      "note": "Local suite evidence alone does not establish live case acceptance"
+    },
+    {
+      "id": "FL-39",
+      "revision": 1,
+      "status": "NOT_STARTED",
+      "required_platforms": [
+        "Android A",
+        "Android B",
+        "Windows W",
+        "API/DB"
+      ],
+      "note": "Local suite evidence alone does not establish live case acceptance"
+    },
+    {
+      "id": "FL-40",
+      "revision": 1,
+      "status": "NOT_STARTED",
+      "required_platforms": [
+        "Android A",
+        "Android B",
+        "Windows W",
+        "API/DB"
+      ],
+      "note": "Local suite evidence alone does not establish live case acceptance"
+    }
+  ],
+  "remaining": [
+    "Verified deployed DEV API/schema/artifact identity",
+    "Actual required A/B/W online and offline evidence for all current cases",
+    "Existing pending recovery and bidirectional hosting/peer graph verification",
+    "Owner acceptance of exact candidate"
+  ]
+}

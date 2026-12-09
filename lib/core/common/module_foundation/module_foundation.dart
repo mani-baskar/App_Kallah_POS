@@ -180,6 +180,50 @@ class ModuleFoundation {
 
   static int parseMilli(String raw) => _parseFixed(raw, 3);
 
+  /// Presentation only: business references are readable; replica identities stay internal.
+  static String displayReference(Object? value, {String fallback = ''}) {
+    final text = value?.toString().trim() ?? '';
+    if (text.isEmpty || text == 'null') return fallback;
+    for (final entry in const {
+      'POS': 'B',
+      'ORD': 'O',
+      'RET': 'R',
+      'PUR': 'P',
+      'CS': 'S',
+    }.entries) {
+      final tagged = parseDeviceTaggedCode(text, prefixes: [entry.key]);
+      if (tagged != null) {
+        return formatDeviceShortCode(entry.value, tagged.letter, tagged.seq);
+      }
+    }
+    if (RegExp(
+          r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}',
+          caseSensitive: false,
+        ).hasMatch(text) ||
+        RegExp(
+          r'(?:^|[-_:])[0-9a-f]{24,}(?:$|[-_:])',
+          caseSensitive: false,
+        ).hasMatch(text) ||
+        text.startsWith('system:user:') ||
+        text.startsWith('system:device:')) {
+      return fallback;
+    }
+    return text;
+  }
+
+  static String documentLabel(
+    Map<String, Object?> row, {
+    String fallback = 'Bill',
+  }) => displayReference(
+    row['display_reference'] ??
+        row['document_no'] ??
+        row['sale_no'] ??
+        row['purchase_no'] ??
+        row['return_no'] ??
+        row['source_uid'],
+    fallback: fallback,
+  );
+
   static String formatDate(int? ms) {
     if (ms == null || ms <= 0) return '-';
     final d = DateTime.fromMillisecondsSinceEpoch(ms).toLocal();
@@ -931,7 +975,12 @@ class ModuleFoundation {
     }
     final partySide = side == 'RECEIVABLE' ? 'CUSTOMER' : 'SUPPLIER';
     return txn.rawQuery(
-      "SELECT * FROM (SELECT o.*,p.party_name, MAX(0,o.principal_paise-"
+      "SELECT * FROM (SELECT o.*,p.party_name, "
+      "COALESCE((SELECT s.sale_no FROM pos_sales s WHERE s.branch_id=o.branch_id "
+      "AND s.sale_uid=o.source_uid AND o.source_kind='SALE'),"
+      "(SELECT b.purchase_no FROM pos_purchases b WHERE b.branch_id=o.branch_id "
+      "AND b.purchase_uid=o.source_uid AND o.source_kind='PURCHASE'),o.source_uid) AS display_reference, "
+      "MAX(0,o.principal_paise-"
       "COALESCE((SELECT SUM(CASE a.direction WHEN 'APPLY' THEN a.amount_paise "
       "ELSE -a.amount_paise END) FROM crd_allocations a "
       "WHERE a.branch_id=o.branch_id AND a.obligation_uid=o.record_uid "

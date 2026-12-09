@@ -1,3 +1,7 @@
+import 'package:app_kallah_pos/core/common/regional_name_service.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:convert';
 import 'dart:io';
 
@@ -184,6 +188,70 @@ Future<AppDatabase> _openEncryptedDb(
 
 void main() {
   setUpAll(sqfliteFfiInit);
+
+  test('Common regional names retain scoped offline commands and immutable print snapshots', () async {
+    final folder = await Directory.systemTemp.createTemp('kallah_names_');
+    final db = await _openEncryptedDb(folder, seedWriteLease: true);
+    try {
+      final inventory = InventoryService(db);
+      await inventory.saveUnit(unitCode: 'PCS', unitName: 'Pieces');
+      final id = await inventory.saveProduct(itemCode: 'BUN', itemName: 'Bun', unitCode: 'PCS');
+      await inventory.saveBranchPricing(itemId: id, sellingPricePaise: 1000);
+      final raw = await db.open();
+      final item = (await raw.query('mst_items', where: 'item_id=?', whereArgs: [id])).single;
+      final uid = item['item_uid'] as String;
+      final branch = (await raw.query('org_branches')).single['branch_id'] as int;
+      final service = RegionalNameService(db);
+      const tamil = 'பன்';
+      RegionalName value(String text, {bool deleted=false}) => RegionalName(
+        uid: service.recordUid(RegionalEntity.product, uid, RegionalLanguage.tamil), entity: RegionalEntity.product,
+        entityUid: uid, name: 'Bun', regionalName: text, language: RegionalLanguage.tamil, deleted: deleted);
+      await service.save(value(tamil));
+      expect((await service.find(RegionalEntity.product, uid, 'Bun', RegionalLanguage.tamil))?.regionalName, tamil);
+      final snapshot = await RegionalNameService.snapshot(raw, branch, 'tenant-inv', RegionalEntity.product, uid, 'Bun');
+      expect(RegionalNameService.snapshotDisplay('Bun', snapshot, RegionalLanguage.tamil, NameDisplayMode.regional), tamil);
+      await service.save(value('$tamil 2'));
+      expect(RegionalNameService.snapshotDisplay('Bun', snapshot, RegionalLanguage.tamil, NameDisplayMode.regional), tamil);
+      final commands = await raw.query('syn_replica_commands', where: 'aggregate_kind=?', whereArgs: [RegionalEntity.product.domain]);
+      expect(commands, hasLength(2));
+      expect(commands.every((c) => c['state'] == 'HELD'), isTrue);
+      expect((await raw.query('syn_queue', where: 'table_name=?', whereArgs: ['mst_regional_names'])), isEmpty);
+      expect(await service.find(RegionalEntity.product, uid, 'Changed Bun', RegionalLanguage.tamil), isNull);
+      await service.save(value('$tamil 2', deleted: true));
+      expect(await service.find(RegionalEntity.product, uid, 'Bun', RegionalLanguage.tamil), isNull);
+      expect(RegionalNameService.snapshotDisplay('Bun', snapshot, RegionalLanguage.hindi, NameDisplayMode.regional), 'Bun');
+      expect(RegionalNameService.snapshotDisplay('Bun', snapshot, RegionalLanguage.tamil, NameDisplayMode.bilingual), 'Bun\n$tamil');
+      await expectLater(raw.delete('mst_regional_names'), throwsA(isA<DatabaseException>()));
+      final invalid = RegionalName(uid: value(tamil).uid,entity: RegionalEntity.product,entityUid: uid,
+        name: 'Old Bun',regionalName:tamil,language:RegionalLanguage.tamil);
+      await expectLater(service.save(invalid),throwsStateError);
+    } finally { await db.close(); await folder.delete(recursive: true); }
+  });
+
+  test('Regional suggestions cache by branch and language; offline/quota never replace names', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    SharedPreferences.setMockInitialValues({});
+    final folder=await Directory.systemTemp.createTemp('kallah_names_translate_');
+    final db=await _openEncryptedDb(folder);
+    var calls=0;
+    final client=MockClient((request) async {
+      calls++;
+      expect(request.url.queryParameters['langpair'], startsWith('en|'));
+      return http.Response(jsonEncode({'responseStatus':200,'responseData':{'translatedText':'Tamil Bun'}}),200);
+    });
+    final translator=RegionalTranslator(db,client:client);
+    try {
+      expect(await translator.suggest('Bun',RegionalLanguage.tamil),'Tamil Bun');
+      expect(await translator.suggest('Bun',RegionalLanguage.tamil),'Tamil Bun');
+      expect(calls,1);
+      await translator.suggest('Bun',RegionalLanguage.hindi);
+      expect(calls,2);
+      final offline=RegionalTranslator(db,client:MockClient((_) async => throw const SocketException('offline')));
+      expect(await offline.suggest('Uncached',RegionalLanguage.tamil),isNull);
+      final quota=RegionalTranslator(db,client:MockClient((_) async => http.Response(jsonEncode({'responseStatus':200,'quotaFinished':true,'responseData':{'translatedText':'Bad'}}),200)));
+      expect(await quota.suggest('Uncached',RegionalLanguage.tamil),isNull);
+    } finally { client.close(); await db.close(); await folder.delete(recursive:true); }
+  });
 
   test('canonical InventoryFunctionKeys covers all 37 unique keys', () {
     expect(InventoryFunctionKeys.all, hasLength(37));

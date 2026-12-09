@@ -7,6 +7,7 @@ import '../../../../features/inventory/inventory_service.dart';
 import '../../../database/app_database.dart';
 import '../infrastructure/infrastructure_engine.dart';
 import '../sync_policy.dart';
+import '../../regional_name_service.dart';
 
 /// Implemented by a negotiated domain adapter. It owns installation proof,
 /// canonical hashes, field/parent validation, and domain-specific SQL. No
@@ -113,6 +114,10 @@ class HttpBusinessReplica implements BusinessReplica, SnapshotRecovery {
       epoch: initialEpoch,
       filterVersion: 1,
       appliers: const {
+        'regional_name_product': RegionalNameService.applyChange,
+        'regional_name_category': RegionalNameService.applyChange,
+        'regional_name_customer': RegionalNameService.applyChange,
+        'regional_name_supplier': RegionalNameService.applyChange,
         'customer': CustomerDomainAdapter.applyChange,
         'branch_settings': BranchSettingsDomainAdapter.applyChange,
         'work_items': WorkItemsDomainAdapter.applyChange,
@@ -397,7 +402,10 @@ class HttpBusinessReplica implements BusinessReplica, SnapshotRecovery {
   @override
   Set<String> domainsForPage(String page) {
     final normalized = page.startsWith('page:') ? page.substring(5) : page;
-    return pages[normalized] ?? pages[page] ?? const {};
+    final configured = pages[normalized] ?? pages[page];
+    if (configured == null) return const {};
+    final parents = {...configured, if (normalized == 'administration') ...{'inv_unit', 'inv_category', 'inv_product', 'customer', 'supplier'}};
+    return {...parents, for (final entity in RegionalEntity.values) if (parents.contains(entity.parentDomain)) entity.domain};
   }
 
   Map<String, String> _scope(ActivationSession session) => {
@@ -1438,6 +1446,7 @@ abstract final class CustomerDomainAdapter {
     int branch,
     ReplicaChange change,
   ) {
+    if (change.domain.startsWith('regional_name_')) return RegionalNameService.applyChange(txn, branch, change);
     if (change.domain == 'customer') return applyChange(txn, branch, change);
     if (change.domain == 'branch_settings')
       return BranchSettingsDomainAdapter.applyChange(txn, branch, change);
@@ -3073,6 +3082,10 @@ abstract final class ModuleDomainAdapter {
   static const maxGraphBytes = 512 * 1024;
 
   static const typedReceiptRoots = <String, (String, String)>{
+    'regional_name_product': ('mst_regional_names', 'record_uid'),
+    'regional_name_category': ('mst_regional_names', 'record_uid'),
+    'regional_name_customer': ('mst_regional_names', 'record_uid'),
+    'regional_name_supplier': ('mst_regional_names', 'record_uid'),
     'inv_unit': ('mst_units', 'unit_uid'),
     'inv_category': ('mst_categories', 'category_uid'),
     'inv_product': ('mst_items', 'item_uid'),

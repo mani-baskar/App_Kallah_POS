@@ -1,12 +1,25 @@
+import '../regional_name_service.dart';
+import 'dart:async';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show FontLoader, rootBundle;
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
+
+import 'printer_models.dart';
+import '../sync/sync_policy.dart';
+
+class _ReceiptFontContext {
+  const _ReceiptFontContext(this.english, this.regional, this.englishData);
+  final String english;
+  final String regional;
+  final ByteData englishData;
+}
 
 typedef OutputAuthorization = Future<void> Function();
 
@@ -91,8 +104,12 @@ class ReceiptLineItem {
     required this.qty,
     required this.rate,
     required this.amount,
+    this.regionalNamesSnapshot,
   });
 
+  final String? regionalNamesSnapshot;
+  String displayName(ReceiptBranding? brand) => RegionalNameService.snapshotDisplay(
+      name, regionalNamesSnapshot, brand?.language ?? RegionalLanguage.tamil, brand?.nameMode ?? NameDisplayMode.english);
   final String name;
   final String qty;
   final String rate;
@@ -102,6 +119,99 @@ class ReceiptLineItem {
 /// Rendering and OS output share a permission callback owned by the module.
 /// This engine never posts a transaction or marks a document delivered.
 abstract final class PrintEngine {
+  static final _fontContextKey = Object();
+  static final _fontBytes = <ReceiptFont, Future<Uint8List>>{};
+  static final _fontFamilies = <String, Future<String>>{};
+
+  static Future<Uint8List> bundledReceiptFont(ReceiptFont font) =>
+      _fontBytes.putIfAbsent(font, () async {
+        final data = await rootBundle.load(font.assetPath);
+        final bytes = data.buffer.asUint8List(
+          data.offsetInBytes,
+          data.lengthInBytes,
+        );
+        ReceiptFont.validateBytes(bytes, requiredGlyph: font.scriptGlyph);
+        return bytes;
+      });
+
+  static Future<String> registerReceiptFont(
+    Uint8List bytes, {
+    bool requireTamil = false,
+    int? requiredGlyph,
+  }) async {
+    ReceiptFont.validateBytes(bytes, requireTamil: requireTamil, requiredGlyph: requiredGlyph);
+    final hash = KallahCrypto.sha256Hex(bytes);
+    try {
+      return await _fontFamilies.putIfAbsent(hash, () async {
+        final family = 'KallahReceipt_$hash';
+        final loader = FontLoader(family)
+          ..addFont(Future.value(ByteData.sublistView(bytes)));
+        await loader.load();
+        return family;
+      });
+    } catch (_) {
+      _fontFamilies.remove(hash);
+      rethrow;
+    }
+  }
+
+  static Future<String> bundledReceiptFontFamily(ReceiptFont font) async =>
+      registerReceiptFont(
+        await bundledReceiptFont(font),
+        requiredGlyph: font.scriptGlyph,
+      );
+
+  /// A zone binds font choices to one document even during concurrent prints.
+  static Future<T> withReceiptFonts<T>(
+    ReceiptBranding? brand,
+    Future<T> Function() render,
+  ) async {
+    if (brand == null || !brand.hasTypography) {
+      return runZoned(render, zoneValues: {_fontContextKey: null});
+    }
+    brand.validate();
+    final english = await bundledReceiptFont(
+      brand.englishFont ?? ReceiptFont.roboto,
+    );
+    final Uint8List regional;
+    if (brand.customFontUid != null) {
+      if (brand.customFontBytes == null ||
+          KallahCrypto.sha256Hex(brand.customFontBytes!) !=
+              brand.customFontSha256) {
+        throw StateError(
+          'Branch font is still downloading. Keep the previous complete design.',
+        );
+      }
+      regional = brand.customFontBytes!;
+    } else {
+      regional = await bundledReceiptFont(
+        brand.regionalFont?.scriptGlyph == ReceiptFont.forLanguage(brand.language).scriptGlyph
+            ? brand.regionalFont! : ReceiptFont.forLanguage(brand.language),
+      );
+    }
+    final families = await Future.wait([
+      registerReceiptFont(english),
+      registerReceiptFont(regional, requiredGlyph: ReceiptFont.forLanguage(brand.language).scriptGlyph),
+    ]);
+    return runZoned(
+      render,
+      zoneValues: {
+        _fontContextKey: _ReceiptFontContext(
+          families[0],
+          families[1],
+          ByteData.sublistView(english),
+        ),
+      },
+    );
+  }
+
+  static pw.ThemeData? get receiptPdfTheme {
+    final fonts = Zone.current[_fontContextKey] as _ReceiptFontContext?;
+    if (fonts == null) return null;
+    final font = pw.Font.ttf(fonts.englishData);
+    return pw.ThemeData.withFont(base: font, bold: font);
+  }
+
   static final RegExp _thermalHint = RegExp(
     r'thermal|receipt|pos[\s_-]?\d*|58\s?mm|80\s?mm|xprinter|epson\s*tm|'
     r'star\s*tsp|bixolon|rugtek|tvs[\s_-]?rp|rongta|gprinter|hoin|sewoo|'
@@ -186,13 +296,267 @@ abstract final class PrintEngine {
     );
   }
 
+  static Future<pw.Widget> receiptBrandHeader(
+    ReceiptBranding brand,
+    double width,
+  ) async {
+    brand.validate();
+    final dark =
+        brand.design == ReceiptDesign.cafeCurve ||
+        brand.design == ReceiptDesign.minimalRibbon;
+    final color = dark ? PdfColors.white : PdfColors.black;
+    final size = width < 170
+        ? 13.0
+        : width < 300
+        ? 16.0
+        : 23.0;
+    final logoSize = width < 170 ? 30.0 : 40.0;
+    final name = await localText(
+      brand.businessName,
+      bold: true,
+      size: size,
+      color: color,
+      maxWidth: width - logoSize - 42,
+    );
+    final subtitle = brand.subtitle.isEmpty
+        ? null
+        : await localText(
+            brand.subtitle,
+            size: size * .58,
+            color: color,
+            maxWidth: width - logoSize - 42,
+          );
+    final logoBytes = brand.logoBytes == null
+        ? null
+        : await prepareReceiptLogo(brand.logoBytes!, darkBackground: dark);
+    final logo = logoBytes != null
+        ? pw.Padding(
+            padding: const pw.EdgeInsets.all(2),
+            child: pw.Image(
+              pw.MemoryImage(logoBytes),
+              width: logoSize,
+              height: logoSize,
+              fit: pw.BoxFit.contain,
+            ),
+          )
+        : pw.SvgImage(
+            svg: _brandLogoSvg(dark),
+            width: logoSize,
+            height: logoSize,
+          );
+    final row = pw.Row(
+      crossAxisAlignment: pw.CrossAxisAlignment.center,
+      children: [
+        logo,
+        pw.SizedBox(width: 8),
+        if (brand.design == ReceiptDesign.classicClean) ...[
+          pw.Container(width: .6, height: logoSize, color: PdfColors.black),
+          pw.SizedBox(width: 8),
+        ],
+        pw.Expanded(
+          child: pw.Column(
+            crossAxisAlignment: pw.CrossAxisAlignment.start,
+            children: [
+              name,
+              if (subtitle != null) ...[pw.SizedBox(height: 3), subtitle],
+            ],
+          ),
+        ),
+      ],
+    );
+    if (brand.design == ReceiptDesign.minimalRibbon) {
+      return pw.SizedBox(
+        width: width,
+        child: pw.Stack(
+          children: [
+            pw.Positioned.fill(
+              child: pw.SvgImage(
+                svg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" preserveAspectRatio="none"><path d="M5 0 H95 L100 100 H0 Z" fill="#000000"/></svg>',
+                fit: pw.BoxFit.fill,
+              ),
+            ),
+            pw.Padding(
+              padding: const pw.EdgeInsets.symmetric(
+                horizontal: 12,
+                vertical: 8,
+              ),
+              child: row,
+            ),
+          ],
+        ),
+      );
+    }
+    return pw.Container(
+      width: width,
+      padding: const pw.EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+      decoration: pw.BoxDecoration(
+        color: dark ? PdfColors.black : PdfColors.white,
+        border: brand.design == ReceiptDesign.chefFrame
+            ? pw.Border.all(width: 1)
+            : null,
+        borderRadius: brand.design == ReceiptDesign.cafeCurve
+            ? const pw.BorderRadius.only(
+                bottomLeft: pw.Radius.circular(24),
+                bottomRight: pw.Radius.circular(24),
+              )
+            : brand.design == ReceiptDesign.chefFrame
+            ? const pw.BorderRadius.all(pw.Radius.circular(8))
+            : null,
+      ),
+      child: row,
+    );
+  }
+
+  /// Keep alpha intact; dark headers need an outline around the logo itself.
+  static Future<Uint8List> prepareReceiptLogo(
+    Uint8List source, {
+    required bool darkBackground,
+  }) async {
+    if (!darkBackground) return source;
+    const side = 192;
+    const outline = 4.0; // About 2-3 dots on a 203 DPI thermal receipt.
+    const contentSize = side - outline * 2;
+    final buffer = await ui.ImmutableBuffer.fromUint8List(source);
+    final codec = await ui.instantiateImageCodecWithSize(
+      buffer,
+      getTargetSize: (width, height) => width >= height
+          ? ui.TargetImageSize(width: math.min(width, contentSize.toInt()))
+          : ui.TargetImageSize(height: math.min(height, contentSize.toInt())),
+    );
+    final ui.FrameInfo frame;
+    try {
+      frame = await codec.getNextFrame();
+    } finally {
+      codec.dispose();
+    }
+    try {
+      final image = frame.image;
+      final scale = contentSize / math.max(image.width, image.height);
+      final destination = Rect.fromLTWH(
+        (side - image.width * scale) / 2,
+        (side - image.height * scale) / 2,
+        image.width * scale,
+        image.height * scale,
+      );
+      final bounds = Rect.fromLTWH(
+        0,
+        0,
+        image.width.toDouble(),
+        image.height.toDouble(),
+      );
+      final recorder = ui.PictureRecorder();
+      final canvas = Canvas(recorder);
+      final stroke = Paint()
+        ..filterQuality = FilterQuality.high
+        ..colorFilter = const ColorFilter.mode(Colors.white, BlendMode.srcIn);
+      // Offset the alpha silhouette, never the rectangular image bounds.
+      for (var i = 0; i < 24; i++) {
+        final angle = i * math.pi / 12;
+        canvas.drawImageRect(
+          image,
+          bounds,
+          destination.shift(Offset(math.cos(angle), math.sin(angle)) * outline),
+          stroke,
+        );
+      }
+      canvas.drawImageRect(
+        image,
+        bounds,
+        destination,
+        Paint()..filterQuality = FilterQuality.high,
+      );
+      final picture = recorder.endRecording();
+      try {
+        final outlined = await picture.toImage(side, side);
+        try {
+          final png = await outlined.toByteData(format: ui.ImageByteFormat.png);
+          if (png == null) throw StateError('Unable to render receipt logo.');
+          return png.buffer.asUint8List();
+        } finally {
+          outlined.dispose();
+        }
+      } finally {
+        picture.dispose();
+      }
+    } finally {
+      frame.image.dispose();
+    }
+  }
+
+  static String _brandLogoSvg(bool white) =>
+      '''<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+<g fill="none" stroke="${white ? '#ffffff' : '#000000'}" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+<path d="M17 29 C4 27 5 10 18 11 C22 0 40 0 44 11 C58 8 63 26 48 29 L47 53 L18 53 Z"/>
+<path d="M18 44 L47 44 M25 31 L25 40 M33 31 L33 40 M41 31 L41 40 M19 58 L47 58"/>
+</g></svg>''';
+
+  static Future<pw.Widget> receiptBrandFooter(
+    ReceiptBranding brand,
+    double width,
+  ) async {
+    final text = await localText(
+      brand.footer,
+      bold: true,
+      size: width < 170 ? 9 : 11,
+      maxWidth: width - 50,
+      textAlign: TextAlign.center,
+    );
+    pw.Widget ornament() => switch (brand.design) {
+      ReceiptDesign.classicClean => pw.Container(
+        width: 22,
+        height: .6,
+        color: PdfColors.black,
+      ),
+      ReceiptDesign.chefFrame => pw.Container(
+        width: 4,
+        height: 4,
+        decoration: const pw.BoxDecoration(
+          color: PdfColors.black,
+          shape: pw.BoxShape.circle,
+        ),
+      ),
+      ReceiptDesign.cafeCurve => pw.SvgImage(
+        width: 22,
+        height: 12,
+        svg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 44 24"><g fill="none" stroke="#000000" stroke-width="1.5"><path d="M2 20 Q22 8 42 4 M15 14 Q5 15 7 5 Q15 6 15 14 M25 9 Q20 0 32 1 Q33 7 25 9 M30 8 Q42 9 39 18 Q31 18 30 8"/></g></svg>',
+      ),
+      ReceiptDesign.minimalRibbon => pw.SvgImage(
+        width: 16,
+        height: 12,
+        svg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 24"><path d="M16 22 L3 10 C-4 -2 13 -3 16 5 C19 -3 36 -2 29 10 Z" fill="none" stroke="#000000" stroke-width="1.5"/></svg>',
+      ),
+    };
+    return pw.Container(
+      width: width,
+      margin: const pw.EdgeInsets.only(top: 7),
+      padding: const pw.EdgeInsets.symmetric(horizontal: 5, vertical: 7),
+      decoration: brand.design == ReceiptDesign.chefFrame
+          ? pw.BoxDecoration(
+              border: pw.Border.all(width: .7),
+              borderRadius: const pw.BorderRadius.all(pw.Radius.circular(5)),
+            )
+          : null,
+      child: pw.Row(
+        mainAxisAlignment: pw.MainAxisAlignment.center,
+        children: [
+          ornament(),
+          pw.SizedBox(width: 5),
+          pw.Expanded(child: pw.Center(child: text)),
+          pw.SizedBox(width: 5),
+          ornament(),
+        ],
+      ),
+    );
+  }
+
   static Future<Uint8List> tablePdf({
     required String title,
     required List<String> headers,
     required List<List<String>> rows,
     List<String> details = const [],
     PdfPageFormat format = PdfPageFormat.a4,
-  }) async {
+    ReceiptBranding? branding,
+  }) => withReceiptFonts(branding, () async {
     if (headers.isEmpty ||
         headers.length > 12 ||
         title.length > 160 ||
@@ -228,16 +592,22 @@ abstract final class PrintEngine {
         ),
       );
     }
-    final document = pw.Document(title: title, author: 'KALLAH POS');
+    final brandHeader = branding == null ? null : await receiptBrandHeader(branding, width);
+    final brandFooter = branding == null ? null : await receiptBrandFooter(branding, width);
+    final document = pw.Document(theme: receiptPdfTheme, title: title, author: branding?.businessName ?? title);
     document.addPage(
       pw.MultiPage(
         pageFormat: safeFormat,
         maxPages: 200,
-        header: (_) => heading,
-        footer: (context) => pw.Text(
-          '${context.pageNumber} / ${context.pagesCount}',
-          style: const pw.TextStyle(fontSize: 8),
-        ),
+        header: (_) => pw.Column(children: [
+          if (brandHeader != null) ...[brandHeader, pw.SizedBox(height: 8)],
+          heading,
+        ]),
+        footer: (context) => pw.Column(children: [
+          ?brandFooter,
+          pw.Text('${context.pageNumber} / ${context.pagesCount}',
+            style: const pw.TextStyle(fontSize: 8)),
+        ]),
         build: (_) => [
           ...description,
           pw.SizedBox(height: 12),
@@ -250,7 +620,7 @@ abstract final class PrintEngine {
       ),
     );
     return document.save();
-  }
+  });
 
   /// Generates a monochrome continuous-roll thermal receipt (58mm, 80mm, or 102mm).
   static Future<Uint8List> receiptPdf({
@@ -268,7 +638,8 @@ abstract final class PrintEngine {
     String? footerNote,
     PrintPaperPreset preset = PrintPaperPreset.thermal80,
     PdfPageFormat? customFormat,
-  }) async {
+    ReceiptBranding? branding,
+  }) => withReceiptFonts(branding, () async {
     final format = customFormat ??
         (preset.isThermal
             ? preset.pageFormat
@@ -318,23 +689,51 @@ abstract final class PrintEngine {
       maxWidth: width,
     );
 
+    // Detect currency symbol once so the column header shows AMOUNT (₹)
+    // and every line/total row prints clean, uniform, aligned numbers.
+    final currencySymbol = detectCurrencySymbol([
+      grandTotalText,
+      subtotalText,
+      ...items.map((i) => i.amount),
+      ...items.map((i) => i.rate),
+    ]);
+    String stripCurrency(String value) =>
+        stripCurrencySymbol(value, currencySymbol);
+
+    final amountHeaderLabel = currencySymbol.isEmpty
+        ? 'AMOUNT'
+        : 'AMOUNT ($currencySymbol)';
+    final itemHeaderWidget = await localText(
+      'ITEM',
+      size: bodySize,
+      maxWidth: width * 0.5,
+      bold: true,
+    );
+    final amountHeaderWidget = await localText(
+      amountHeaderLabel,
+      size: bodySize,
+      maxWidth: width * 0.45,
+      bold: true,
+      textAlign: TextAlign.right,
+    );
+
     final itemWidgets = <pw.Widget>[];
     final nameColWidth = width * 0.56;
     final amountColWidth = width * 0.40;
     for (final item in items) {
       final nameWidget = await localText(
-        item.name,
+        item.displayName(branding),
         size: bodySize,
         maxWidth: nameColWidth,
         bold: true,
       );
       final qtyRateWidget = await localText(
-        '${item.qty} x ${item.rate}',
+        '${item.qty} x ${stripCurrency(item.rate)}',
         size: bodySize - 0.5,
         maxWidth: nameColWidth,
       );
       final amtWidget = await localText(
-        item.amount,
+        stripCurrency(item.amount),
         size: bodySize,
         maxWidth: amountColWidth,
         bold: true,
@@ -361,20 +760,35 @@ abstract final class PrintEngine {
     }
 
     final subLabel = await localText('Subtotal', size: bodySize, maxWidth: width * 0.5);
-    final subVal = await localText(subtotalText, size: bodySize, maxWidth: width * 0.45);
+    final subVal = await localText(
+      stripCurrency(subtotalText),
+      size: bodySize,
+      maxWidth: width * 0.45,
+      textAlign: TextAlign.right,
+    );
     final hasDiscount = discountText != null && discountText.trim().isNotEmpty;
     final discLabel = hasDiscount
         ? await localText('Discount', size: bodySize, maxWidth: width * 0.5)
         : null;
     final discVal = hasDiscount
-        ? await localText(discountText.trim(), size: bodySize, maxWidth: width * 0.45)
+        ? await localText(
+            stripCurrency(discountText.trim()),
+            size: bodySize,
+            maxWidth: width * 0.45,
+            textAlign: TextAlign.right,
+          )
         : null;
     final hasTax = taxText.trim().isNotEmpty;
     final taxLabel = hasTax
         ? await localText('GST / Tax', size: bodySize, maxWidth: width * 0.5)
         : null;
     final taxVal = hasTax
-        ? await localText(taxText, size: bodySize, maxWidth: width * 0.45)
+        ? await localText(
+            stripCurrency(taxText),
+            size: bodySize,
+            maxWidth: width * 0.45,
+            textAlign: TextAlign.right,
+          )
         : null;
     final grandLabel = await localText(
       'TOTAL',
@@ -383,10 +797,11 @@ abstract final class PrintEngine {
       bold: true,
     );
     final grandVal = await localText(
-      grandTotalText,
+      stripCurrency(grandTotalText),
       size: totalSize,
       maxWidth: width * 0.5,
       bold: true,
+      textAlign: TextAlign.right,
     );
     final footerWidget = footerNote != null && footerNote.trim().isNotEmpty
         ? await localText(
@@ -407,7 +822,9 @@ abstract final class PrintEngine {
       ),
     );
 
-    final document = pw.Document(title: invoiceNo, author: shopName);
+    final brandHeader = branding == null ? null : await receiptBrandHeader(branding, width);
+    final brandFooter = branding == null ? null : await receiptBrandFooter(branding, width);
+    final document = pw.Document(theme: receiptPdfTheme, title: invoiceNo, author: branding?.businessName ?? shopName);
     document.addPage(
       pw.Page(
         pageFormat: format,
@@ -415,8 +832,8 @@ abstract final class PrintEngine {
           crossAxisAlignment: pw.CrossAxisAlignment.stretch,
           mainAxisSize: pw.MainAxisSize.min,
           children: [
-            pw.Center(child: shopWidget),
-            if (subtitleWidget != null) ...[
+            if (brandHeader != null) brandHeader else pw.Center(child: shopWidget),
+            if (brandHeader == null && subtitleWidget != null) ...[
               pw.SizedBox(height: 2),
               pw.Center(child: subtitleWidget),
             ],
@@ -428,22 +845,7 @@ abstract final class PrintEngine {
             dashedDivider(),
             pw.Row(
               mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
-              children: [
-                pw.Text(
-                  'ITEM',
-                  style: pw.TextStyle(
-                    fontSize: bodySize,
-                    fontWeight: pw.FontWeight.bold,
-                  ),
-                ),
-                pw.Text(
-                  'AMOUNT',
-                  style: pw.TextStyle(
-                    fontSize: bodySize,
-                    fontWeight: pw.FontWeight.bold,
-                  ),
-                ),
-              ],
+              children: [itemHeaderWidget, amountHeaderWidget],
             ),
             dashedDivider(),
             ...itemWidgets,
@@ -472,7 +874,7 @@ abstract final class PrintEngine {
               children: [grandLabel, grandVal],
             ),
             dashedDivider(),
-            if (footerWidget != null) ...[
+            if (brandFooter != null) brandFooter else if (footerWidget != null) ...[
               pw.SizedBox(height: 2),
               pw.Center(child: footerWidget),
             ],
@@ -482,7 +884,7 @@ abstract final class PrintEngine {
       ),
     );
     return document.save();
-  }
+  });
 
   /// Generates a full-color A4 or A5 invoice ideal for Canon / Inkjet / Laser printers.
   static Future<Uint8List> colorInvoicePdf({
@@ -502,7 +904,8 @@ abstract final class PrintEngine {
     String badgeLabel = 'INVOICE',
     bool includeColorCalibrationBar = true,
     PrintPaperPreset preset = PrintPaperPreset.a4Color,
-  }) async {
+    ReceiptBranding? branding,
+  }) => withReceiptFonts(branding, () async {
     final format = preset == PrintPaperPreset.a5Color
         ? PdfPageFormat.a5
         : PdfPageFormat.a4;
@@ -581,7 +984,7 @@ abstract final class PrintEngine {
             pw.Padding(
               padding: const pw.EdgeInsets.all(6),
               child: await localText(
-                item.name,
+                item.displayName(branding),
                 size: bodySize,
                 maxWidth: width * 0.44,
               ),
@@ -636,13 +1039,15 @@ abstract final class PrintEngine {
         ? await localText(footerNote, size: bodySize - 0.5, maxWidth: width)
         : null;
 
-    final document = pw.Document(title: invoiceNo, author: shopName);
+    final brandHeader = branding == null ? null : await receiptBrandHeader(branding, width);
+    final brandFooter = branding == null ? null : await receiptBrandFooter(branding, width);
+    final document = pw.Document(theme: receiptPdfTheme, title: invoiceNo, author: branding?.businessName ?? shopName);
     document.addPage(
       pw.MultiPage(
         pageFormat: format,
         maxPages: 50,
         build: (_) => [
-          pw.Container(
+          if (brandHeader != null) brandHeader else pw.Container(
             padding: const pw.EdgeInsets.all(14),
             decoration: pw.BoxDecoration(
               color: brandPrimary,
@@ -831,7 +1236,7 @@ abstract final class PrintEngine {
               ],
             ),
           ],
-          if (footerWidget != null) ...[
+          if (brandFooter != null) brandFooter else if (footerWidget != null) ...[
             pw.SizedBox(height: 14),
             pw.Divider(color: borderCol),
             footerWidget,
@@ -840,7 +1245,7 @@ abstract final class PrintEngine {
       ),
     );
     return document.save();
-  }
+  });
 
   /// Builds a ready-to-print sample document for testing Thermal or Color printers.
   static Future<Uint8List> buildTestDocument({
@@ -849,6 +1254,7 @@ abstract final class PrintEngine {
     bool includeColorStrip = true,
     String? targetPrinterName,
     String? businessName,
+    ReceiptBranding? branding,
   }) {
     final now = DateTime.now();
     String pad2(int v) => v.toString().padLeft(2, '0');
@@ -888,6 +1294,7 @@ abstract final class PrintEngine {
 
     if (preset.isThermal) {
       return receiptPdf(
+        branding: branding,
         shopName: shopName,
         subtitle: subtitle,
         invoiceNo: 'TEST-THM-001',
@@ -903,6 +1310,7 @@ abstract final class PrintEngine {
     }
 
     return colorInvoicePdf(
+      branding: branding,
       shopName: shopName,
       subtitle: subtitle,
       invoiceNo: 'TEST-CLR-001',
@@ -922,6 +1330,25 @@ abstract final class PrintEngine {
   }
 
   /// Native Flutter shaping supplies local Tamil and other script glyphs.
+  static String detectCurrencySymbol(Iterable<String> candidates) {
+    for (final candidate in candidates) {
+      final match = RegExp(r'(₹|\$|€|£|Rs\.?)').firstMatch(candidate);
+      if (match != null) return match.group(1)!;
+    }
+    return '';
+  }
+
+  static String stripCurrencySymbol(String value, String currencySymbol) {
+    if (currencySymbol.isEmpty) return value.trim();
+    final escaped = RegExp.escape(currencySymbol);
+    return value
+        .replaceFirstMapped(
+          RegExp('^([-+]?)\\s*$escaped\\s*'),
+          (m) => m.group(1) ?? '',
+        )
+        .trim();
+  }
+
   /// Complex text is embedded as a transparent bounded image, so offline output
   /// works cleanly on both white thermal paper and colored invoice headers.
   static Future<pw.Widget> localText(
@@ -938,7 +1365,9 @@ abstract final class PrintEngine {
     if (value.length > 2000 || !maxWidth.isFinite || maxWidth < 10) {
       throw ArgumentError('Text exceeds print limits');
     }
-    if (value.runes.every((r) => (r >= 32 && r <= 126) || r == 10)) {
+    final fonts = Zone.current[_fontContextKey] as _ReceiptFontContext?;
+    if (fonts == null &&
+        value.runes.every((r) => (r >= 32 && r <= 126) || r == 10)) {
       final pwAlign = switch (textAlign) {
         TextAlign.center => pw.TextAlign.center,
         TextAlign.right || TextAlign.end => pw.TextAlign.right,
@@ -965,9 +1394,15 @@ abstract final class PrintEngine {
       text: TextSpan(
         text: value,
         style: TextStyle(
+          fontFamily: fonts?.english,
+          fontFamilyFallback: fonts == null ? null : [fonts.regional],
           color: uiColor,
           fontSize: size * scale,
-          fontWeight: bold ? FontWeight.w700 : FontWeight.w500,
+          fontWeight: bold
+              ? FontWeight.w700
+              : fonts == null
+              ? FontWeight.w600
+              : FontWeight.w500,
           letterSpacing: 0.15,
         ),
       ),

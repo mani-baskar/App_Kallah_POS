@@ -25,12 +25,28 @@ import 'package:app_kallah_pos/ui_kit/ui_kit.dart';
 import 'package:app_kallah_pos/menu/menu_drawer.dart';
 import 'package:app_kallah_pos/menu/menu_style.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart' show debugDefaultTargetPlatformOverride, TargetPlatform;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('Windows focus loss keeps sync active; hidden and Android inactive pause', () {
+    for (final platform in TargetPlatform.values) {
+      expect(KallahApp.keepsSyncRunning(AppLifecycleState.resumed, platform), isTrue);
+      expect(KallahApp.keepsSyncRunning(AppLifecycleState.inactive, platform),
+          platform == TargetPlatform.windows);
+      for (final state in [AppLifecycleState.hidden, AppLifecycleState.paused,
+        AppLifecycleState.detached]) {
+        expect(KallahApp.keepsSyncRunning(state, platform), isFalse);
+      }
+    }
+  });
+
   setUp(() {
     rootBundle.clear();
+    final previous = SharedPreferencesAsyncPlatform.instance;
+    SharedPreferencesAsyncPlatform.instance = InMemorySharedPreferencesAsync.empty();
+    addTearDown(() => SharedPreferencesAsyncPlatform.instance = previous);
   });
 
   testWidgets('Activation page requests all four required credentials',
@@ -800,8 +816,10 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('Tablet and Windows use a collapsed icon sidebar with themed expansion',
+  testWidgets('Windows starts expanded and tablet sidebar keeps manual themed toggles',
       (WidgetTester tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    try {
     tester.view.physicalSize = const Size(1152, 768);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
@@ -812,6 +830,13 @@ void main() {
 
     final sidebar = find.byKey(const ValueKey('desktop-sidebar'));
     expect(sidebar, findsOneWidget);
+    if (Theme.of(tester.element(sidebar)).platform == TargetPlatform.windows) {
+      expect(tester.getSize(sidebar).width, 300);
+      expect(find.byKey(const ValueKey('compact-sidebar')), findsNothing);
+      expect(find.byKey(const ValueKey('drawer-header-gradient')), findsOneWidget);
+      await tester.tap(find.byTooltip('Close menu'));
+      await tester.pumpAndSettle();
+    }
     expect(tester.getSize(sidebar).width, 76);
     expect(find.byKey(const ValueKey('compact-sidebar')), findsOneWidget);
     expect(find.byKey(const ValueKey('module-dashboard')), findsOneWidget);
@@ -888,10 +913,13 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.getSize(sidebar).width, 300);
     expect(tester.takeException(), isNull);
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
   });
 
 
-  testWidgets('More drawer KALLAH POS triggers only on 15 consecutive taps',
+  testWidgets('More drawer KALLAH POS triggers only on 10 consecutive taps',
       (WidgetTester tester) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1.0;
@@ -911,7 +939,7 @@ void main() {
     );
     expect(target, findsOneWidget);
 
-    for (var i = 0; i < 14; i++) {
+    for (var i = 0; i < 9; i++) {
       await tester.tap(target);
       await tester.pump(const Duration(milliseconds: 100));
     }
@@ -923,7 +951,7 @@ void main() {
 
     // A pause resets the sequence; isolated taps cannot trigger access.
     await tester.pump(const Duration(seconds: 5));
-    for (var i = 0; i < 14; i++) {
+    for (var i = 0; i < 9; i++) {
       await tester.tap(target);
       await tester.pump(const Duration(milliseconds: 100));
     }
@@ -1144,7 +1172,9 @@ void main() {
     await tester.pumpWidget(const MaterialApp(
       home: Scaffold(body: SystemSyncLoadingLine(active: false)),
     ));
-    expect(tester.getSize(find.byType(SystemSyncLoadingLine)).height, 0);
+    // Reserve the same height while idle, avoiding a page jump after each sync.
+    expect(tester.getSize(find.byType(SystemSyncLoadingLine)).height, 3);
+    expect(find.byType(FractionallySizedBox), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
@@ -1358,7 +1388,7 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
 
-    final folder = await Directory.systemTemp.createTemp('kallah_menu_sql_');
+    final folder = (await tester.runAsync(() => Directory.systemTemp.createTemp('kallah_menu_sql_')))!;
     final database = AppDatabase(
       databaseFactory: databaseFactoryFfiNoIsolate,
       databasePath: path.join(folder.path, 'menu.db'),
@@ -1375,7 +1405,7 @@ void main() {
       onPrimary: Colors.white, brightness: Brightness.light,
     );
     Future<void> showMenu() async {
-      final rows = await provider.read('modules') as List<Map<String, dynamic>>;
+      final rows = (await tester.runAsync(() => provider.read('modules'))) as List<Map<String, dynamic>>;
       await tester.pumpWidget(MaterialApp(
         home: Scaffold(
           body: SizedBox(
@@ -1412,13 +1442,13 @@ void main() {
     }
 
     try {
-      await database.open();
+      await tester.runAsync(database.open);
       await database.upsertHostedBranch(
         hostedTenantUid: 'tenant-menu', hostedBranchUid: 'branch-menu',
         hostedBranchCode: 'B1', hostedBranchName: 'Demo Shop',
         hostedBusinessType: 'retail',
       );
-      await database.applySystemCatalog(
+      await tester.runAsync(() => database.applySystemCatalog(
         modules: [
           {'module_key': 'dashboard', 'enabled': true},
           {'module_key': 'sales', 'enabled': true},
@@ -1433,21 +1463,21 @@ void main() {
           {'id': 'suppliers', 'title': 'Suppliers', 'group': 'YOUR SHOP',
             'icon': 'local_shipping', 'order': 3},
         ],
-      );
+      ));
       await showMenu();
       expect(find.text('Manager'), findsOneWidget);
       expect(find.text('Sales & Billing'), findsOneWidget);
       expect(find.text('Suppliers'), findsNothing);
 
-      final db = await database.open();
-      await db.update('app_modules', {'title': 'Express Checkout'},
-          where: 'module_key=?', whereArgs: ['sales']);
+      final db = (await tester.runAsync(database.open))!;
+      await tester.runAsync(() => db.update('app_modules', {'title': 'Express Checkout'},
+          where: 'module_key=?', whereArgs: ['sales']));
       await showMenu();
       expect(find.text('Express Checkout'), findsOneWidget);
       expect(find.text('Sales & Billing'), findsNothing);
 
-      await db.update('app_modules', {'enabled': 0},
-          where: 'module_key=?', whereArgs: ['sales']);
+      await tester.runAsync(() => db.update('app_modules', {'enabled': 0},
+          where: 'module_key=?', whereArgs: ['sales']));
       await showMenu();
       expect(find.text('Express Checkout'), findsNothing);
       expect(find.text('Dashboard'), findsOneWidget);
@@ -1455,8 +1485,8 @@ void main() {
     } finally {
       await tester.pumpWidget(const SizedBox.shrink());
       provider.bindDatabase(null);
-      await database.close();
-      await folder.delete(recursive: true);
+      await tester.runAsync(database.close);
+      await tester.runAsync(() => folder.delete(recursive: true));
     }
   });
 

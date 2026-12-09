@@ -1,3 +1,4 @@
+import '../../core/common/regional_name_service.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
@@ -6,6 +7,7 @@ import 'dart:typed_data';
 
 import 'package:csv/csv.dart';
 import 'package:excel/excel.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:local_auth/local_auth.dart';
 import 'package:path/path.dart' as path;
 import 'package:path_provider/path_provider.dart';
@@ -16,6 +18,7 @@ import '../../core/common/controlling/controlling_engine.dart';
 import '../../core/common/image_process/image_process_engine.dart';
 import '../../core/common/image_process/media_backup_bundle.dart';
 import '../../core/common/print/printer_models.dart';
+import '../../core/common/print/bill_printer_config.dart';
 import '../../core/common/sync/infrastructure/infrastructure_engine.dart';
 import '../../core/common/sync/sync_policy.dart';
 import '../../core/common/sync/business_transaction/business_transaction_engine.dart';
@@ -394,6 +397,7 @@ class DataImportService {
     '11_DISCOUNTS_OFFERS',
     '12_ASSETS_EQUIPMENT',
   };
+  static const regionalColumns = {'regional_name', 'regional_language'};
   static const onboardingMasterColumns = {
     'row_action',
     'record_type',
@@ -469,8 +473,8 @@ class DataImportService {
           ? onboardingProductColumns
           : null;
       if (expected != null &&
-          (header.length != expected.length ||
-              !expected.every(header.contains))) {
+          (!expected.every(header.contains) ||
+              !header.every((key) => expected.contains(key) || regionalColumns.contains(key)))) {
         errors.add('${entry.key}: columns do not match the v3 template.');
         continue;
       }
@@ -537,6 +541,7 @@ class DataImportService {
               'Extra columns or a value longer than 250 characters.',
             );
           }
+          _validateRegionalColumns(d);
           void requiredValue(String key, int max) {
             if (d[key]!.isEmpty || d[key]!.length > max) {
               throw FormatException(
@@ -922,7 +927,7 @@ class DataImportService {
             code: d['existing_code'],
           );
           await quota(row.type, old != null);
-          await inventory.saveCategory(
+          final savedCategoryId = await inventory.saveCategory(
             categoryId: old?['category_id'] as int?,
             newRecordUid: _sourceUid('cat', _matchName(d['display_name']!)),
             categoryCode: old == null
@@ -931,6 +936,10 @@ class DataImportService {
             name: d['display_name']!,
             parentCategoryId: parent?['category_id'] as int?,
           );
+          if ((d['regional_name'] ?? '').isNotEmpty) {
+            final parent = (await txn.query('mst_categories', where: 'category_id=?', whereArgs: [savedCategoryId])).single;
+            await _saveRegionalImport(txn, ImportRecord(row.type, row.line, {...d, 'category_code': parent['category_code'] as String}));
+          }
           remaining.remove(row);
           progressed = true;
         }
@@ -1053,6 +1062,10 @@ class DataImportService {
               ? null
               : InventoryService.parseMilli(d['reorder_qty']!),
         );
+        if ((d['regional_name'] ?? '').isNotEmpty) {
+          final parent = (await txn.query('mst_items', where: 'item_id=?', whereArgs: [id])).single;
+          await _saveRegionalImport(txn, ImportRecord(row.type, row.line, {...d, 'item_code': parent['item_code'] as String}));
+        }
       }
       final branch = (await txn.query(
         'org_branches',
@@ -1098,8 +1111,8 @@ class DataImportService {
     if (data.isEmpty) return;
     final header = data.first.map((e) => e.toString().trim().toLowerCase()).toList();
     if (header.toSet().length != header.length ||
-        header.length != type.headers.length ||
-        !type.headers.every(header.contains)) {
+!type.headers.every(header.contains) ||
+        !header.every((key) => type.headers.contains(key) || regionalColumns.contains(key))) {
       errors.add('${type.title}: wrong CSV/Excel columns. Download the sample.');
       return;
     }
@@ -1116,6 +1129,8 @@ class DataImportService {
       for (var j = 0; j < header.length; j++) {
         values[header[j]] = j < raw.length ? raw[j] : '';
       }
+      try { _validateRegionalColumns(values); }
+      catch (e) { errors.add('${type.title} row ${i + 1}: $e'); continue; }
       final row = ImportRecord(type, i + 1, values);
       final key = row.key.toLowerCase();
       final label = '${type.title} row ${row.line}';
@@ -1142,6 +1157,37 @@ class DataImportService {
         out.add(row);
       }
     }
+  }
+
+  static void _validateRegionalColumns(Map<String, String> data) {
+    final name = data['regional_name'] ?? '', code = data['regional_language'] ?? '';
+    if (name.isEmpty && code.isEmpty) return;
+    RegionalLanguage.parse(code);
+    if (name.isEmpty || name.length > 180 || RegExp(r'[\x00-\x1f\x7f]').hasMatch(name)) {
+      throw const FormatException('A regional name up to 180 characters and its language code are required.');
+    }
+  }
+
+  Future<void> _saveRegionalImport(Transaction txn, ImportRecord row) async {
+    if ((row.data['regional_name'] ?? '').isEmpty) return;
+    final entity = switch(row.type) {
+      ImportType.products => RegionalEntity.product, ImportType.categories => RegionalEntity.category,
+      ImportType.customers => RegionalEntity.customer, ImportType.suppliers => RegionalEntity.supplier,
+      _ => throw const FormatException('Regional names are supported for product, customer, category and supplier records.'),
+    };
+    final writer = commandWriter ?? controller?.commitInTransaction;
+    final type = entity == RegionalEntity.product ? 'mst_items' : entity == RegionalEntity.category ? 'mst_categories' : 'mst_parties';
+    final field = entity == RegionalEntity.product ? 'item_uid' : entity == RegionalEntity.category ? 'category_uid' : 'party_uid';
+    final key = entity == RegionalEntity.product ? 'item_code' : entity == RegionalEntity.category ? 'category_code' : 'phone';
+    final records = await txn.query(type, where: 'tenant_uid=? AND $key=? AND deleted_at_ms IS NULL', whereArgs: [database.tenantUid, row.key]);
+    if (records.length != 1) throw StateError('Regional name parent is ambiguous: ${row.key}');
+    final uid = records.single[field] as String;
+    final source = await RegionalNameService.entityName(txn, await _branchId(txn), database.tenantUid!, entity, uid);
+    if (source == null) throw StateError('Regional name parent is unavailable in this branch.');
+    final language = RegionalLanguage.parse(row.data['regional_language']!);
+    final service = RegionalNameService(database, controller: controller);
+    await service.save(RegionalName(uid: service.recordUid(entity, uid, language), entity: entity, entityUid: uid,
+      name: source.trim(), regionalName: row.data['regional_name']!, language: language), transaction: txn, writer: writer);
   }
 
   Future<Map<String, Object?>?> _get(Transaction txn, String table,
@@ -1302,6 +1348,7 @@ class DataImportService {
           await _checkLocalQuota(txn, row.type, limits, counts);
         }
         await _saveRow(txn, row);
+        await _saveRegionalImport(txn, row);
         if (existed) { updated++; } else { added++; }
       }
       final branchId = await _branchId(txn);
@@ -2683,6 +2730,7 @@ class AdministrationService {
     required String key,
     required Map<String, Object?> value,
     required bool suppressPush,
+    bool pending = false,
   }) async {
     String? markerUid;
     if (suppressPush) {
@@ -2712,7 +2760,7 @@ class AdministrationService {
     final payload = <String, Object?>{
       'value_json': jsonEncode(value),
       'deleted_at_ms': null,
-      if (suppressPush) 'sync_status': 'SYNCED',
+      if (suppressPush) 'sync_status': pending ? 'NOT_SYNCED' : 'SYNCED',
     };
     if (existing.isEmpty) {
       await txn.insert('app_settings', {
@@ -4496,6 +4544,226 @@ class AdministrationService {
     return errors;
   }
 
+  Future<void> authorizeReceiptDesign() async {
+    (await loadPolicy()).requireFunction(
+      AdminFunctionKeys.businessSettingsReceiptTemplate,
+      write: true,
+      requireManagerOrOwner: true,
+    );
+  }
+
+  Future<ReceiptBranding?> pickReceiptLogo(ReceiptBranding current) async {
+    final uid = '${BillPrinterConfig.receiptLogoPrefix(database)}${_uid()}';
+    final image = await ImageProcessEngine.instance.pickAndProcess(
+      entityKind: 'branch',
+      entityUid: uid,
+      entityName: 'Receipt logo',
+      authorize: authorizeReceiptDesign,
+    );
+    if (image == null) return null;
+    final brand = ReceiptBranding(
+      language: current.language, nameMode: current.nameMode,
+      design: current.design,
+      businessName: current.businessName,
+      subtitle: current.subtitle,
+      footer: current.footer,
+      logoUid: uid,
+      logoSha256: image.sha256,
+      englishFont: current.englishFont,
+      regionalFont: current.regionalFont,
+      customFontUid: current.customFontUid,
+      customFontSha256: current.customFontSha256,
+      customFontName: current.customFontName,
+      customFontBytes: current.customFontBytes,
+    );
+    return brand.withLogoBytes(
+      await BillPrinterConfig.loadReceiptLogo(database, brand),
+    );
+  }
+
+  Future<ReceiptBranding?> pickReceiptFont(ReceiptBranding current) async {
+    await authorizeReceiptDesign();
+    final scope = BillPrinterConfig.receiptFontPrefix(database);
+    final file = await FilePicker.pickFile(
+      type: FileType.custom,
+      allowedExtensions: const ['ttf', 'otf'],
+      dialogTitle: 'Select a downloaded Unicode Tamil font',
+    );
+    if (file == null) return null;
+    if (scope != BillPrinterConfig.receiptFontPrefix(database)) {
+      throw StateError('Branch changed. Open printer settings again.');
+    }
+    if ((await file.length() ?? 0) > ReceiptFont.maxBytes) {
+      throw const FormatException('Choose a font up to 5 MB.');
+    }
+    return importReceiptFont(current, await file.readAsBytes(), file.name);
+  }
+
+  Future<ReceiptBranding> importReceiptFont(
+    ReceiptBranding current,
+    Uint8List bytes,
+    String filename,
+  ) async {
+    await authorizeReceiptDesign();
+    ReceiptFont.validateBytes(bytes, requiredGlyph: ReceiptFont.forLanguage(current.language).scriptGlyph);
+    var name = String.fromCharCodes(
+      path
+          .basenameWithoutExtension(filename)
+          .replaceAll(RegExp(r'[\x00-\x1f\x7f]'), '')
+          .trim()
+          .runes
+          .take(60),
+    );
+    if (name.isEmpty) name = 'Regional Font';
+    final uid = '${BillPrinterConfig.receiptFontPrefix(database)}${_uid()}';
+    final media = await ImageProcessEngine.instance.processBytes(
+      entityKind: 'receipt_font',
+      entityUid: uid,
+      entityName: name,
+      bytes: bytes,
+      extension: bytes[0] == 0x4f ? 'otf' : 'ttf',
+    );
+    return ReceiptBranding(
+      language: current.language, nameMode: current.nameMode,
+      design: current.design,
+      businessName: current.businessName,
+      subtitle: current.subtitle,
+      footer: current.footer,
+      logoUid: current.logoUid,
+      logoSha256: current.logoSha256,
+      logoBytes: current.logoBytes,
+      englishFont: current.englishFont ?? ReceiptFont.roboto,
+      regionalFont: current.regionalFont ?? ReceiptFont.notoSansTamil,
+      customFontUid: uid,
+      customFontSha256: media.sha256,
+      customFontName: name,
+      customFontBytes: bytes,
+    );
+  }
+
+  Future<void> saveRegionalSettings(RegionalLanguage language, NameDisplayMode mode) =>
+      _saveReceiptTemplatePatch({'regional_language': language.code, 'name_display_mode': mode.name});
+
+  Future<void> saveReceiptBranding(ReceiptBranding brand) async {
+    brand.validate();
+    if (brand.customFontUid != null &&
+        !brand.customFontUid!.startsWith(BillPrinterConfig.receiptFontPrefix(database))) {
+      throw const FormatException('The receipt font belongs to another branch.');
+    }
+    if (brand.logoUid != null &&
+        !brand.logoUid!.startsWith(
+          BillPrinterConfig.receiptLogoPrefix(database),
+        )) {
+      throw const FormatException(
+        'The receipt logo belongs to another branch.',
+      );
+    }
+    await _saveReceiptTemplatePatch(brand.toTemplatePatch());
+  }
+
+  // The shared setting and durable outbox command commit together, including
+  // offline saves. Printer endpoints never enter this branch payload.
+  Future<void> _saveReceiptTemplatePatch(Map<String, Object?> patch) async {
+    await database.transaction((txn) async {
+      final policy = await loadPolicy(txn);
+      const function = AdminFunctionKeys.businessSettingsReceiptTemplate;
+      policy.requireFunction(
+        function,
+        write: true,
+        requireManagerOrOwner: true,
+      );
+      final branchId = await _activeBranchId(txn);
+      final branch = database.branchUid!;
+      final previous = await _readSettingJson(txn, scopeType: 'BRANCH', scopeUid: branch, key: _receiptTemplateKey) ?? {};
+      final value = <String, Object?>{...previous, ...patch};
+      if (patch.containsKey('regional_language') && (previous['regional_language'] ?? 'ta') != value['regional_language'] && value['branding'] is Map) {
+        final language = RegionalLanguage.parse(value['regional_language'] as String);
+        value['branding'] = {...Map<String, Object?>.from(value['branding'] as Map),
+          'regional_font': ReceiptFont.forLanguage(language).name,
+          'font_uid': null, 'font_sha256': null, 'font_name': null};
+      }
+      if (value['branding'] != null) {
+        ReceiptBranding.fromTemplate(value).validate();
+      }
+      Future<void> write(Transaction target) async {
+        await _upsertSettingJson(
+          target,
+          scopeType: 'BRANCH',
+          scopeUid: branch,
+          key: _receiptTemplateKey,
+          value: value,
+          suppressPush: controller != null,
+          pending: true,
+        );
+        await _insertAudit(
+          target,
+          branchId: branchId,
+          actorUserId: policy.actor.userId,
+          entityType: 'business_settings',
+          entityUid: function,
+          action: 'UPDATE',
+          details: {'function_key': function, 'device_local': false},
+        );
+      }
+
+      final engine = controller;
+      if (engine == null) {
+        await write(txn);
+        return;
+      }
+      final installation = engine.replicaInstallationUid;
+      if (installation == null || installation.isEmpty) {
+        throw StateError(
+          'Branch sync is not ready. Your design has not been saved.',
+        );
+      }
+      final aggregate = 'setting:$branch:$_receiptTemplateKey';
+      final leases = await txn.query(
+        'sys_policy_leases',
+        columns: ['policy_revision'],
+        where: "branch_id=? AND installation_uid=? AND actor_uid=? AND purpose='business_write' AND deleted_at_ms IS NULL",
+        whereArgs: [branchId, installation, '${database.userId}'],
+        orderBy: 'issued_ms DESC',
+        limit: 1,
+      );
+      final revision = await BusinessTransactionEngine.nextCommandRevision(
+        txn,
+        branch: branchId,
+        installation: installation,
+        domain: 'branch_settings',
+        aggregate: aggregate,
+      );
+      await engine.commitInTransaction(
+        txn,
+        InventoryBusinessCommand(
+          operation: 'setting-${_uid()}',
+          domain: 'branch_settings',
+          aggregate: aggregate,
+          installation: installation,
+          actor: database.userId?.toString() ?? 'owner',
+          policyRevision: leases.isEmpty
+              ? 'offline-settings'
+              : '${leases.single['policy_revision']}',
+          function: function,
+          canonicalBody: jsonEncode({
+            'action': 'upsert',
+            'setting_code': _receiptTemplateKey,
+            'value': value,
+          }),
+          baseRevision: revision,
+          onCheckPermission: (target, _) async {
+            (await loadPolicy(target)).requireFunction(
+              function,
+              write: true,
+              requireManagerOrOwner: true,
+            );
+          },
+          onWrite: (target, _) => write(target),
+        ),
+      );
+    });
+  }
+
   Future<void> saveBusinessSettings(
     AdminBusinessSettings next, {
     required String functionKey,
@@ -4503,6 +4771,15 @@ class AdministrationService {
     final validationErrors = validateBusinessSettings(next);
     if (validationErrors.isNotEmpty) {
       throw FormatException(validationErrors.first);
+    }
+    if (functionKey == AdminFunctionKeys.businessSettingsReceiptTemplate) {
+      await _saveReceiptTemplatePatch({
+        'layout': next.receiptLayout, 'show_logo': next.receiptShowLogo,
+        'show_gstin': next.receiptShowGstin, 'show_tax_breakup': next.receiptShowTaxBreakup,
+        'header_note': next.receiptHeaderNote.trim(),
+        'footer_note': next.receiptFooterNote.trim(),
+      });
+      return;
     }
     await database.transaction((txn) async {
       final policy = await loadPolicy(txn);

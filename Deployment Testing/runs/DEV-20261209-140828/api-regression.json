@@ -1,0 +1,19 @@
+{
+  "api_runtime_sha": "1516da6d54453aec6fd00441f324de705ecea400",
+  "observed_at": "2026-12-09T15:46:30+05:30",
+  "suites": [
+    "test_device_system_sync",
+    "test_device_business_identity",
+    "test_secret_recovery",
+    "test_device_schema_compatibility",
+    "test_app_updates",
+    "test_operational_sync"
+  ],
+  "tests_run": 108,
+  "failures": 0,
+  "errors": 0,
+  "skipped": 0,
+  "success": true,
+  "note": "Fixed test_device_schema_compatibility.py SQLite double (org_auth_sessions table + cleared installation_instance_id assertion on rotate-key).",
+  "kind": "synthetic_contract_tests_not_live_acceptance"
+}

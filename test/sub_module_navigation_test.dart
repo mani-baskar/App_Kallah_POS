@@ -1,5 +1,6 @@
 import 'package:app_kallah_pos/core/common/test_page.dart';
 import 'package:app_kallah_pos/ui_kit/ui_kit.dart';
+import 'package:flutter/foundation.dart' show debugDefaultTargetPlatformOverride, TargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -64,15 +65,140 @@ Future<void> _longPressAndMove(
   Finder target,
   Offset movement,
 ) async {
+  await tester.ensureVisible(target);
+  await tester.pumpAndSettle();
   final gesture = await tester.startGesture(tester.getCenter(target));
   await tester.pump(const Duration(milliseconds: 750));
-  await gesture.moveBy(movement);
+  await tester.pump();
+  for (var step = 0; step < 10; step++) {
+    await gesture.moveBy(movement / 10);
+    await tester.pump(const Duration(milliseconds: 40));
+  }
   await tester.pump(const Duration(milliseconds: 350));
   await gesture.up();
   await tester.pumpAndSettle();
 }
 
 void main() {
+  for (final style in [
+    UiSubModuleStyle.compactPills,
+    UiSubModuleStyle.verticalPillMenu,
+  ]) {
+    testWidgets(
+      'Windows keeps navigation visible while idle and scrolling: ${style.id}',
+      (tester) async {
+        final previousPlatform = debugDefaultTargetPlatformOverride;
+        debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+        try {
+          tester.view.physicalSize = const Size(1280, 800);
+          tester.view.devicePixelRatio = 1;
+          addTearDown(tester.view.resetPhysicalSize);
+          addTearDown(tester.view.resetDevicePixelRatio);
+          await tester.pumpWidget(
+            _host(
+              style,
+              contentBuilder: (_, item) => ListView.builder(
+                key: ValueKey('pinned-content-${item.id}'),
+                itemCount: 30,
+                itemBuilder: (_, i) =>
+                    SizedBox(height: 64, child: Text('Activity $i')),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          final tab = find.byKey(
+            ValueKey('sub-module-tab-${style.id}-overview'),
+          );
+          final before = tester.getRect(tab);
+          await tester.pump(const Duration(seconds: 8));
+          await tester.pumpAndSettle();
+          expect(tab, findsOneWidget);
+          expect(tester.getRect(tab), before);
+          await tester.drag(
+            find.byKey(const ValueKey('pinned-content-overview')),
+            const Offset(0, -180),
+          );
+          await tester.pumpAndSettle();
+          await tester.pump(const Duration(seconds: 8));
+          await tester.pumpAndSettle();
+          expect(tab, findsOneWidget);
+          expect(tester.getRect(tab), before);
+          expect(tester.takeException(), isNull);
+        } finally {
+          debugDefaultTargetPlatformOverride = previousPlatform;
+          await tester.pumpWidget(const SizedBox.shrink());
+        }
+      },
+    );
+  }
+
+  for (final viewport in [
+    (size: const Size(1920, 1080), scale: 1.0),
+    (size: const Size(1024, 768), scale: 1.0),
+    (size: const Size(390, 844), scale: 1.0),
+    (size: const Size(390, 844), scale: 1.8),
+  ]) {
+    testWidgets(
+      'Overview cards stay compact and readable at ${viewport.size} / ${viewport.scale}',
+      (tester) async {
+        tester.view.physicalSize = viewport.size;
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        await tester.pumpWidget(
+          MaterialApp(
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(context)
+                  .copyWith(textScaler: TextScaler.linear(viewport.scale)),
+              child: child!,
+            ),
+            home: Scaffold(
+              body: SingleChildScrollView(
+                child: Padding(
+                  padding: const EdgeInsets.all(14),
+                  child: UiOverviewGrid(
+                    children: [
+                      for (var i = 0; i < 5; i++)
+                        Container(
+                          key: ValueKey('overview-metric-$i'),
+                          padding: const EdgeInsets.all(12),
+                          child: const Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Text('Outstanding bills'),
+                              Text('INR 123456.00'),
+                              Text('3 open bills'),
+                            ],
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        for (var i = 0; i < 5; i++) {
+          final rect = tester.getRect(
+            find.byKey(ValueKey('overview-metric-$i')),
+          );
+          expect(rect.height, lessThan(180 * viewport.scale));
+          expect(rect.left, greaterThanOrEqualTo(0));
+          expect(rect.right, lessThanOrEqualTo(viewport.size.width));
+        }
+        if (viewport.size.width > 1400) {
+          expect(
+            tester.getRect(find.byKey(const ValueKey('overview-metric-0'))).top,
+            tester.getRect(find.byKey(const ValueKey('overview-metric-4'))).top,
+          );
+        }
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
   testWidgets(
     'Compact pills justify the full width without icons or extra height',
     (tester) async {
@@ -738,6 +864,8 @@ void main() {
       find.byKey(const ValueKey('vertical-template-gallery')),
       findsOneWidget,
     );
+    await tester.ensureVisible(find.byKey(const ValueKey('test-template-button-2')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('test-template-button-2')));
     await tester.pumpAndSettle();
     expect(
