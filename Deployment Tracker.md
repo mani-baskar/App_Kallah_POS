@@ -1,5 +1,7 @@
 # Deployment Tracker
 
+Read [Testing Check list](<Testing Check list.md>) for preserved regression cases, new/updated test revisions and per-deployment POS/API/sync evidence. G1/G4/G5/G6 must link the applicable Run-ID; historical PASS does not verify a new build.
+
 AI entry rule: **`migrate`, `promote`, `deploy` sonnaal mudhalil PREVIEW_ONLY.** Current source/target compare panni Tamil/Tanglish impact report koduthu owner approval vaanganum. Approval varum varai target files, commits, pushes, hosting, SQL, app release/install execute panna koodathu. Read-only inspection allowed. Existing explicit approval-ai adhe scope-kku marubadi ketka vendam.
 
 ## 1. Branch / environment map
@@ -87,3 +89,10 @@ Repository: **mani-baskar/App_Kallah_POS**; this checkout: **DEV / Dev_v01**. Le
 ### 2026-12-09 - DEV Windows verification checkpoint
 
 The stale generated CMake install prefix was reset without changing source/dependencies. Actual Debug (33.5s) and Release (162.9s) builds passed; Release identity is KALLAH POS DEV 1.3.9+15 and all 53 install manifest entries exist within its bundle. The earlier Windows build blocker is resolved for this local build. Recovery command, build source and artifact hashes are in [.ai/PROJECT_CONTEXT.md](.ai/PROJECT_CONTEXT.md). GUI/device/printer and current bidirectional sync acceptance remain pending; this checkpoint does not mark G5/G6 accepted or deploy/promote anything.
+
+
+### 2026-12-09 - Testing Check list documentation checkpoint
+
+- Tracker-ID: DOC-QA-20261209-POS-DEV; target base Dev_v01@dc1f13eab318d78127825ac01138ce595016be06; documentation commit SELF:DOC-QA-20261209-POS-DEV. Owner requested Testing Check list in all three POS branches; this approval is documentation-only.
+- Added [Testing Check list](<Testing Check list.md>): stable IDs/revisions, unchanged regressions before changed/new tests within each layer, API/DB/System/Business/Infrastructure Sync checks, append-only per-deployment results and evidence, and explicit failure/pending/acceptance status. G0..G6 and current approval requirements remain in force.
+- Documentation links/catalogue/scope/history preservation validated. No app/API implementation, promotion, build, hosting command, schema/data change or actual deployment testing is performed by this checkpoint.

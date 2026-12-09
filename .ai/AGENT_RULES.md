@@ -1,3 +1,7 @@
+## 2026-12-09 - Testing Check list
+
+Read [Testing Check list](<../Testing Check list.md>) with [Deployment Tracker](<../Deployment Tracker.md>) before deployment or testing. Preserve test definitions/revisions and branch-local results; rerun existing regressions before changed/new tests within each applicable layer. POS testing includes API/DB and live System/Business/Infrastructure Sync evidence. No inherited PASS, silent exclusions, or acceptance without verified output and owner confirmation. The owner explicitly authorizes this documentation in POS DEV/TST/PRD; it does not authorize feature promotion or runtime/hosting/DB/device changes.
+
 ## 2026-12-09 - Deployment Tracker
 
 Read [Deployment Tracker](<../Deployment Tracker.md>) before any migration, promotion or deployment. It defines the owner-approved environment branch map, Tamil/Tanglish file impact report, approval before promotion, one promotion commit per repository and mandatory owner-output verification at each hosting/DB/API/device layer. The current explicit authorization adds documentation to DEV/TST/PRD only; it does not authorize feature promotion, runtime deployment or Publish changes. Older v1.0.1-only notes below do not replace the current explicit branch scope.
