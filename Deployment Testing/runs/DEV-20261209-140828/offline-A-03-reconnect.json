@@ -1,0 +1,201 @@
+{
+  "started_at": "2026-12-09T15:05:53.697760+05:30",
+  "phase": "A reconnect with B still offline",
+  "automatic_upload_observations": [
+    {
+      "at": "2026-12-09T15:05:57.627508+05:30",
+      "state": {
+        "environment": "dev",
+        "pid": 18316,
+        "vm_version": "3.13.7 (stable) (Thu Oct 22 14:28:57 2026 -0700) on \"android_x64\"",
+        "scope_sha256": "5ea71bef0c6ce53be921a0d8f52f24159a82a2915a170d41672694bdbc977f5e",
+        "scope_complete": true,
+        "device_identity_sha256": "5313e5bf17148de844ff74be3663d47c6e361ca469b30a36337701233c89a15e",
+        "active_database": true,
+        "infrastructure": [
+          {
+            "serverContract": null,
+            "businessWrites": "false",
+            "capabilityStatus": null,
+            "lastHold": "network_unavailable",
+            "pendingCommands": "1",
+            "unresolvedCommands": "1",
+            "pendingLegacyRows": "0",
+            "unresolvedLegacyRows": "0",
+            "deviceCommands": "false",
+            "lastApiSuccessMs": null
+          }
+        ]
+      }
+    },
+    {
+      "at": "2026-12-09T15:06:02.033001+05:30",
+      "state": {
+        "environment": "dev",
+        "pid": 18316,
+        "vm_version": "3.13.7 (stable) (Thu Oct 22 14:28:57 2026 -0700) on \"android_x64\"",
+        "scope_sha256": "5ea71bef0c6ce53be921a0d8f52f24159a82a2915a170d41672694bdbc977f5e",
+        "scope_complete": true,
+        "device_identity_sha256": "5313e5bf17148de844ff74be3663d47c6e361ca469b30a36337701233c89a15e",
+        "active_database": true,
+        "infrastructure": [
+          {
+            "serverContract": null,
+            "businessWrites": "false",
+            "capabilityStatus": null,
+            "lastHold": "network_unavailable",
+            "pendingCommands": "1",
+            "unresolvedCommands": "1",
+            "pendingLegacyRows": "0",
+            "unresolvedLegacyRows": "0",
+            "deviceCommands": "false",
+            "lastApiSuccessMs": null
+          }
+        ]
+      }
+    },
+    {
+      "at": "2026-12-09T15:06:05.604648+05:30",
+      "state": {
+        "environment": "dev",
+        "pid": 18316,
+        "vm_version": "3.13.7 (stable) (Thu Oct 22 14:28:57 2026 -0700) on \"android_x64\"",
+        "scope_sha256": "5ea71bef0c6ce53be921a0d8f52f24159a82a2915a170d41672694bdbc977f5e",
+        "scope_complete": true,
+        "device_identity_sha256": "5313e5bf17148de844ff74be3663d47c6e361ca469b30a36337701233c89a15e",
+        "active_database": true,
+        "infrastructure": [
+          {
+            "serverContract": "2",
+            "businessWrites": "true",
+            "capabilityStatus": "compatible",
+            "lastHold": "network_unavailable",
+            "pendingCommands": "1",
+            "unresolvedCommands": "1",
+            "pendingLegacyRows": "0",
+            "unresolvedLegacyRows": "0",
+            "deviceCommands": "true",
+            "lastApiSuccessMs": null
+          }
+        ]
+      }
+    },
+    {
+      "at": "2026-12-09T15:06:09.064131+05:30",
+      "state": {
+        "environment": "dev",
+        "pid": 18316,
+        "vm_version": "3.13.7 (stable) (Thu Oct 22 14:28:57 2026 -0700) on \"android_x64\"",
+        "scope_sha256": "5ea71bef0c6ce53be921a0d8f52f24159a82a2915a170d41672694bdbc977f5e",
+        "scope_complete": true,
+        "device_identity_sha256": "5313e5bf17148de844ff74be3663d47c6e361ca469b30a36337701233c89a15e",
+        "active_database": true,
+        "infrastructure": [
+          {
+            "serverContract": "2",
+            "businessWrites": "true",
+            "capabilityStatus": "compatible",
+            "lastHold": null,
+            "pendingCommands": "1",
+            "unresolvedCommands": "1",
+            "pendingLegacyRows": "0",
+            "unresolvedLegacyRows": "0",
+            "deviceCommands": "true",
+            "lastApiSuccessMs": null
+          }
+        ]
+      }
+    },
+    {
+      "at": "2026-12-09T15:06:12.393208+05:30",
+      "state": {
+        "environment": "dev",
+        "pid": 18316,
+        "vm_version": "3.13.7 (stable) (Thu Oct 22 14:28:57 2026 -0700) on \"android_x64\"",
+        "scope_sha256": "5ea71bef0c6ce53be921a0d8f52f24159a82a2915a170d41672694bdbc977f5e",
+        "scope_complete": true,
+        "device_identity_sha256": "5313e5bf17148de844ff74be3663d47c6e361ca469b30a36337701233c89a15e",
+        "active_database": true,
+        "infrastructure": [
+          {
+            "serverContract": "2",
+            "businessWrites": "true",
+            "capabilityStatus": "compatible",
+            "lastHold": null,
+            "pendingCommands": "1",
+            "unresolvedCommands": "1",
+            "pendingLegacyRows": "0",
+            "unresolvedLegacyRows": "0",
+            "deviceCommands": "true",
+            "lastApiSuccessMs": null
+          }
+        ]
+      }
+    },
+    {
+      "at": "2026-12-09T15:06:16.071026+05:30",
+      "state": {
+        "environment": "dev",
+        "pid": 18316,
+        "vm_version": "3.13.7 (stable) (Thu Oct 22 14:28:57 2026 -0700) on \"android_x64\"",
+        "scope_sha256": "5ea71bef0c6ce53be921a0d8f52f24159a82a2915a170d41672694bdbc977f5e",
+        "scope_complete": true,
+        "device_identity_sha256": "5313e5bf17148de844ff74be3663d47c6e361ca469b30a36337701233c89a15e",
+        "active_database": true,
+        "infrastructure": [
+          {
+            "serverContract": "2",
+            "businessWrites": "true",
+            "capabilityStatus": "compatible",
+            "lastHold": null,
+            "pendingCommands": "1",
+            "unresolvedCommands": "1",
+            "pendingLegacyRows": "0",
+            "unresolvedLegacyRows": "0",
+            "deviceCommands": "true",
+            "lastApiSuccessMs": null
+          }
+        ]
+      }
+    },
+    {
+      "at": "2026-12-09T15:06:19.902850+05:30",
+      "state": {
+        "environment": "dev",
+        "pid": 18316,
+        "vm_version": "3.13.7 (stable) (Thu Oct 22 14:28:57 2026 -0700) on \"android_x64\"",
+        "scope_sha256": "5ea71bef0c6ce53be921a0d8f52f24159a82a2915a170d41672694bdbc977f5e",
+        "scope_complete": true,
+        "device_identity_sha256": "5313e5bf17148de844ff74be3663d47c6e361ca469b30a36337701233c89a15e",
+        "active_database": true,
+        "infrastructure": [
+          {
+            "serverContract": "2",
+            "businessWrites": "true",
+            "capabilityStatus": "compatible",
+            "lastHold": null,
+            "pendingCommands": "0",
+            "unresolvedCommands": "0",
+            "pendingLegacyRows": "0",
+            "unresolvedLegacyRows": "0",
+            "deviceCommands": "true",
+            "lastApiSuccessMs": null
+          }
+        ]
+      }
+    }
+  ],
+  "B_still_offline_api_refresh_result": false,
+  "B_graph": {
+    "environment": "dev",
+    "pid": 15821,
+    "vm_version": "3.13.7 (stable) (Thu Oct 22 14:28:57 2026 -0700) on \"android_x64\"",
+    "scope_sha256": "5ea71bef0c6ce53be921a0d8f52f24159a82a2915a170d41672694bdbc977f5e",
+    "scope_complete": true,
+    "device_identity_sha256": "6ae9e4d22c4670b9140fc378214b3274fb3f64d16058717f974515000680b24c",
+    "active_database": true,
+    "sale_uid_sha256": "19ea6903276a9f4293262398087b89bf3c9b6c4cfd6516121d10e001e170fe17",
+    "bill_occurrences": 0,
+    "graph_status": "MISSING_OR_DUPLICATED"
+  }
+}

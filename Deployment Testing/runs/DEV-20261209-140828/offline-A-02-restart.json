@@ -1,0 +1,80 @@
+{
+  "observed_at": "2026-12-09T15:04:25.455667+05:30",
+  "phase": "A restarted while offline",
+  "identity": {
+    "environment": "dev",
+    "pid": 18316,
+    "vm_version": "3.13.7 (stable) (Thu Oct 22 14:28:57 2026 -0700) on \"android_x64\"",
+    "scope_sha256": "5ea71bef0c6ce53be921a0d8f52f24159a82a2915a170d41672694bdbc977f5e",
+    "scope_complete": true,
+    "device_identity_sha256": "5313e5bf17148de844ff74be3663d47c6e361ca469b30a36337701233c89a15e",
+    "active_database": true,
+    "home_state_count": 1,
+    "selected_module": "sales",
+    "session_present": true
+  },
+  "sync": {
+    "environment": "dev",
+    "pid": 18316,
+    "vm_version": "3.13.7 (stable) (Thu Oct 22 14:28:57 2026 -0700) on \"android_x64\"",
+    "scope_sha256": "5ea71bef0c6ce53be921a0d8f52f24159a82a2915a170d41672694bdbc977f5e",
+    "scope_complete": true,
+    "device_identity_sha256": "5313e5bf17148de844ff74be3663d47c6e361ca469b30a36337701233c89a15e",
+    "active_database": true,
+    "infrastructure": [
+      {
+        "serverContract": null,
+        "businessWrites": "false",
+        "capabilityStatus": null,
+        "lastHold": "network_unavailable",
+        "pendingCommands": "1",
+        "unresolvedCommands": "1",
+        "pendingLegacyRows": "0",
+        "unresolvedLegacyRows": "0",
+        "deviceCommands": "false",
+        "lastApiSuccessMs": null
+      }
+    ]
+  },
+  "graph": {
+    "environment": "dev",
+    "pid": 18316,
+    "vm_version": "3.13.7 (stable) (Thu Oct 22 14:28:57 2026 -0700) on \"android_x64\"",
+    "scope_sha256": "5ea71bef0c6ce53be921a0d8f52f24159a82a2915a170d41672694bdbc977f5e",
+    "scope_complete": true,
+    "device_identity_sha256": "5313e5bf17148de844ff74be3663d47c6e361ca469b30a36337701233c89a15e",
+    "active_database": true,
+    "sale_uid_sha256": "19ea6903276a9f4293262398087b89bf3c9b6c4cfd6516121d10e001e170fe17",
+    "bill_occurrences": 1,
+    "bill": {
+      "sale_no": "POS-B0003-61c67f",
+      "status": "POSTED",
+      "total_paise": "2500",
+      "paid_paise": "2500",
+      "pending_paise": "0"
+    },
+    "graph": {
+      "billLines": [
+        {
+          "sale_line_uid": "707683f17431b564f01867a8a30b8347824d2f8b4eb604667e766e35ab2a6d77",
+          "line_no": "1",
+          "qty_milli": "1000",
+          "unit_price_paise": "2500",
+          "discount_paise": "0",
+          "tax_paise": "0",
+          "line_total_paise": "2500"
+        }
+      ],
+      "billPayments": [
+        {
+          "payment_uid": "3bbcd2b993fca00e5bdd99de7d982f4b4fc073d5053bb3416965e497b4323df7",
+          "method": "CASH",
+          "direction": "IN",
+          "amount_paise": "2500",
+          "payment_status": "CONFIRMED"
+        }
+      ]
+    },
+    "graph_sha256": "0be177c7136f4e2c6bc07e3d13f63f3d771b8a4d05b970e2f5c89e306a74ad91"
+  }
+}

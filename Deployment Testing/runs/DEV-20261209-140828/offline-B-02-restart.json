@@ -1,0 +1,92 @@
+{
+  "observed_at": "2026-12-09T15:09:40.538330+05:30",
+  "B_offline_api_refresh_success": false,
+  "after_restart": {
+    "environment": "dev",
+    "pid": 19482,
+    "vm_version": "3.13.7 (stable) (Thu Oct 22 14:28:57 2026 -0700) on \"android_x64\"",
+    "scope_sha256": "5ea71bef0c6ce53be921a0d8f52f24159a82a2915a170d41672694bdbc977f5e",
+    "scope_complete": true,
+    "device_identity_sha256": "6ae9e4d22c4670b9140fc378214b3274fb3f64d16058717f974515000680b24c",
+    "active_database": true,
+    "home_state_count": 1,
+    "selected_module": "sales",
+    "session_present": true
+  },
+  "B_existing_printed_bill": {
+    "environment": "dev",
+    "pid": 19482,
+    "vm_version": "3.13.7 (stable) (Thu Oct 22 14:28:57 2026 -0700) on \"android_x64\"",
+    "scope_sha256": "5ea71bef0c6ce53be921a0d8f52f24159a82a2915a170d41672694bdbc977f5e",
+    "scope_complete": true,
+    "device_identity_sha256": "6ae9e4d22c4670b9140fc378214b3274fb3f64d16058717f974515000680b24c",
+    "active_database": true,
+    "sale_uid_sha256": "3eaa38a068019663f72087b4edb8b3ff568efea93e47c357b5cb9473a53a9e1b",
+    "bill_occurrences": 1,
+    "bill": {
+      "sale_no": "POS-C0007-d90120",
+      "status": "POSTED",
+      "total_paise": "300",
+      "paid_paise": "300",
+      "pending_paise": "0"
+    },
+    "graph": {
+      "billLines": [
+        {
+          "sale_line_uid": "349862e54dca5e7b5ce4dadebf9b1b9ce55e0bb525cba249203d8670e97ee911",
+          "line_no": "1",
+          "qty_milli": "1000",
+          "unit_price_paise": "300",
+          "discount_paise": "0",
+          "tax_paise": "0",
+          "line_total_paise": "300"
+        }
+      ],
+      "billPayments": [
+        {
+          "payment_uid": "3b284ed5bbf4f11f91f5c1d77dcb3526258d14086ac9b9454857116bbc16eaa6",
+          "method": "CASH",
+          "direction": "IN",
+          "amount_paise": "300",
+          "payment_status": "CONFIRMED"
+        }
+      ]
+    },
+    "graph_sha256": "562012b66df3268b8788e0b748b17856e895d46fdcc2db9585e853550ceb0ec2"
+  },
+  "missed_A_bill": {
+    "environment": "dev",
+    "pid": 19482,
+    "vm_version": "3.13.7 (stable) (Thu Oct 22 14:28:57 2026 -0700) on \"android_x64\"",
+    "scope_sha256": "5ea71bef0c6ce53be921a0d8f52f24159a82a2915a170d41672694bdbc977f5e",
+    "scope_complete": true,
+    "device_identity_sha256": "6ae9e4d22c4670b9140fc378214b3274fb3f64d16058717f974515000680b24c",
+    "active_database": true,
+    "sale_uid_sha256": "19ea6903276a9f4293262398087b89bf3c9b6c4cfd6516121d10e001e170fe17",
+    "bill_occurrences": 0,
+    "graph_status": "MISSING_OR_DUPLICATED"
+  },
+  "queue": {
+    "environment": "dev",
+    "pid": 19482,
+    "vm_version": "3.13.7 (stable) (Thu Oct 22 14:28:57 2026 -0700) on \"android_x64\"",
+    "scope_sha256": "5ea71bef0c6ce53be921a0d8f52f24159a82a2915a170d41672694bdbc977f5e",
+    "scope_complete": true,
+    "device_identity_sha256": "6ae9e4d22c4670b9140fc378214b3274fb3f64d16058717f974515000680b24c",
+    "active_database": true,
+    "infrastructure": [
+      {
+        "serverContract": null,
+        "businessWrites": "false",
+        "capabilityStatus": "network_or_capability_unavailable",
+        "lastHold": "control: network_unavailable; compatibility: network_or_capability_unavailable",
+        "pendingCommands": "0",
+        "unresolvedCommands": "0",
+        "pendingLegacyRows": "0",
+        "unresolvedLegacyRows": "0",
+        "deviceCommands": "false",
+        "lastApiSuccessMs": null
+      }
+    ]
+  }
+}

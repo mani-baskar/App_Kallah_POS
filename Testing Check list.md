@@ -26,6 +26,7 @@ One short row per run/attempt. Detailed evidence records full POS/API SHAs, sche
 | Run / date / attempt | POS + API / builds | Old + new + offline; A+B+W | Result / evidence / owner |
 | --- | --- | --- | --- |
 | Template only | Verified identities | Counts + device outcomes | NOT_STARTED; evidence link |
+| `DEV-20261209-140828` / 2026-12-09 | POS `Dev_v01@750e7f8` + API `Dev_v01@1516da6` (A/B APK + Windows debug) | Local 379/379 PASS; API 108/108 PASS; Online + Offline A/B + Windows->A/B sync PASS; Print `BC0007` printed (`glyph_logo_footer_details: NOT_CONFIRMED`) | Evidence in `Deployment Testing/runs/DEV-20261209-140828/`; pending owner print detail confirmation + DEV->TST impact approval |
 
 ## 7. Branch-local history / open items
 

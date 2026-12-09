@@ -1,0 +1,58 @@
+{
+  "observed_at": "2026-12-09T14:27:14.876214+05:30",
+  "source": "Owner cPanel output in conversation; reviewed after DEV_READ_ONLY_QA_PASS",
+  "api_sha": "1516da6d54453aec6fd00441f324de705ecea400",
+  "api_branch": "Dev_v01",
+  "gateway_branch": "Hosting_v01",
+  "environment": "dev",
+  "database": "dnatechy_kallah",
+  "bucket": "kallah-dev",
+  "checks": [
+    "API_IMPORT_OK",
+    "API_HEALTH_OK",
+    "API_PROTECTED_DIAGNOSTICS_OK",
+    "API_ENVIRONMENT_HEADER_OK",
+    "DATABASE_OK",
+    "R2_OK",
+    "API_LOCAL_SMOKE_TEST_OK",
+    "DEV_DB_RECEIPT_CHECK_PASS",
+    "DEV_READ_ONLY_QA_PASS"
+  ],
+  "gateway_and_env_unchanged": true,
+  "schema_sha256": {
+    "ops_documents": "3be85100212888ab7a58074866c6ae73e5c2c96b1d069068ea341e2d4cf7efbc",
+    "ops_document_items": "9c6a66e8d54ceb43e9a6a0c13e6e3447d146583e501f0cc849830f64da497fa6",
+    "fin_payments": "0b4b16fb2a7765a3684d953df21bcd83274258378f91b7e4f06de92bc1f2bfaf",
+    "inv_stock_movements": "a551ce399563e97767430498c0f0f001cac0ef76d9e4f1cd95c8cc83570820bf",
+    "fin_cash_entries": "64421364425c98248471b5b7df0e7cdb0a493d35d41e3123f807a35a8462b718",
+    "crd_obligations": "35e9e56cf3576f6b888ddbf0837312ed8638fb19f798a0515ced71affe2e9160",
+    "syn_replica_identity": "9ba324f6c03bc144aecba0582822726edd964ebf93dacc49c8baece1f2266723",
+    "ops_replica_log": "8b1cb23dcd0f6acd000b6549e6d4233b11ae8c9a150e79906abcd999ad656f68",
+    "mst_customer_item_prices": "374ea4a9a629367ad4f02578292b04e3ccc24edc9e8fab4dde9bc854e9a7f3a4",
+    "mst_regional_names": "04886a44db4ab0eef06bd90f975fd999cc18fe5ef68f7356e35033532384ff60"
+  },
+  "bills": [
+    {
+      "sale_uid_sha256": "b727070f53fd349d25e040b75fac5435d0cdce866e263983037d9571f4e1cb18",
+      "receipt": "APPLIED",
+      "receipt_count": 1,
+      "identity_count": 1,
+      "canonical_document_count": 1
+    },
+    {
+      "sale_uid_sha256": "b801fb113c7b0c7666c499abf00fc7f26e7a9d6cf0ab88a724abc6bb6653fae1",
+      "receipt": "APPLIED",
+      "receipt_count": 1,
+      "identity_count": 1,
+      "canonical_document_count": 1
+    }
+  ],
+  "schema_contract_review": {
+    "mst_customer_item_prices": "Expected scoped PK/party+item unique, BIGINT paise, UID references, record_version/modified_at_ms/deleted_at_ms verified; physical FKs intentionally absent, application identity resolution required",
+    "mst_regional_names": "Expected scoped UID and canonical-host unique keys, entity type/language/source hash/origin and soft deletion/versioning verified; physical FKs intentionally absent"
+  },
+  "limits": [
+    "CHECK expressions/defaults/collation were not included in this metadata transcript",
+    "This output proves the two online A/B bills only; later fixtures need separate hosting proof"
+  ]
+}

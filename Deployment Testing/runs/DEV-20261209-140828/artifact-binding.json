@@ -1,0 +1,314 @@
+{
+  "observed_at": "2026-12-09T14:37:32.965863+05:30",
+  "source_sha": "750e7f8f746fcbdf3453f93f77cbaea47e9e31af",
+  "runtime_test_input_sha256": "8a01a9be6c1ebbd0a97e9718a94209aafaf569e96d50f574feadf729c10f894e",
+  "source_input_matches_379_test_candidate": true,
+  "windows": {
+    "mode": "debug",
+    "pid": 33136,
+    "bundle_sha256": "36a46947dfb044b13b36f219b644e021ed9053e375458f957551412e2e359097",
+    "file_count": 56,
+    "files": [
+      {
+        "path": "audioplayers_windows_plugin.dll",
+        "bytes": 1867776,
+        "sha256": "f77910a8e6147a10a8fafbb3eea2c3611463665128f5e87a67991e1a3e6bbf98"
+      },
+      {
+        "path": "data/flutter_assets/AssetManifest.bin",
+        "bytes": 3236,
+        "sha256": "927526bfbe75f28d09c2809af93ad5ca098535aa14e7ec1b25f0ae069a1b3d93"
+      },
+      {
+        "path": "data/flutter_assets/assets/Kallah%20Logo.png",
+        "bytes": 4728,
+        "sha256": "7528a2b0c624b1a96b1d893229154d66d66501531c0380e1cbc97a4074b801ed"
+      },
+      {
+        "path": "data/flutter_assets/assets/receipt_fonts/Lato.ttf",
+        "bytes": 656568,
+        "sha256": "d636e4683231f931eda222d588e944d082bfd3bdba02f928bee461c0f185b251"
+      },
+      {
+        "path": "data/flutter_assets/assets/receipt_fonts/LICENSES.txt",
+        "bytes": 51585,
+        "sha256": "3e8f930d89cb97e85006cd492eb73b427aa95eb2966a9ff4bfa2d316f61fa0cf"
+      },
+      {
+        "path": "data/flutter_assets/assets/receipt_fonts/Montserrat.ttf",
+        "bytes": 744936,
+        "sha256": "0f7b311b2f3279e4eef9b2f968bcdbab6e28f4daeb1f049f4f278a902bcd82f7"
+      },
+      {
+        "path": "data/flutter_assets/assets/receipt_fonts/NotoSansBengali.ttf",
+        "bytes": 463668,
+        "sha256": "dcd42978094e584a849c84a51450eeac40c8826057d566ea6d4b9627a403a05a"
+      },
+      {
+        "path": "data/flutter_assets/assets/receipt_fonts/NotoSansDevanagari.ttf",
+        "bytes": 641944,
+        "sha256": "14ec4af41f27482216d1c2229f417ff9b1425e1babb014e57d1d40d03229853e"
+      },
+      {
+        "path": "data/flutter_assets/assets/receipt_fonts/NotoSansKannada.ttf",
+        "bytes": 641372,
+        "sha256": "cca4f3b3a8cb12fb261f1b43baf5d2f7f59d90fe123d41f0065ed3a183997ec9"
+      },
+      {
+        "path": "data/flutter_assets/assets/receipt_fonts/NotoSansMalayalam.ttf",
+        "bytes": 504204,
+        "sha256": "312e0e7c3cc15fa09eb42a8f749eeb246b593ed420e3c81aafe8d910c3a6fb56"
+      },
+      {
+        "path": "data/flutter_assets/assets/receipt_fonts/NotoSansTamil.ttf",
+        "bytes": 340668,
+        "sha256": "aa3a9b321f4b0bb2c40203ffbde9af89713227866e0e13f76e5b9eeea727cf88"
+      },
+      {
+        "path": "data/flutter_assets/assets/receipt_fonts/NotoSansTelugu.ttf",
+        "bytes": 888808,
+        "sha256": "e618af7bf999df192ed4f388eba2e563f2b5015034e9cbb317b5bd793bd7334d"
+      },
+      {
+        "path": "data/flutter_assets/assets/receipt_fonts/NotoSerifTamil.ttf",
+        "bytes": 420124,
+        "sha256": "4b10fe56ee22907a80136c16dbe386ee20f3bf116332b35128bb35eeb775d91e"
+      },
+      {
+        "path": "data/flutter_assets/assets/receipt_fonts/OpenSans.ttf",
+        "bytes": 532636,
+        "sha256": "36643644f318a812aab2d2ed3bb98f8cf0872527f835fe9398d95fe6b9adb878"
+      },
+      {
+        "path": "data/flutter_assets/assets/receipt_fonts/Roboto.ttf",
+        "bytes": 488584,
+        "sha256": "d7598e12c5dbef095ff8272cfc55da0250bd07fbdecbac8a530b9b277872a134"
+      },
+      {
+        "path": "data/flutter_assets/FontManifest.json",
+        "bytes": 208,
+        "sha256": "cd7e03645bc44b2dd47b7cb626f51c4ecbf55a197ab77241628b47ac165fbe21"
+      },
+      {
+        "path": "data/flutter_assets/fonts/MaterialIcons-Regular.otf",
+        "bytes": 1645184,
+        "sha256": "d9865b671a09d683d13a863089d8825e0f61a37696ce5d7d448bc8023aa62453"
+      },
+      {
+        "path": "data/flutter_assets/kernel_blob.bin",
+        "bytes": 110125816,
+        "sha256": "23e01597a6135310a49d52ef0121409e049772a9cdd478103584e70429b2b311"
+      },
+      {
+        "path": "data/flutter_assets/lib/core/database/Data%20Inject/business.json",
+        "bytes": 46,
+        "sha256": "c59cd32555c14a7b2dd2e4247ff2fa891f6cd17ab189b1d2be0af791ea7d73d8"
+      },
+      {
+        "path": "data/flutter_assets/lib/core/database/Data%20Inject/Modules/Administration.json",
+        "bytes": 171,
+        "sha256": "076da55174fe0157ab616132d54a4d106ebce5c7c2b63db732b45b0c3787dc03"
+      },
+      {
+        "path": "data/flutter_assets/lib/core/database/Data%20Inject/Modules/Assets%20&%20Maintenance.json",
+        "bytes": 157,
+        "sha256": "5adebd4ffbec8f9922549b11f105c4d67f5caf7d524646c5085eb24342947986"
+      },
+      {
+        "path": "data/flutter_assets/lib/core/database/Data%20Inject/Modules/Branches.json",
+        "bytes": 149,
+        "sha256": "eb852548d0ddcdb1602071433a1fc6757ae50e550a4ad3ccc8d4b7e489205ddd"
+      },
+      {
+        "path": "data/flutter_assets/lib/core/database/Data%20Inject/Modules/Cash%20Handling.json",
+        "bytes": 158,
+        "sha256": "6bc362bdb709cbb88dc593b6bb3c0957f30508d8e5a045901ad8b6736cf96445"
+      },
+      {
+        "path": "data/flutter_assets/lib/core/database/Data%20Inject/Modules/Customers.json",
+        "bytes": 144,
+        "sha256": "2f2c13c52a8d4d9540205ca491f0454d614b152fb745fd5036ea2da12cf83342"
+      },
+      {
+        "path": "data/flutter_assets/lib/core/database/Data%20Inject/Modules/Dashboard.json",
+        "bytes": 10576,
+        "sha256": "43d68a044a57fe1725a308460b4f04ec0971d8a1156b426dbb51f0f69dec7838"
+      },
+      {
+        "path": "data/flutter_assets/lib/core/database/Data%20Inject/Modules/Employees.json",
+        "bytes": 144,
+        "sha256": "e5e471b9e6b5837f7c0106bec2e0ec770a07053009fde54548e039df25338abb"
+      },
+      {
+        "path": "data/flutter_assets/lib/core/database/Data%20Inject/Modules/Expenses.json",
+        "bytes": 147,
+        "sha256": "a95b185275095ea33b4c2b14254edf775a2d4274935c586c20901bbbc24693ec"
+      },
+      {
+        "path": "data/flutter_assets/lib/core/database/Data%20Inject/Modules/Inventory%20&%20Stock.json",
+        "bytes": 147,
+        "sha256": "ea2cf6fb0f6e7c881eb6bf84521de715803aec77560641f78ab5fe2ed6e353c1"
+      },
+      {
+        "path": "data/flutter_assets/lib/core/database/Data%20Inject/Modules/Orders%20&%20Tables.json",
+        "bytes": 143,
+        "sha256": "c586ef9ebd7628c522144a678c799edd4afa611ab9e55d11b54b70c5668620de"
+      },
+      {
+        "path": "data/flutter_assets/lib/core/database/Data%20Inject/Modules/Purchase.json",
+        "bytes": 149,
+        "sha256": "13135d25f9d3b5cac1de4ad2cd9b2e74abbf7071caba81da3dc8aebfba05ef49"
+      },
+      {
+        "path": "data/flutter_assets/lib/core/database/Data%20Inject/Modules/Reports%20&%20Analytics.json",
+        "bytes": 158,
+        "sha256": "14d82dc1d601c60a02964dd058a57e8490eb9e81a894b88b9dcefa9967bc3642"
+      },
+      {
+        "path": "data/flutter_assets/lib/core/database/Data%20Inject/Modules/Returns%20&%20Refunds.json",
+        "bytes": 160,
+        "sha256": "fdb651ecdb7cfeda99f32fb87e0b3e3da3b6d91e036984a0dab147738d75071b"
+      },
+      {
+        "path": "data/flutter_assets/lib/core/database/Data%20Inject/Modules/sales%20&%20Billing.json",
+        "bytes": 145,
+        "sha256": "58be2624247666c7b65d8ce70e823cb36eb90b0b35b102e9ae3c69334f0249f3"
+      },
+      {
+        "path": "data/flutter_assets/lib/core/database/Data%20Inject/Modules/Suppliers.json",
+        "bytes": 153,
+        "sha256": "16021b0081e8668838b9e8dbce618b076ba2c6f8691b8a0677cd6a99242accc6"
+      },
+      {
+        "path": "data/flutter_assets/NativeAssetsManifest.json",
+        "bytes": 133,
+        "sha256": "102f582ac604e77edd2f51b9b6f01c5f02c4066e44d76e42ac6a0f24ec764d90"
+      },
+      {
+        "path": "data/flutter_assets/NOTICES.Z",
+        "bytes": 112317,
+        "sha256": "8dc2e205821ab1272cf23831ba11a0cb5c92caf561c55460fdbcb347debbc908"
+      },
+      {
+        "path": "data/flutter_assets/packages/cupertino_icons/assets/CupertinoIcons.ttf",
+        "bytes": 257628,
+        "sha256": "67c44fe9183b002e79dde7f6977e2988661c9a3e4a3c5fce968787efdbed823c"
+      },
+      {
+        "path": "data/flutter_assets/shaders/ink_sparkle.frag",
+        "bytes": 21856,
+        "sha256": "1fe8436a743884cb65078fe8c7b38e18f5365f2a2961270916f426fd13c604af"
+      },
+      {
+        "path": "data/flutter_assets/shaders/stretch_effect.frag",
+        "bytes": 17616,
+        "sha256": "bc7599dbbbaab310efe41520574138d21fb18a88c8fe4495ed79315309336f6f"
+      },
+      {
+        "path": "data/icudtl.dat",
+        "bytes": 864880,
+        "sha256": "325a86063d26334c2eabe1743cea073b612540fbf3d8fc2ef0b5708e3763a8c7"
+      },
+      {
+        "path": "flutter_local_notifications_windows.dll",
+        "bytes": 1162752,
+        "sha256": "69651e2b22e90cfc9db1e042ab99bebb0657942a058dcc0e0862d4d9b3abbf3e"
+      },
+      {
+        "path": "flutter_secure_storage_windows_plugin.dll",
+        "bytes": 1584128,
+        "sha256": "d317f9ed50d5902fa733bfa234edd888b9fa977deb55f2bd551e5a1635d74554"
+      },
+      {
+        "path": "flutter_windows.dll",
+        "bytes": 46636544,
+        "sha256": "93aa235aeacabaf33dce6e73fb0a221826c56aa9478b3fff781acb4c061a6962"
+      },
+      {
+        "path": "KALLAH_POS.exe",
+        "bytes": 1379328,
+        "sha256": "b808852664563f4860027933a91b6e59106cf5f271813c84889faef6b1348a3c"
+      },
+      {
+        "path": "KALLAH_POS.pdb",
+        "bytes": 9318400,
+        "sha256": "018eff4ae3b7ca4e04f9ec72a9df5529702318f3f9c4ee39e2a15659535fec3c"
+      },
+      {
+        "path": "local_auth_windows_plugin.dll",
+        "bytes": 1716224,
+        "sha256": "c3c3098ee5987481f230d522d06070f44bac1fae5285778c3a8502f58c4a29e7"
+      },
+      {
+        "path": "native_assets.json",
+        "bytes": 210,
+        "sha256": "fc4e5014ff2cd7b1524cad83f6de059a51ca1885f8fc22e89d8e58cec73a5091"
+      },
+      {
+        "path": "onnxruntime.dll",
+        "bytes": 17799168,
+        "sha256": "7f66f939a881baf4f46a2216496798edf4a1429878b646d12674aa62f27d8a25"
+      },
+      {
+        "path": "pdfium.dll",
+        "bytes": 4749824,
+        "sha256": "0c88ebacc0393fd45fc3e7b35e31e72c9e55b633a846a7ecf4085694dba68abd"
+      },
+      {
+        "path": "printing_plugin.dll",
+        "bytes": 1518080,
+        "sha256": "84b4ebf6cb8ddee7e8e9d02c5d2292f87255c9d96452b9017a30bb101af5f515"
+      },
+      {
+        "path": "record_windows_plugin.dll",
+        "bytes": 2056704,
+        "sha256": "646c6e44094944daec857b7f501ab49953ceb400d2c43247c61a9f1f18322bd1"
+      },
+      {
+        "path": "share_plus_plugin.dll",
+        "bytes": 2350080,
+        "sha256": "9ca0633d8905c6a6e61acdc806a5954bb4b248b08db7d5e1f34173f79a118010"
+      },
+      {
+        "path": "sherpa-onnx-c-api.dll",
+        "bytes": 4795392,
+        "sha256": "a9c14c4ddff72b400d9e5d79b11fa86b7a170bfabb0bb8e3d33641f9665b38bc"
+      },
+      {
+        "path": "speech_to_text_windows_plugin.dll",
+        "bytes": 1385472,
+        "sha256": "b40182d2bf5f34b02e875588a928ae24827c8981fd526d5ad4185625228cafc9"
+      },
+      {
+        "path": "sqlcipher.dll",
+        "bytes": 4998144,
+        "sha256": "f13740c540bc2fd35c52372bf6effcaaf488b09e81c11d1896ac61b6cab06dce"
+      },
+      {
+        "path": "url_launcher_windows_plugin.dll",
+        "bytes": 1396224,
+        "sha256": "b919900a03306a5f446fd9126948795217f2a3fb2a3e743cc8618525219e7304"
+      }
+    ],
+    "activation_database_retained": true,
+    "foreground_and_focus_loss_refresh_pass": true
+  },
+  "android": {
+    "observed_at": "2026-12-09T14:25:23.011304+05:30",
+    "build_source": "750e7f8",
+    "devices": {
+      "emulator-5554": {
+        "pid": 14058,
+        "package": "com.dnatechy.kallahpos.dev",
+        "apk_sha256": "5d0541db7a0ff3b20bde1ee8cd62fd25165142d93acfcf987d05766eca1105d5",
+        "in_place_update": true
+      },
+      "emulator-5556": {
+        "pid": 14054,
+        "package": "com.dnatechy.kallahpos.dev",
+        "apk_sha256": "5d0541db7a0ff3b20bde1ee8cd62fd25165142d93acfcf987d05766eca1105d5",
+        "in_place_update": true
+      }
+    }
+  }
+}

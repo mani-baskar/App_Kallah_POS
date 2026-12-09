@@ -1,0 +1,86 @@
+{
+  "observed_at": "2026-12-09T14:19:49.571954+05:30",
+  "phase": "online",
+  "source_sha": "750e7f8f746fcbdf3453f93f77cbaea47e9e31af",
+  "note": "A/B pre-update debug APK; W rebuilt candidate. Cross-device evidence must be repeated/bound after Android update.",
+  "devices": {
+    "A": {
+      "environment": "dev",
+      "pid": 9264,
+      "vm_version": "3.13.7 (stable) (Thu Oct 22 14:28:57 2026 -0700) on \"android_x64\"",
+      "scope_sha256": "5ea71bef0c6ce53be921a0d8f52f24159a82a2915a170d41672694bdbc977f5e",
+      "scope_complete": true,
+      "device_identity_sha256": "5313e5bf17148de844ff74be3663d47c6e361ca469b30a36337701233c89a15e",
+      "active_database": true,
+      "bill_count_bounded_500": 19,
+      "latest_bills": [
+        {
+          "sale_no": "POS-C0005-8cd00c",
+          "status": "POSTED",
+          "created_at_ms": "1796806152865",
+          "total_paise": "2500",
+          "paid_paise": "2500",
+          "pending_paise": "0",
+          "sale_uid_sha256": "b801fb113c7b0c7666c499abf00fc7f26e7a9d6cf0ab88a724abc6bb6653fae1"
+        },
+        {
+          "sale_no": "POS-B0002-b5c6cb",
+          "status": "POSTED",
+          "created_at_ms": "1796805517814",
+          "total_paise": "2500",
+          "paid_paise": "2500",
+          "pending_paise": "0",
+          "sale_uid_sha256": "b727070f53fd349d25e040b75fac5435d0cdce866e263983037d9571f4e1cb18"
+        },
+        {
+          "sale_no": "POS-C0004-ec3b03",
+          "status": "POSTED",
+          "created_at_ms": "1796564088191",
+          "total_paise": "20000",
+          "paid_paise": "20000",
+          "pending_paise": "0",
+          "sale_uid_sha256": "8d1452f44a1146a0baf0abd3fc16ceea0453b11e93d76b5dd6dbbbf183d3628c"
+        }
+      ]
+    },
+    "B": {
+      "environment": "dev",
+      "pid": 11426,
+      "vm_version": "3.13.7 (stable) (Thu Oct 22 14:28:57 2026 -0700) on \"android_x64\"",
+      "scope_sha256": "5ea71bef0c6ce53be921a0d8f52f24159a82a2915a170d41672694bdbc977f5e",
+      "scope_complete": true,
+      "device_identity_sha256": "6ae9e4d22c4670b9140fc378214b3274fb3f64d16058717f974515000680b24c",
+      "active_database": true,
+      "bill_count_bounded_500": 19,
+      "latest_bills": [
+        {
+          "sale_no": "POS-C0005-8cd00c",
+          "status": "POSTED",
+          "created_at_ms": "1796806152865",
+          "total_paise": "2500",
+          "paid_paise": "2500",
+          "pending_paise": "0",
+          "sale_uid_sha256": "b801fb113c7b0c7666c499abf00fc7f26e7a9d6cf0ab88a724abc6bb6653fae1"
+        },
+        {
+          "sale_no": "POS-B0002-b5c6cb",
+          "status": "POSTED",
+          "created_at_ms": "1796805517814",
+          "total_paise": "2500",
+          "paid_paise": "2500",
+          "pending_paise": "0",
+          "sale_uid_sha256": "b727070f53fd349d25e040b75fac5435d0cdce866e263983037d9571f4e1cb18"
+        },
+        {
+          "sale_no": "POS-C0004-ec3b03",
+          "status": "POSTED",
+          "created_at_ms": "1796564088191",
+          "total_paise": "20000",
+          "paid_paise": "20000",
+          "pending_paise": "0",
+          "sale_uid_sha256": "8d1452f44a1146a0baf0abd3fc16ceea0453b11e93d76b5dd6dbbbf183d3628c"
+        }
+      ]
+    }
+  }
+}
