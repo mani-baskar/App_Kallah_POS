@@ -367,6 +367,12 @@ Future<List<_Module>> _readModuleAssets(AppDataProvider provider) async {
 }
 
 class KallahApp extends StatefulWidget {
+  // Windows inactive means focus moved to another visible window. It must not
+  // stop branch sync; hidden/paused/detached still suspend background work.
+  static bool keepsSyncRunning(AppLifecycleState state, TargetPlatform platform) =>
+      state == AppLifecycleState.resumed ||
+      (!kIsWeb && platform == TargetPlatform.windows && state == AppLifecycleState.inactive);
+
   const KallahApp({super.key})
       : _skipActivation = false,
         authenticatePrivacy = null,
@@ -399,7 +405,8 @@ class _KallahAppState extends State<KallahApp>
   final AppDataProvider _provider = AppDataProvider.shared;
   final ActivationService _activationService = ActivationService();
   final LocalAuthentication _localAuthentication = LocalAuthentication();
-  bool _desktopSidebarExpanded = false;
+  bool _desktopSidebarExpanded = !kIsWeb &&
+      defaultTargetPlatform == TargetPlatform.windows;
   bool _workspaceFullscreen = false;
   String? _pendingCashAction;
   static const MethodChannel _windowThemeChannel = MethodChannel('kallah/window_theme');
@@ -505,7 +512,7 @@ class _KallahAppState extends State<KallahApp>
     if (state != AppLifecycleState.resumed && !_dashboardPrivacyAuthenticating) {
       _lockDashboardPrivacy();
     }
-    if (state == AppLifecycleState.resumed) {
+    if (KallahApp.keepsSyncRunning(state, defaultTargetPlatform)) {
       _controller?.resume();
     } else {
       _controller?.pause();
@@ -1516,77 +1523,85 @@ class _KallahAppState extends State<KallahApp>
   Widget _desktopSidebar() {
     final p = _theme.palette;
     final expanded = _desktopSidebarExpanded;
+    final width = expanded ? 300.0 : 76.0;
     return AnimatedContainer(
       key: const ValueKey('desktop-sidebar'),
       duration: const Duration(milliseconds: 210),
       curve: Curves.easeInOutCubic,
-      width: expanded ? 300 : 76,
+      width: width,
+      clipBehavior: Clip.hardEdge,
       decoration: BoxDecoration(
         color: p.sidebar,
         border: Border(
           right: BorderSide(color: p.primary.withValues(alpha: 0.16)),
         ),
       ),
-      child: Column(
-        children: [
-          Expanded(
-            child: _menu(
-              topInset: 0,
-              compact: !expanded,
-              permanent: true,
+      // Keep full menu content at its target width during the reveal animation.
+      child: OverflowBox(
+        alignment: Alignment.topLeft,
+        minWidth: width - 1,
+        maxWidth: width - 1,
+        child: Column(
+          children: [
+            Expanded(
+              child: _menu(
+                topInset: 0,
+                compact: !expanded,
+                permanent: true,
+              ),
             ),
-          ),
-          Material(
-            color: p.sidebar,
-            child: SafeArea(
-              top: false,
-              child: expanded
-                  ? InkWell(
-                      key: const ValueKey('menu-about'),
-                      onTap: _showAbout,
-                      onLongPress: () => unawaited(_openTest()),
-                      child: SizedBox(
-                        height: 40,
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 13),
-                          child: Row(
-                            children: [
-                              Icon(Icons.info_outline, size: 20, color: p.primary),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: Text(
-                                  'About KALLAH POS',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 13,
-                                    color: p.ink,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
-                              ),
-                              Icon(Icons.chevron_right, size: 18, color: p.muted),
-                            ],
-                          ),
-                        ),
-                      ),
-                    )
-                  : Tooltip(
-                      message: 'About KALLAH POS',
-                      child: InkWell(
+            Material(
+              color: p.sidebar,
+              child: SafeArea(
+                top: false,
+                child: expanded
+                    ? InkWell(
                         key: const ValueKey('menu-about'),
                         onTap: _showAbout,
                         onLongPress: () => unawaited(_openTest()),
                         child: SizedBox(
                           height: 40,
-                          width: double.infinity,
-                          child: Icon(Icons.info_outline, size: 20, color: p.primary),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 13),
+                            child: Row(
+                              children: [
+                                Icon(Icons.info_outline, size: 20, color: p.primary),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Text(
+                                    'About KALLAH POS',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 13,
+                                      color: p.ink,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ),
+                                Icon(Icons.chevron_right, size: 18, color: p.muted),
+                              ],
+                            ),
+                          ),
+                        ),
+                      )
+                    : Tooltip(
+                        message: 'About KALLAH POS',
+                        child: InkWell(
+                          key: const ValueKey('menu-about'),
+                          onTap: _showAbout,
+                          onLongPress: () => unawaited(_openTest()),
+                          child: SizedBox(
+                            height: 40,
+                            width: double.infinity,
+                            child: Icon(Icons.info_outline, size: 20, color: p.primary),
+                          ),
                         ),
                       ),
-                    ),
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -2311,9 +2326,10 @@ class _KallahAppState extends State<KallahApp>
       },
       child: LayoutBuilder(
         builder: (context, layout) {
-        // Tablet-width screens and all Windows window sizes keep icon sidebar.
+        // Tablet-width screens and all Windows window sizes keep a sidebar.
         final mobile =
-            layout.maxWidth < 600 && (kIsWeb || !Platform.isWindows);
+            layout.maxWidth < 600 &&
+            (kIsWeb || defaultTargetPlatform != TargetPlatform.windows);
         return Listener(
           onPointerDown: (_) => _recordDashboardActivity(),
           onPointerMove: (_) => _recordDashboardActivity(),

@@ -651,7 +651,7 @@ void main() {
               'data': {
                 'contract_version': 2,
                 'schema_min': 7,
-                'schema_max': 10,
+                'schema_max': DatabaseTables.version,
                 'tenant_id': 'test-tenant',
                 'branch_id': 'test-branch',
                 'device_id': '42',
@@ -1892,7 +1892,7 @@ void main() {
       }
       expect(
         SyncPolicy.tables.values.where((p) => p.kind == TableClass.business),
-        hasLength(48),
+        hasLength(49),
       );
       expect(
         SyncPolicy.receivesControl(
@@ -2056,7 +2056,7 @@ void main() {
             .map((row) => row['name'] as String)
             .toSet();
 
-        expect(DatabaseTables.version, 10);
+        expect(DatabaseTables.version, 11);
         expect(DatabaseTables.version7TableRenames.length, 25);
         for (final entry in DatabaseTables.version7TableRenames.entries) {
           expect(tableNames, contains(entry.value), reason: entry.value);
@@ -2112,7 +2112,7 @@ void main() {
         expect(
           (await migrated.rawQuery('PRAGMA user_version'))
               .single['user_version'],
-          10,
+          DatabaseTables.version,
         );
       } finally {
         await database.close();

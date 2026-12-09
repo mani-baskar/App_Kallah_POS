@@ -104,6 +104,7 @@ abstract final class MigrationManager {
       'SELECT notification_uid,user_uid,device_uid,native_id,native_token,native_status,native_settings FROM sys_notification_receipts',
       'SELECT customer_price_override FROM pos_sale_lines',
       'SELECT branch_id,party_uid,item_uid,unit_price_paise FROM mst_customer_item_prices',
+      'SELECT tenant_uid,branch_id,entity_type,entity_uid,name,regional_name,regional_language FROM mst_regional_names',
     ]) {
       await db.rawQuery('$query LIMIT 0');
     }
@@ -225,6 +226,10 @@ abstract final class MigrationManager {
     if (oldVersion < 10 && newVersion >= 10) {
       await DatabaseTables.createVersion10CustomerPrices(db);
       await DatabaseTables.refreshDirtyTriggers(db);
+    }
+    if (oldVersion < 11 && newVersion >= 11) {
+      await DatabaseTables.createVersion11RegionalNames(db);
+      await db.execute('UPDATE syn_replica_checkpoints SET snapshot_uid=NULL');
     }
     await _validate(db);
   }

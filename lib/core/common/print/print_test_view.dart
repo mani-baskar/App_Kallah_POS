@@ -28,6 +28,7 @@ class PrintTestView extends StatefulWidget {
     this.saveProfile,
     this.authorize,
     this.businessName,
+    this.branding,
     this.initialLayout,
     this.headerTitle,
     this.topBanner,
@@ -45,6 +46,7 @@ class PrintTestView extends StatefulWidget {
   final Future<void> Function(PrinterLayout, PrinterProfile?)? saveProfile;
   final OutputAuthorization? authorize;
   final String? businessName;
+  final ReceiptBranding? branding;
   final PrinterLayout? initialLayout;
   final String? headerTitle;
   final Widget? topBanner;
@@ -123,6 +125,19 @@ class _PrintTestViewState extends State<PrintTestView> {
   PrinterProfile _resolve() => PrinterService.resolve(
     layout: _preset, defaults: _defaults, installed: _printers,
   );
+
+  PrinterProfile _outputProfile() {
+    final direct =
+        _selected.transport == PrinterTransport.escposNetwork ||
+        _selected.transport == PrinterTransport.escposUsb ||
+        _selected.transport == PrinterTransport.escposBluetooth;
+    final profile = _selected.copyWith(
+      autoCut: _autoCut,
+      printableDots: direct ? int.tryParse(_dots.text.trim()) ?? -1 : null,
+    );
+    profile.validate();
+    return profile;
+  }
 
   void _updateNetworkFields() {
     _dots.text = _preset.isThermal ? _preset.defaultDots.toString() : '';
@@ -381,7 +396,7 @@ class _PrintTestViewState extends State<PrintTestView> {
   });
 
   Future<void> _remember({bool remove = false}) => _manage(() async {
-    final profile = remove ? null : _selected.copyWith(autoCut: _autoCut);
+    final profile = remove ? null : _outputProfile();
     profile?.validate();
     await widget.saveProfile?.call(_preset, profile);
     if (!mounted) return 'Cancelled';
@@ -418,6 +433,7 @@ class _PrintTestViewState extends State<PrintTestView> {
         includeTamil: _includeTamil, includeColorStrip: _includeColorStrip,
         targetPrinterName: _selected.name,
         businessName: widget.businessName,
+        branding: widget.branding,
       );
 
   String get _jobBaseName {
@@ -430,7 +446,7 @@ class _PrintTestViewState extends State<PrintTestView> {
   Future<void> _runPrint({bool forceSystemDialog = false}) => _manage(() async {
     final profile = forceSystemDialog
         ? PrinterProfile.dialog(_preset)
-        : _selected.copyWith(autoCut: _autoCut);
+        : _outputProfile();
     if (profile.transport == PrinterTransport.escposNetwork) {
       final confirm = await showDialog<bool>(
         context: context,
@@ -784,22 +800,28 @@ class _PrintTestViewState extends State<PrintTestView> {
                       ),
                       if (_preset.isThermal) ...[
                         const Divider(),
+                        TextField(
+                          key: const ValueKey('printer-printable-dots'),
+                          controller: _dots,
+                          enabled: !_busy && !_loadingPrinters,
+                          keyboardType: TextInputType.number,
+                          decoration: InputDecoration(
+                            labelText: 'Printable width (dots)',
+                            helperText: 'Default: ${_preset.defaultDots} dots for ${_preset.title}. '
+                                '128-1024, in multiples of 8. Used for direct Bluetooth/USB/LAN printing.',
+                            helperMaxLines: 3,
+                          ),
+                        ),
+                        const SizedBox(height: 12),
                         Text('Direct LAN / Wi-Fi ESC/POS', style: theme.textTheme.titleSmall),
                         const Text('Use the IP from your thermal printer self-test. A reachable port is not proof of printer compatibility.'),
                         TextField(controller: _address, enabled: !_busy && !_loadingPrinters,
                           decoration: const InputDecoration(labelText: 'Printer IPv4 address',
                             hintText: '192.168.1.100')),
-                        Row(children: [
-                          Expanded(child: TextField(controller: _port,
+                        TextField(controller: _port,
                             enabled: !_busy && !_loadingPrinters,
                             keyboardType: TextInputType.number,
-                            decoration: const InputDecoration(labelText: 'TCP port'))),
-                          const SizedBox(width: 12),
-                          Expanded(child: TextField(controller: _dots,
-                            enabled: !_busy && !_loadingPrinters,
-                            keyboardType: TextInputType.number,
-                            decoration: const InputDecoration(labelText: 'Printable dots (203 dpi)'))),
-                        ]),
+                            decoration: const InputDecoration(labelText: 'TCP port')),
                         OutlinedButton.icon(
                           onPressed: _busy || _loadingPrinters ? null : _selectNetwork,
                           icon: const Icon(Icons.add_link),

@@ -1,0 +1,19 @@
+{
+  "observed_at": "2026-12-09T14:48:01.692509+05:30",
+  "source": "owner manual Windows cash bill BD0001",
+  "sale_uid_sha256": "7486a97247dfeb1fec1ca5a78aa8603362dd79ff9d45b1ba811486a76afe2ee0",
+  "hosting_status": "WAITING_OUTPUT",
+  "A": "WAITING_DEVICE_ON_SALES_PAGE",
+  "W": "OWNER_REPORTED_LOCAL_BILL",
+  "B": {
+    "graph": {
+      "status": "PROBE_FAILED"
+    },
+    "ledger": {
+      "status": "PROBE_FAILED"
+    },
+    "sync": {
+      "status": "PROBE_FAILED"
+    }
+  }
+}

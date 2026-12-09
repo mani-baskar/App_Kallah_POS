@@ -1,3 +1,5 @@
+import '../../core/common/regional_name_service.dart';
+import '../administration/data_import_service.dart';
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -981,6 +983,15 @@ class _InventoryProductDetailPageState
                 autofocus: _isNew,
               ),
               const SizedBox(height: 12),
+              if (!_isNew) TextButton.icon(icon: const Icon(Icons.translate), label: const Text('Regional name'), onPressed: () async {
+                final settings = await RegionalNameService.settings(widget.service.database);
+                if (!context.mounted) return;
+                await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => RegionalNamesPage(
+                  service: RegionalNameService(widget.service.database, controller: widget.service.controller),
+                  language: settings.language, mode: settings.mode, initialEntity: RegionalEntity.product,
+                  initialUid: widget.product!['item_uid'] as String,
+                  saveSettings: AdministrationService(widget.service.database, controller: widget.service.controller).saveRegionalSettings)));
+              }),
               EntityImagePickerField(
                 entityKind: 'product',
                 entityUid: _imageUid,

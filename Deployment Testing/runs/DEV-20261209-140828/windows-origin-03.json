@@ -1,0 +1,113 @@
+{
+  "A_graph": {
+    "environment": "dev",
+    "pid": 14058,
+    "vm_version": "3.13.7 (stable) (Thu Oct 22 14:28:57 2026 -0700) on \"android_x64\"",
+    "scope_sha256": "5ea71bef0c6ce53be921a0d8f52f24159a82a2915a170d41672694bdbc977f5e",
+    "scope_complete": true,
+    "device_identity_sha256": "5313e5bf17148de844ff74be3663d47c6e361ca469b30a36337701233c89a15e",
+    "active_database": true,
+    "sale_uid_sha256": "7486a97247dfeb1fec1ca5a78aa8603362dd79ff9d45b1ba811486a76afe2ee0",
+    "bill_occurrences": 1,
+    "bill": {
+      "sale_no": "POS-D0001-6cbe64",
+      "status": "POSTED",
+      "total_paise": "2500",
+      "paid_paise": "2500",
+      "pending_paise": "0"
+    },
+    "graph": {
+      "billLines": [
+        {
+          "sale_line_uid": "af47b301328630f7740c3e704aebff90d6593ab1b20a0e2934001283dbf9c8b4",
+          "line_no": "1",
+          "qty_milli": "1000",
+          "unit_price_paise": "2500",
+          "discount_paise": "0",
+          "tax_paise": "0",
+          "line_total_paise": "2500"
+        }
+      ],
+      "billPayments": [
+        {
+          "payment_uid": "e5944b26cf29d838f499d23e8015baf49255f2da46db0dc004b675ef85df9eca",
+          "method": "CASH",
+          "direction": "IN",
+          "amount_paise": "2500",
+          "payment_status": "CONFIRMED"
+        }
+      ]
+    },
+    "graph_sha256": "14b0795170ed73b85014f710f55eb7c1d1bed59d9e0beb38828148ab51f825f1"
+  },
+  "B_outbox": {
+    "environment": "dev",
+    "pid": 15821,
+    "vm_version": "3.13.7 (stable) (Thu Oct 22 14:28:57 2026 -0700) on \"android_x64\"",
+    "scope_sha256": "5ea71bef0c6ce53be921a0d8f52f24159a82a2915a170d41672694bdbc977f5e",
+    "scope_complete": true,
+    "device_identity_sha256": "6ae9e4d22c4670b9140fc378214b3274fb3f64d16058717f974515000680b24c",
+    "active_database": true,
+    "unresolved_commands": []
+  },
+  "B_sync": {
+    "environment": "dev",
+    "pid": 15821,
+    "vm_version": "3.13.7 (stable) (Thu Oct 22 14:28:57 2026 -0700) on \"android_x64\"",
+    "scope_sha256": "5ea71bef0c6ce53be921a0d8f52f24159a82a2915a170d41672694bdbc977f5e",
+    "scope_complete": true,
+    "device_identity_sha256": "6ae9e4d22c4670b9140fc378214b3274fb3f64d16058717f974515000680b24c",
+    "active_database": true,
+    "infrastructure": [
+      {
+        "serverContract": "2",
+        "businessWrites": "true",
+        "capabilityStatus": "compatible",
+        "lastHold": null,
+        "pendingCommands": "0",
+        "unresolvedCommands": "0",
+        "pendingLegacyRows": "0",
+        "unresolvedLegacyRows": "0",
+        "deviceCommands": "true",
+        "lastApiSuccessMs": null
+      }
+    ]
+  },
+  "B_ledger": {
+    "environment": "dev",
+    "pid": 15821,
+    "vm_version": "3.13.7 (stable) (Thu Oct 22 14:28:57 2026 -0700) on \"android_x64\"",
+    "scope_sha256": "5ea71bef0c6ce53be921a0d8f52f24159a82a2915a170d41672694bdbc977f5e",
+    "scope_complete": true,
+    "device_identity_sha256": "6ae9e4d22c4670b9140fc378214b3274fb3f64d16058717f974515000680b24c",
+    "active_database": true,
+    "sale_uid_sha256": "7486a97247dfeb1fec1ca5a78aa8603362dd79ff9d45b1ba811486a76afe2ee0",
+    "ledger": {
+      "lines": [
+        {
+          "records": "1",
+          "qty_milli": "1000",
+          "amount_paise": "2500"
+        }
+      ],
+      "stock": [],
+      "payments": [
+        {
+          "method": "CASH",
+          "direction": "IN",
+          "payment_status": "CONFIRMED",
+          "records": "1",
+          "amount_paise": "2500"
+        }
+      ],
+      "cash_entries": [],
+      "credit": []
+    }
+  },
+  "observed_at": "2026-12-09T14:57:15.061505+05:30",
+  "owner_physical_print_report": {
+    "bill_code": "BC0007",
+    "result": "print aguthu",
+    "glyph_logo_footer_details": "NOT_CONFIRMED"
+  }
+}

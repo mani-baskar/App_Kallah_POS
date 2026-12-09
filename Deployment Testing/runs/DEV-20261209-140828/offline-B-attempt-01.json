@@ -1,0 +1,6 @@
+{
+  "observed_at": "2026-12-09T15:05:18.887361+05:30",
+  "status": "ADAPTER_FAILED",
+  "cause": "Wi-Fi disabled; svc data unavailable on Wi-Fi-only tablet. Original private checkpoint retained; no B bill created.",
+  "next_step": "Resume same isolation with absent-phone-service handling; verify actual API unreachable before proceeding"
+}

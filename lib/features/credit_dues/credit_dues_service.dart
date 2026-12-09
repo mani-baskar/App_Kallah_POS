@@ -212,7 +212,7 @@ class CreditDuesSnapshot {
         return '${r['party_name']}';
       }
     }
-    return partyUid;
+    return partyUid.trim().isEmpty ? '' : 'Account';
   }
 
   List<Map<String, Object?>> get overdueList {
@@ -313,7 +313,12 @@ class CreditDuesService {
           CreditDuesFunctionKeys.supplierDuesOpen,
         ])
         ? await txn.rawQuery(
-            'SELECT o.*, pt.party_name FROM crd_obligations o '
+            "SELECT o.*, pt.party_name, "
+            "COALESCE((SELECT s.sale_no FROM pos_sales s WHERE s.branch_id=o.branch_id "
+            "AND s.sale_uid=o.source_uid AND o.source_kind='SALE'),"
+            "(SELECT b.purchase_no FROM pos_purchases b WHERE b.branch_id=o.branch_id "
+            "AND b.purchase_uid=o.source_uid AND o.source_kind='PURCHASE'),o.source_uid) AS display_reference "
+            'FROM crd_obligations o '
             'JOIN mst_parties pt ON pt.party_uid=o.party_uid '
             'WHERE o.branch_id=? AND o.deleted_at_ms IS NULL '
             'ORDER BY o.modified_at_ms DESC LIMIT 200',

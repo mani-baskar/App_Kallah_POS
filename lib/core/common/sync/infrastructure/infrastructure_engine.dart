@@ -115,6 +115,7 @@ class BackendTransport {
     }
     request.headers.addAll({
       'Accept': 'application/json',
+      if (path.startsWith('/api/v1/sync/v2/')) 'X-Kallah-Regional-Names': '1',
       'Authorization': 'Bearer ${session.accessToken}',
       ...AppEnvironment.sessionHeaders(session),
     });

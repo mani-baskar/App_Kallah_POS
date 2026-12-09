@@ -136,6 +136,15 @@ class CashSnapshot {
   final String? assignedCashierName;
   final String activeDrawerName;
 
+  String staffName(String uid) {
+    for (final row in staff) {
+      if ('${row['user_uid']}' == uid || '${row['user_id']}' == uid) {
+        return ModuleFoundation.displayReference(row['full_name'], fallback: 'Cashier');
+      }
+    }
+    return 'Cashier';
+  }
+
   int get pendingTransfersCount =>
       transfers.where((t) => '${t['state']}' == 'REQUESTED').length;
 
@@ -250,13 +259,16 @@ class CashService {
           CashFunctionKeys.cashInSummary,
           CashFunctionKeys.recordSaleCollection,
         ])
-        ? await txn.query(
-            'fin_payments',
-            where:
-                "branch_id=? AND method='CASH' AND payment_status='CONFIRMED' AND deleted_at_ms IS NULL",
-            whereArgs: [p.branchId],
-            orderBy: 'occurred_at_ms DESC',
-            limit: 200,
+        ? await txn.rawQuery(
+            "SELECT p.*, COALESCE(NULLIF(s.sale_no,''),NULLIF(b.purchase_no,''),"
+            "NULLIF(r.return_no,''),NULLIF(p.reference_code,'')) AS display_reference "
+            'FROM fin_payments p '
+            'LEFT JOIN pos_sales s ON s.branch_id=p.branch_id AND s.sale_id=p.sale_id '
+            'LEFT JOIN pos_purchases b ON b.branch_id=p.branch_id AND b.purchase_id=p.purchase_id '
+            'LEFT JOIN pos_returns r ON r.branch_id=p.branch_id AND r.return_id=p.return_id '
+            "WHERE p.branch_id=? AND p.method='CASH' AND p.payment_status='CONFIRMED' "
+            'AND p.deleted_at_ms IS NULL ORDER BY p.occurred_at_ms DESC LIMIT 200',
+            [p.branchId],
           )
         : <Map<String, Object?>>[];
 

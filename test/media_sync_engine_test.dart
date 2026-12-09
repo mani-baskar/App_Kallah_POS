@@ -6,6 +6,10 @@ import 'package:app_kallah_pos/core/common/image_process/image_process_engine.da
 import 'package:app_kallah_pos/core/common/image_process/image_prompt_builder.dart';
 import 'package:app_kallah_pos/core/common/image_process/media_backup_bundle.dart';
 import 'package:app_kallah_pos/core/common/image_process/media_sync_service.dart';
+import 'package:app_kallah_pos/core/common/print/print_engine.dart';
+import 'package:app_kallah_pos/core/common/print/printer_models.dart';
+import 'package:app_kallah_pos/core/common/sync/sync_policy.dart';
+import 'package:app_kallah_pos/core/config/app_environment.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -48,6 +52,8 @@ ActivationSession _fakeSession(String deviceUid) => ActivationSession(
 
 /// In-memory simulation of `api.kallah.in/api/v1/media/*` + Cloudflare R2 bucket.
 class _FakeR2MediaServer {
+  final requests = <Uri>[];
+  final contentTypes = <String, String>{};
   final Map<String, Uint8List> r2Objects = <String, Uint8List>{};
   final Map<String, Map<String, Object?>> manifestEntries =
       <String, Map<String, Object?>>{};
@@ -56,10 +62,12 @@ class _FakeR2MediaServer {
 
   http.Client createClient() => MockClient((request) async {
     final uri = request.url;
+    requests.add(uri);
     // Direct presigned R2 object PUT / GET simulation
     if (uri.host == 'r2.test') {
       final key = uri.path.startsWith('/') ? uri.path.substring(1) : uri.path;
       if (request.method == 'PUT') {
+        contentTypes[key] = request.headers['content-type'] ?? '';
         r2Objects[key] = Uint8List.fromList(request.bodyBytes);
         return http.Response('', 200);
       }
@@ -90,7 +98,7 @@ class _FakeR2MediaServer {
             'already_exists': exists,
             'object_key': key,
             'upload_url': exists ? null : 'https://r2.test/$key',
-            'content_type': 'image/png',
+            'content_type': kind == 'receipt_font' ? 'font/$ext' : 'image/png',
           },
         }),
         200,
@@ -175,6 +183,210 @@ class _FakeR2MediaServer {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('Custom Tamil fonts survive offline restart and transfer both ways as original files', () async {
+    final prefix =
+        'font-receipt-${KallahCrypto.sha256Hex(utf8.encode(jsonEncode([AppEnvironment.buildEnvironment.name, '1', '1'])))}-';
+    final uidA = '${prefix}version-a', uidB = '${prefix}version-b';
+    final dirA = await Directory.systemTemp.createTemp('kallah_font_device_a_');
+    final dirB = await Directory.systemTemp.createTemp('kallah_font_device_b_');
+    addTearDown(() async {
+      await dirA.delete(recursive: true);
+      await dirB.delete(recursive: true);
+    });
+    final server = _FakeR2MediaServer();
+    final engineA = ImageProcessEngine(documentsDirectory: () async => dirA);
+    final bytesA = await PrintEngine.bundledReceiptFont(
+      ReceiptFont.notoSansTamil,
+    );
+    await engineA.processBytes(
+      entityKind: 'receipt_font',
+      entityUid: uidA,
+      entityName: 'Tamil Sans',
+      bytes: bytesA,
+      extension: 'ttf',
+      updatedAtMs: 1000,
+    );
+    expect(
+      (await engineA.listPendingSyncEntities()).single.meta.pendingUpload,
+      isTrue,
+    );
+    var online = false;
+    Future<ActivationSession> providerA() async => _fakeSession('device-a');
+    final restarted = ImageProcessEngine(documentsDirectory: () async => dirA);
+    final syncA = MediaSyncService(
+      engine: restarted,
+      httpClientFactory: () => online
+          ? server.createClient()
+          : MockClient((_) async => http.Response('{}', 503)),
+      baseUri: Uri.parse('https://api.kallah.in'),
+    )..attachSessionProvider(providerA);
+    addTearDown(() => syncA.detachSessionProvider(providerA));
+    expect((await syncA.syncNow()).error, isNotNull);
+    expect(
+      (await restarted.listPendingSyncEntities()).single.meta.pendingUpload,
+      isTrue,
+    );
+    online = true;
+    final pushed = await syncA.syncNow();
+    expect(pushed.error, isNull);
+    expect(pushed.uploadedCount, 1);
+    expect(server.r2Objects.values.single, bytesA);
+    expect(server.contentTypes.values.single, 'font/ttf');
+    expect(await restarted.listPendingSyncEntities(), isEmpty);
+    final engineB = ImageProcessEngine(documentsDirectory: () async => dirB);
+    Future<ActivationSession> providerB() async => _fakeSession('device-b');
+    final syncB = MediaSyncService(
+      engine: engineB,
+      httpClientFactory: server.createClient,
+      baseUri: Uri.parse('https://api.kallah.in'),
+    )..attachSessionProvider(providerB);
+    addTearDown(() => syncB.detachSessionProvider(providerB));
+    final pulled = await syncB.syncNow();
+    expect(pulled.error, isNull);
+    expect(pulled.pulledCount, 1);
+    final fontB = await engineB.resolveExisting(
+      entityKind: 'receipt_font',
+      entityUid: uidA,
+    );
+    expect(await File(fontB!.originalPath).readAsBytes(), bytesA);
+    expect((await File(fontB.mobileThumbPath).readAsBytes()).take(4), [
+      137,
+      80,
+      78,
+      71,
+    ]);
+    final bytesB = await PrintEngine.bundledReceiptFont(
+      ReceiptFont.notoSerifTamil,
+    );
+    await engineB.processBytes(
+      entityKind: 'receipt_font',
+      entityUid: uidB,
+      entityName: 'Tamil Serif',
+      bytes: bytesB,
+      extension: 'ttf',
+      updatedAtMs: 2000,
+    );
+    expect((await syncB.syncNow()).uploadedCount, 1);
+    expect((await syncA.syncNow()).pulledCount, 1);
+    final replacementA = await restarted.resolveExisting(
+      entityKind: 'receipt_font',
+      entityUid: uidB,
+    );
+    expect(await File(replacementA!.originalPath).readAsBytes(), bytesB);
+    final originalA = await restarted.resolveExisting(
+      entityKind: 'receipt_font',
+      entityUid: uidA,
+    );
+    expect(
+      await File(originalA!.originalPath).readAsBytes(),
+      bytesA,
+      reason: 'New versions never overwrite old references',
+    );
+    expect(
+      server.r2Objects.length,
+      2,
+      reason: 'Thumbnails are local; only originals transfer',
+    );
+    final foreignUid = 'font-receipt-${'f' * 64}-other-branch';
+    await engineB.processBytes(
+      entityKind: 'receipt_font',
+      entityUid: foreignUid,
+      bytes: bytesB,
+      extension: 'ttf',
+    );
+    expect(
+      (await syncB.syncNow()).uploadedCount,
+      0,
+      reason: 'Other branch pending files never upload in this session',
+    );
+    server.manifestEntries['receipt_font::$foreignUid'] = {
+      ...server.manifestEntries['receipt_font::$uidB']!,
+      'entity_uid': foreignUid,
+    };
+    await syncA.syncNow();
+    expect(
+      await restarted.readEntityMeta(
+        entityKind: 'receipt_font',
+        entityUid: foreignUid,
+      ),
+      isNull,
+      reason:
+          'Out-of-scope incoming font references never enter the local cache',
+    );
+    expect(
+      server.requests.where(
+        (uri) =>
+            uri.path.endsWith('/media/manifest') &&
+            uri.queryParameters['include_receipt_fonts'] == '1',
+      ),
+      isNotEmpty,
+    );
+    await expectLater(
+      engineB.processBytes(
+        entityKind: 'receipt_font',
+        entityUid: 'bad-font',
+        bytes: _redPng,
+        extension: 'ttf',
+      ),
+      throwsFormatException,
+    );
+    expect(
+      await engineB.readEntityMeta(
+        entityKind: 'receipt_font',
+        entityUid: 'bad-font',
+      ),
+      isNull,
+    );
+    await expectLater(
+      engineB.processBytes(
+        entityKind: 'product',
+        entityUid: 'bad-product',
+        bytes: bytesA,
+        extension: 'ttf',
+      ),
+      throwsArgumentError,
+    );
+  });
+
+  test('Corrupt pending font never blocks unrelated photo uploads', () async {
+    final dir = await Directory.systemTemp.createTemp('kallah_font_corrupt_');
+    addTearDown(() => dir.delete(recursive: true));
+    final engine = ImageProcessEngine(documentsDirectory: () async => dir);
+    final server = _FakeR2MediaServer();
+    Future<ActivationSession> provider() async => _fakeSession('font-device');
+    final sync = MediaSyncService(
+      engine: engine,
+      httpClientFactory: server.createClient,
+      baseUri: Uri.parse('https://api.kallah.in'),
+    )..attachSessionProvider(provider);
+    addTearDown(() => sync.detachSessionProvider(provider));
+    final prefix =
+        'font-receipt-${KallahCrypto.sha256Hex(utf8.encode(jsonEncode([AppEnvironment.buildEnvironment.name, '1', '1'])))}-';
+    final original = Uint8List.fromList(
+      await PrintEngine.bundledReceiptFont(ReceiptFont.notoSansTamil),
+    );
+    final font = await engine.processBytes(
+      entityKind: 'receipt_font',
+      entityUid: '${prefix}corrupt',
+      bytes: original,
+      extension: 'ttf',
+    );
+    original[original.length - 1] ^= 1;
+    await File(font.originalPath).writeAsBytes(original);
+    await engine.processBytes(
+      entityKind: 'product',
+      entityUid: 'unrelated-photo',
+      bytes: _redPng,
+      extension: 'png',
+    );
+    final result = await sync.syncNow();
+    expect(result.error, contains('hash mismatch'));
+    expect(result.uploadedCount, 1);
+    expect(server.r2Objects.values.single, _redPng);
+    final pending = await engine.listPendingSyncEntities();
+    expect(pending.single.meta.entityKind, 'receipt_font');
+  });
 
   test(
     'Multi-device original-only sync, Device B replacement, local history, and R2 delete safety',

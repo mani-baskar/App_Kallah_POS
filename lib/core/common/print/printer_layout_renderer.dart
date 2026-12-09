@@ -14,7 +14,8 @@ abstract final class PrinterLayoutRenderer {
     required PrinterLayout layout,
     required PrintTemplate template,
     required PrintDocumentData data,
-  }) async {
+    ReceiptBranding? branding,
+  }) => PrintEngine.withReceiptFonts(branding, () async {
     final columns = template.columns;
     if (columns.isEmpty || columns.length > 12 || data.rows.length > 1000 ||
         columns.any((c) => !c.weight.isFinite || c.weight <= 0) ||
@@ -35,7 +36,7 @@ abstract final class PrinterLayoutRenderer {
         size: size + 4, maxWidth: width);
     Future<List<pw.Widget>> fields(Map<String, String> labels) async => [
       for (final f in labels.entries)
-        if (data.fields.containsKey(f.key))
+        if (data.fields.containsKey(f.key) && !(f.key == 'business' && branding != null))
           await PrintEngine.localText(
             f.value.isEmpty ? data.fields[f.key]! : '${f.value}: ${data.fields[f.key]!}',
             maxWidth: width, size: size),
@@ -56,13 +57,20 @@ abstract final class PrinterLayoutRenderer {
       }
       rows.add(pw.TableRow(repeat: i < 0, children: cells));
     }
+    final brandHeader = branding == null ? null : await PrintEngine.receiptBrandHeader(branding, width);
+    final brandFooter = branding == null ? null : await PrintEngine.receiptBrandFooter(branding, width);
     final doc = pw.Document(
+      theme: PrintEngine.receiptPdfTheme,
       title: template.title,
-      author: (data.fields['business'] ?? '').trim().isNotEmpty
+      author: branding?.businessName ?? ((data.fields['business'] ?? '').trim().isNotEmpty
           ? data.fields['business']!.trim()
-          : template.title,
+          : template.title),
     );
-    doc.addPage(pw.MultiPage(pageFormat: format, maxPages: 100, build: (_) => [
+    doc.addPage(pw.MultiPage(pageFormat: format, maxPages: 100,
+      header: brandHeader == null ? null : (_) => pw.Padding(
+        padding: const pw.EdgeInsets.only(bottom: 8), child: brandHeader),
+      footer: brandFooter == null ? null : (_) => brandFooter,
+      build: (_) => [
       title, ...header, pw.SizedBox(height: 5),
       pw.Table(
         border: pw.TableBorder.all(width: 0.4),
@@ -75,7 +83,7 @@ abstract final class PrinterLayoutRenderer {
       pw.SizedBox(height: 5), ...footer,
     ]));
     return doc.save();
-  }
+  });
 
   static Future<Uint8List> imagePdf(Uint8List image, PrinterLayout layout) async {
     if (image.isEmpty || image.length > 10 * 1024 * 1024) {
@@ -93,6 +101,7 @@ abstract final class PrinterLayoutRenderer {
     required bool includeTamil, required bool includeColorStrip,
     String? targetPrinterName,
     String? businessName,
+    ReceiptBranding? branding,
   }) {
     final cleanBiz = (businessName ?? '').trim();
     final bizLabel = cleanBiz.isNotEmpty
@@ -101,9 +110,11 @@ abstract final class PrinterLayoutRenderer {
     if (documentType == 'sales' && layout.legacyPreset != null) {
       return PrintEngine.buildTestDocument(preset: layout.legacyPreset!,
           includeTamil: includeTamil, includeColorStrip: includeColorStrip,
-          targetPrinterName: targetPrinterName, businessName: cleanBiz);
+          targetPrinterName: targetPrinterName, businessName: cleanBiz,
+          branding: branding);
     }
     return render(
+      branding: branding,
       layout: layout,
       template: PrintTemplate(
         title: switch (documentType) {

@@ -29,7 +29,7 @@ import '../common/sync/sync_policy.dart';
 class DatabaseTables {
   DatabaseTables._();
 
-  static const int version = 10;
+  static const int version = 11;
   static const String suggestedFileName = 'kallah.db';
 
   // Version 7: approved three-letter table prefixes. The map is also used
@@ -1642,6 +1642,50 @@ CREATE TABLE fin_standalone_settlements (
     await createVersion8Notifications(db);
     await createVersion9NativeNotifications(db);
     await createVersion10CustomerPrices(db);
+    await createVersion11RegionalNames(db);
+  }
+
+  static Future<void> createVersion11RegionalNames(Database db) async {
+    for (final table in ['pos_sale_lines', 'pos_purchase_lines']) {
+      final cols = await db.rawQuery('PRAGMA table_info($table)');
+      if (!cols.any((c) => c['name'] == 'regional_names_snapshot_json')) {
+        await db.execute('ALTER TABLE $table ADD COLUMN regional_names_snapshot_json TEXT');
+      }
+    }
+
+    final purchaseColumns = await db.rawQuery('PRAGMA table_info(pos_purchase_lines)');
+    if (!purchaseColumns.any((c) => c['name'] == 'item_name_snapshot')) {
+      await db.execute('ALTER TABLE pos_purchase_lines ADD COLUMN item_name_snapshot TEXT');
+    }
+    await db.execute("""
+CREATE TABLE IF NOT EXISTS mst_regional_names (
+  tenant_uid TEXT NOT NULL,
+  branch_id INTEGER NOT NULL REFERENCES org_branches(branch_id),
+  record_uid TEXT NOT NULL CHECK(length(record_uid) BETWEEN 1 AND 128),
+  entity_type TEXT NOT NULL,
+  entity_uid TEXT NOT NULL,
+  name_field TEXT NOT NULL DEFAULT 'name',
+  name TEXT NOT NULL CHECK(length(name) BETWEEN 1 AND 180),
+  regional_name TEXT NOT NULL CHECK(length(regional_name) BETWEEN 1 AND 180),
+  regional_language TEXT NOT NULL,
+  source_name_hash TEXT NOT NULL CHECK(length(source_name_hash)=64),
+  translation_origin TEXT NOT NULL CHECK(translation_origin IN ('MANUAL','AUTO')),
+  actor_uid TEXT NOT NULL,
+  record_version INTEGER NOT NULL DEFAULT 1 CHECK(record_version>0),
+  modified_at_ms INTEGER NOT NULL,
+  deleted_at_ms INTEGER,
+  sync_status TEXT NOT NULL DEFAULT 'NOT_SYNCED' CHECK(sync_status IN ('NOT_SYNCED','SYNCED')),
+  row_version INTEGER NOT NULL DEFAULT 1,
+  last_updated INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY(branch_id,record_uid),
+  UNIQUE(tenant_uid,branch_id,entity_type,entity_uid,name_field,regional_language)
+)
+""");
+    await db.execute('CREATE INDEX IF NOT EXISTS idx_regional_names_lookup '
+      'ON mst_regional_names(tenant_uid,branch_id,entity_type,entity_uid,regional_language)');
+    await db.execute("CREATE TRIGGER IF NOT EXISTS trg_regional_names_no_delete "
+      "BEFORE DELETE ON mst_regional_names BEGIN "
+      "SELECT RAISE(ABORT,'Regional names require soft delete'); END");
   }
 
   static Future<void> createVersion10CustomerPrices(Database db) async {

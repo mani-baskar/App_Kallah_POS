@@ -1,3 +1,4 @@
+import '../../core/common/module_foundation/module_foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../../core/common/image_process/image_process_engine.dart';
@@ -79,38 +80,37 @@ class _InventoryStockLedgerPageState extends State<InventoryStockLedgerPage> {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text('Movement UID: ${detail.movement['movement_uid']}'),
                   Text(
                     'Product: ${detail.movement['item_name']} (${detail.movement['item_code']})',
                   ),
-                  Text('Summary: ${detail.sourceSummary}'),
+                  Text('Summary: ${ModuleFoundation.displayReference(detail.sourceSummary, fallback: 'Stock movement')}'),
                   if (detail.documentHeader != null) ...[
                     const Divider(),
                     Text(
-                      'Header: ${detail.documentHeader}',
+                      'Document: ${ModuleFoundation.documentLabel(detail.documentHeader!)}',
                       style: Theme.of(dialog).textTheme.bodySmall,
                     ),
                   ],
                   if (detail.costEntries.isNotEmpty) ...[
                     const Divider(),
                     const Text(
-                      'Cost Layers (inv_stock_cost_entries):',
+                      'Stock Cost Breakdown:',
                       style: TextStyle(fontWeight: FontWeight.bold),
                     ),
                     for (final c in detail.costEntries)
                       Text(
-                        '· ${c['layer_ref']} · Qty ${InventoryService.quantity(InventoryService.number(c['qty_delta_milli']))}'
+                        '· Qty ${InventoryService.quantity(InventoryService.number(c['qty_delta_milli']))}'
                         ' · Value ${InventoryService.rupees(InventoryService.number(c['value_delta_paise']))}',
                       ),
                   ],
                   if (detail.auditEvents.isNotEmpty) ...[
                     const Divider(),
                     const Text(
-                      'Local Audit Events:',
+                      'Activity History:',
                       style: TextStyle(fontWeight: FontWeight.bold),
                     ),
                     for (final a in detail.auditEvents.take(5))
-                      Text('· ${a['action']} (${a['audit_uid']})'),
+                      Text('· ${a['action']}'.replaceAll('_', ' ')),
                   ],
                 ],
               ),

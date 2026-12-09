@@ -70,12 +70,13 @@ abstract final class PrinterService {
     required PrintDocumentData data,
     required Map<PrinterLayout, PrinterProfile> defaults,
     required String name, required OutputAuthorization authorize,
+    ReceiptBranding? branding,
   }) async {
     await authorize();
     final profile = resolve(layout: layout, defaults: defaults,
         installed: await PrinterDeviceDiscovery.installedPrinters());
     final bytes = await PrinterLayoutRenderer.render(
-        layout: layout, template: template, data: data);
+        layout: layout, template: template, data: data, branding: branding);
     return submit(layout: layout, profile: profile, bytes: bytes,
         name: name, authorize: authorize);
   }

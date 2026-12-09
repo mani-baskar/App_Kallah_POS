@@ -645,16 +645,17 @@ class _SuppliersPageState extends State<SuppliersPage> {
                 end: Alignment.bottomRight,
               ),
               borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: cs.outlineVariant.withValues(alpha: 0.5)),
+              border: Border.all(
+                color: cs.outlineVariant.withValues(alpha: 0.5),
+              ),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
                   'Suppliers & Sourcing',
-                  style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                    fontWeight: FontWeight.w800,
-                  ),
+                  style: Theme.of(context).textTheme.titleLarge
+                      ?.copyWith(fontWeight: FontWeight.w800),
                 ),
                 const SizedBox(height: 2),
                 Text(
@@ -684,13 +685,19 @@ class _SuppliersPageState extends State<SuppliersPage> {
                     if (p.can(SuppliersFunctionKeys.prepareRfq))
                       OutlinedButton.icon(
                         onPressed: () => _openRfqDialog(data),
-                        icon: const Icon(Icons.request_quote_outlined, size: 18),
+                        icon: const Icon(
+                          Icons.request_quote_outlined,
+                          size: 18,
+                        ),
                         label: const Text('Prepare RFQ'),
                       ),
                     if (p.can(SuppliersFunctionKeys.requestConfirmation))
                       OutlinedButton.icon(
                         onPressed: () => _openCoordRequestDialog(data),
-                        icon: const Icon(Icons.local_shipping_outlined, size: 18),
+                        icon: const Icon(
+                          Icons.local_shipping_outlined,
+                          size: 18,
+                        ),
                         label: const Text('Coordinate PO'),
                       ),
                   ],
@@ -699,13 +706,7 @@ class _SuppliersPageState extends State<SuppliersPage> {
             ),
           ),
           const SizedBox(height: 14),
-          GridView.count(
-            crossAxisCount: 2,
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            mainAxisSpacing: 10,
-            crossAxisSpacing: 10,
-            childAspectRatio: 1.48,
+          UiOverviewGrid(
             children: [
               if (p.can(SuppliersFunctionKeys.supplierCount))
                 _kpiTile(
@@ -801,9 +802,8 @@ class _SuppliersPageState extends State<SuppliersPage> {
                   title,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                    fontWeight: FontWeight.w700,
-                  ),
+                  style: Theme.of(context).textTheme.labelMedium
+                      ?.copyWith(fontWeight: FontWeight.w700),
                 ),
               ),
             ],
@@ -812,10 +812,8 @@ class _SuppliersPageState extends State<SuppliersPage> {
             value,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: Theme.of(context).textTheme.titleMedium?.copyWith(
-              fontWeight: FontWeight.w800,
-              color: tint,
-            ),
+            style: Theme.of(context).textTheme.headlineSmall
+                ?.copyWith(fontWeight: FontWeight.w800, color: tint),
           ),
           Text(
             subtitle,
@@ -1031,7 +1029,7 @@ class _SuppliersPageState extends State<SuppliersPage> {
                   child: Icon(Icons.local_offer_outlined, size: 20),
                 ),
                 title: Text(
-                  '${line['item_name'] ?? line['item_uid']} · ${line['supplier_name'] ?? ''}',
+                  '${ModuleFoundation.displayReference(line['item_name'], fallback: 'Item')} · ${line['supplier_name'] ?? ''}',
                   style: const TextStyle(fontWeight: FontWeight.w700),
                 ),
                 subtitle: Text(
@@ -1334,7 +1332,7 @@ class _SuppliersPageState extends State<SuppliersPage> {
           Card(
             child: ListTile(
               leading: const Icon(Icons.account_balance_wallet_outlined),
-              title: Text('${pay['source_uid'] ?? pay['record_uid']}'),
+              title: Text(ModuleFoundation.documentLabel(pay)),
               subtitle: Text('State: ${pay['state']}'),
               trailing: Text(
                 ModuleFoundation.rupees(

@@ -131,7 +131,11 @@ void main() {
     );
     final drag = await tester.startGesture(tester.getCenter(find.text('Tea')));
     await tester.pump(const Duration(milliseconds: 600));
-    await drag.moveBy(const Offset(0, 120));
+    await tester.pump();
+    for (var step = 0; step < 10; step++) {
+      await drag.moveBy(const Offset(0, 12));
+      await tester.pump(const Duration(milliseconds: 40));
+    }
     await tester.pump(const Duration(milliseconds: 500));
     await drag.up();
     await tester.pumpAndSettle();

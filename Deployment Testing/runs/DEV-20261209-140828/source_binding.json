@@ -1,0 +1,9 @@
+{
+  "regression_run": "DEV-20261209-140828",
+  "source_resolution": "Resolve commit with Tracker-ID DEV-QA-20261209-CANDIDATE; exact input digest must match",
+  "runtime_test_input_sha256": "8a01a9be6c1ebbd0a97e9718a94209aafaf569e96d50f574feadf729c10f894e",
+  "file_count": 283,
+  "test_worktree_diff_matches": true,
+  "local_tests": 379,
+  "live_acceptance": "PENDING"
+}

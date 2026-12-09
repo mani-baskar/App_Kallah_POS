@@ -85,6 +85,42 @@ Future<({AppDatabase db, Database raw, int branchId})> _seedCashFixture({
 }
 
 void main() {
+  test('Presentation preserves business references and hides opaque identities', () {
+    expect(ModuleFoundation.displayReference('0123456789abcdef0123456789abcdef'), isEmpty);
+    expect(ModuleFoundation.displayReference('cust-0123456789abcdef0123456789abcdef'), isEmpty);
+    expect(ModuleFoundation.displayReference('01234567-89ab-cdef-0123-456789abcdef'), isEmpty);
+    expect(ModuleFoundation.displayReference('system:user:1:42', fallback: 'Cashier'), 'Cashier');
+    expect(ModuleFoundation.displayReference('POS-B0012-abcdef'), 'BB0012');
+    expect(ModuleFoundation.displayReference('UTR202612345678'), 'UTR202612345678');
+  });
+
+  test('Cash document labels never join a sale from another branch', () async {
+    final fx = await _seedCashFixture();
+    final branch = Map<String, Object?>.from((await fx.raw.query(
+      'org_branches', where: 'branch_id=?', whereArgs: [fx.branchId],
+    )).single)..remove('branch_id');
+    branch['branch_uid'] = 'B-OTHER';
+    branch['branch_code'] = 'B02';
+    final otherBranch = await fx.raw.insert('org_branches', branch);
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final saleId = await fx.raw.insert('pos_sales', {
+      'sale_uid': 'OTHER-BRANCH-SALE', 'branch_id': otherBranch,
+      'sale_no': 'PRIVATE-OTHER-BRANCH-INVOICE', 'status': 'POSTED',
+      'sub_total_paise': 1000, 'tax_paise': 0, 'discount_paise': 0,
+      'total_paise': 1000, 'created_at_ms': now, 'posted_at_ms': now,
+    });
+    await fx.raw.insert('fin_payments', {
+      'payment_uid': '0123456789abcdef0123456789abcdef', 'branch_id': fx.branchId,
+      'sale_id': saleId, 'method': 'CASH', 'direction': 'IN', 'amount_paise': 1000,
+      'payment_status': 'CONFIRMED', 'occurred_at_ms': now,
+    });
+    final data = await CashService(fx.db).load();
+    expect(data.payments, hasLength(1));
+    expect(data.payments.single['display_reference'], isNull);
+    expect(ModuleFoundation.documentLabel(data.payments.single, fallback: 'Cash payment'), 'Cash payment');
+  });
+
+
   test('Cash Handling full lifecycle covers all 7 submodules & 38 keys', () async {
     final fx = await _seedCashFixture();
     final cash = CashService(fx.db);
@@ -432,14 +468,14 @@ void main() {
         'posted_at_ms': now,
       });
       await fx.raw.insert('fin_payments', {
-        'payment_uid': 'PAY-CASH-UI-1',
+        'payment_uid': '0123456789abcdef0123456789abcdef',
         'branch_id': fx.branchId,
         'sale_id': saleId,
         'method': 'CASH',
         'direction': 'IN',
         'amount_paise': 251500,
         'payment_status': 'CONFIRMED',
-        'reference_code': 'BA0001',
+        'reference_code': null,
         'occurred_at_ms': now,
       });
 
@@ -460,8 +496,17 @@ void main() {
       expect(kpiFinder, findsOneWidget);
       expect(tester.getSize(kpiFinder).height, lessThanOrEqualTo(130));
       expect(find.text('POS Cash Sale'), findsOneWidget);
+      expect(find.textContaining('BA0001'), findsWidgets);
+      expect(find.textContaining('0123456789abcdef0123456789abcdef'), findsNothing);
       expect(find.text('+${ModuleFoundation.rupees(251500)}'), findsWidgets);
       expect(find.text('Cash Flow Breakdown'), findsOneWidget);
+      await tester.tap(find.text('POS Cash Sale'));
+      await tester.pumpAndSettle();
+      expect(find.text('Transaction Details'), findsOneWidget);
+      expect(find.descendant(of: find.byType(BottomSheet), matching: find.text('BA0001')), findsWidgets);
+      expect(find.textContaining('0123456789abcdef0123456789abcdef'), findsNothing);
+      await tester.tap(find.text('Close'));
+      await tester.pumpAndSettle();
 
       tester.view.physicalSize = const Size(390, 844);
       await tester.pumpAndSettle();

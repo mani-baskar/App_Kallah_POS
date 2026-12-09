@@ -1,4 +1,4 @@
-> Preserved original checklist from Tst_v01@68f5dbed7b9b07daac9ee20ca96a91cf4f0661bf; original UTF-8 SHA256 cdb9eb699fd2aad66c88aad56cac5c45ad1393b0d9cbcce5cb45d1b6b3c2aea9. Only relative links rebased for this folder. Current quick rules: [Testing Check list](<../Testing Check list.md>).
+> Preserved original checklist from Dev_v01@9e4465c44c383f68cdf1376776b0646c091c712a; original UTF-8 SHA256 7aee6df0297aa1b9b156900ac7a048565809985b4adb6d23db338f9d55cbb096. Only relative links rebased for this folder. Current quick rules: [Testing Check list](<../Testing Check list.md>).
 
 # Testing Check list
 
@@ -94,10 +94,11 @@ Per-test Result: NOT_STARTED / PASS / FAIL / BLOCKED / WAITING_OUTPUT / NOT_APPL
 
 ## 7. Branch-local history / open items
 
-This checkout: **TST / Tst_v01**.
+This checkout: **DEV / Dev_v01**.
 
 | Record / date | Basis | Actual status / evidence |
 | --- | --- | --- |
-| DOC-QA-20261209-POS-TST / 2026-12-09 | POS Tst_v01@f4d3240445a667d54740b34d827c9b0e65e71f45; owner requested this checklist in POS DEV/TST/PRD | Documentation setup only; catalogue NOT_STARTED; no runtime deployment or acceptance run. Documentation commit SELF:DOC-QA-20261209-POS-TST (resolve via Tracker-ID trailer). |
+| DOC-QA-20261209-POS-DEV / 2026-12-09 | POS Dev_v01@dc1f13eab318d78127825ac01138ce595016be06; owner requested this checklist in POS DEV/TST/PRD | Documentation setup only; catalogue NOT_STARTED; no runtime deployment or acceptance run. Documentation commit SELF:DOC-QA-20261209-POS-DEV (resolve via Tracker-ID trailer). |
+| HIST-DEV-UI-20261209 / 2026-12-09 | POS Dev_v01@dc1f13eab318d78127825ac01138ce595016be06; [.ai/PROJECT_CONTEXT.md](<../.ai/PROJECT_CONTEXT.md>), readable-business-screens entry | Historical local evidence only: 92 filtered tests passed, Windows/Android Release builds passed; 5 baseline navigation/gallery tests failed and were excluded. Live API/bidirectional recovery and native visual acceptance were not verified by that run; no deployment acceptance inferred. |
 
-No deployment run is imported from DEV. Previous branch evidence remains in [.ai/PROJECT_CONTEXT.md](<../.ai/PROJECT_CONTEXT.md>) and [Deployment Tracker](<../Deployment Tracker.md>); validate exact source/build/evidence before registering an accepted baseline. Latest DEV-only features are not assumed present here.
+Open: Template 04 narrow last-title scrolling; horizontal/vertical/accordion reordering; Test gallery preview switching. Prior evidence reproduced these five failures against baseline 8a37066d66c0e49be1376a1e36a6ce5b055c4c30. Preserve them as QA-UI-01 regressions; rerun on current deployment, do not silently exclude them to claim acceptance. Historical log files in TEMP are not durable acceptance evidence; original context/commit records remain the reference.

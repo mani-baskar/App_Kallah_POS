@@ -107,13 +107,16 @@ void main() {
       );
       expect(resolved?.originalPath, first.originalPath);
       expect(await File(first.originalPath).readAsBytes(), bytes);
-      await engine.processBytes(
+      final repeated = await engine.processBytes(
         entityKind: 'product',
         entityUid: 'a:b',
         bytes: bytes,
         extension: 'png',
       );
-      expect(await File(first.originalPath).exists(), isFalse);
+      // Identical content reuses the retained offline history revision.
+      expect(repeated.originalPath, first.originalPath);
+      expect(await File(first.originalPath).readAsBytes(), bytes);
+      expect((await engine.listLocalHistory(entityKind: 'product', entityUid: 'a:b')).length, 1);
     },
   );
 
@@ -700,7 +703,7 @@ void main() {
         apply('BAD', 'fin_payments', {
           'amount_paise': 100,
         }, domain: 'expense_entry'),
-        throwsFormatException,
+        throwsA(isA<ReplicaHold>()),
       );
       expect(await f.raw.query('fin_payments'), isEmpty);
       expect(await f.raw.rawQuery('PRAGMA foreign_key_check'), isEmpty);

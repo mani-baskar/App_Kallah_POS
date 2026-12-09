@@ -481,13 +481,7 @@ class _BranchesPageState extends State<BranchesPage> {
         ],
         const SizedBox(height: 12),
         if (kpis.isNotEmpty)
-          GridView.count(
-            crossAxisCount: 2,
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            mainAxisSpacing: 10,
-            crossAxisSpacing: 10,
-            childAspectRatio: 1.48,
+          UiOverviewGrid(
             children: kpis,
           ),
       ],
@@ -536,7 +530,7 @@ class _BranchesPageState extends State<BranchesPage> {
                                   ?.copyWith(fontWeight: FontWeight.w700),
                             ),
                             Text(
-                              'UID: ${b['branch_uid']} · ${b['business_type']}',
+                              '${b['business_type'] ?? ''}'.replaceAll('_', ' '),
                               style: Theme.of(context).textTheme.bodySmall,
                             ),
                           ],
@@ -571,13 +565,12 @@ class _BranchesPageState extends State<BranchesPage> {
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      'Branch code and tenant identity are provisioned by Hosting and locked locally.',
+                      'Your branch code is managed by your administrator.',
                       style: Theme.of(context).textTheme.bodySmall,
                     ),
                   ],
                   if (p.can(BranchesFunctionKeys.profileView)) ...[
                     const Divider(height: 22),
-                    _DetailLine(label: 'Tenant UID', value: '${b['tenant_uid']}'),
                     _DetailLine(label: 'Plan', value: p.planName),
                     _DetailLine(
                       label: 'Active Devices',
@@ -738,7 +731,7 @@ class _BranchesPageState extends State<BranchesPage> {
                     label: '${s['full_name'] ?? ''}',
                   ),
                   title: Text('${s['full_name']}'),
-                  subtitle: Text('${s['user_uid']}'),
+                  subtitle: Text('${s['role_code'] ?? 'Staff member'}'.replaceAll('_', ' ')),
                   trailing: _StatusChip(
                     label: '${s['role_code'] ?? 'employee'}'.toUpperCase(),
                     color: Colors.indigo,
