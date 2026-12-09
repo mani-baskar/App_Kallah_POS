@@ -800,7 +800,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('Tablet and Windows use a collapsed icon sidebar with themed expansion',
+  testWidgets('Windows starts expanded and tablet sidebar keeps manual themed toggles',
       (WidgetTester tester) async {
     tester.view.physicalSize = const Size(1152, 768);
     tester.view.devicePixelRatio = 1.0;
@@ -812,6 +812,13 @@ void main() {
 
     final sidebar = find.byKey(const ValueKey('desktop-sidebar'));
     expect(sidebar, findsOneWidget);
+    if (Platform.isWindows) {
+      expect(tester.getSize(sidebar).width, 300);
+      expect(find.byKey(const ValueKey('compact-sidebar')), findsNothing);
+      expect(find.byKey(const ValueKey('drawer-header-gradient')), findsOneWidget);
+      await tester.tap(find.byTooltip('Close menu'));
+      await tester.pumpAndSettle();
+    }
     expect(tester.getSize(sidebar).width, 76);
     expect(find.byKey(const ValueKey('compact-sidebar')), findsOneWidget);
     expect(find.byKey(const ValueKey('module-dashboard')), findsOneWidget);
