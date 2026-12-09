@@ -1,0 +1,1088 @@
+{
+  "schema_version": 1,
+  "catalogue_version": 1,
+  "kind": "test_definitions_not_execution_results",
+  "runner_status": "NOT_IMPLEMENTED",
+  "required_devices": [
+    "A: emulator-5554 (verify actual serial)",
+    "B: emulator-5556 (verify actual serial)",
+    "W: verified Windows app"
+  ],
+  "default_poll_interval_seconds": 2,
+  "default_delivery_timeout_seconds": 30,
+  "cases": [
+    {
+      "id": "FL-01",
+      "revision": 1,
+      "title": "Environment",
+      "phase": "preflight",
+      "required": true,
+      "platforms": [
+        "Android A",
+        "Android B",
+        "Windows W",
+        "API/DB"
+      ],
+      "legacy_ids": [
+        "QA-ENV-01"
+      ],
+      "steps": [
+        "Package/branch/API/DB/R2 identity, live health and authenticated endpoint check; unauthorized fixture request verify pannu"
+      ],
+      "expected": [
+        "Selected environment + deployed SHA match; health/auth endpoint valid; unauthorized request denied"
+      ],
+      "existing_suites": [
+        "test/release_channel_test.dart"
+      ],
+      "implementation": "PLANNED",
+      "introduced_by": "DOC-QA-V2-20261209"
+    },
+    {
+      "id": "FL-02",
+      "revision": 1,
+      "title": "In-place update",
+      "phase": "preflight",
+      "required": true,
+      "platforms": [
+        "Android A",
+        "Android B",
+        "Windows W",
+        "API/DB"
+      ],
+      "legacy_ids": [
+        "QA-BOOT-01"
+      ],
+      "steps": [
+        "Existing app-ai data retain panni candidate build-la update/restart pannu"
+      ],
+      "expected": [
+        "Package/version/hash correct; SQLite/activation retained"
+      ],
+      "existing_suites": [
+        "test/widget_test.dart",
+        "test/release_channel_test.dart",
+        "test/dashboard_module_test.dart"
+      ],
+      "implementation": "PLANNED",
+      "introduced_by": "DOC-QA-V2-20261209"
+    },
+    {
+      "id": "FL-03",
+      "revision": 1,
+      "title": "Activation retain",
+      "phase": "online",
+      "required": true,
+      "platforms": [
+        "Android A",
+        "Android B",
+        "Windows W",
+        "API/DB"
+      ],
+      "legacy_ids": [
+        "QA-SESSION-01"
+      ],
+      "steps": [
+        "Already active A/B/W app close/open/restart pannu"
+      ],
+      "expected": [
+        "Key unchanged-na activation page vara koodathu"
+      ],
+      "existing_suites": [
+        "test/sqlite_system_sync_test.dart"
+      ],
+      "implementation": "PLANNED",
+      "introduced_by": "DOC-QA-V2-20261209"
+    },
+    {
+      "id": "FL-04",
+      "revision": 1,
+      "title": "Session refresh",
+      "phase": "online",
+      "required": true,
+      "platforms": [
+        "Android A",
+        "Android B",
+        "Windows W",
+        "API/DB"
+      ],
+      "legacy_ids": [
+        "QA-SESSION-01"
+      ],
+      "steps": [
+        "Token refresh + temporary network failure recovery verify pannu"
+      ],
+      "expected": [
+        "Unrevoked session recover; unnecessary reactivation/session duplicates illai"
+      ],
+      "existing_suites": [
+        "test/sqlite_system_sync_test.dart"
+      ],
+      "implementation": "PLANNED",
+      "introduced_by": "DOC-QA-V2-20261209"
+    },
+    {
+      "id": "FL-05",
+      "revision": 1,
+      "title": "Role access",
+      "phase": "online",
+      "required": true,
+      "platforms": [
+        "Android",
+        "Windows"
+      ],
+      "legacy_ids": [
+        "QA-ACCESS-01"
+      ],
+      "steps": [
+        "Owner + approved limited-role fixtures-la allowed/denied actions try pannu"
+      ],
+      "expected": [
+        "Correct permissions; forbidden write denied"
+      ],
+      "existing_suites": [
+        "test/administration_module_test.dart",
+        "test/branches_module_test.dart"
+      ],
+      "implementation": "PLANNED",
+      "introduced_by": "DOC-QA-V2-20261209"
+    },
+    {
+      "id": "FL-06",
+      "revision": 1,
+      "title": "System Sync",
+      "phase": "online",
+      "required": true,
+      "platforms": [
+        "Android A",
+        "Android B",
+        "Windows W",
+        "API/DB"
+      ],
+      "legacy_ids": [
+        "QA-SYSTEM-01",
+        "QA-SYNC-01"
+      ],
+      "steps": [
+        "Module/permission/master config sync panni A/B/W compare pannu"
+      ],
+      "expected": [
+        "Correct revisions; local pending business work overwrite aagathu"
+      ],
+      "existing_suites": [
+        "test/sqlite_system_sync_test.dart"
+      ],
+      "implementation": "PLANNED",
+      "introduced_by": "DOC-QA-V2-20261209"
+    },
+    {
+      "id": "FL-07",
+      "revision": 1,
+      "title": "Infrastructure / schema",
+      "phase": "online",
+      "required": true,
+      "platforms": [
+        "Android A",
+        "Android B",
+        "Windows W",
+        "API/DB"
+      ],
+      "legacy_ids": [
+        "QA-CONTRACT-01",
+        "QA-INFRA-01"
+      ],
+      "steps": [
+        "Live capabilities, client schema, signed write lease verify pannu"
+      ],
+      "expected": [
+        "Supported schema/domains; valid signatures; incompatible write safe-a block"
+      ],
+      "existing_suites": [
+        "test/common_engines_test.dart",
+        "test/sqlite_system_sync_test.dart"
+      ],
+      "implementation": "PLANNED",
+      "introduced_by": "DOC-QA-V2-20261209"
+    },
+    {
+      "id": "FL-08",
+      "revision": 1,
+      "title": "Data isolation",
+      "phase": "online",
+      "required": true,
+      "platforms": [
+        "Android A",
+        "Android B",
+        "Windows W",
+        "API/DB"
+      ],
+      "legacy_ids": [
+        "QA-ISOLATION-01",
+        "QA-DB-01"
+      ],
+      "steps": [
+        "Approved other-tenant/branch fixtures + read-only other-env checks pannu"
+      ],
+      "expected": [
+        "Cross-scope reads/writes denied; other environments-la data create panna koodathu"
+      ],
+      "existing_suites": [
+        "test/device_data_request_engine_test.dart"
+      ],
+      "implementation": "PLANNED",
+      "introduced_by": "DOC-QA-V2-20261209"
+    },
+    {
+      "id": "FL-09",
+      "revision": 1,
+      "title": "Bulk Excel import",
+      "phase": "online",
+      "required": true,
+      "platforms": [
+        "Android",
+        "Windows"
+      ],
+      "legacy_ids": [
+        "QA-STOCK-01"
+      ],
+      "steps": [
+        "Small approved workbook-la valid rows + SKIP/DEMO + existing category reference import pannu"
+      ],
+      "expected": [
+        "Exact accepted count; SKIP/DEMO ignored; correct category; no silent duplicate"
+      ],
+      "existing_suites": [
+        "test/inventory_module_test.dart",
+        "test/inventory_products_redesign_test.dart"
+      ],
+      "implementation": "PLANNED",
+      "introduced_by": "DOC-QA-V2-20261209"
+    },
+    {
+      "id": "FL-10",
+      "revision": 1,
+      "title": "Product / regional name",
+      "phase": "online",
+      "required": true,
+      "platforms": [
+        "Android",
+        "Windows"
+      ],
+      "legacy_ids": [
+        "QA-STOCK-01"
+      ],
+      "steps": [
+        "Product/category/unit/price + supported regional-name edit pannu"
+      ],
+      "expected": [
+        "Correct values/display; duplicate/invalid input handled; names sync"
+      ],
+      "existing_suites": [
+        "test/inventory_module_test.dart"
+      ],
+      "implementation": "PLANNED",
+      "introduced_by": "DOC-QA-V2-20261209"
+    },
+    {
+      "id": "FL-11",
+      "revision": 1,
+      "title": "Customer",
+      "phase": "online",
+      "required": true,
+      "platforms": [
+        "Android",
+        "Windows"
+      ],
+      "legacy_ids": [
+        "QA-PEOPLE-01"
+      ],
+      "steps": [
+        "Approved customer create/edit + linked history check pannu"
+      ],
+      "expected": [
+        "Correct names, branch scope, balances/history"
+      ],
+      "existing_suites": [
+        "test/customers_module_test.dart"
+      ],
+      "implementation": "PLANNED",
+      "introduced_by": "DOC-QA-V2-20261209"
+    },
+    {
+      "id": "FL-12",
+      "revision": 1,
+      "title": "Supplier",
+      "phase": "online",
+      "required": true,
+      "platforms": [
+        "Android",
+        "Windows"
+      ],
+      "legacy_ids": [
+        "QA-PURCHASE-01"
+      ],
+      "steps": [
+        "Approved supplier create/edit + purchase/payable check pannu"
+      ],
+      "expected": [
+        "Correct names, branch scope, payable linkage"
+      ],
+      "existing_suites": [
+        "test/suppliers_module_test.dart"
+      ],
+      "implementation": "PLANNED",
+      "introduced_by": "DOC-QA-V2-20261209"
+    },
+    {
+      "id": "FL-13",
+      "revision": 1,
+      "title": "Bill local save",
+      "phase": "online",
+      "required": true,
+      "platforms": [
+        "Android",
+        "Windows"
+      ],
+      "legacy_ids": [
+        "QA-SALES-01"
+      ],
+      "steps": [
+        "One-item test bill save panni history open/restart pannu"
+      ],
+      "expected": [
+        "Bill durable; unique readable bill no; save success local persistence-kku appuram"
+      ],
+      "existing_suites": [
+        "test/sales_billing_test.dart",
+        "test/sales_redesign_test.dart"
+      ],
+      "implementation": "PLANNED",
+      "introduced_by": "DOC-QA-V2-20261209"
+    },
+    {
+      "id": "FL-14",
+      "revision": 1,
+      "title": "Bill totals",
+      "phase": "online",
+      "required": true,
+      "platforms": [
+        "Android",
+        "Windows"
+      ],
+      "legacy_ids": [
+        "QA-SALES-01"
+      ],
+      "steps": [
+        "Quantity, price, discount, tax, rounding fixture bill verify pannu"
+      ],
+      "expected": [
+        "Expected paise totals match; duplicate taps duplicate bill create pannathu"
+      ],
+      "existing_suites": [
+        "test/sales_billing_test.dart"
+      ],
+      "implementation": "PLANNED",
+      "introduced_by": "DOC-QA-V2-20261209"
+    },
+    {
+      "id": "FL-15",
+      "revision": 1,
+      "title": "Payment + stock + cash",
+      "phase": "online",
+      "required": true,
+      "platforms": [
+        "Android",
+        "Windows"
+      ],
+      "legacy_ids": [
+        "QA-MONEY-01",
+        "QA-BUSINESS-01"
+      ],
+      "steps": [
+        "Cash/supported tender bill post panni linked entries compare pannu"
+      ],
+      "expected": [
+        "Payment/stock/cash each once; transaction graph reconcile"
+      ],
+      "existing_suites": [
+        "test/cash_module_test.dart",
+        "test/sales_billing_test.dart"
+      ],
+      "implementation": "PLANNED",
+      "introduced_by": "DOC-QA-V2-20261209"
+    },
+    {
+      "id": "FL-16",
+      "revision": 1,
+      "title": "Purchase",
+      "phase": "online",
+      "required": true,
+      "platforms": [
+        "Android",
+        "Windows"
+      ],
+      "legacy_ids": [
+        "QA-PURCHASE-01"
+      ],
+      "steps": [
+        "Supplier purchase/receipt/payment fixture complete pannu"
+      ],
+      "expected": [
+        "Stock + payment + payable correct; bidirectional graph preserved"
+      ],
+      "existing_suites": [
+        "test/purchase_module_test.dart"
+      ],
+      "implementation": "PLANNED",
+      "introduced_by": "DOC-QA-V2-20261209"
+    },
+    {
+      "id": "FL-17",
+      "revision": 1,
+      "title": "Cash register",
+      "phase": "online",
+      "required": true,
+      "platforms": [
+        "Android",
+        "Windows"
+      ],
+      "legacy_ids": [
+        "QA-MONEY-01"
+      ],
+      "steps": [
+        "Test register open, cash in/out, close/reconcile pannu"
+      ],
+      "expected": [
+        "Expected balance/variance/permissions correct"
+      ],
+      "existing_suites": [
+        "test/cash_module_test.dart"
+      ],
+      "implementation": "PLANNED",
+      "introduced_by": "DOC-QA-V2-20261209"
+    },
+    {
+      "id": "FL-18",
+      "revision": 1,
+      "title": "Expense",
+      "phase": "online",
+      "required": true,
+      "platforms": [
+        "Android",
+        "Windows"
+      ],
+      "legacy_ids": [
+        "QA-MONEY-01"
+      ],
+      "steps": [
+        "Approved expense save/pay panni ledger + history verify pannu"
+      ],
+      "expected": [
+        "Amount/category/payment correct; no duplicate posting"
+      ],
+      "existing_suites": [
+        "test/expenses_module_test.dart"
+      ],
+      "implementation": "PLANNED",
+      "introduced_by": "DOC-QA-V2-20261209"
+    },
+    {
+      "id": "FL-19",
+      "revision": 1,
+      "title": "Credit and dues",
+      "phase": "online",
+      "required": true,
+      "platforms": [
+        "Android",
+        "Windows"
+      ],
+      "legacy_ids": [
+        "QA-MONEY-01"
+      ],
+      "steps": [
+        "Readable bill select panni credit capture/settlement pannu"
+      ],
+      "expected": [
+        "Original sale UID retained; outstanding + allocations correct"
+      ],
+      "existing_suites": [
+        "test/credit_dues_module_test.dart"
+      ],
+      "implementation": "PLANNED",
+      "introduced_by": "DOC-QA-V2-20261209"
+    },
+    {
+      "id": "FL-20",
+      "revision": 1,
+      "title": "Order",
+      "phase": "online",
+      "required": true,
+      "platforms": [
+        "Android",
+        "Windows"
+      ],
+      "legacy_ids": [
+        "QA-SALES-01"
+      ],
+      "steps": [
+        "Test order create/edit -> sale convert pannu"
+      ],
+      "expected": [
+        "Status, lines, totals + linkage correct; no double conversion"
+      ],
+      "existing_suites": [
+        "test/orders_module_test.dart",
+        "test/orders_redesign_test.dart"
+      ],
+      "implementation": "PLANNED",
+      "introduced_by": "DOC-QA-V2-20261209"
+    },
+    {
+      "id": "FL-21",
+      "revision": 1,
+      "title": "Return / refund",
+      "phase": "online",
+      "required": true,
+      "platforms": [
+        "Android",
+        "Windows"
+      ],
+      "legacy_ids": [
+        "QA-SALES-01"
+      ],
+      "steps": [
+        "Posted test sale return/refund pannu"
+      ],
+      "expected": [
+        "Correct refund/stock/credit effects once; source bill linkage"
+      ],
+      "existing_suites": [
+        "test/returns_module_test.dart"
+      ],
+      "implementation": "PLANNED",
+      "introduced_by": "DOC-QA-V2-20261209"
+    },
+    {
+      "id": "FL-22",
+      "revision": 1,
+      "title": "Reports + staff/assets",
+      "phase": "online",
+      "required": true,
+      "platforms": [
+        "Android",
+        "Windows"
+      ],
+      "legacy_ids": [
+        "QA-REPORT-01",
+        "QA-PEOPLE-01"
+      ],
+      "steps": [
+        "Known-period totals + approved employee/asset branch fixtures verify pannu"
+      ],
+      "expected": [
+        "Reports source totals-oda reconcile; staff/asset/branch rules work"
+      ],
+      "existing_suites": [
+        "test/reports_module_test.dart",
+        "test/employees_module_test.dart",
+        "test/assets_module_test.dart",
+        "test/branches_module_test.dart"
+      ],
+      "implementation": "PLANNED",
+      "introduced_by": "DOC-QA-V2-20261209"
+    },
+    {
+      "id": "FL-23",
+      "revision": 1,
+      "title": "Android / Windows UI",
+      "phase": "online",
+      "required": true,
+      "platforms": [
+        "Android",
+        "Windows"
+      ],
+      "legacy_ids": [
+        "QA-UI-01",
+        "QA-DEVICE-01"
+      ],
+      "steps": [
+        "Overviews, tabs, sidebar, resize/scroll/font size actions check pannu"
+      ],
+      "expected": [
+        "No overflow/raw technical IDs; Windows tabs fixed + default menu expanded; Android behavior correct"
+      ],
+      "existing_suites": [
+        "test/sub_module_navigation_test.dart",
+        "test/menu_style_test.dart",
+        "test/ui_kit_vertical_scroll_test.dart",
+        "test/widget_test.dart"
+      ],
+      "implementation": "PLANNED",
+      "introduced_by": "DOC-QA-V2-20261209"
+    },
+    {
+      "id": "FL-24",
+      "revision": 1,
+      "title": "Receipt design",
+      "phase": "online",
+      "required": true,
+      "platforms": [
+        "Android",
+        "Windows"
+      ],
+      "legacy_ids": [
+        "QA-PRINT-01"
+      ],
+      "steps": [
+        "Sales + purchase/other supported document preview/real print pannu"
+      ],
+      "expected": [
+        "Branch header/footer/logo correct; middle content readable; physical print verified"
+      ],
+      "existing_suites": [
+        "test/print_engine_test.dart"
+      ],
+      "implementation": "PLANNED",
+      "introduced_by": "DOC-QA-V2-20261209"
+    },
+    {
+      "id": "FL-25",
+      "revision": 1,
+      "title": "Fonts / regional print",
+      "phase": "online",
+      "required": true,
+      "platforms": [
+        "Android",
+        "Windows"
+      ],
+      "legacy_ids": [
+        "QA-PRINT-01",
+        "QA-INFRA-01"
+      ],
+      "steps": [
+        "Built-in/custom branch font + regional-only mode supported target-la check pannu"
+      ],
+      "expected": [
+        "Correct glyphs/name snapshot and font delivery on A/B/W; absent feature needs explicit reason"
+      ],
+      "existing_suites": [
+        "test/print_engine_test.dart",
+        "test/media_sync_engine_test.dart"
+      ],
+      "implementation": "PLANNED",
+      "introduced_by": "DOC-QA-V2-20261209"
+    },
+    {
+      "id": "FL-26",
+      "revision": 1,
+      "title": "Device printer dots",
+      "phase": "online",
+      "required": true,
+      "platforms": [
+        "Android",
+        "Windows"
+      ],
+      "legacy_ids": [
+        "QA-PRINT-01"
+      ],
+      "steps": [
+        "One device dot width change panni print; other device check pannu"
+      ],
+      "expected": [
+        "Local hardware width retained; branch branding sync does not overwrite local printer settings"
+      ],
+      "existing_suites": [
+        "test/print_engine_test.dart"
+      ],
+      "implementation": "PLANNED",
+      "introduced_by": "DOC-QA-V2-20261209"
+    },
+    {
+      "id": "FL-27",
+      "revision": 1,
+      "title": "Updates / notifications / voice",
+      "phase": "online",
+      "required": true,
+      "platforms": [
+        "Android",
+        "Windows"
+      ],
+      "legacy_ids": [
+        "QA-NOTIFY-01",
+        "QA-VOICE-01"
+      ],
+      "steps": [
+        "Correct-channel notification/update + supported voice fixtures run pannu"
+      ],
+      "expected": [
+        "No other-env update delivery; permissions/fallback/dedup correct"
+      ],
+      "existing_suites": [
+        "test/notification_engine_test.dart",
+        "test/notification_native_adapter_test.dart",
+        "test/speech_to_text_engine_test.dart",
+        "test/voice_model_engine_test.dart"
+      ],
+      "implementation": "PLANNED",
+      "introduced_by": "DOC-QA-V2-20261209"
+    },
+    {
+      "id": "FL-28",
+      "revision": 1,
+      "title": "A -> Hosting -> B",
+      "phase": "online",
+      "required": true,
+      "platforms": [
+        "Android A",
+        "Android B",
+        "Windows W",
+        "API/DB"
+      ],
+      "legacy_ids": [
+        "QA-BUSINESS-01"
+      ],
+      "steps": [
+        "A-la one-line test bill/allowed change create; UID note; hosting ACK; B-la bounded poll pannu"
+      ],
+      "expected": [
+        "Same UID/lines/totals B-la varanum; canonical hosting proof required"
+      ],
+      "existing_suites": [
+        "test/sqlite_system_sync_test.dart",
+        "test/device_data_request_engine_test.dart"
+      ],
+      "implementation": "PLANNED",
+      "introduced_by": "DOC-QA-V2-20261209"
+    },
+    {
+      "id": "FL-29",
+      "revision": 1,
+      "title": "B -> Hosting -> A",
+      "phase": "online",
+      "required": true,
+      "platforms": [
+        "Android A",
+        "Android B",
+        "Windows W",
+        "API/DB"
+      ],
+      "legacy_ids": [
+        "QA-BUSINESS-01"
+      ],
+      "steps": [
+        "Different B-origin bill/change create; hosting ACK; A-la bounded poll pannu"
+      ],
+      "expected": [
+        "Same business graph A-la varanum; separate B-origin evidence"
+      ],
+      "existing_suites": [
+        "test/sqlite_system_sync_test.dart"
+      ],
+      "implementation": "PLANNED",
+      "introduced_by": "DOC-QA-V2-20261209"
+    },
+    {
+      "id": "FL-30",
+      "revision": 1,
+      "title": "Windows -> A and B",
+      "phase": "online",
+      "required": true,
+      "platforms": [
+        "Android A",
+        "Android B",
+        "Windows W",
+        "API/DB"
+      ],
+      "legacy_ids": [
+        "QA-BUSINESS-01"
+      ],
+      "steps": [
+        "W-la unique approved bill/change save; hosting + A/B verify pannu"
+      ],
+      "expected": [
+        "Windows write acknowledged; both emulators receive once"
+      ],
+      "existing_suites": [
+        "test/device_data_request_engine_test.dart"
+      ],
+      "implementation": "PLANNED",
+      "introduced_by": "DOC-QA-V2-20261209"
+    },
+    {
+      "id": "FL-31",
+      "revision": 1,
+      "title": "A/B -> Windows",
+      "phase": "online",
+      "required": true,
+      "platforms": [
+        "Android A",
+        "Android B",
+        "Windows W",
+        "API/DB"
+      ],
+      "legacy_ids": [
+        "QA-BUSINESS-01"
+      ],
+      "steps": [
+        "Separate A-origin and B-origin changes save; W history refresh/poll pannu"
+      ],
+      "expected": [
+        "Both origin UIDs and totals W-la match; no local-only success claim"
+      ],
+      "existing_suites": [
+        "test/device_data_request_engine_test.dart"
+      ],
+      "implementation": "PLANNED",
+      "introduced_by": "DOC-QA-V2-20261209"
+    },
+    {
+      "id": "FL-32",
+      "revision": 1,
+      "title": "Idempotent retry",
+      "phase": "online",
+      "required": true,
+      "platforms": [
+        "Android A",
+        "Android B",
+        "Windows W",
+        "API/DB"
+      ],
+      "legacy_ids": [
+        "QA-REPLAY-01"
+      ],
+      "steps": [
+        "Same command UID retry/interrupted ACK fixture replay pannu"
+      ],
+      "expected": [
+        "One canonical record + ledger effect; receipt/queue ACK correct"
+      ],
+      "existing_suites": [
+        "test/sqlite_system_sync_test.dart"
+      ],
+      "implementation": "PLANNED",
+      "introduced_by": "DOC-QA-V2-20261209"
+    },
+    {
+      "id": "FL-33",
+      "revision": 1,
+      "title": "Conflict / soft delete",
+      "phase": "online",
+      "required": true,
+      "platforms": [
+        "Android A",
+        "Android B",
+        "Windows W",
+        "API/DB"
+      ],
+      "legacy_ids": [
+        "QA-REPLAY-01",
+        "QA-DB-01"
+      ],
+      "steps": [
+        "Approved concurrent edit + soft-delete/version fixture sync pannu"
+      ],
+      "expected": [
+        "Expected conflict/review rules, monotonic versions/tombstones; no silent lost edit"
+      ],
+      "existing_suites": [
+        "test/sqlite_system_sync_test.dart"
+      ],
+      "implementation": "PLANNED",
+      "introduced_by": "DOC-QA-V2-20261209"
+    },
+    {
+      "id": "FL-34",
+      "revision": 1,
+      "title": "Active-page sync",
+      "phase": "online",
+      "required": true,
+      "platforms": [
+        "Android A",
+        "Android B",
+        "Windows W",
+        "API/DB"
+      ],
+      "legacy_ids": [
+        "QA-UI-01",
+        "QA-BUSINESS-01"
+      ],
+      "steps": [
+        "A active page-la irukkumbothu B change; poll interval/delivery measure pannu"
+      ],
+      "expected": [
+        "Configured ~2s page update checks; relevant data refresh; inactive pages unnecessary full sync pannathu"
+      ],
+      "existing_suites": [
+        "test/device_data_request_engine_test.dart"
+      ],
+      "implementation": "PLANNED",
+      "introduced_by": "DOC-QA-V2-20261209"
+    },
+    {
+      "id": "FL-35",
+      "revision": 1,
+      "title": "Existing pending recovery",
+      "phase": "online",
+      "required": true,
+      "platforms": [
+        "Android A",
+        "Android B",
+        "Windows W",
+        "API/DB"
+      ],
+      "legacy_ids": [
+        "QA-PENDING-01"
+      ],
+      "steps": [
+        "Pending IDs/counts before note; retry; receipts + hosting + peers reconcile pannu"
+      ],
+      "expected": [
+        "Existing bills no loss/no new identities/no duplicate; zero pending-na zero-state proof"
+      ],
+      "existing_suites": [
+        "test/secret_recovery_test.dart",
+        "test/secret_db_service_test.dart"
+      ],
+      "implementation": "PLANNED",
+      "introduced_by": "DOC-QA-V2-20261209"
+    },
+    {
+      "id": "FL-36",
+      "revision": 1,
+      "title": "Restart during sync",
+      "phase": "online",
+      "required": true,
+      "platforms": [
+        "Android A",
+        "Android B",
+        "Windows W",
+        "API/DB"
+      ],
+      "legacy_ids": [
+        "QA-RECOVERY-01"
+      ],
+      "steps": [
+        "Checkpoint/pending fixture-la app stop/start panni resume pannu"
+      ],
+      "expected": [
+        "Durable cursor/queue; no missing/duplicate graph; accepted receipt correctly shown synced"
+      ],
+      "existing_suites": [
+        "test/secret_recovery_test.dart",
+        "test/sqlite_system_sync_test.dart"
+      ],
+      "implementation": "PLANNED",
+      "introduced_by": "DOC-QA-V2-20261209"
+    },
+    {
+      "id": "FL-37",
+      "revision": 1,
+      "title": "A offline local work",
+      "phase": "offline",
+      "required": true,
+      "platforms": [
+        "Android A",
+        "Android B",
+        "Windows W",
+        "API/DB"
+      ],
+      "legacy_ids": [
+        "QA-OFFLINE-01"
+      ],
+      "steps": [
+        "A network OFF verify; test bill save + app restart; B/W compare pannu"
+      ],
+      "expected": [
+        "A local bill usable + pending; no false synced; B/W unchanged until upload"
+      ],
+      "existing_suites": [
+        "test/sales_billing_test.dart"
+      ],
+      "implementation": "PLANNED",
+      "introduced_by": "DOC-QA-V2-20261209"
+    },
+    {
+      "id": "FL-38",
+      "revision": 1,
+      "title": "A reconnect upload",
+      "phase": "offline",
+      "required": true,
+      "platforms": [
+        "Android A",
+        "Android B",
+        "Windows W",
+        "API/DB"
+      ],
+      "legacy_ids": [
+        "QA-OFFLINE-01",
+        "QA-PENDING-01"
+      ],
+      "steps": [
+        "A network ON verify; same pending bill hosting + B/W poll pannu"
+      ],
+      "expected": [
+        "Original UID accepted once; A pending clears only on ACK; B/W correct"
+      ],
+      "existing_suites": [
+        "test/sqlite_system_sync_test.dart"
+      ],
+      "implementation": "PLANNED",
+      "introduced_by": "DOC-QA-V2-20261209"
+    },
+    {
+      "id": "FL-39",
+      "revision": 1,
+      "title": "B offline backlog",
+      "phase": "offline",
+      "required": true,
+      "platforms": [
+        "Android A",
+        "Android B",
+        "Windows W",
+        "API/DB"
+      ],
+      "legacy_ids": [
+        "QA-OFFLINE-01"
+      ],
+      "steps": [
+        "B OFF; A/W changes; B restart then ON; backlog pull pannu"
+      ],
+      "expected": [
+        "B receives missed changes/cursors safely; existing B pending retained"
+      ],
+      "existing_suites": [
+        "test/sqlite_system_sync_test.dart"
+      ],
+      "implementation": "PLANNED",
+      "introduced_by": "DOC-QA-V2-20261209"
+    },
+    {
+      "id": "FL-40",
+      "revision": 1,
+      "title": "Windows offline / manual fallback",
+      "phase": "offline",
+      "required": true,
+      "platforms": [
+        "Android A",
+        "Android B",
+        "Windows W",
+        "API/DB"
+      ],
+      "legacy_ids": [
+        "QA-OFFLINE-01",
+        "QA-RECOVERY-01"
+      ],
+      "steps": [
+        "W approved network isolation verify; local bill save/restart; reconnect; hosting + A/B verify pannu"
+      ],
+      "expected": [
+        "Local durability/pending then exactly-once sync; cannot automate-na WAITING_USER then same Run-ID resume"
+      ],
+      "existing_suites": [
+        "test/secret_recovery_test.dart"
+      ],
+      "implementation": "PLANNED",
+      "introduced_by": "DOC-QA-V2-20261209"
+    }
+  ]
+}
