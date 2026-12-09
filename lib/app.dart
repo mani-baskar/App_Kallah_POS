@@ -367,6 +367,12 @@ Future<List<_Module>> _readModuleAssets(AppDataProvider provider) async {
 }
 
 class KallahApp extends StatefulWidget {
+  // Windows inactive means focus moved to another visible window. It must not
+  // stop branch sync; hidden/paused/detached still suspend background work.
+  static bool keepsSyncRunning(AppLifecycleState state, TargetPlatform platform) =>
+      state == AppLifecycleState.resumed ||
+      (!kIsWeb && platform == TargetPlatform.windows && state == AppLifecycleState.inactive);
+
   const KallahApp({super.key})
       : _skipActivation = false,
         authenticatePrivacy = null,
@@ -399,7 +405,8 @@ class _KallahAppState extends State<KallahApp>
   final AppDataProvider _provider = AppDataProvider.shared;
   final ActivationService _activationService = ActivationService();
   final LocalAuthentication _localAuthentication = LocalAuthentication();
-  bool _desktopSidebarExpanded = !kIsWeb && Platform.isWindows;
+  bool _desktopSidebarExpanded = !kIsWeb &&
+      defaultTargetPlatform == TargetPlatform.windows;
   bool _workspaceFullscreen = false;
   String? _pendingCashAction;
   static const MethodChannel _windowThemeChannel = MethodChannel('kallah/window_theme');
@@ -505,7 +512,7 @@ class _KallahAppState extends State<KallahApp>
     if (state != AppLifecycleState.resumed && !_dashboardPrivacyAuthenticating) {
       _lockDashboardPrivacy();
     }
-    if (state == AppLifecycleState.resumed) {
+    if (KallahApp.keepsSyncRunning(state, defaultTargetPlatform)) {
       _controller?.resume();
     } else {
       _controller?.pause();
@@ -2321,7 +2328,8 @@ class _KallahAppState extends State<KallahApp>
         builder: (context, layout) {
         // Tablet-width screens and all Windows window sizes keep a sidebar.
         final mobile =
-            layout.maxWidth < 600 && (kIsWeb || !Platform.isWindows);
+            layout.maxWidth < 600 &&
+            (kIsWeb || defaultTargetPlatform != TargetPlatform.windows);
         return Listener(
           onPointerDown: (_) => _recordDashboardActivity(),
           onPointerMove: (_) => _recordDashboardActivity(),

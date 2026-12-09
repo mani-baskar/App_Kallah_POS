@@ -973,6 +973,9 @@ class _UiSubModuleNavigationState<T> extends State<UiSubModuleNavigation<T>> {
         onReorderStart: _beginTabDrag,
         onReorderEnd: _endTabDrag,
         itemCount: items.length,
+        // Exact extents avoid an underestimated initial scroll range when
+        // the selected last tab is wider than the lazily built earlier tabs.
+        itemExtentBuilder: (index, _) => _horizontalWidth(context, items[index]) + 8,
         onReorderItem: _reorder,
         proxyDecorator: (child, index, animation) =>
             Material(type: MaterialType.transparency, child: child),
@@ -1119,7 +1122,13 @@ class _UiSubModuleNavigationState<T> extends State<UiSubModuleNavigation<T>> {
                 curve: Curves.easeInOutCubic,
                 alignment: Alignment.topCenter,
                 child: _showNavigation
-                    ? _horizontalNavigation(items)
+                    ? NotificationListener<ScrollMetricsNotification>(
+                        onNotification: (_) {
+                          _scheduleActiveTabScroll();
+                          return false;
+                        },
+                        child: _horizontalNavigation(items),
+                      )
                     : const SizedBox.shrink(),
               ),
               if (fillHeight)

@@ -15,7 +15,7 @@
 | TST -> PRD | Exact TST candidate ACCEPTED Run-ID + owner production approval |
 | PRD -> R2 | PRD A/B/W + offline/API tests accepted; publish SAME tested artifacts |
 
-**Now:** documents/case plan ready. Runner + R2 BAT lock **NOT_IMPLEMENTED**; current BATs are not disabled by this document.
+**Now:** DEV local runner ready; latest full baseline **379 PASS**. Live A/B/W + offline acceptance pending. R2 BAT lock **NOT_IMPLEMENTED**; DEV -> TST remains **BLOCKED**.
 
 [Runner/device/offline details](<Deployment Testing/README.md>) - [Deployment Tracker](<Deployment Tracker.md>) - [Previous definitions](<Deployment Testing/Previous Checklist.md>)
 
@@ -41,3 +41,7 @@ Open: Template 04 narrow last-title scrolling; horizontal/vertical/accordion reo
 ### DOC-QA-V2-20261209-POS-DEV
 
 2026-12-09: Owner requested short docs, exact-source promotion/R2 gates, reusable 40-case plan, A/B/W preflight and manual offline fallback. Definitions/docs updated only; no actual test/deployment/publication. Base Dev_v01@9e4465c44c383f68cdf1376776b0646c091c712a; commit SELF:DOC-QA-V2-20261209-POS-DEV.
+
+### DEV-20261209-140828 - candidate regression
+
+35 unfiltered suites: **379 PASS, 0 fail/skip**. [Results](<Deployment Testing/runs/DEV-20261209-140828/summary.md>). Runtime fixes: Windows focus loss keeps sync running; long-label scroll and icon card sizing. Test fixtures now follow current SQLCipher scope/media-history/preferences contracts. Live devices/API/offline acceptance is still pending; this is not promotion approval. Earlier failed attempts are preserved.

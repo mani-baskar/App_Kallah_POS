@@ -1,0 +1,22 @@
+{
+  "run_id": "DEV-20261209-133322-01",
+  "attempt": 1,
+  "started_at": "2026-12-09T13:33:22.698577+05:30",
+  "timezone": "Asia/Calcutta",
+  "environment": "dev",
+  "candidate_sha": "eeec7dfe04a57ab8befa3e192ab52de6e87441e9",
+  "catalogue_sha256": "a22a56a5d33f30272144ba2fb7d9bf6918e53101eab4b03ff5df038f4e51db44",
+  "status": "INTERRUPTED",
+  "scope": "DEV acceptance only; no promotion or R2 publication",
+  "local_suite_count": 35,
+  "devices": {
+    "A": "emulator-5554",
+    "B": "emulator-5556",
+    "W": "DEV Windows debug process 4528"
+  },
+  "limitations": [
+    "Runner/device adapters not yet implemented",
+    "No live acceptance inferred from historical tests"
+  ],
+  "reason": "Widget test I/O timeouts; verified test workers stopped; original wrapper array-parser exception. Recovered sanitized results in sibling import attempt."
+}

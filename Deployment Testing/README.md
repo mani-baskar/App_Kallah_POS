@@ -2,7 +2,9 @@
 
 [Main checklist](<../Testing Check list.md>) = quick rules + appended summaries. [First Level 40](<First Level 40.md>) = readable baseline. [cases.json](cases.json) = reusable definitions. [Previous Checklist](<Previous Checklist.md>) preserves the old 26 groups/35 suites and history.
 
-**Current implementation:** documents/case data READY; executable runner, device adapters, report generator and R2 script lock NOT_IMPLEMENTED. PLANNED cases are not executable tests or PASS results. Existing test/ suites remain reusable code. This task changes documentation/data only.
+**DEV implementation:** `run.ps1`/`run.py` execute all 35 existing suites and preserve sanitized per-test results. `vm_probe.dart` inspects DEV debug identity/sync and uses existing app interfaces; it does not certify all 40 live cases. Live/offline acceptance and R2 script lock remain incomplete. Local PASS never enables promotion.
+
+Run locally: `& '.\Deployment Testing\run.ps1' -Python '<python.exe>' -Flutter '<flutter.bat>'`. Parser checks: add `-SelfTest`. JSON-array diagnostics, skipped/missing/incomplete tests and framework errors cannot produce local PASS. Raw logs stay in TEMP; sanitized immutable attempts live in `runs/`. Exit 2 means acceptance still blocked, including a successful local-only run. Device connection files contain private VM URLs and stay outside Git.
 
 ## Reuse and low-token execution
 

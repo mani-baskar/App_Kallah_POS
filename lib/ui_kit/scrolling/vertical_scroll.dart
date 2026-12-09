@@ -84,7 +84,15 @@ class _UiVerticalScrollState<T> extends State<UiVerticalScroll<T>> {
       'UiVerticalScroll: item IDs must be unique.',
     );
 
-    final height = widget.itemHeight ?? widget.style.defaultItemHeight;
+    final copyLines = 1 + (_displayItems.any((x) => x.subtitle != null) ? 1 : 0) +
+        (_displayItems.any((x) => x.detail != null) ? 1 : 0);
+    final accessibleIconHeight = 110.0 +
+        MediaQuery.textScalerOf(context).scale(copyLines * 20.0);
+    final defaultHeight = widget.style == UiVerticalStyle.iconTopSquares &&
+            accessibleIconHeight > widget.style.defaultItemHeight
+        ? accessibleIconHeight
+        : widget.style.defaultItemHeight;
+    final height = widget.itemHeight ?? defaultHeight;
     if (!widget.reorderable) {
       return ListView.builder(
         controller: widget.controller,

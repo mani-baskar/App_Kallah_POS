@@ -65,9 +65,15 @@ Future<void> _longPressAndMove(
   Finder target,
   Offset movement,
 ) async {
+  await tester.ensureVisible(target);
+  await tester.pumpAndSettle();
   final gesture = await tester.startGesture(tester.getCenter(target));
   await tester.pump(const Duration(milliseconds: 750));
-  await gesture.moveBy(movement);
+  await tester.pump();
+  for (var step = 0; step < 10; step++) {
+    await gesture.moveBy(movement / 10);
+    await tester.pump(const Duration(milliseconds: 40));
+  }
   await tester.pump(const Duration(milliseconds: 350));
   await gesture.up();
   await tester.pumpAndSettle();
@@ -858,6 +864,8 @@ void main() {
       find.byKey(const ValueKey('vertical-template-gallery')),
       findsOneWidget,
     );
+    await tester.ensureVisible(find.byKey(const ValueKey('test-template-button-2')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('test-template-button-2')));
     await tester.pumpAndSettle();
     expect(

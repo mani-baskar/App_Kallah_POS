@@ -22,6 +22,8 @@ void main() {
       databasePath: path.join(folder.path, 'kallah.db'),
       databaseKey: base64UrlEncode(List<int>.generate(32, (i) => i + 1)),
       deviceId: 151,
+      tenantUid: 'secret-test-tenant',
+      branchUid: 'secret-test-branch',
     );
     var active = true;
     final service = SecretDbService(db, isActive: () => active);
@@ -110,18 +112,20 @@ void main() {
   testWidgets('Secret Console auto-closes at 30 seconds idle and returns Home',
       (tester) async {
     sqfliteFfiInit();
-    final folder = await Directory.systemTemp.createTemp('kallah_secret_idle_');
+    final folder = (await tester.runAsync(() => Directory.systemTemp.createTemp('kallah_secret_idle_')))!;
     final db = AppDatabase(
       databaseFactory: databaseFactoryFfiNoIsolate,
       databasePath: path.join(folder.path, 'idle.db'),
       databaseKey: base64UrlEncode(List<int>.generate(32, (i) => i + 1)),
       deviceId: 151,
+      tenantUid: 'secret-test-tenant',
+      branchUid: 'secret-test-branch',
     );
     var active = true;
     var exits = 0;
     var clock = DateTime(2026, 11, 19);
     final service = SecretDbService(db, isActive: () => active);
-    await db.open();
+    await tester.runAsync(db.open);
     await tester.pumpWidget(MaterialApp(home: Builder(
       builder: (context) => Scaffold(
         body: TextButton(
@@ -139,7 +143,7 @@ void main() {
       ),
     )));
     await tester.tap(find.text('Home'));
-    await tester.pumpAndSettle();
+    await _settleIo(tester);
     expect(find.byKey(const ValueKey('secret-page')), findsOneWidget);
     clock = clock.add(const Duration(seconds: 31));
     await tester.pump(const Duration(seconds: 1));
@@ -147,28 +151,30 @@ void main() {
     expect(exits, 1);
     expect(find.text('Home'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
-    await db.close();
-    await folder.delete(recursive: true);
+    await tester.runAsync(db.close);
+    await tester.runAsync(() => folder.delete(recursive: true));
   });
 
   testWidgets('SQLite records render as a two-axis scrollable table with Edit first',
       (tester) async {
     sqfliteFfiInit();
-    final folder = await Directory.systemTemp.createTemp('kallah_secret_grid_');
+    final folder = (await tester.runAsync(() => Directory.systemTemp.createTemp('kallah_secret_grid_')))!;
     final db = AppDatabase(
       databaseFactory: databaseFactoryFfiNoIsolate,
       databasePath: path.join(folder.path, 'grid.db'),
       databaseKey: base64UrlEncode(List<int>.generate(32, (i) => i + 1)),
       deviceId: 151,
+      tenantUid: 'secret-test-tenant',
+      branchUid: 'secret-test-branch',
     );
     final service = SecretDbService(db, isActive: () => true);
     try {
-      await db.open();
-      await service.insert('mst_units', {
+      await tester.runAsync(db.open);
+      await tester.runAsync(() => service.insert('mst_units', {
         'unit_uid': 'grid-unit-uid',
         'unit_code': 'BX',
         'unit_name': 'Box',
-      });
+      }));
       Map<String, Object?>? clickedRow;
       await tester.pumpWidget(MaterialApp(
         home: Scaffold(body: SecretDbTablesTab(
@@ -178,7 +184,7 @@ void main() {
           onEdit: (_, row) => clickedRow = row,
         )),
       ));
-      await tester.pumpAndSettle();
+      await _settleIo(tester);
       expect(find.byKey(const ValueKey('secret-sqlite-data-grid')), findsOneWidget);
       expect(find.byKey(const ValueKey('secret-grid-horizontal')), findsOneWidget);
       expect(find.byKey(const ValueKey('secret-grid-vertical')), findsOneWidget);
@@ -193,8 +199,8 @@ void main() {
       expect(clickedRow?['unit_name'], 'Box');
       await tester.pumpWidget(const SizedBox.shrink());
     } finally {
-      await db.close();
-      await folder.delete(recursive: true);
+      await tester.runAsync(db.close);
+      await tester.runAsync(() => folder.delete(recursive: true));
     }
   });
 
@@ -204,23 +210,25 @@ void main() {
     await tester.binding.setSurfaceSize(const Size(900, 700));
     addTearDown(() async => tester.binding.setSurfaceSize(null));
     final folder =
-        await Directory.systemTemp.createTemp('kallah_secret_column_width_');
+        (await tester.runAsync(() => Directory.systemTemp.createTemp('kallah_secret_column_width_')))!;
     final db = AppDatabase(
       databaseFactory: databaseFactoryFfiNoIsolate,
       databasePath: path.join(folder.path, 'width.db'),
       databaseKey: base64UrlEncode(List<int>.generate(32, (i) => i + 1)),
       deviceId: 151,
+      tenantUid: 'secret-test-tenant',
+      branchUid: 'secret-test-branch',
     );
     final service = SecretDbService(db, isActive: () => true);
     const fullName = 'A descriptive unit name that must remain completely '
         'readable after resizing, auto fit, and opening its detail popup.';
     try {
-      await db.open();
-      await service.insert('mst_units', {
+      await tester.runAsync(db.open);
+      await tester.runAsync(() => service.insert('mst_units', {
         'unit_uid': 'width-test-unit-uid',
         'unit_code': 'BOX',
         'unit_name': fullName,
-      });
+      }));
       await tester.pumpWidget(MaterialApp(
         home: Scaffold(
           body: SecretDbTablesTab(
@@ -231,7 +239,7 @@ void main() {
           ),
         ),
       ));
-      await tester.pumpAndSettle();
+      await _settleIo(tester);
 
       final header =
           find.byKey(const ValueKey('secret-column-header-unit_name'));
@@ -251,14 +259,14 @@ void main() {
       await tester.tap(autoFit);
       await tester.pump(const Duration(milliseconds: 80));
       await tester.tap(autoFit);
-      await tester.pumpAndSettle();
+      await _settleIo(tester);
       final fittedWidth = tester.getSize(header).width;
       expect(fittedWidth, greaterThan(resizedWidth));
 
       final cell = find.byKey(const ValueKey('secret-cell-0-unit_name'));
       await tester.ensureVisible(cell);
       await tester.tap(cell);
-      await tester.pumpAndSettle();
+      await _settleIo(tester);
       expect(find.byKey(const ValueKey('secret-full-cell-value')),
           findsOneWidget);
       final displayed = tester.widget<SelectableText>(
@@ -266,81 +274,92 @@ void main() {
       expect(displayed.data, fullName);
       expect(find.text('Copy'), findsOneWidget);
       await tester.tap(find.text('Close'));
-      await tester.pumpAndSettle();
+      await _settleIo(tester);
       await tester.pumpWidget(const SizedBox.shrink());
     } finally {
-      await db.close();
-      await folder.delete(recursive: true);
+      await tester.runAsync(db.close);
+      await tester.runAsync(() => folder.delete(recursive: true));
     }
   });
 
   testWidgets('Dashboard count opens grid; Editor Cancel returns to same table',
       (tester) async {
     sqfliteFfiInit();
-    final folder = await Directory.systemTemp.createTemp('kallah_secret_nav_');
+    final folder = (await tester.runAsync(() => Directory.systemTemp.createTemp('kallah_secret_nav_')))!;
     final db = AppDatabase(
       databaseFactory: databaseFactoryFfiNoIsolate,
       databasePath: path.join(folder.path, 'nav.db'),
       databaseKey: base64UrlEncode(List<int>.generate(32, (i) => i + 1)),
       deviceId: 151,
+      tenantUid: 'secret-test-tenant',
+      branchUid: 'secret-test-branch',
     );
     final service = SecretDbService(db, isActive: () => true);
     try {
-      await db.open();
-      await service.insert('mst_units', {
+      await tester.runAsync(db.open);
+      await tester.runAsync(() => service.insert('mst_units', {
         'unit_uid': 'nav-unit-uid',
         'unit_code': 'EA',
         'unit_name': 'Each',
-      });
+      }));
       await tester.pumpWidget(MaterialApp(
         home: Scaffold(body: SecretDbConsole(
           service: service,
           onExit: () {},
         )),
       ));
-      await tester.pumpAndSettle();
+      await _settleIo(tester);
 
       final dashboardRow =
           find.byKey(const ValueKey('secret-dashboard-table-mst_units'));
-      await tester.scrollUntilVisible(dashboardRow, 240);
+      for (var step = 0; step < 20 && dashboardRow.hitTestable().evaluate().isEmpty; step++) {
+        await tester.drag(find.byKey(const ValueKey('secret-dashboard-overview')),
+            const Offset(0, -320));
+        await _settleIo(tester);
+      }
+      expect(dashboardRow.hitTestable(), findsOneWidget);
       await tester.tap(dashboardRow);
-      await tester.pumpAndSettle();
+      await _settleIo(tester);
       expect(find.byKey(const ValueKey('secret-sqlite-data-grid')), findsOneWidget);
       expect(find.text('mst_units'), findsWidgets);
       await tester.tap(find.byKey(const ValueKey('secret-edit-row-0')));
-      await tester.pumpAndSettle();
+      await _settleIo(tester);
       expect(find.text('Record Editor'), findsOneWidget);
-      await tester.ensureVisible(
-          find.byKey(const ValueKey('secret-editor-cancel')));
+      await tester.scrollUntilVisible(
+          find.byKey(const ValueKey('secret-editor-cancel')), 350,
+          scrollable: find.descendant(of: find.byType(SecretDbEditorTab),
+            matching: find.byType(Scrollable)).first);
       await tester.tap(find.byKey(const ValueKey('secret-editor-cancel')));
-      await tester.pumpAndSettle();
+      await _settleIo(tester);
       expect(find.byKey(const ValueKey('secret-sqlite-data-grid')), findsOneWidget);
       await tester.pumpWidget(const SizedBox.shrink());
     } finally {
-      await db.close();
-      await folder.delete(recursive: true);
+      await tester.runAsync(db.close);
+      await tester.runAsync(() => folder.delete(recursive: true));
     }
   });
 
   testWidgets('Declared foreign key opens searchable ID plus name selector',
       (tester) async {
     sqfliteFfiInit();
-    final folder = await Directory.systemTemp.createTemp('kallah_secret_fk_');
+    final folder = (await tester.runAsync(() => Directory.systemTemp.createTemp('kallah_secret_fk_')))!;
     final db = AppDatabase(
       databaseFactory: databaseFactoryFfiNoIsolate,
       databasePath: path.join(folder.path, 'fk.db'),
       databaseKey: base64UrlEncode(List<int>.generate(32, (i) => i + 1)),
       deviceId: 151,
+      tenantUid: 'secret-test-tenant',
+      branchUid: 'secret-test-branch',
     );
     final service = SecretDbService(db, isActive: () => true);
     try {
-      await db.open();
-      final id = await service.insert('mst_units', {
+      await tester.runAsync(db.open);
+      final id = await tester.runAsync(() => service.insert('mst_units', {
         'unit_uid': 'fk-unit-uid',
         'unit_code': 'KG',
         'unit_name': 'Kilogram',
-      });
-      final table = await service.table('mst_items');
+      }));
+      final table = (await tester.runAsync(() => service.table('mst_items')))!;
       await tester.pumpWidget(MaterialApp(
         home: Scaffold(body: SecretDbEditorTab(
           service: service,
@@ -350,21 +369,32 @@ void main() {
           onCancel: () {},
         )),
       ));
-      await tester.pumpAndSettle();
+      await _settleIo(tester);
       final referenceField =
           find.byKey(const ValueKey('secret-reference-unit_id'));
-      await tester.scrollUntilVisible(referenceField, 180);
+      await tester.scrollUntilVisible(referenceField, 180,
+        scrollable: find.descendant(of: find.byType(SecretDbEditorTab),
+          matching: find.byType(Scrollable)).first);
       await tester.tap(referenceField);
-      await tester.pumpAndSettle();
+      await _settleIo(tester);
       expect(find.text('$id • Kilogram'), findsOneWidget);
       await tester.tap(find.text('$id • Kilogram'));
-      await tester.pumpAndSettle();
+      await _settleIo(tester);
       expect(find.text('$id • Kilogram'), findsOneWidget);
       await tester.pumpWidget(const SizedBox.shrink());
     } finally {
-      await db.close();
-      await folder.delete(recursive: true);
+      await tester.runAsync(db.close);
+      await tester.runAsync(() => folder.delete(recursive: true));
     }
   });
 
+}
+
+// SQLCipher and filesystem futures need real event-loop turns in widget tests.
+Future<void> _settleIo(WidgetTester tester) async {
+  for (var i = 0; i < 6; i++) {
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
+    await tester.pump();
+  }
+  await tester.pumpAndSettle();
 }
