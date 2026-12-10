@@ -3333,3 +3333,8 @@ Owner 2026-12-10: "athulam panatha na manual ah test paniten nee test ku move pa
 Validation: inventory_module_test.dart 11/11 PASS; analyzer 0 errors / 1 existing visible_for_testing warning / 145 infos; source parity and TST-only config checks PASS. API Test_v01 requires same-batch promotion of 5dd0bca2d9fb7c1960ee16c6ce754f2232210789 (three branch-setting allowlist keys, 22/22 mocked System Sync tests). No new table/migration/dependency/version, hosting operation, install, publication or device/data/key change. Hosting output and new TST app/live sync acceptance remain pending; prior DEV results do not certify this target.
 
 Known source limitations preserved for TST testing: (1) voidPostedBill sends financial tombstones which the current API financial-graph guard rejects; local bill deletion is not proof of successful hosting/peer sync. (2) FeatureJsonStore uses inventory.products.update (not in InventoryFunctionKeys) and catches write failures / offline incompatibility by persisting locally as SYNCED without enqueuing; branch print-setting delivery is not certified. These need separate corrective work; this source promotion does not fix or certify them.
+
+
+## 2026-12-10 - TST API deployment evidence
+
+Owner cPanel output (attachment 49b5bd0d-aafd-42e9-aa49-08960c2a57ed) confirms API Test_v01@e2d7a87e32f766fcbf39daa1458a5f84c5dd7851 deployed; 34/34 staging tests and scoped API/DB/R2 smoke passed. Common gateway verifier then failed decoding an unsupported-method response before final snapshot assertions; actual HTTP status remains unknown. Hosting final verification, schema and A/B/Windows acceptance remain pending/blocked. Testing Check list records the checkpoint; no POS runtime/build/device change or accepted test run.

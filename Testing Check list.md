@@ -49,3 +49,6 @@ POS source 508e05c9a5e8d8c1f96e958953673f6f51555ea6; TST base 0db757a7627892f804
 Target checks: **11/11** inventory/domain/dialog regression PASS; API **22/22** System Sync PASS; exact source parity PASS with TST config preserved. Analyzer: 0 errors, 1 existing warning, 145 infos. Full target A/B/W, offline, hosting/API/database and print acceptance remain **NOT_STARTED / WAITING_OUTPUT**; source push alone does not complete target testing.
 
 Open: financial bill soft-delete rejected by current API; print JSON fallback can remain local without a queued command. Preserve existing runs/results; retest these flows after a separate correction. See Deployment Tracker for scope, source binding and owner sign-off.
+
+
+| PROM-20261210-DEV-TST hosting checkpoint / 2026-12-10 | POS 1f2f298e7010718161b6bd8ca5bc101f0a459048; deployed API e2d7a87e32f766fcbf39daa1458a5f84c5dd7851 | Owner cPanel: staging 34/34 + API/DB/R2 smoke PASS; common verifier JSON parse FAIL during unsupported-method check (actual HTTP status unknown); wrapper isolation checks not reached | Full hosting verification WAITING_OUTPUT; schema/device acceptance BLOCKED. Evidence attachment 49b5bd0d-aafd-42e9-aa49-08960c2a57ed; API TST Deployment Tracker has details. No TST devices tested by this checkpoint. |
