@@ -2315,6 +2315,7 @@ class _QualityScoreDialogState extends State<_QualityScoreDialog> {
             },
           ),
           DropdownButtonFormField<int>(
+            isExpanded: true,
             initialValue: _score,
             decoration: const InputDecoration(labelText: 'Quality Rating (1–5)'),
             items: [

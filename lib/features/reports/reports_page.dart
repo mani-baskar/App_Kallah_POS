@@ -167,78 +167,16 @@ class _ReportsPageState extends State<ReportsPage> {
   }
 
   Future<void> _openSaveDefinitionDialog() async {
-    final titleCtrl = TextEditingController();
-    var dataset = _pivotDataset;
-    var format = 'PDF';
-    final saved = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialog) => AlertDialog(
-          title: const Text('Save Custom Report View'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                  controller: titleCtrl,
-                  autofocus: true,
-                  decoration: const InputDecoration(
-                    labelText: 'Report Title *',
-                    hintText: 'e.g. Monthly Category Sales',
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                DropdownButtonFormField<String>(
-                  initialValue: dataset,
-                  decoration: const InputDecoration(
-                    labelText: 'Dataset',
-                    border: OutlineInputBorder(),
-                  ),
-                  items: const [
-                    DropdownMenuItem(value: 'SALES', child: Text('Sales by Category')),
-                    DropdownMenuItem(value: 'EXPENSES', child: Text('Expenses by Category')),
-                    DropdownMenuItem(value: 'PURCHASES', child: Text('Purchases by Supplier')),
-                    DropdownMenuItem(value: 'INVENTORY', child: Text('Inventory by Category')),
-                  ],
-                  onChanged: (v) {
-                    if (v != null) setDialog(() => dataset = v);
-                  },
-                ),
-                const SizedBox(height: 12),
-                DropdownButtonFormField<String>(
-                  initialValue: format,
-                  decoration: const InputDecoration(
-                    labelText: 'Default Export Format',
-                    border: OutlineInputBorder(),
-                  ),
-                  items: const [
-                    DropdownMenuItem(value: 'PDF', child: Text('PDF')),
-                    DropdownMenuItem(value: 'CSV', child: Text('CSV')),
-                  ],
-                  onChanged: (v) {
-                    if (v != null) setDialog(() => format = v);
-                  },
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('Save'),
-            ),
-          ],
-        ),
-      ),
-    );
-    final title = titleCtrl.text.trim();
-    titleCtrl.dispose();
-    if (saved != true || title.isEmpty || !mounted) return;
+    final result =
+        await showDialog<({String title, String dataset, String format})>(
+          context: context,
+          builder: (_) =>
+              _SaveReportDefinitionDialog(initialDataset: _pivotDataset),
+        );
+    if (result == null || result.title.isEmpty || !mounted) return;
+    final title = result.title;
+    final dataset = result.dataset;
+    final format = result.format;
     try {
       await _service.saveReportDefinition(
         title: title,
@@ -271,6 +209,7 @@ class _ReportsPageState extends State<ReportsPage> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               DropdownButtonFormField<String>(
+                isExpanded: true,
                 initialValue: cadence,
                 decoration: const InputDecoration(
                   labelText: 'Cadence',
@@ -1549,4 +1488,105 @@ class _ReportsPageState extends State<ReportsPage> {
       ],
     );
   }
+}
+
+class _SaveReportDefinitionDialog extends StatefulWidget {
+  const _SaveReportDefinitionDialog({required this.initialDataset});
+
+  final String initialDataset;
+
+  @override
+  State<_SaveReportDefinitionDialog> createState() =>
+      _SaveReportDefinitionDialogState();
+}
+
+class _SaveReportDefinitionDialogState
+    extends State<_SaveReportDefinitionDialog> {
+  final TextEditingController _titleCtrl = TextEditingController();
+  late String _dataset = widget.initialDataset;
+  String _format = 'PDF';
+
+  @override
+  void dispose() {
+    _titleCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('Save Custom Report View'),
+    content: SingleChildScrollView(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          TextField(
+            controller: _titleCtrl,
+            autofocus: true,
+            decoration: const InputDecoration(
+              labelText: 'Report Title *',
+              hintText: 'e.g. Monthly Category Sales',
+              border: OutlineInputBorder(),
+            ),
+          ),
+          const SizedBox(height: 12),
+          DropdownButtonFormField<String>(
+            isExpanded: true,
+            initialValue: _dataset,
+            decoration: const InputDecoration(
+              labelText: 'Dataset',
+              border: OutlineInputBorder(),
+            ),
+            items: const [
+              DropdownMenuItem(value: 'SALES', child: Text('Sales by Category')),
+              DropdownMenuItem(
+                value: 'EXPENSES',
+                child: Text('Expenses by Category'),
+              ),
+              DropdownMenuItem(
+                value: 'PURCHASES',
+                child: Text('Purchases by Supplier'),
+              ),
+              DropdownMenuItem(
+                value: 'INVENTORY',
+                child: Text('Inventory by Category'),
+              ),
+            ],
+            onChanged: (v) {
+              if (v != null) setState(() => _dataset = v);
+            },
+          ),
+          const SizedBox(height: 12),
+          DropdownButtonFormField<String>(
+            isExpanded: true,
+            initialValue: _format,
+            decoration: const InputDecoration(
+              labelText: 'Default Export Format',
+              border: OutlineInputBorder(),
+            ),
+            items: const [
+              DropdownMenuItem(value: 'PDF', child: Text('PDF')),
+              DropdownMenuItem(value: 'CSV', child: Text('CSV')),
+            ],
+            onChanged: (v) {
+              if (v != null) setState(() => _format = v);
+            },
+          ),
+        ],
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Cancel'),
+      ),
+      FilledButton(
+        onPressed: () => Navigator.pop(context, (
+          title: _titleCtrl.text.trim(),
+          dataset: _dataset,
+          format: _format,
+        )),
+        child: const Text('Save'),
+      ),
+    ],
+  );
 }

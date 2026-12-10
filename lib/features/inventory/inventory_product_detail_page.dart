@@ -244,32 +244,10 @@ class _InventoryProductDetailPageState
   }
 
   Future<void> _addPrintCategoryDialog() async {
-    final ctrl = TextEditingController();
     final createdName = await showDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('New Print Category'),
-        content: TextField(
-          controller: ctrl,
-          autofocus: true,
-          decoration: const InputDecoration(
-            labelText: 'Category name (e.g. Tea Counter, Ponda)',
-            border: OutlineInputBorder(),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
-            child: const Text('Add'),
-          ),
-        ],
-      ),
+      builder: (_) => const _AddPrintCategoryDialog(),
     );
-    ctrl.dispose();
     if (createdName == null || createdName.isEmpty || !mounted) return;
     final updated = await PrintCategoryStore.addCategory(
       widget.service.database,
@@ -1307,6 +1285,7 @@ class _InventoryProductDetailPageState
                     Expanded(
                       child: DropdownButtonFormField<String>(
                         key: const ValueKey('product-print-category-dropdown'),
+                        isExpanded: true,
                         initialValue: _printCategories.any(
                           (c) => c.id == _printCategoryId,
                         )
@@ -1323,7 +1302,11 @@ class _InventoryProductDetailPageState
                           for (final cat in _printCategories)
                             DropdownMenuItem(
                               value: cat.id,
-                              child: Text(cat.name),
+                              child: Text(
+                                cat.name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
                             ),
                         ],
                         onChanged: (v) => setState(() => _printCategoryId = v),
@@ -1964,6 +1947,48 @@ class _InstagramLogoPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
+class _AddPrintCategoryDialog extends StatefulWidget {
+  const _AddPrintCategoryDialog();
+
+  @override
+  State<_AddPrintCategoryDialog> createState() =>
+      _AddPrintCategoryDialogState();
+}
+
+class _AddPrintCategoryDialogState extends State<_AddPrintCategoryDialog> {
+  final TextEditingController _ctrl = TextEditingController();
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('New Print Category'),
+    content: TextField(
+      controller: _ctrl,
+      autofocus: true,
+      onSubmitted: (v) => Navigator.pop(context, v.trim()),
+      decoration: const InputDecoration(
+        labelText: 'Category name (e.g. Tea Counter, Ponda)',
+        border: OutlineInputBorder(),
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Cancel'),
+      ),
+      FilledButton(
+        onPressed: () => Navigator.pop(context, _ctrl.text.trim()),
+        child: const Text('Add'),
+      ),
+    ],
+  );
 }
 
 /// Crisp vector WhatsApp brand glyph (green speech circle with tail + handset).

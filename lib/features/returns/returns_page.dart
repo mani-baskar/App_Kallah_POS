@@ -2274,6 +2274,7 @@ class _SaleReturnDialogState extends State<_SaleReturnDialog> {
                   ),
                 const SizedBox(height: 8),
                 DropdownButtonFormField<String>(
+                  isExpanded: true,
                   initialValue: _intentMethod,
                   decoration: const InputDecoration(
                     labelText: 'Preferred refund method',
@@ -2448,6 +2449,7 @@ class _ProcessRefundDialogState extends State<_ProcessRefundDialog> {
           mainAxisSize: MainAxisSize.min,
           children: [
             DropdownButtonFormField<String>(
+              isExpanded: true,
               initialValue: _method,
               decoration: const InputDecoration(
                 labelText: 'Settlement method *',

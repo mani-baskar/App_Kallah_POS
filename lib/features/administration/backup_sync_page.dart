@@ -595,6 +595,7 @@ class _BackupSyncPageState extends State<BackupSyncPage> {
                     SizedBox(
                       width: 150,
                       child: DropdownButtonFormField<int>(
+                        isExpanded: true,
                         initialValue: const {3, 5, 10, 20}.contains(retention)
                             ? retention
                             : 5,

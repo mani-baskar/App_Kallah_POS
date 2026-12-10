@@ -801,6 +801,7 @@ class _RegionalNamesPageState extends State<RegionalNamesPage> {
       padding: const EdgeInsets.all(16),
       children: [
         DropdownButtonFormField<RegionalLanguage>(
+          isExpanded: true,
           initialValue: _language,
           decoration: const InputDecoration(labelText: 'Regional language'),
           items: [
@@ -817,6 +818,7 @@ class _RegionalNamesPageState extends State<RegionalNamesPage> {
                 },
         ),
         DropdownButtonFormField<NameDisplayMode>(
+          isExpanded: true,
           initialValue: _mode,
           decoration: const InputDecoration(labelText: 'Print names'),
           items: [
@@ -860,6 +862,7 @@ class _RegionalNamesPageState extends State<RegionalNamesPage> {
         ),
         const SizedBox(height: 20),
         DropdownButtonFormField<RegionalEntity>(
+          isExpanded: true,
           initialValue: _entity,
           decoration: const InputDecoration(labelText: 'Name type'),
           items: [

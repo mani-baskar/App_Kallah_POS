@@ -3299,3 +3299,26 @@ Owner requested this documentation/data update in DEV/Dev_v01 and both other POS
   - Created reusable `AnalyticsFilterPage` (date presets: Today, Yesterday, Last 7 Days, Last 1 Month, Last 1 Year, All Time + searchable multi-select dimension groups) and `AnalyticsBarChartCard` in `lib/ui_kit/` for reuse across modules.
   - Added `SalesService.queryOverviewAnalytics(...)` and upgraded `SalesOverviewPage` with dynamic KPIs (Sales Amount, Bill Count, Avg Bill, Quantity Sold, Collected, Due), Sales Trend Bar Chart, Payment Split card, Item Breakdown bars, and Matching Bills list.
 - **Verification:** `dart analyze` on all new/modified files (0 errors, 0 warnings), `flutter test test/sales_billing_test.dart test/sales_redesign_test.dart test/print_engine_test.dart test/inventory_module_test.dart` (**55/55 passed**), DEV API `test_device_system_sync` (**22/22 passed**, pushed as `5dd0bca`). Live DEV device/printer acceptance pending rebuild & install.
+
+## 2026-12-10 — Fix Dialog Premature Controller Disposal (Red Screen on Cancel) & App-Wide Dropdown/Row Pixel Overflows (`Dev_v01`)
+
+- **Problem (reported on connected Android phone `ZD2232WCSL`):**
+  1. Tapping `Cancel` in the `Add Print Category` dialog flashed a red Flutter `ErrorWidget` (`A TextEditingController was used after being disposed`) because local `TextEditingController` instances were disposed immediately after `await showDialog(...)` returned while the ~150ms dialog route exit transition was still painting the closing `TextField`.
+  2. `Print Category` `DropdownButtonFormField` (`Print Cat 1 (Tea / Hot)`) next to `+ Add` on `InventoryProductDetailPage` showed `RIGHT OVERFLOWED BY 4.4 PIXELS` on narrow mobile widths because `DropdownButtonFormField` defaults to `isExpanded: false`.
+- **Changes (27 files in `lib/` + 1 test file):**
+  - **Dialog Lifecycle Fixes (5 dialog sites moved into private controller-owning `StatefulWidget`s disposing controllers in `State.dispose()`):**
+    - `lib/features/inventory/inventory_product_detail_page.dart` (`_AddPrintCategoryDialog`)
+    - `lib/features/orders/orders_management_page.dart` (`_AssignWaiterDialog`)
+    - `lib/features/orders/orders_tables_page.dart` (`_NewTableReservationDialog`)
+    - `lib/features/reports/reports_page.dart` (`_SaveReportDefinitionDialog`)
+    - `lib/features/sales/sales_quotation_builder_page.dart` (`_EditQuoteLineDialog`)
+  - **App-Wide Dropdown & Responsive Overflow Fixes:**
+    - Added `isExpanded: true` to all **66** bounded `DropdownButtonFormField` widgets across 22 files (`inventory_product_detail_page.dart` + `TextOverflow.ellipsis`, `inventory_categories_units_page.dart`, `barcode_engine.dart`, `print_test_view.dart`, `regional_name_service.dart`, `voice_search_test_view.dart`, `access_security_page.dart`, `backup_sync_page.dart`, `business_settings_page.dart`, `data_import_page.dart`, `license_devices_page.dart`, `assets_page.dart`, `branches_page.dart`, `cash_page.dart`, `credit_dues_page.dart`, `customers_page.dart`, `employees_page.dart`, `expenses_page.dart`, `reports_page.dart`, `returns_page.dart`, `sales_hold_recurring_page.dart`, `suppliers_page.dart`).
+    - `lib/features/sales/sales_overview_page.dart`: Scaled KPI `GridView` `mainAxisExtent` with `MediaQuery.textScalerOf(context)` and wrapped right-side qty/amount text in Item Breakdown `Row` with `Flexible` + `TextOverflow.ellipsis`.
+  - **Regression Test (`test/inventory_module_test.dart`):**
+    - Added `product detail print category row handles narrow mobile width without overflow and Cancel closes dialog without disposed controller error` testing `340x800` narrow viewport rendering, `toggle-auto-print-slip`, and `New Print Category` dialog `Cancel` exit frames (`0ms`, `60ms`, `pumpAndSettle`).
+- **Dependencies / API / Schema:** Pure POS Flutter UI fix; zero SQLite schema, sync protocol, or API/hosting changes required.
+- **Verification & Device Installation:**
+  - `dart analyze lib test/inventory_module_test.dart`: **0 errors** (1 pre-existing warning in `lib/app.dart`).
+  - `flutter test test/inventory_module_test.dart test/sales_billing_test.dart test/orders_redesign_test.dart test/administration_module_test.dart test/cash_module_test.dart`: **67/67 passed** (`11/11` in `inventory_module_test.dart` + `56/56` across the 4 sibling suites).
+  - Built `flutter build apk --debug --target-platform android-arm64` and installed in-place (`adb -s ZD2232WCSL install -r -t`) on connected `motorola_edge_70_pro_` (`com.dnatechy.kallahpos.dev` v1.3.9+15) without clearing encrypted SQLite data or active session, then relaunched the app. Manual on-device visual acceptance ready for user check; TST/PRD promotion pending user sign-off on DEV.

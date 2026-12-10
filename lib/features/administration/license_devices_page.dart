@@ -221,6 +221,7 @@ class _LicenseDevicesPageState extends State<LicenseDevicesPage> {
                   ),
                   const SizedBox(height: 10),
                   DropdownButtonFormField<String>(
+                    isExpanded: true,
                     initialValue: platform,
                     decoration: const InputDecoration(
                       labelText: 'Platform',
@@ -242,6 +243,7 @@ class _LicenseDevicesPageState extends State<LicenseDevicesPage> {
                   ),
                   const SizedBox(height: 10),
                   DropdownButtonFormField<int>(
+                    isExpanded: true,
                     initialValue: staffUserId,
                     decoration: const InputDecoration(
                       labelText: 'Assign Staff Member',
@@ -262,6 +264,7 @@ class _LicenseDevicesPageState extends State<LicenseDevicesPage> {
                   ),
                   const SizedBox(height: 10),
                   DropdownButtonFormField<String>(
+                    isExpanded: true,
                     initialValue: roleCode,
                     decoration: const InputDecoration(
                       labelText: 'Assigned Staff Role',
@@ -400,6 +403,7 @@ class _LicenseDevicesPageState extends State<LicenseDevicesPage> {
             mainAxisSize: MainAxisSize.min,
             children: [
               DropdownButtonFormField<int>(
+                isExpanded: true,
                 initialValue: targetUserId,
                 decoration: const InputDecoration(
                   labelText: 'New Assigned Staff',
@@ -418,6 +422,7 @@ class _LicenseDevicesPageState extends State<LicenseDevicesPage> {
               ),
               const SizedBox(height: 10),
               DropdownButtonFormField<String>(
+                isExpanded: true,
                 initialValue: targetRole,
                 decoration: const InputDecoration(
                   labelText: 'Role on Device',

@@ -126,56 +126,19 @@ class _SalesQuotationBuilderPageState extends State<SalesQuotationBuilderPage> {
   }
 
   Future<void> _editLine(_QuoteDraftLine line) async {
-    final qtyCtrl = TextEditingController(text: SalesService.qty(line.qtyMilli));
-    final priceCtrl = TextEditingController(
-      text: (line.unitPricePaise / 100).toStringAsFixed(2),
-    );
-    final updated = await showDialog<bool>(
+    final result = await showDialog<(String, String)>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(line.itemName),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: qtyCtrl,
-              keyboardType: const TextInputType.numberWithOptions(
-                decimal: true,
-              ),
-              decoration: InputDecoration(
-                labelText: 'Quantity (${line.unitCode})',
-                isDense: true,
-              ),
-            ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: priceCtrl,
-              keyboardType: const TextInputType.numberWithOptions(
-                decimal: true,
-              ),
-              decoration: const InputDecoration(
-                labelText: 'Quoted Rate (₹)',
-                isDense: true,
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Update'),
-          ),
-        ],
+      builder: (_) => _EditQuoteLineDialog(
+        itemName: line.itemName,
+        unitCode: line.unitCode,
+        initialQtyText: SalesService.qty(line.qtyMilli),
+        initialPriceText: (line.unitPricePaise / 100).toStringAsFixed(2),
       ),
     );
-    if (updated == true && mounted) {
+    if (result != null && mounted) {
       try {
-        final q = SalesService.parseQty(qtyCtrl.text);
-        final p = SalesService.parsePaise(priceCtrl.text);
+        final q = SalesService.parseQty(result.$1);
+        final p = SalesService.parsePaise(result.$2);
         if (q > 0 && p >= 0) {
           setState(() {
             line.qtyMilli = q;
@@ -184,8 +147,6 @@ class _SalesQuotationBuilderPageState extends State<SalesQuotationBuilderPage> {
         }
       } catch (_) {}
     }
-    qtyCtrl.dispose();
-    priceCtrl.dispose();
   }
 
   Future<void> _save() async {
@@ -1023,5 +984,76 @@ class _QuoteProductCardState extends State<_QuoteProductCard> {
         color: colors.primary,
       ),
     ),
+  );
+}
+
+class _EditQuoteLineDialog extends StatefulWidget {
+  const _EditQuoteLineDialog({
+    required this.itemName,
+    required this.unitCode,
+    required this.initialQtyText,
+    required this.initialPriceText,
+  });
+
+  final String itemName;
+  final String unitCode;
+  final String initialQtyText;
+  final String initialPriceText;
+
+  @override
+  State<_EditQuoteLineDialog> createState() => _EditQuoteLineDialogState();
+}
+
+class _EditQuoteLineDialogState extends State<_EditQuoteLineDialog> {
+  late final TextEditingController _qtyCtrl = TextEditingController(
+    text: widget.initialQtyText,
+  );
+  late final TextEditingController _priceCtrl = TextEditingController(
+    text: widget.initialPriceText,
+  );
+
+  @override
+  void dispose() {
+    _qtyCtrl.dispose();
+    _priceCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: Text(widget.itemName),
+    content: Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        TextField(
+          controller: _qtyCtrl,
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          decoration: InputDecoration(
+            labelText: 'Quantity (${widget.unitCode})',
+            isDense: true,
+          ),
+        ),
+        const SizedBox(height: 10),
+        TextField(
+          controller: _priceCtrl,
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          decoration: const InputDecoration(
+            labelText: 'Quoted Rate (₹)',
+            isDense: true,
+          ),
+        ),
+      ],
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Cancel'),
+      ),
+      FilledButton(
+        onPressed: () =>
+            Navigator.pop(context, (_qtyCtrl.text, _priceCtrl.text)),
+        child: const Text('Update'),
+      ),
+    ],
   );
 }

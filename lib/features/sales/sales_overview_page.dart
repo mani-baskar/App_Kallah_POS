@@ -332,13 +332,15 @@ class _SalesOverviewPageState extends State<SalesOverviewPage> {
           LayoutBuilder(
             builder: (context, constraints) {
               final cols = constraints.maxWidth >= 760 ? 4 : 2;
+              final textScale = (MediaQuery.textScalerOf(context).scale(14) / 14)
+                  .clamp(1.0, 1.4);
               return GridView.builder(
                 shrinkWrap: true,
                 physics: const NeverScrollableScrollPhysics(),
                 itemCount: kpis.length,
                 gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                   crossAxisCount: cols,
-                  mainAxisExtent: 102,
+                  mainAxisExtent: (104 * textScale).ceilToDouble(),
                   crossAxisSpacing: 8,
                   mainAxisSpacing: 8,
                 ),
@@ -477,10 +479,15 @@ class _SalesOverviewPageState extends State<SalesOverviewPage> {
                                 ),
                               ),
                             ),
-                            Text(
-                              '${SalesService.qty(item.qtyMilli)} ${item.unit} · ${SalesService.money(item.amountPaise)}',
-                              style: theme.textTheme.bodySmall?.copyWith(
-                                fontWeight: FontWeight.w800,
+                            const SizedBox(width: 6),
+                            Flexible(
+                              child: Text(
+                                '${SalesService.qty(item.qtyMilli)} ${item.unit} · ${SalesService.money(item.amountPaise)}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  fontWeight: FontWeight.w800,
+                                ),
                               ),
                             ),
                           ],
