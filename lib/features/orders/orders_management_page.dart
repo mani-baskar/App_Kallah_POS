@@ -287,38 +287,16 @@ class _OrdersManagementPageState extends State<OrdersManagementPage> {
                                     final messenger = ScaffoldMessenger.of(
                                       context,
                                     );
-                                    final ctrl = TextEditingController(
-                                      text: widget.snapshot.waiterFor(order),
-                                    );
-                                    final ok = await showDialog<bool>(
+                                    final name = await showDialog<String>(
                                       context: context,
-                                      builder: (ctx) => AlertDialog(
-                                        title: Text('Assign Waiter · $code'),
-                                        content: TextField(
-                                          controller: ctrl,
-                                          autofocus: true,
-                                          decoration: const InputDecoration(
-                                            labelText: 'Waiter / Server Name *',
-                                            border: OutlineInputBorder(),
-                                          ),
+                                      builder: (_) => _AssignWaiterDialog(
+                                        code: code,
+                                        initialName: widget.snapshot.waiterFor(
+                                          order,
                                         ),
-                                        actions: [
-                                          TextButton(
-                                            onPressed: () =>
-                                                Navigator.pop(ctx, false),
-                                            child: const Text('Cancel'),
-                                          ),
-                                          FilledButton(
-                                            onPressed: () =>
-                                                Navigator.pop(ctx, true),
-                                            child: const Text('Assign'),
-                                          ),
-                                        ],
                                       ),
                                     );
-                                    final name = ctrl.text.trim();
-                                    ctrl.dispose();
-                                    if (ok == true &&
+                                    if (name != null &&
                                         name.isNotEmpty &&
                                         mounted) {
                                       setState(() => _busy = true);
@@ -475,4 +453,50 @@ class _CancelOrderDialogState extends State<_CancelOrderDialog> {
       ],
     );
   }
+}
+
+class _AssignWaiterDialog extends StatefulWidget {
+  const _AssignWaiterDialog({required this.code, required this.initialName});
+
+  final String code;
+  final String initialName;
+
+  @override
+  State<_AssignWaiterDialog> createState() => _AssignWaiterDialogState();
+}
+
+class _AssignWaiterDialogState extends State<_AssignWaiterDialog> {
+  late final TextEditingController _ctrl = TextEditingController(
+    text: widget.initialName,
+  );
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: Text('Assign Waiter · ${widget.code}'),
+    content: TextField(
+      controller: _ctrl,
+      autofocus: true,
+      onSubmitted: (v) => Navigator.pop(context, v.trim()),
+      decoration: const InputDecoration(
+        labelText: 'Waiter / Server Name *',
+        border: OutlineInputBorder(),
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Cancel'),
+      ),
+      FilledButton(
+        onPressed: () => Navigator.pop(context, _ctrl.text.trim()),
+        child: const Text('Assign'),
+      ),
+    ],
+  );
 }

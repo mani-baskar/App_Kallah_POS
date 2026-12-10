@@ -1855,6 +1855,334 @@ class SalesService {
     ];
   }
 
+  /// Queries dynamic Sales Overview analytics filtered by date range,
+  /// products, categories, customers, and payment modes.
+  Future<SalesOverviewAnalytics> queryOverviewAnalytics({
+    int? fromMs,
+    int? toMs,
+    Set<int> itemIds = const {},
+    Set<int> categoryIds = const {},
+    Set<int> customerIds = const {},
+    Set<String> paymentModes = const {},
+  }) => database.transaction((txn) async {
+    final policy = await foundation.loadPolicyInTransaction(txn);
+    final branchId = policy.branchId;
+    final where = <String>[
+      's.branch_id=?',
+      "s.status='POSTED'",
+      's.deleted_at_ms IS NULL',
+    ];
+    final args = <Object?>[branchId];
+    if (fromMs != null) {
+      where.add('COALESCE(s.posted_at_ms, s.created_at_ms)>=?');
+      args.add(fromMs);
+    }
+    if (toMs != null) {
+      where.add('COALESCE(s.posted_at_ms, s.created_at_ms)<=?');
+      args.add(toMs);
+    }
+    if (customerIds.isNotEmpty) {
+      final ph = List.filled(customerIds.length, '?').join(',');
+      where.add('s.customer_id IN ($ph)');
+      args.addAll(customerIds);
+    }
+
+    final billRows = await txn.rawQuery(
+      'SELECT s.sale_id, s.sale_uid, s.sale_no, s.customer_id, s.status, '
+      's.total_paise, s.created_at_ms, s.posted_at_ms, '
+      '(SELECT mp.party_name FROM mst_parties mp WHERE mp.party_id=s.customer_id) AS customer_name, '
+      '(SELECT COALESCE(SUM(p.amount_paise),0) FROM fin_payments p '
+      "WHERE p.sale_id=s.sale_id AND p.payment_status='CONFIRMED' "
+      "AND p.direction='IN' AND p.deleted_at_ms IS NULL) AS paid_paise, "
+      '(SELECT COALESCE(SUM(p.amount_paise),0) FROM fin_payments p '
+      "WHERE p.sale_id=s.sale_id AND p.payment_status='PENDING' "
+      "AND p.direction='IN' AND p.deleted_at_ms IS NULL) AS pending_paise, "
+      '(SELECT GROUP_CONCAT(DISTINCT UPPER(p.method)) FROM fin_payments p '
+      "WHERE p.sale_id=s.sale_id AND p.direction='IN' AND p.deleted_at_ms IS NULL) AS payment_methods "
+      'FROM pos_sales s '
+      'WHERE ${where.join(' AND ')} '
+      'ORDER BY COALESCE(s.posted_at_ms, s.created_at_ms) DESC',
+      args,
+    );
+
+    if (billRows.isEmpty) {
+      return const SalesOverviewAnalytics();
+    }
+
+    // Filter by payment mode if selected (CASH / UPI / CREDIT)
+    final filteredBills = <Map<String, Object?>>[];
+    for (final b in billRows) {
+      final methodsRaw = '${b['payment_methods'] ?? ''}'.toUpperCase();
+      final methods = methodsRaw
+          .split(',')
+          .map((e) => e.trim())
+          .where((e) => e.isNotEmpty)
+          .toSet();
+      final totalP = integer(b['total_paise']);
+      final paidP = integer(b['paid_paise']);
+      final pendingP = integer(b['pending_paise']);
+      if (methods.isEmpty || (totalP - paidP - pendingP) > 0) {
+        methods.add('CREDIT');
+      }
+      if (paymentModes.isNotEmpty &&
+          !paymentModes.any((m) => methods.contains(m.toUpperCase()))) {
+        continue;
+      }
+      filteredBills.add(b);
+    }
+
+    if (filteredBills.isEmpty) {
+      return const SalesOverviewAnalytics();
+    }
+
+    final saleIds = filteredBills.map((b) => integer(b['sale_id'])).toList();
+    final phSales = List.filled(saleIds.length, '?').join(',');
+    final lineWhere = <String>[
+      'l.sale_id IN ($phSales)',
+      'l.deleted_at_ms IS NULL',
+    ];
+    final lineArgs = <Object?>[...saleIds];
+    if (itemIds.isNotEmpty) {
+      final ph = List.filled(itemIds.length, '?').join(',');
+      lineWhere.add('l.item_id IN ($ph)');
+      lineArgs.addAll(itemIds);
+    }
+    if (categoryIds.isNotEmpty) {
+      final ph = List.filled(categoryIds.length, '?').join(',');
+      lineWhere.add('i.category_id IN ($ph)');
+      lineArgs.addAll(categoryIds);
+    }
+
+    final lineRows = await txn.rawQuery(
+      'SELECT l.sale_id, l.item_id, l.item_name_snapshot, l.unit_code_snapshot, '
+      'l.qty_milli, l.line_total_paise, i.category_id, c.name AS category_name '
+      'FROM pos_sale_lines l '
+      'LEFT JOIN mst_items i ON i.item_id=l.item_id '
+      'LEFT JOIN mst_categories c ON c.category_id=i.category_id '
+      'WHERE ${lineWhere.join(' AND ')}',
+      lineArgs,
+    );
+
+    final hasItemOrCatFilter = itemIds.isNotEmpty || categoryIds.isNotEmpty;
+    final billById = {for (final b in filteredBills) integer(b['sale_id']): b};
+    final matchedSaleIds = hasItemOrCatFilter
+        ? lineRows.map((l) => integer(l['sale_id'])).toSet()
+        : billById.keys.toSet();
+
+    final matchingBills = [
+      for (final b in filteredBills)
+        if (matchedSaleIds.contains(integer(b['sale_id']))) b,
+    ];
+
+    var totalSalesPaise = 0;
+    var totalQtyMilli = 0;
+    var collectedPaise = 0;
+    var duePaise = 0;
+    var cashPaise = 0;
+    var upiPaise = 0;
+    var creditPaise = 0;
+
+    final itemTotals = <int, ({String name, String unit, int qtyMilli, int amountPaise, int count})>{};
+    final billMatchedAmount = <int, int>{};
+
+    for (final l in lineRows) {
+      final sid = integer(l['sale_id']);
+      if (!matchedSaleIds.contains(sid)) continue;
+      final iid = integer(l['item_id']);
+      final name = '${l['item_name_snapshot'] ?? 'Item #$iid'}';
+      final unit = '${l['unit_code_snapshot'] ?? ''}';
+      final q = integer(l['qty_milli']);
+      final amt = integer(l['line_total_paise']);
+      totalQtyMilli += q;
+      billMatchedAmount.update(sid, (v) => v + amt, ifAbsent: () => amt);
+      final prev = itemTotals[iid];
+      itemTotals[iid] = (
+        name: name,
+        unit: unit,
+        qtyMilli: (prev?.qtyMilli ?? 0) + q,
+        amountPaise: (prev?.amountPaise ?? 0) + amt,
+        count: (prev?.count ?? 0) + 1,
+      );
+    }
+
+    final spanDays = (fromMs != null && toMs != null)
+        ? ((toMs - fromMs) / 86400000.0)
+        : 365.0;
+    final trendBuckets = <String, ({String label, int sortKey, int amountPaise})>{};
+
+    for (final b in matchingBills) {
+      final sid = integer(b['sale_id']);
+      final fullTotal = integer(b['total_paise']);
+      final effAmount = hasItemOrCatFilter
+          ? (billMatchedAmount[sid] ?? 0)
+          : fullTotal;
+      totalSalesPaise += effAmount;
+      final paidP = integer(b['paid_paise']);
+      final pendingP = integer(b['pending_paise']);
+      final billDue = (fullTotal - paidP - pendingP).clamp(0, fullTotal);
+      if (!hasItemOrCatFilter) {
+        collectedPaise += paidP;
+        duePaise += billDue + pendingP;
+      } else {
+        final ratio = fullTotal > 0 ? effAmount / fullTotal : 0.0;
+        collectedPaise += (paidP * ratio).round();
+        duePaise += ((billDue + pendingP) * ratio).round();
+      }
+      final methodsRaw = '${b['payment_methods'] ?? ''}'.toUpperCase();
+      if (methodsRaw.contains('CASH')) {
+        cashPaise += effAmount;
+      } else if (methodsRaw.contains('UPI')) {
+        upiPaise += effAmount;
+      } else {
+        creditPaise += effAmount;
+      }
+
+      final ms = integer(b['posted_at_ms'] ?? b['created_at_ms']);
+      final dt = DateTime.fromMillisecondsSinceEpoch(ms);
+      final String key;
+      final String label;
+      final int sortKey;
+      if (spanDays <= 2) {
+        final bucketHr = (dt.hour ~/ 3) * 3;
+        key = 'h_$bucketHr';
+        label = '${bucketHr.toString().padLeft(2, '0')}h';
+        sortKey = bucketHr;
+      } else if (spanDays <= 35) {
+        key = '${dt.year}-${dt.month}-${dt.day}';
+        label = '${dt.day}/${dt.month}';
+        sortKey = dt.year * 10000 + dt.month * 100 + dt.day;
+      } else {
+        const months = [
+          'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+          'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+        ];
+        key = '${dt.year}-${dt.month}';
+        label = months[dt.month - 1];
+        sortKey = dt.year * 100 + dt.month;
+      }
+      final prev = trendBuckets[key];
+      trendBuckets[key] = (
+        label: label,
+        sortKey: sortKey,
+        amountPaise: (prev?.amountPaise ?? 0) + effAmount,
+      );
+    }
+
+    final sortedTrend = trendBuckets.values.toList()
+      ..sort((a, b) => a.sortKey.compareTo(b.sortKey));
+    final trimmedTrend = sortedTrend.length > 10
+        ? sortedTrend.sublist(sortedTrend.length - 10)
+        : sortedTrend;
+
+    final topItems = itemTotals.entries
+        .map(
+          (e) => SalesAnalyticsItemSummary(
+            itemId: e.key,
+            name: e.value.name,
+            unit: e.value.unit,
+            qtyMilli: e.value.qtyMilli,
+            amountPaise: e.value.amountPaise,
+            lineCount: e.value.count,
+          ),
+        )
+        .toList()
+      ..sort((a, b) => b.amountPaise.compareTo(a.amountPaise));
+
+    return SalesOverviewAnalytics(
+      billCount: matchingBills.length,
+      totalSalesPaise: totalSalesPaise,
+      totalQtyMilli: totalQtyMilli,
+      collectedPaise: collectedPaise,
+      duePaise: duePaise,
+      cashPaise: cashPaise,
+      upiPaise: upiPaise,
+      creditPaise: creditPaise,
+      trend: [
+        for (final t in trimmedTrend)
+          SalesTrendBucket(label: t.label, amountPaise: t.amountPaise),
+      ],
+      topItems: topItems.take(8).toList(growable: false),
+      matchingBills: matchingBills.take(25).toList(growable: false),
+    );
+  });
+
+  /// Soft-deletes a posted bill by changing its status to `VOID` and setting
+  /// `deleted_at_ms` while preserving the row in SQLite and syncing via v2 graph.
+  Future<void> voidPostedBill(int saleId, {String? reason}) async {
+    final now = DateTime.now().toUtc().millisecondsSinceEpoch;
+    final cleanReason = (reason ?? '').trim();
+    final meta = await database.transaction((txn) async {
+      final policy = await foundation.loadPolicyInTransaction(txn);
+      final sale = await _sale(txn, saleId, policy.branchId);
+      if (sale['status'] != 'POSTED') {
+        throw StateError('Only posted bills can be deleted from history.');
+      }
+      return (saleUid: '${sale['sale_uid']}', saleNo: '${sale['sale_no']}');
+    });
+    await foundation.commitEnvelope<void>(
+      canonicalKey: SalesFunctionKeys.historyList,
+      domain: 'sales_document',
+      aggregateUid: meta.saleUid,
+      auditAction: 'VOID_BILL',
+      commandBody: {
+        'action': 'void_bill',
+        'sale_uid': meta.saleUid,
+        'sale_no': meta.saleNo,
+        if (cleanReason.isNotEmpty) 'reason': cleanReason,
+        'deleted_at_ms': now,
+      },
+      captureLocal: (txn, p) => _captureSaleGraph(
+        txn,
+        p,
+        saleId: saleId,
+        saleUid: meta.saleUid,
+      ),
+      writeLocal: (txn, p) async {
+        final sale = await _sale(txn, saleId, p.branchId);
+        if (sale['status'] != 'POSTED') {
+          throw StateError('Bill is no longer active.');
+        }
+        await txn.update(
+          'pos_sales',
+          {
+            'status': 'VOID',
+            'deleted_at_ms': now,
+            'last_updated': now,
+            'row_version': integer(sale['row_version']) + 1,
+          },
+          where: 'sale_id=? AND branch_id=? AND deleted_at_ms IS NULL',
+          whereArgs: [saleId, p.branchId],
+        );
+        await txn.update(
+          'fin_payments',
+          {'deleted_at_ms': now, 'last_updated': now},
+          where: 'sale_id=? AND branch_id=? AND deleted_at_ms IS NULL',
+          whereArgs: [saleId, p.branchId],
+        );
+        await txn.rawUpdate(
+          'UPDATE inv_stock_movements SET deleted_at_ms=?, last_updated=? '
+          'WHERE branch_id=? AND deleted_at_ms IS NULL '
+          'AND sale_line_id IN (SELECT sale_line_id FROM pos_sale_lines WHERE sale_id=?)',
+          [now, now, p.branchId, saleId],
+        );
+        await txn.rawUpdate(
+          'UPDATE crd_allocations SET deleted_at_ms=?, modified_at_ms=? '
+          'WHERE branch_id=? AND deleted_at_ms IS NULL '
+          'AND obligation_uid IN (SELECT record_uid FROM crd_obligations '
+          "WHERE branch_id=? AND source_kind='SALE' AND source_uid=?)",
+          [now, now, p.branchId, p.branchId, meta.saleUid],
+        );
+        await txn.update(
+          'crd_obligations',
+          {'deleted_at_ms': now, 'modified_at_ms': now},
+          where:
+              "branch_id=? AND source_kind='SALE' AND source_uid=? AND deleted_at_ms IS NULL",
+          whereArgs: [p.branchId, meta.saleUid],
+        );
+      },
+    );
+  }
+
   /// Reconciles imported external statement rows against pending non-cash
   /// payments (`sales.import.reconcile_imported_payments`).
   Future<int> reconcileImportedPayments(
@@ -2159,4 +2487,58 @@ class SalesService {
       },
     );
   }
+}
+
+class SalesTrendBucket {
+  const SalesTrendBucket({required this.label, required this.amountPaise});
+  final String label;
+  final int amountPaise;
+}
+
+class SalesAnalyticsItemSummary {
+  const SalesAnalyticsItemSummary({
+    required this.itemId,
+    required this.name,
+    required this.unit,
+    required this.qtyMilli,
+    required this.amountPaise,
+    required this.lineCount,
+  });
+
+  final int itemId;
+  final String name;
+  final String unit;
+  final int qtyMilli;
+  final int amountPaise;
+  final int lineCount;
+}
+
+class SalesOverviewAnalytics {
+  const SalesOverviewAnalytics({
+    this.billCount = 0,
+    this.totalSalesPaise = 0,
+    this.totalQtyMilli = 0,
+    this.collectedPaise = 0,
+    this.duePaise = 0,
+    this.cashPaise = 0,
+    this.upiPaise = 0,
+    this.creditPaise = 0,
+    this.trend = const [],
+    this.topItems = const [],
+    this.matchingBills = const [],
+  });
+
+  final int billCount;
+  final int totalSalesPaise;
+  final int totalQtyMilli;
+  final int collectedPaise;
+  final int duePaise;
+  final int cashPaise;
+  final int upiPaise;
+  final int creditPaise;
+  final List<SalesTrendBucket> trend;
+  final List<SalesAnalyticsItemSummary> topItems;
+  final List<Map<String, Object?>> matchingBills;
+
+  int get avgBillPaise => billCount > 0 ? totalSalesPaise ~/ billCount : 0;
 }

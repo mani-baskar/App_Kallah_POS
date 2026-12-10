@@ -421,6 +421,7 @@ class _BusinessSettingsPageState extends State<BusinessSettingsPage> {
                 ),
                 const SizedBox(height: 14),
                 DropdownButtonFormField<String>(
+                  isExpanded: true,
                   initialValue: _draft.gstMode,
                   decoration: const InputDecoration(
                     labelText: 'GST Mode',
@@ -490,6 +491,7 @@ class _BusinessSettingsPageState extends State<BusinessSettingsPage> {
                     const SizedBox(width: 10),
                     Expanded(
                       child: DropdownButtonFormField<int>(
+                        isExpanded: true,
                         initialValue: _draft.priceDecimals,
                         decoration: const InputDecoration(
                           labelText: 'Decimals',
@@ -513,6 +515,7 @@ class _BusinessSettingsPageState extends State<BusinessSettingsPage> {
                 ),
                 const SizedBox(height: 10),
                 DropdownButtonFormField<String>(
+                  isExpanded: true,
                   initialValue: _draft.roundingMode,
                   decoration: const InputDecoration(
                     labelText: 'Rounding',
@@ -594,6 +597,7 @@ class _BusinessSettingsPageState extends State<BusinessSettingsPage> {
                   children: [
                     Expanded(
                       child: DropdownButtonFormField<int>(
+                        isExpanded: true,
                         initialValue: _draft.fyStartMonth,
                         decoration: const InputDecoration(
                           labelText: 'FY Start Month',
@@ -849,6 +853,7 @@ class _BusinessSettingsPageState extends State<BusinessSettingsPage> {
                 ),
                 const SizedBox(height: 12),
                 DropdownButtonFormField<String>(
+                  isExpanded: true,
                   initialValue: _draft.receiptLayout,
                   decoration: const InputDecoration(
                     labelText: 'Paper / Layout',
@@ -1009,6 +1014,7 @@ class _BusinessSettingsPageState extends State<BusinessSettingsPage> {
                     SizedBox(
                       width: 190,
                       child: DropdownButtonFormField<String>(
+                        isExpanded: true,
                         initialValue: _draft.billPrinterType,
                         decoration: const InputDecoration(
                           labelText: 'Connection',
@@ -1055,6 +1061,7 @@ class _BusinessSettingsPageState extends State<BusinessSettingsPage> {
                     SizedBox(
                       width: 130,
                       child: DropdownButtonFormField<String>(
+                        isExpanded: true,
                         initialValue: _draft.billPaperWidth,
                         decoration: const InputDecoration(
                           labelText: 'Paper',
@@ -1078,6 +1085,7 @@ class _BusinessSettingsPageState extends State<BusinessSettingsPage> {
                     SizedBox(
                       width: 120,
                       child: DropdownButtonFormField<int>(
+                        isExpanded: true,
                         initialValue: _draft.billPrintCopies,
                         decoration: const InputDecoration(
                           labelText: 'Copies',
@@ -1165,6 +1173,7 @@ class _BusinessSettingsPageState extends State<BusinessSettingsPage> {
                     SizedBox(
                       width: 190,
                       child: DropdownButtonFormField<String>(
+                        isExpanded: true,
                         initialValue: _draft.barcodePrinterType,
                         decoration: const InputDecoration(
                           labelText: 'Connection',
@@ -1212,6 +1221,7 @@ class _BusinessSettingsPageState extends State<BusinessSettingsPage> {
                     SizedBox(
                       width: 150,
                       child: DropdownButtonFormField<String>(
+                        isExpanded: true,
                         initialValue: _draft.barcodeLabelSize,
                         decoration: const InputDecoration(
                           labelText: 'Label Size',
@@ -1295,6 +1305,7 @@ class _BusinessSettingsPageState extends State<BusinessSettingsPage> {
                     SizedBox(
                       width: 200,
                       child: DropdownButtonFormField<String>(
+                        isExpanded: true,
                         initialValue: _draft.timezoneName,
                         decoration: const InputDecoration(
                           labelText: 'Timezone',
@@ -1328,6 +1339,7 @@ class _BusinessSettingsPageState extends State<BusinessSettingsPage> {
                     SizedBox(
                       width: 170,
                       child: DropdownButtonFormField<String>(
+                        isExpanded: true,
                         initialValue: _draft.dateFormat,
                         decoration: const InputDecoration(
                           labelText: 'Date Format',
@@ -1360,6 +1372,7 @@ class _BusinessSettingsPageState extends State<BusinessSettingsPage> {
                     SizedBox(
                       width: 170,
                       child: DropdownButtonFormField<String>(
+                        isExpanded: true,
                         initialValue: _draft.numberFormat,
                         decoration: const InputDecoration(
                           labelText: 'Number Format',

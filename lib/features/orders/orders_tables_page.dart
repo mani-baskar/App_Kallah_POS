@@ -315,34 +315,11 @@ class _OrdersTablesPageState extends State<OrdersTablesPage> {
                     final firstId = OrdersService.number(
                       activeTables.first['resource_id'],
                     );
-                    final guestCtrl = TextEditingController();
-                    final ok = await showDialog<bool>(
+                    final guest = await showDialog<String>(
                       context: context,
-                      builder: (ctx) => AlertDialog(
-                        title: const Text('New Table Reservation'),
-                        content: TextField(
-                          controller: guestCtrl,
-                          autofocus: true,
-                          decoration: const InputDecoration(
-                            labelText: 'Guest name *',
-                            border: OutlineInputBorder(),
-                          ),
-                        ),
-                        actions: [
-                          TextButton(
-                            onPressed: () => Navigator.pop(ctx, false),
-                            child: const Text('Cancel'),
-                          ),
-                          FilledButton(
-                            onPressed: () => Navigator.pop(ctx, true),
-                            child: const Text('Reserve'),
-                          ),
-                        ],
-                      ),
+                      builder: (_) => const _NewTableReservationDialog(),
                     );
-                    final guest = guestCtrl.text.trim();
-                    guestCtrl.dispose();
-                    if (ok == true && guest.isNotEmpty && context.mounted) {
+                    if (guest != null && guest.isNotEmpty && context.mounted) {
                       try {
                         await widget.service.saveTableReservation(
                           tableId: firstId,
@@ -518,6 +495,49 @@ class _TableDialogState extends State<_TableDialog> {
       FilledButton(
         onPressed: _saving ? null : _save,
         child: Text(_saving ? 'Saving...' : 'Save'),
+      ),
+    ],
+  );
+}
+
+class _NewTableReservationDialog extends StatefulWidget {
+  const _NewTableReservationDialog();
+
+  @override
+  State<_NewTableReservationDialog> createState() =>
+      _NewTableReservationDialogState();
+}
+
+class _NewTableReservationDialogState
+    extends State<_NewTableReservationDialog> {
+  final TextEditingController _guestCtrl = TextEditingController();
+
+  @override
+  void dispose() {
+    _guestCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('New Table Reservation'),
+    content: TextField(
+      controller: _guestCtrl,
+      autofocus: true,
+      onSubmitted: (v) => Navigator.pop(context, v.trim()),
+      decoration: const InputDecoration(
+        labelText: 'Guest name *',
+        border: OutlineInputBorder(),
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Cancel'),
+      ),
+      FilledButton(
+        onPressed: () => Navigator.pop(context, _guestCtrl.text.trim()),
+        child: const Text('Reserve'),
       ),
     ],
   );

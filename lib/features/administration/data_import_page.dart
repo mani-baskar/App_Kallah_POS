@@ -651,6 +651,7 @@ class _DataImportPageState extends State<DataImportPage> {
           )
         else
           DropdownButtonFormField<ImportType>(
+            isExpanded: true,
             initialValue: _selected,
             decoration: const InputDecoration(
               border: OutlineInputBorder(),

@@ -1873,6 +1873,7 @@ class _AssetDialogState extends State<_AssetDialog> {
             labelText: 'Asset Name *',
           ),
           DropdownButtonFormField<String>(
+            isExpanded: true,
             initialValue: _type,
             decoration: const InputDecoration(labelText: 'Resource Type'),
             items: const [
@@ -2862,6 +2863,7 @@ class _ChargeSourceDialogState extends State<_ChargeSourceDialog> {
             },
           ),
           DropdownButtonFormField<String>(
+            isExpanded: true,
             initialValue: _src,
             decoration: const InputDecoration(labelText: 'Charge Source'),
             items: const [
@@ -3188,6 +3190,7 @@ class _AgreementDialogState extends State<_AgreementDialog> {
             },
           ),
           DropdownButtonFormField<String>(
+            isExpanded: true,
             initialValue: _kind,
             decoration: const InputDecoration(labelText: 'Type'),
             items: const [

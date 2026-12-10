@@ -1597,6 +1597,7 @@ class _PrinterDialogState extends State<_PrinterDialog> {
             decoration: const InputDecoration(labelText: 'Printer Name *'),
           ),
           DropdownButtonFormField<String>(
+            isExpanded: true,
             initialValue: _conn,
             decoration: const InputDecoration(labelText: 'Connection'),
             items: const [
@@ -1610,6 +1611,7 @@ class _PrinterDialogState extends State<_PrinterDialog> {
             },
           ),
           DropdownButtonFormField<int>(
+            isExpanded: true,
             initialValue: _paper,
             decoration: const InputDecoration(labelText: 'Paper Width'),
             items: const [
@@ -1774,6 +1776,7 @@ class _ServiceModeDialogState extends State<_ServiceModeDialog> {
       mainAxisSize: MainAxisSize.min,
       children: [
         DropdownButtonFormField<String>(
+          isExpanded: true,
           initialValue: _mode,
           decoration: const InputDecoration(labelText: 'Service Mode'),
           items: const [

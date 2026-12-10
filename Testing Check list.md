@@ -40,3 +40,8 @@ No deployment run is imported from DEV. Previous branch evidence remains in [.ai
 ### DOC-QA-V2-20261209-POS-PRD
 
 2026-12-09: Owner requested short docs, exact-source promotion/R2 gates, reusable 40-case plan, A/B/W preflight and manual offline fallback. Definitions/docs updated only; no actual test/deployment/publication. Base Prd_v01@094774f2fcca39817a86c10887e2eae762cde38d; commit SELF:DOC-QA-V2-20261209-POS-PRD.
+
+
+### PROM-20261210-TST-PRD - owner override / source promotion
+
+Source Tst_v01@20a48cc -> PRD base 5baf154; SELF:PROM-20261210-TST-PRD-POS; API dependency source Test_v01@6a4fa35. Owner explicitly approved PRD promotion and bypass of testing/release acceptance gates for this release on 2026-12-10. This is an override, not an ACCEPTED test run. G1 PASS: 56/56 existing sales-billing, sales-redesign, print-engine and inventory regressions; source parity, CRLF-aware diff and release-script syntax checks PASS. No full release APK/EXE build or PRD device acceptance performed. Full PRD device/canonical hosting/Windows/offline acceptance NOT_STARTED; no R2 upload. Existing definitions/history remain authoritative for later runs.
