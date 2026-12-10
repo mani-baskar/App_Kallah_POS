@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import '../../core/common/barcode/barcode_engine.dart';
 import '../../core/common/document_share/document_share_engine.dart';
 import '../../core/common/dropdown_suggestion/dropdown_suggestion_engine.dart';
+import '../../core/common/feature_json_store.dart';
 import '../../core/common/image_process/image_process_engine.dart';
 import '../../core/common/scan/scan_engine.dart';
 import 'inventory_service.dart';
@@ -136,6 +137,9 @@ class _InventoryProductDetailPageState
   late bool _trackInventory;
   late bool _wasTrackedInitially;
   late int _initialQtyMilli;
+  bool _autoPrintSlip = false;
+  String? _printCategoryId;
+  List<PrintCategory> _printCategories = PrintCategoryStore.defaultCategories;
   bool _saving = false;
   bool _hasChanges = false;
   String? _error;
@@ -224,6 +228,63 @@ class _InventoryProductDetailPageState
     if (!_isNew) {
       _loadSavedCaption();
     }
+    _loadPrintCategoryConfig();
+  }
+
+  Future<void> _loadPrintCategoryConfig() async {
+    final snap = await PrintCategoryStore.load(widget.service.database);
+    if (!mounted) return;
+    final rule = _isNew ? const ProductPrintRule() : snap.ruleFor(_imageUid);
+    setState(() {
+      _printCategories = snap.categories;
+      _autoPrintSlip = rule.autoPrint;
+      _printCategoryId = rule.categoryId ??
+          (snap.categories.isNotEmpty ? snap.categories.first.id : null);
+    });
+  }
+
+  Future<void> _addPrintCategoryDialog() async {
+    final ctrl = TextEditingController();
+    final createdName = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('New Print Category'),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          decoration: const InputDecoration(
+            labelText: 'Category name (e.g. Tea Counter, Ponda)',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
+            child: const Text('Add'),
+          ),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    if (createdName == null || createdName.isEmpty || !mounted) return;
+    final updated = await PrintCategoryStore.addCategory(
+      widget.service.database,
+      createdName,
+      controller: widget.service.controller,
+    );
+    if (!mounted) return;
+    final matched = updated.lastWhere(
+      (c) => c.name.toLowerCase() == createdName.toLowerCase(),
+      orElse: () => updated.last,
+    );
+    setState(() {
+      _printCategories = updated;
+      _printCategoryId = matched.id;
+    });
   }
 
   @override
@@ -484,6 +545,14 @@ class _InventoryProductDetailPageState
           );
         }
       }
+
+      await PrintCategoryStore.saveProductRule(
+        widget.service.database,
+        itemUid: _imageUid,
+        autoPrint: _autoPrintSlip,
+        categoryId: _printCategoryId,
+        controller: widget.service.controller,
+      );
 
       // 3. Save Branch Pricing, Reorder Level & Availability (respecting feature keys)
       final int? sellPaise = _canSell && _sellPrice.text.trim().isNotEmpty
@@ -1207,6 +1276,70 @@ class _InventoryProductDetailPageState
                   value: _trackInventory,
                   onChanged: (v) => setState(() => _trackInventory = v),
                 ),
+              if (_canCreate)
+                SwitchListTile(
+                  key: const ValueKey('toggle-auto-print-slip'),
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Auto-Print Counter Slip on Bill'),
+                  subtitle: Text(
+                    _autoPrintSlip
+                        ? 'ON: Prints grouped counter slip for this item when billed (auto-cuts per Print Category)'
+                        : 'OFF (Default): Does not trigger separate counter slip printing',
+                    style: const TextStyle(fontSize: 12),
+                  ),
+                  value: _autoPrintSlip,
+                  onChanged: (v) => setState(() {
+                    _autoPrintSlip = v;
+                    if (v &&
+                        (_printCategoryId == null ||
+                            !_printCategories.any(
+                              (c) => c.id == _printCategoryId,
+                            )) &&
+                        _printCategories.isNotEmpty) {
+                      _printCategoryId = _printCategories.first.id;
+                    }
+                  }),
+                ),
+              if (_canCreate && _autoPrintSlip) ...[
+                const SizedBox(height: 6),
+                Row(
+                  children: [
+                    Expanded(
+                      child: DropdownButtonFormField<String>(
+                        key: const ValueKey('product-print-category-dropdown'),
+                        initialValue: _printCategories.any(
+                          (c) => c.id == _printCategoryId,
+                        )
+                            ? _printCategoryId
+                            : (_printCategories.isNotEmpty
+                                  ? _printCategories.first.id
+                                  : null),
+                        decoration: const InputDecoration(
+                          labelText: 'Print Category',
+                          isDense: true,
+                          border: OutlineInputBorder(),
+                        ),
+                        items: [
+                          for (final cat in _printCategories)
+                            DropdownMenuItem(
+                              value: cat.id,
+                              child: Text(cat.name),
+                            ),
+                        ],
+                        onChanged: (v) => setState(() => _printCategoryId = v),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    OutlinedButton.icon(
+                      key: const ValueKey('add-print-category-btn'),
+                      onPressed: _addPrintCategoryDialog,
+                      icon: const Icon(Icons.add, size: 18),
+                      label: const Text('Add'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+              ],
               if (_trackInventory && _canAdjustStock) ...[
                 const SizedBox(height: 8),
                 TextField(

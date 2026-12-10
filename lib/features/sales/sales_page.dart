@@ -214,6 +214,7 @@ class _SalesPageState extends State<SalesPage> {
 
   Widget _content(SalesSnapshot data, UiItem<void> item) => switch (item.id) {
     'overview' => SalesOverviewPage(
+      service: _service,
       snapshot: data,
       onOpen: (id) => setState(() => _selected = id),
     ),
@@ -246,7 +247,11 @@ class _SalesPageState extends State<SalesPage> {
       onResume: _resume,
       onSaved: _refresh,
     ),
-    'history' => SalesHistoryPage(service: _service, snapshot: data),
+    'history' => SalesHistoryPage(
+      service: _service,
+      snapshot: data,
+      onChanged: _refresh,
+    ),
     'payments' => SalesPaymentsPage(
       service: _service,
       snapshot: data,
