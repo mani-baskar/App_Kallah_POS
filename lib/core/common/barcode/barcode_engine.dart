@@ -67,6 +67,7 @@ abstract final class BarcodeEngine {
             children: [
               Text(value),
               DropdownButtonFormField<CodeFormat>(
+                isExpanded: true,
                 initialValue: format,
                 decoration: const InputDecoration(labelText: 'Code format'),
                 items: [
@@ -76,6 +77,7 @@ abstract final class BarcodeEngine {
                 onChanged: (value) => setDialogState(() => format = value!),
               ),
               DropdownButtonFormField<int>(
+                isExpanded: true,
                 initialValue: copies,
                 decoration: const InputDecoration(labelText: 'Copies'),
                 items: [

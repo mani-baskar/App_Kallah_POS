@@ -1,6 +1,7 @@
 import '../../core/common/regional_name_service.dart';
 import 'package:flutter/material.dart';
 
+import '../../core/common/app_data_provider.dart';
 import '../../core/common/document_share/document_share_engine.dart';
 import '../../core/common/print/bill_printer_config.dart';
 import '../../core/common/print/print_engine.dart';
@@ -13,10 +14,12 @@ class SalesHistoryPage extends StatefulWidget {
     super.key,
     required this.service,
     required this.snapshot,
+    this.onChanged,
   });
 
   final SalesService service;
   final SalesSnapshot snapshot;
+  final VoidCallback? onChanged;
 
   @override
   State<SalesHistoryPage> createState() => _SalesHistoryPageState();
@@ -180,6 +183,55 @@ class _SalesHistoryPageState extends State<SalesHistoryPage> {
         ScaffoldMessenger.of(
           context,
         ).showSnackBar(SnackBar(content: Text(error.toString())));
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _confirmDeleteBill(Map<String, Object?> bill) async {
+    if (_busy) return;
+    final saleId = SalesService.integer(bill['sale_id']);
+    final shortCode = SalesService.shortBillCode(bill);
+    final total = SalesService.money(SalesService.integer(bill['total_paise']));
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Delete Bill $shortCode?'),
+        content: Text(
+          'This will change bill $shortCode ($total) status to VOID and hide it from active sales history, KPIs, and outstanding dues. The record stays safely preserved in the database.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(ctx).colorScheme.error,
+              foregroundColor: Theme.of(ctx).colorScheme.onError,
+            ),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _busy = true);
+    try {
+      await widget.service.voidPostedBill(saleId, reason: 'Deleted from Sales History');
+      if (!mounted) return;
+      widget.onChanged?.call();
+      AppDataProvider.shared.notifyCatalogChanged();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Bill $shortCode deleted (marked VOID).')),
+      );
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Delete failed: $error')),
+        );
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -584,33 +636,52 @@ class _SalesHistoryPageState extends State<SalesHistoryPage> {
                             color: colors.onSurfaceVariant,
                           ),
                         ),
-                        trailing: Column(
+                        trailing: Row(
                           mainAxisSize: MainAxisSize.min,
-                          crossAxisAlignment: CrossAxisAlignment.end,
                           children: [
-                            Text(
-                              SalesService.money(total),
-                              style: theme.textTheme.titleSmall?.copyWith(
-                                fontWeight: FontWeight.w900,
-                              ),
-                            ),
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 6,
-                                vertical: 1.5,
-                              ),
-                              decoration: BoxDecoration(
-                                color: statusColor.withValues(alpha: 0.12),
-                                borderRadius: BorderRadius.circular(6),
-                              ),
-                              child: Text(
-                                statusLabel,
-                                style: TextStyle(
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.w800,
-                                  color: statusColor,
+                            Column(
+                              mainAxisSize: MainAxisSize.min,
+                              crossAxisAlignment: CrossAxisAlignment.end,
+                              children: [
+                                Text(
+                                  SalesService.money(total),
+                                  style: theme.textTheme.titleSmall?.copyWith(
+                                    fontWeight: FontWeight.w900,
+                                  ),
                                 ),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 6,
+                                    vertical: 1.5,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: statusColor.withValues(alpha: 0.12),
+                                    borderRadius: BorderRadius.circular(6),
+                                  ),
+                                  child: Text(
+                                    statusLabel,
+                                    style: TextStyle(
+                                      fontSize: 10,
+                                      fontWeight: FontWeight.w800,
+                                      color: statusColor,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(width: 4),
+                            IconButton(
+                              key: ValueKey('history-delete-$shortCode'),
+                              tooltip: 'Delete bill',
+                              visualDensity: VisualDensity.compact,
+                              icon: Icon(
+                                Icons.delete_outline,
+                                size: 20,
+                                color: colors.error,
                               ),
+                              onPressed: _busy
+                                  ? null
+                                  : () => _confirmDeleteBill(bill),
                             ),
                           ],
                         ),

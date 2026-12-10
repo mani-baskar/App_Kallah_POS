@@ -2526,6 +2526,7 @@ class _SettleDirectDialogState extends State<_SettleDirectDialog> {
             decoration: const InputDecoration(labelText: 'Amount ₹ *'),
           ),
           DropdownButtonFormField<String>(
+            isExpanded: true,
             initialValue: _method,
             decoration: const InputDecoration(labelText: 'Method'),
             items: const [
@@ -2952,6 +2953,7 @@ class _ReminderDialogState extends State<_ReminderDialog> {
             },
           ),
           DropdownButtonFormField<String>(
+            isExpanded: true,
             initialValue: _channel,
             decoration: const InputDecoration(labelText: 'Channel'),
             items: const [
@@ -3277,6 +3279,7 @@ class _AutoReminderDialogState extends State<_AutoReminderDialog> {
             onChanged: (v) => setState(() => _enabled = v),
           ),
           DropdownButtonFormField<String>(
+            isExpanded: true,
             initialValue: _channel,
             decoration: const InputDecoration(labelText: 'Default Channel'),
             items: const [

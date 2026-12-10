@@ -8,6 +8,7 @@ import 'dart:io';
 import 'package:app_kallah_pos/core/common/sync/business_transaction/business_transaction_engine.dart';
 import 'package:app_kallah_pos/core/database/app_database.dart';
 import 'package:app_kallah_pos/features/inventory/inventory_overview_page.dart';
+import 'package:app_kallah_pos/features/inventory/inventory_product_detail_page.dart';
 import 'package:app_kallah_pos/features/inventory/inventory_reorder_alerts_page.dart';
 import 'package:app_kallah_pos/features/inventory/inventory_service.dart';
 import 'package:flutter/material.dart';
@@ -778,4 +779,100 @@ void main() {
       await folder.delete(recursive: true);
     }
   });
+
+  testWidgets(
+    'product detail print category row handles narrow mobile width without overflow and Cancel closes dialog without disposed controller error',
+    (tester) async {
+      late Directory folder;
+      late AppDatabase db;
+      late InventoryService svc;
+      late InventorySnapshot snap;
+      late Map<String, Object?> product;
+
+      await tester.runAsync(() async {
+        folder = await Directory.systemTemp.createTemp('kallah_inv_ui_');
+        db = await _openEncryptedDb(folder, seedWriteLease: true);
+        svc = InventoryService(db);
+        await svc.saveUnit(unitCode: 'PCS', unitName: 'Pieces');
+        final itemId = await svc.saveProduct(
+          itemCode: 'BADAM',
+          itemName: 'BADAM MILK',
+          unitCode: 'PCS',
+        );
+        await svc.saveBranchPricing(itemId: itemId, sellingPricePaise: 3000);
+        snap = await svc.load();
+        product = snap.products.firstWhere((p) => p['item_id'] == itemId);
+      });
+
+      addTearDown(() async {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+        await tester.runAsync(() async {
+          await db.close();
+          await folder.delete(recursive: true);
+        });
+      });
+
+      tester.view.devicePixelRatio = 1.0;
+      tester.view.physicalSize = const Size(340, 800);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: InventoryProductDetailPage(
+            snapshot: snap,
+            service: svc,
+            product: product,
+            initialEditMode: true,
+          ),
+        ),
+      );
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+
+      final toggleFinder = find.byKey(const ValueKey('toggle-auto-print-slip'));
+      await tester.scrollUntilVisible(
+        toggleFinder,
+        240,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(toggleFinder);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(
+        find.byKey(const ValueKey('product-print-category-dropdown')),
+        findsOneWidget,
+      );
+
+      final addBtn = find.byKey(const ValueKey('add-print-category-btn'));
+      await tester.scrollUntilVisible(
+        addBtn,
+        120,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(addBtn);
+      await tester.pumpAndSettle();
+      expect(find.text('New Print Category'), findsOneWidget);
+
+      await tester.enterText(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.byType(TextField),
+        ),
+        'Juice Counter',
+      );
+      await tester.pump();
+      await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+      await tester.pump(const Duration(milliseconds: 60));
+      expect(tester.takeException(), isNull);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

@@ -4,6 +4,7 @@ import 'core/ui_item.dart';
 import 'core/ui_styles.dart';
 import 'scrolling/horizontal_scroll.dart';
 
+export 'analytics_filter.dart';
 export 'core/ui_item.dart';
 export 'core/ui_styles.dart';
 export 'scrolling/horizontal_scroll.dart';

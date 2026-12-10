@@ -385,6 +385,7 @@ class _RecurringScheduleDialogState extends State<_RecurringScheduleDialog> {
                 ),
                 const SizedBox(height: 8),
                 DropdownButtonFormField<String>(
+                  isExpanded: true,
                   initialValue: _cadence,
                   decoration: const InputDecoration(labelText: 'Billing Frequency'),
                   items: const [

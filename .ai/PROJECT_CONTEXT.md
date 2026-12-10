@@ -3283,3 +3283,53 @@ Owner requested this documentation/data update in DEV/Dev_v01 and both other POS
 - Existing tests repaired without weakening production guards: async preferences mock, verified tenant/branch/device SQLite fixtures, real event-loop I/O in widget tests, visible scrolling targets, incremental touch drags, identical-image retained history, unsupported replica domain/table rejection and existing 10-tap secret trigger / reserved sync-line height contracts.
 - Full unfiltered 35-suite run DEV-20261209-140828 passed 379 tests, zero fail/skip. Earlier attempts fail/incomplete and are retained. This pins the recorded worktree runtime/test diff; later source binding must match it. No live acceptance is inferred from these local tests.
 - Actual initial runtime observations: emulator-5554, emulator-5556, Windows DEV share hashed tenant/branch scope with distinct devices. B app restart retained activation. Initial Android compatibility HTTP 500/timeout cleared after existing refreshAll; both now contract 2 compatible with zero pending/unresolved counts. Windows original app pauses on focus loss; new fix needs rebuilt runtime verification. A DEV cash test bill POS-B0002-b5c6cb, 2500 paise, posted once through UI; preserve it and verify peer/hosting graph, never repeat save blindly. Live sync, offline, hosting identity/schema and physical print acceptance remain in progress.
+
+## 2026-12-10 — Sales Credit Inline Customer Fix, Bill Soft-Delete, Print Categories Counter Slips & Filterable Sales Overview (`Dev_v01`)
+
+- **1. Inline New Customer + Credit Checkout Fix (`lib/features/sales/sales_new_bill_page.dart`):**
+  - `_CustomerSearchDialog` now returns `(id, name, newlyCreated)` and defers `AppDataProvider.shared.notifyCatalogChanged()` until after Credit checkout completes. `_submitCheckout('CREDIT')` passes `newlyCreated: picked.$3` to `_selectCustomer`, preventing the `customerPrices` / `didUpdateWidget` race that silently aborted inline Credit checkout.
+- **2. Soft-Delete Posted Bills (`lib/features/sales/sales_service.dart`, `sales_history_page.dart`, `sales_page.dart`):**
+  - Added `SalesService.voidPostedBill(saleId)` (sets `pos_sales.status = 'VOID'` and `deleted_at_ms`, soft-deletes linked payments, stock movements, and credit obligations/allocations, preserves the row in SQLite, and syncs via `_captureSaleGraph` v2 outbox).
+  - Added per-row Delete (`Icons.delete_outline`) button + confirmation dialog in `SalesHistoryPage` wired to `SalesPage._refresh`.
+- **3 & 5. Extensible Common JSON Store + Per-Product Print Categories (`lib/core/common/feature_json_store.dart`, `inventory_product_detail_page.dart`, `bill_printer_config.dart`, `sales_new_bill_page.dart`, API `Dev_v01@5dd0bca`):**
+  - Added `FeatureJsonStore` & `PrintCategoryStore` reusing `app_settings` (`BRANCH` scope) ↔ `ops_branch_settings` (`REPLICABLE_BRANCH_SETTING_KEYS`: `inventory.print_categories`, `inventory.product_print_rules`, `ext.feature_config` on DEV API `5dd0bca`) with zero new schema tables.
+  - Added **Auto-Print Counter Slip on Bill** switch (default OFF) + **Print Category** dropdown + **+ Add** category dialog in `InventoryProductDetailPage`.
+  - Added `BillPrinterConfig.printCategorySlips(...)` triggered on posted Cash/UPI/Credit bills (independently of full-bill auto-print) to group ONLY `autoPrint = true` items by Print Category and print + auto-cut one separate counter slip per category.
+- **4. Reusable Multi-Dimension Filter & Filterable Sales Overview (`lib/ui_kit/analytics_filter.dart`, `lib/ui_kit/ui_kit.dart`, `sales_service.dart`, `sales_overview_page.dart`):**
+  - Created reusable `AnalyticsFilterPage` (date presets: Today, Yesterday, Last 7 Days, Last 1 Month, Last 1 Year, All Time + searchable multi-select dimension groups) and `AnalyticsBarChartCard` in `lib/ui_kit/` for reuse across modules.
+  - Added `SalesService.queryOverviewAnalytics(...)` and upgraded `SalesOverviewPage` with dynamic KPIs (Sales Amount, Bill Count, Avg Bill, Quantity Sold, Collected, Due), Sales Trend Bar Chart, Payment Split card, Item Breakdown bars, and Matching Bills list.
+- **Verification:** `dart analyze` on all new/modified files (0 errors, 0 warnings), `flutter test test/sales_billing_test.dart test/sales_redesign_test.dart test/print_engine_test.dart test/inventory_module_test.dart` (**55/55 passed**), DEV API `test_device_system_sync` (**22/22 passed**, pushed as `5dd0bca`). Live DEV device/printer acceptance pending rebuild & install.
+
+## 2026-12-10 — Fix Dialog Premature Controller Disposal (Red Screen on Cancel) & App-Wide Dropdown/Row Pixel Overflows (`Dev_v01`)
+
+- **Problem (reported on connected Android phone `ZD2232WCSL`):**
+  1. Tapping `Cancel` in the `Add Print Category` dialog flashed a red Flutter `ErrorWidget` (`A TextEditingController was used after being disposed`) because local `TextEditingController` instances were disposed immediately after `await showDialog(...)` returned while the ~150ms dialog route exit transition was still painting the closing `TextField`.
+  2. `Print Category` `DropdownButtonFormField` (`Print Cat 1 (Tea / Hot)`) next to `+ Add` on `InventoryProductDetailPage` showed `RIGHT OVERFLOWED BY 4.4 PIXELS` on narrow mobile widths because `DropdownButtonFormField` defaults to `isExpanded: false`.
+- **Changes (27 files in `lib/` + 1 test file):**
+  - **Dialog Lifecycle Fixes (5 dialog sites moved into private controller-owning `StatefulWidget`s disposing controllers in `State.dispose()`):**
+    - `lib/features/inventory/inventory_product_detail_page.dart` (`_AddPrintCategoryDialog`)
+    - `lib/features/orders/orders_management_page.dart` (`_AssignWaiterDialog`)
+    - `lib/features/orders/orders_tables_page.dart` (`_NewTableReservationDialog`)
+    - `lib/features/reports/reports_page.dart` (`_SaveReportDefinitionDialog`)
+    - `lib/features/sales/sales_quotation_builder_page.dart` (`_EditQuoteLineDialog`)
+  - **App-Wide Dropdown & Responsive Overflow Fixes:**
+    - Added `isExpanded: true` to all **66** bounded `DropdownButtonFormField` widgets across 22 files (`inventory_product_detail_page.dart` + `TextOverflow.ellipsis`, `inventory_categories_units_page.dart`, `barcode_engine.dart`, `print_test_view.dart`, `regional_name_service.dart`, `voice_search_test_view.dart`, `access_security_page.dart`, `backup_sync_page.dart`, `business_settings_page.dart`, `data_import_page.dart`, `license_devices_page.dart`, `assets_page.dart`, `branches_page.dart`, `cash_page.dart`, `credit_dues_page.dart`, `customers_page.dart`, `employees_page.dart`, `expenses_page.dart`, `reports_page.dart`, `returns_page.dart`, `sales_hold_recurring_page.dart`, `suppliers_page.dart`).
+    - `lib/features/sales/sales_overview_page.dart`: Scaled KPI `GridView` `mainAxisExtent` with `MediaQuery.textScalerOf(context)` and wrapped right-side qty/amount text in Item Breakdown `Row` with `Flexible` + `TextOverflow.ellipsis`.
+  - **Regression Test (`test/inventory_module_test.dart`):**
+    - Added `product detail print category row handles narrow mobile width without overflow and Cancel closes dialog without disposed controller error` testing `340x800` narrow viewport rendering, `toggle-auto-print-slip`, and `New Print Category` dialog `Cancel` exit frames (`0ms`, `60ms`, `pumpAndSettle`).
+- **Dependencies / API / Schema:** Pure POS Flutter UI fix; zero SQLite schema, sync protocol, or API/hosting changes required.
+- **Verification & Device Installation:**
+  - `dart analyze lib test/inventory_module_test.dart`: **0 errors** (1 pre-existing warning in `lib/app.dart`).
+  - `flutter test test/inventory_module_test.dart test/sales_billing_test.dart test/orders_redesign_test.dart test/administration_module_test.dart test/cash_module_test.dart`: **67/67 passed** (`11/11` in `inventory_module_test.dart` + `56/56` across the 4 sibling suites).
+  - Built `flutter build apk --debug --target-platform android-arm64` and installed in-place (`adb -s ZD2232WCSL install -r -t`) on connected `motorola_edge_70_pro_` (`com.dnatechy.kallahpos.dev` v1.3.9+15) without clearing encrypted SQLite data or active session, then relaunched the app. Manual on-device visual acceptance ready for user check; TST/PRD promotion pending user sign-off on DEV.
+
+
+## 2026-12-10 - Approved latest DEV to TST source promotion
+
+Batch PROM-20261210-DEV-TST; Tracker-ID PROM-20261210-DEV-TST-POS. Dev_v01@508e05c9a5e8d8c1f96e958953673f6f51555ea6 promoted over Tst_v01@0db757a7627892f804d3026208ce7ed382ef2d6b in one squash commit. All 35 changed lib/test files match DEV; TST release channel remains tst. Existing target history and earlier evidence retained. New feature details are in the two preceding DEV source entries and the full promotion commit manifest.
+
+Owner 2026-12-10: "athulam panatha na manual ah test paniten nee test ku move panalam". Owner reports manual DEV testing and explicitly requests immediate TST promotion without another preview/acceptance round; this overrides the earlier preview and exact automated DEV acceptance gate for this batch only. No fabricated per-case PASS or automated ACCEPTED run.
+
+Validation: inventory_module_test.dart 11/11 PASS; analyzer 0 errors / 1 existing visible_for_testing warning / 145 infos; source parity and TST-only config checks PASS. API Test_v01 requires same-batch promotion of 5dd0bca2d9fb7c1960ee16c6ce754f2232210789 (three branch-setting allowlist keys, 22/22 mocked System Sync tests). No new table/migration/dependency/version, hosting operation, install, publication or device/data/key change. Hosting output and new TST app/live sync acceptance remain pending; prior DEV results do not certify this target.
+
+Known source limitations preserved for TST testing: (1) voidPostedBill sends financial tombstones which the current API financial-graph guard rejects; local bill deletion is not proof of successful hosting/peer sync. (2) FeatureJsonStore uses inventory.products.update (not in InventoryFunctionKeys) and catches write failures / offline incompatibility by persisting locally as SYNCED without enqueuing; branch print-setting delivery is not certified. These need separate corrective work; this source promotion does not fix or certify them.

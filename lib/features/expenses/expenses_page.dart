@@ -1730,6 +1730,7 @@ class _ExpenseDialogState extends State<_ExpenseDialog> {
             ),
             const SizedBox(height: 8),
             DropdownButtonFormField<String>(
+              isExpanded: true,
               initialValue: _method,
               decoration: const InputDecoration(
                 labelText: 'Intended payment route',
@@ -1925,6 +1926,7 @@ class _RecurringScheduleDialogState extends State<_RecurringScheduleDialog> {
           ),
           const SizedBox(height: 8),
           DropdownButtonFormField<String>(
+            isExpanded: true,
             initialValue: _cadence,
             decoration: const InputDecoration(labelText: 'Cadence *'),
             items: const [
@@ -1939,6 +1941,7 @@ class _RecurringScheduleDialogState extends State<_RecurringScheduleDialog> {
           ),
           const SizedBox(height: 8),
           DropdownButtonFormField<String>(
+            isExpanded: true,
             initialValue: _method,
             decoration: const InputDecoration(labelText: 'Payment Route'),
             items: const [
@@ -2135,6 +2138,7 @@ class _BillPaymentRequestDialogState extends State<_BillPaymentRequestDialog> {
       mainAxisSize: MainAxisSize.min,
       children: [
         DropdownButtonFormField<String>(
+          isExpanded: true,
           initialValue: _method,
           decoration: const InputDecoration(labelText: 'Payment Route'),
           items: const [

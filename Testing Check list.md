@@ -15,7 +15,7 @@
 | TST -> PRD | Exact TST candidate ACCEPTED Run-ID + owner production approval |
 | PRD -> R2 | PRD A/B/W + offline/API tests accepted; publish SAME tested artifacts |
 
-**Now:** documents/case plan ready. Runner + R2 BAT lock **NOT_IMPLEMENTED**; current BATs are not disabled by this document.
+**Now:** Latest DEV source promoted with owner manual sign-off (PROM-20261210-DEV-TST). Focused TST tests 11/11 PASS; API 22/22 PASS. Hosting/device acceptance pending; known sync limitations below. R2 guard remains NOT_IMPLEMENTED.
 
 [Runner/device/offline details](<Deployment Testing/README.md>) - [Deployment Tracker](<Deployment Tracker.md>) - [Previous definitions](<Deployment Testing/Previous Checklist.md>)
 
@@ -40,3 +40,12 @@ No deployment run is imported from DEV. Previous branch evidence remains in [.ai
 ### DOC-QA-V2-20261209-POS-TST
 
 2026-12-09: Owner requested short docs, exact-source promotion/R2 gates, reusable 40-case plan, A/B/W preflight and manual offline fallback. Definitions/docs updated only; no actual test/deployment/publication. Base Tst_v01@68f5dbed7b9b07daac9ee20ca96a91cf4f0661bf; commit SELF:DOC-QA-V2-20261209-POS-TST.
+
+
+### PROM-20261210-DEV-TST / 2026-12-10
+
+POS source 508e05c9a5e8d8c1f96e958953673f6f51555ea6; TST base 0db757a7627892f804d3026208ce7ed382ef2d6b; commit SELF:PROM-20261210-DEV-TST-POS. API source 5dd0bca2d9fb7c1960ee16c6ce754f2232210789; same batch. Owner explicitly reports manual DEV testing and approves immediate promotion; no exact automated DEV ACCEPTED run is invented.
+
+Target checks: **11/11** inventory/domain/dialog regression PASS; API **22/22** System Sync PASS; exact source parity PASS with TST config preserved. Analyzer: 0 errors, 1 existing warning, 145 infos. Full target A/B/W, offline, hosting/API/database and print acceptance remain **NOT_STARTED / WAITING_OUTPUT**; source push alone does not complete target testing.
+
+Open: financial bill soft-delete rejected by current API; print JSON fallback can remain local without a queued command. Preserve existing runs/results; retest these flows after a separate correction. See Deployment Tracker for scope, source binding and owner sign-off.

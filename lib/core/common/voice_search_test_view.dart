@@ -671,6 +671,7 @@ class _VoiceSearchTestViewState extends State<VoiceSearchTestView> {
                       ),
                       const SizedBox(height: 12),
                       DropdownButtonFormField<String>(
+                        isExpanded: true,
                         initialValue: _language,
                         decoration: const InputDecoration(
                           border: OutlineInputBorder(),

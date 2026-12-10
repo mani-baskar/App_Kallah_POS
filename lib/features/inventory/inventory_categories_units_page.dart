@@ -1770,6 +1770,7 @@ class _UnitDialogState extends State<_UnitDialog> {
             ),
             const SizedBox(height: 8),
             DropdownButtonFormField<int>(
+              isExpanded: true,
               initialValue: _precision,
               decoration: const InputDecoration(
                 labelText: 'Decimal precision (0–3)',

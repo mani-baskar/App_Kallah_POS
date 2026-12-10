@@ -323,6 +323,7 @@ class _AccessSecurityPageState extends State<AccessSecurityPage> {
                     ),
                     const SizedBox(height: 12),
                     DropdownButtonFormField<String>(
+                      isExpanded: true,
                       initialValue: targetRole,
                       decoration: const InputDecoration(
                         labelText: 'Target Role',
@@ -354,6 +355,7 @@ class _AccessSecurityPageState extends State<AccessSecurityPage> {
                     ),
                     const SizedBox(height: 10),
                     DropdownButtonFormField<int?>(
+                      isExpanded: true,
                       initialValue: targetUserId,
                       decoration: const InputDecoration(
                         labelText: 'Specific Staff Member (optional)',
@@ -1110,6 +1112,7 @@ class _AccessSecurityPageState extends State<AccessSecurityPage> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 DropdownButtonFormField<int>(
+                  isExpanded: true,
                   initialValue: _sessionPolicy.inactivityMinutes,
                   decoration: const InputDecoration(
                     labelText: 'Inactivity Lock Timeout',
@@ -1231,6 +1234,7 @@ class _AccessSecurityPageState extends State<AccessSecurityPage> {
             SizedBox(
               width: 220,
               child: DropdownButtonFormField<String>(
+                isExpanded: true,
                 initialValue: _auditEntityFilter,
                 decoration: const InputDecoration(
                   labelText: 'Category',

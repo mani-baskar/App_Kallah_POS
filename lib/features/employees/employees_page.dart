@@ -1917,6 +1917,7 @@ class _StaffProfileDialogState extends State<_StaffProfileDialog> {
             decoration: const InputDecoration(labelText: 'Phone'),
           ),
           DropdownButtonFormField<String>(
+            isExpanded: true,
             initialValue: _empType,
             decoration: const InputDecoration(labelText: 'Employment Type'),
             items: const [
@@ -2106,6 +2107,7 @@ class _QrPinPunchDialogState extends State<_QrPinPunchDialog> {
             },
           ),
           DropdownButtonFormField<String>(
+            isExpanded: true,
             initialValue: _kind,
             decoration: const InputDecoration(labelText: 'Punch Direction'),
             items: const [
@@ -2216,6 +2218,7 @@ class _LeaveDialogState extends State<_LeaveDialog> {
             },
           ),
           DropdownButtonFormField<String>(
+            isExpanded: true,
             initialValue: _kind,
             decoration: const InputDecoration(labelText: 'Leave Type'),
             items: const [
@@ -2323,6 +2326,7 @@ class _LeaveAccrualDialogState extends State<_LeaveAccrualDialog> {
             },
           ),
           DropdownButtonFormField<String>(
+            isExpanded: true,
             initialValue: _kind,
             decoration: const InputDecoration(labelText: 'Leave Bucket'),
             items: const [
@@ -2523,6 +2527,7 @@ class _SalaryDialogState extends State<_SalaryDialog> {
             },
           ),
           DropdownButtonFormField<String>(
+            isExpanded: true,
             initialValue: _kind,
             decoration: const InputDecoration(labelText: 'Component'),
             items: [
@@ -3408,6 +3413,7 @@ class _ExitClearanceDialogState extends State<_ExitClearanceDialog> {
             },
           ),
           DropdownButtonFormField<String>(
+            isExpanded: true,
             initialValue: _status,
             decoration: const InputDecoration(labelText: 'Clearance Status'),
             items: const [

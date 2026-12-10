@@ -892,6 +892,7 @@ class _PrintTestViewState extends State<PrintTestView> {
                       ),
                       const SizedBox(height: 12),
                       DropdownButtonFormField<String>(
+                        isExpanded: true,
                         initialValue: _documentType,
                         decoration: const InputDecoration(labelText: 'Sample document'),
                         items: const [

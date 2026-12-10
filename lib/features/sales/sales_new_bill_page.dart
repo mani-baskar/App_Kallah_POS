@@ -1021,7 +1021,7 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
   }
 
   Future<void> _browseCustomers() async {
-    final selected = await showDialog<(int, String)>(
+    final selected = await showDialog<(int, String, bool)>(
       context: context,
       builder: (_) => _CustomerSearchDialog(
         customers: widget.snapshot.customers,
@@ -1029,7 +1029,14 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
       ),
     );
     if (selected != null && mounted) {
-      await _selectCustomer(selected.$1, selected.$2);
+      await _selectCustomer(
+        selected.$1,
+        selected.$2,
+        newlyCreated: selected.$3,
+      );
+      if (selected.$3) {
+        AppDataProvider.shared.notifyCatalogChanged();
+      }
     }
   }
 
@@ -1121,8 +1128,9 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
 
     var effectiveCustomerId = _customerId;
     var effectiveCustomerName = _customerName;
+    var createdCustomerDuringCheckout = false;
     if (mode == 'CREDIT' && effectiveCustomerId == null) {
-      final picked = await showDialog<(int, String)>(
+      final picked = await showDialog<(int, String, bool)>(
         context: context,
         builder: (_) => _CustomerSearchDialog(
           customers: widget.snapshot.customers,
@@ -1131,7 +1139,12 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
         ),
       );
       if (!mounted || picked == null) return;
-      await _selectCustomer(picked.$1, picked.$2);
+      createdCustomerDuringCheckout = picked.$3;
+      await _selectCustomer(
+        picked.$1,
+        picked.$2,
+        newlyCreated: picked.$3,
+      );
       if (!mounted || _customerPricingError != null) return;
       effectiveCustomerId = picked.$1;
       effectiveCustomerName = picked.$2;
@@ -1212,9 +1225,11 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
         }
       }
 
-      // Auto-print posted Cash / UPI / Credit bill when toggle is ON.
+      // Auto-print posted Cash / UPI / Credit bill when toggle is ON,
+      // plus per-category counter slips for items with Auto-Print Slip ON.
       BillPrintOutcome? printOutcome;
-      if (post && _printerSettings.autoPrintOnSave) {
+      BillCategorySlipOutcome? slipOutcome;
+      if (post) {
         var billCode = SalesService.shortBillCode({
           'sale_id': saleId,
           'status': 'POSTED',
@@ -1255,13 +1270,59 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
         } catch (_) {}
 
         final savedLines = await widget.service.billLines(saleId);
-        printItems.clear();
-        for (final row in savedLines) {
-          printItems.add(ReceiptLineItem(name: row['item_name_snapshot'] as String,
-            regionalNamesSnapshot: row['regional_names_snapshot_json'] as String?,
-            qty: SalesService.qty(SalesService.integer(row['qty_milli'])),
-            rate: SalesService.money(SalesService.integer(row['unit_price_paise'])),
-            amount: SalesService.money(SalesService.integer(row['line_total_paise']))));
+        final slipItems = <BillSlipItem>[];
+        if (savedLines.isNotEmpty) {
+          printItems.clear();
+          final itemIds = savedLines
+              .map((r) => SalesService.integer(r['item_id']))
+              .where((id) => id > 0)
+              .toSet()
+              .toList();
+          final uidByItemId = <int, String>{};
+          if (itemIds.isNotEmpty) {
+            try {
+              final db = await widget.service.database.open();
+              final placeholders = List.filled(itemIds.length, '?').join(',');
+              final itemRows = await db.rawQuery(
+                'SELECT item_id, item_uid FROM mst_items WHERE item_id IN ($placeholders)',
+                itemIds,
+              );
+              for (final ir in itemRows) {
+                uidByItemId[SalesService.integer(ir['item_id'])] =
+                    '${ir['item_uid'] ?? ''}';
+              }
+            } catch (_) {}
+          }
+          for (final row in savedLines) {
+            final itemId = SalesService.integer(row['item_id']);
+            final qtyText = SalesService.qty(SalesService.integer(row['qty_milli']));
+            final unitP = SalesService.integer(row['unit_price_paise']);
+            final lineP = SalesService.integer(row['line_total_paise']);
+            printItems.add(
+              ReceiptLineItem(
+                name: row['item_name_snapshot'] as String,
+                regionalNamesSnapshot:
+                    row['regional_names_snapshot_json'] as String?,
+                qty: qtyText,
+                rate: SalesService.money(unitP),
+                amount: SalesService.money(lineP),
+              ),
+            );
+            final itemUid = uidByItemId[itemId] ?? '';
+            if (itemUid.isNotEmpty) {
+              slipItems.add(
+                BillSlipItem(
+                  itemUid: itemUid,
+                  name: row['item_name_snapshot'] as String,
+                  regionalNamesSnapshot:
+                      row['regional_names_snapshot_json'] as String?,
+                  qty: qtyText,
+                  ratePaise: unitP,
+                  amountPaise: lineP,
+                ),
+              );
+            }
+          }
         }
 
         final modeLabel = switch (mode) {
@@ -1273,21 +1334,36 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
         final customerName =
             (effectiveCustomerName ?? _customers[effectiveCustomerId] ?? '')
                 .trim();
-        printOutcome = await BillPrinterConfig.printBill(
+
+        if (_printerSettings.autoPrintOnSave) {
+          printOutcome = await BillPrinterConfig.printBill(
+            database: widget.service.database,
+            fallbackBranchName: widget.snapshot.policy.branchName,
+            fallbackBranchCode: widget.snapshot.policy.branchCode,
+            request: BillPrintRequest(
+              billCode: billCode,
+              paymentModeLabel: modeLabel,
+              timestampMs: savedTimestampMs,
+              items: printItems,
+              subtotalPaise: savedSubPaise,
+              discountPaise: savedDiscPaise,
+              taxPaise: savedTaxPaise,
+              totalPaise: savedTotalPaise,
+              customerName: customerName.isEmpty ? null : customerName,
+            ),
+            authorize: () async {},
+          );
+        }
+
+        slipOutcome = await BillPrinterConfig.printCategorySlips(
           database: widget.service.database,
+          billCode: billCode,
+          paymentModeLabel: modeLabel,
+          timestampMs: savedTimestampMs,
+          items: slipItems,
+          customerName: customerName.isEmpty ? null : customerName,
           fallbackBranchName: widget.snapshot.policy.branchName,
           fallbackBranchCode: widget.snapshot.policy.branchCode,
-          request: BillPrintRequest(
-            billCode: billCode,
-            paymentModeLabel: modeLabel,
-            timestampMs: savedTimestampMs,
-            items: printItems,
-            subtotalPaise: savedSubPaise,
-            discountPaise: savedDiscPaise,
-            taxPaise: savedTaxPaise,
-            totalPaise: savedTotalPaise,
-            customerName: customerName.isEmpty ? null : customerName,
-          ),
           authorize: () async {},
         );
       }
@@ -1304,15 +1380,30 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
         _ =>
           'Credit bill #$saleId posted${customerLabel.isEmpty ? '' : ' to $customerLabel'} (${SalesService.money(total)}).',
       };
-      final summary = printOutcome == null
-          ? baseSummary
-          : printOutcome.submitted
-          ? '$baseSummary Printed to ${printOutcome.printerName}.'
-          : '$baseSummary Print failed: ${printOutcome.error ?? 'cancelled'}.';
+      final parts = <String>[baseSummary];
+      if (printOutcome != null) {
+        parts.add(
+          printOutcome.submitted
+              ? 'Printed to ${printOutcome.printerName}.'
+              : 'Print failed: ${printOutcome.error ?? 'cancelled'}.',
+        );
+      }
+      if (slipOutcome != null &&
+          (slipOutcome.slipsPrinted > 0 || slipOutcome.error != null)) {
+        parts.add(
+          slipOutcome.error != null
+              ? 'Counter slip failed: ${slipOutcome.error}.'
+              : '${slipOutcome.slipsPrinted} counter slip(s): ${slipOutcome.categories.join(', ')}.',
+        );
+      }
+      final summary = parts.join(' ');
       if (widget.draftSaleId == null) {
         setState(_resetCartInPlace);
       }
       _showStatusBanner(summary);
+      if (createdCustomerDuringCheckout) {
+        AppDataProvider.shared.notifyCatalogChanged();
+      }
       widget.onSaved();
     } catch (error) {
       if (mounted) {
@@ -4128,8 +4219,7 @@ class _CustomerSearchDialogState extends State<_CustomerSearchDialog> {
       builder: (_) => _QuickNewCustomerDialog(service: widget.service),
     );
     if (created != null && mounted) {
-      AppDataProvider.shared.notifyCatalogChanged();
-      Navigator.pop(context, created);
+      Navigator.pop(context, (created.$1, created.$2, true));
     }
   }
 
@@ -4201,7 +4291,7 @@ class _CustomerSearchDialogState extends State<_CustomerSearchDialog> {
                           dense: true,
                           title: Text(name),
                           subtitle: phone.isEmpty ? null : Text(phone),
-                          onTap: () => Navigator.pop(ctx, (id, name)),
+                          onTap: () => Navigator.pop(ctx, (id, name, false)),
                         );
                       },
                     ),

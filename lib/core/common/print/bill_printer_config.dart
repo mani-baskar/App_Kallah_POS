@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../database/app_database.dart';
 import '../../config/app_environment.dart';
+import '../feature_json_store.dart';
 import '../image_process/image_process_engine.dart';
 import '../sync/sync_policy.dart';
 import 'print_engine.dart';
@@ -555,4 +556,143 @@ abstract final class BillPrinterConfig {
       );
     }
   }
+
+  /// Groups bill items marked with `autoPrint = true` by Print Category and
+  /// prints + auto-cuts one separate counter slip per category.
+  /// Items with `autoPrint = false` (default) are excluded.
+  static Future<BillCategorySlipOutcome> printCategorySlips({
+    required AppDatabase database,
+    required String billCode,
+    required String paymentModeLabel,
+    required int timestampMs,
+    required List<BillSlipItem> items,
+    required OutputAuthorization authorize,
+    String? customerName,
+    String? fallbackBranchName,
+    String? fallbackBranchCode,
+  }) async {
+    if (items.isEmpty) {
+      return const BillCategorySlipOutcome(slipsPrinted: 0, categories: []);
+    }
+    final config = await PrintCategoryStore.load(database);
+    final grouped = <String, List<BillSlipItem>>{};
+    for (final item in items) {
+      final rule = config.ruleFor(item.itemUid);
+      if (!rule.autoPrint) continue;
+      final catId = rule.categoryId ??
+          (config.categories.isNotEmpty ? config.categories.first.id : 'default');
+      grouped.putIfAbsent(catId, () => <BillSlipItem>[]).add(item);
+    }
+    if (grouped.isEmpty) {
+      return const BillCategorySlipOutcome(slipsPrinted: 0, categories: []);
+    }
+
+    final settings = await load(database: database);
+    final layout = settings.activeLayout.isThermal
+        ? settings.activeLayout
+        : PrinterLayout.thermal80;
+    final installed = await PrinterDeviceDiscovery.installedPrinters();
+    final baseProfile = PrinterService.resolve(
+      layout: layout,
+      defaults: settings.profiles,
+      installed: installed,
+    );
+    // Counter slips always auto-cut between print categories.
+    final profile = baseProfile.copyWith(autoCut: true);
+
+    final header = await resolveBusinessHeader(
+      database,
+      fallbackBranchName: fallbackBranchName,
+      fallbackBranchCode: fallbackBranchCode,
+    );
+    final sym = header.currencySymbol;
+    final dateText = _formatTimestamp(timestampMs);
+    final printedNames = <String>[];
+
+    try {
+      for (final entry in grouped.entries) {
+        final catName = config.categoryById(entry.key)?.name ?? entry.key;
+        var catTotalPaise = 0;
+        final receiptItems = <ReceiptLineItem>[];
+        for (final item in entry.value) {
+          catTotalPaise += item.amountPaise;
+          receiptItems.add(
+            ReceiptLineItem(
+              name: item.name,
+              regionalNamesSnapshot: item.regionalNamesSnapshot,
+              qty: item.qty,
+              rate: _formatMoney(item.ratePaise, sym),
+              amount: _formatMoney(item.amountPaise, sym),
+            ),
+          );
+        }
+        final bytes = await PrintEngine.receiptPdf(
+          shopName: catName,
+          branding: header.branding,
+          subtitle: header.businessName,
+          invoiceNo: billCode,
+          dateTimeText: dateText,
+          customerName: customerName,
+          paymentMode: paymentModeLabel,
+          items: receiptItems,
+          subtotalText: _formatMoney(catTotalPaise, sym),
+          taxText: '',
+          grandTotalText: _formatMoney(catTotalPaise, sym),
+          footerNote: 'Counter Slip · $catName',
+          preset: layout.legacyPreset ?? PrintPaperPreset.thermal80,
+          customFormat: layout == PrinterLayout.thermal102
+              ? layout.format
+              : null,
+        );
+        final ok = await PrinterService.submit(
+          layout: layout,
+          profile: profile,
+          bytes: bytes,
+          name: 'Slip_${billCode}_${entry.key}',
+          authorize: authorize,
+        );
+        if (ok) printedNames.add(catName);
+      }
+      return BillCategorySlipOutcome(
+        slipsPrinted: printedNames.length,
+        categories: printedNames,
+      );
+    } catch (error) {
+      return BillCategorySlipOutcome(
+        slipsPrinted: printedNames.length,
+        categories: printedNames,
+        error: error is StateError ? error.message.toString() : '$error',
+      );
+    }
+  }
+}
+
+class BillSlipItem {
+  const BillSlipItem({
+    required this.itemUid,
+    required this.name,
+    required this.qty,
+    required this.ratePaise,
+    required this.amountPaise,
+    this.regionalNamesSnapshot,
+  });
+
+  final String itemUid;
+  final String name;
+  final String qty;
+  final int ratePaise;
+  final int amountPaise;
+  final String? regionalNamesSnapshot;
+}
+
+class BillCategorySlipOutcome {
+  const BillCategorySlipOutcome({
+    required this.slipsPrinted,
+    required this.categories,
+    this.error,
+  });
+
+  final int slipsPrinted;
+  final List<String> categories;
+  final String? error;
 }

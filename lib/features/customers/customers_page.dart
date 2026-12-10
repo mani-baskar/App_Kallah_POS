@@ -1915,6 +1915,7 @@ class _GroupDialogState extends State<_GroupDialog> {
           ),
           const SizedBox(height: 8),
           DropdownButtonFormField<String>(
+            isExpanded: true,
             initialValue: _type,
             decoration: const InputDecoration(labelText: 'Classification'),
             items: [
@@ -2408,6 +2409,7 @@ class _ConsentDialogState extends State<_ConsentDialog> {
           ),
           const SizedBox(height: 8),
           DropdownButtonFormField<String>(
+            isExpanded: true,
             initialValue: _channel,
             decoration: const InputDecoration(labelText: 'Channel'),
             items: const [
@@ -2609,6 +2611,7 @@ class _InteractionDialogState extends State<_InteractionDialog> {
         ),
         if (!widget.feedback)
           DropdownButtonFormField<String>(
+            isExpanded: true,
             initialValue: _kind,
             decoration: const InputDecoration(labelText: 'Channel'),
             items: const [
@@ -2623,6 +2626,7 @@ class _InteractionDialogState extends State<_InteractionDialog> {
           )
         else
           DropdownButtonFormField<int>(
+            isExpanded: true,
             initialValue: _rating,
             decoration: const InputDecoration(labelText: 'Rating (1–5)'),
             items: [
@@ -2732,6 +2736,7 @@ class _ComplaintDialogState extends State<_ComplaintDialog> {
           ),
           const SizedBox(height: 8),
           DropdownButtonFormField<String>(
+            isExpanded: true,
             initialValue: _severity,
             decoration: const InputDecoration(labelText: 'Severity'),
             items: const [

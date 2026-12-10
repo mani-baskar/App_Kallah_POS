@@ -2522,6 +2522,7 @@ class _OpenRegisterDialogState extends State<_OpenRegisterDialog> {
         children: [
           if (widget.data.policy.can(CashFunctionKeys.multipleDrawers))
             DropdownButtonFormField<String>(
+              isExpanded: true,
               initialValue: _drawerName,
               decoration: const InputDecoration(labelText: 'Cash Drawer'),
               items: [
@@ -3046,6 +3047,7 @@ class _AssignCashierDialogState extends State<_AssignCashierDialog> {
       children: [
         if (widget.staff.isNotEmpty)
           DropdownButtonFormField<String>(
+            isExpanded: true,
             initialValue: '${widget.staff.first['display_name']}',
             decoration: const InputDecoration(labelText: 'Select Staff'),
             items: [
