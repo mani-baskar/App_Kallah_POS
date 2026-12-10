@@ -15,7 +15,7 @@
 | TST -> PRD | Exact TST candidate ACCEPTED Run-ID + owner production approval |
 | PRD -> R2 | PRD A/B/W + offline/API tests accepted; publish SAME tested artifacts |
 
-**Now:** Latest DEV source promoted with owner manual sign-off (PROM-20261210-DEV-TST). Focused TST tests 11/11 PASS; API 22/22 PASS. Hosting/device acceptance pending; known sync limitations below. R2 guard remains NOT_IMPLEMENTED.
+**Now:** TST phone/tablet online bill recovery and reverse Cash bill delivery verified (LIVE-TST-20261210-SYNC-01); both queues show zero pending/unresolved. Full A/B/W baseline, hosting canonical proof and acceptance remain pending; known source sync limitations below remain open.
 
 [Runner/device/offline details](<Deployment Testing/README.md>) - [Deployment Tracker](<Deployment Tracker.md>) - [Previous definitions](<Deployment Testing/Previous Checklist.md>)
 
@@ -52,3 +52,10 @@ Open: financial bill soft-delete rejected by current API; print JSON fallback ca
 
 
 | PROM-20261210-DEV-TST hosting checkpoint / 2026-12-10 | POS 1f2f298e7010718161b6bd8ca5bc101f0a459048; deployed API e2d7a87e32f766fcbf39daa1458a5f84c5dd7851 | Owner cPanel: staging 34/34 + API/DB/R2 smoke PASS; common verifier JSON parse FAIL during unsupported-method check (actual HTTP status unknown); wrapper isolation checks not reached | Full hosting verification WAITING_OUTPUT; schema/device acceptance BLOCKED. Evidence attachment 49b5bd0d-aafd-42e9-aa49-08960c2a57ed; API TST Deployment Tracker has details. No TST devices tested by this checkpoint. |
+
+
+### LIVE-TST-20261210-SYNC-01 - targeted online recovery
+
+- Observed failure: tablet had no connected Wi-Fi/IP/default network; phone BA0001 was absent. Reconnected via cold boot; 2 GB runtime allocation reduced severe PC memory pressure. Existing activation/data retained.
+- Peer delivery PASS: phone BA0001 (50.00) recovered automatically; one new tablet Cash test bill BC0002 (25.00) reached phone automatically. Both histories show both bills; exact UID/line/payment hashes match once; 8 bills per device; pending/unresolved 0, no sync hold.
+- Scope: two installed TST Android 1.3.9+15 apps, same branch, different devices, /tst API. No app/API runtime patch, build, DB migration or hosting command. Full case/canonical DB/Windows/offline acceptance NOT_RUN/NOT_VERIFIED; this is not an ACCEPTED 40-case run. Details and APK hashes: .ai/PROJECT_CONTEXT.md.
