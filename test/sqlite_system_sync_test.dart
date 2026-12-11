@@ -98,6 +98,34 @@ Future<AppDatabase> _createDatabase(Directory folder, {int? userId}) async {
   return db;
 }
 
+class _RecordRecheckReplica extends HttpBusinessReplica {
+  _RecordRecheckReplica(BackendTransport transport)
+    : super(
+        transport: transport, proof: (_, __, ___) async => {},
+        installation: 'installation', epoch: 'epoch-1', filterVersion: 1,
+        appliers: {'sales_document': (_, __, ___) async {}},
+        pages: const {}, byteLimit: 10000,
+        verifySnapshot: (_, __, ___, ____, _____) async => throw UnimplementedError(),
+      );
+
+  final replayed = <String>[];
+  int comparisons = 0;
+
+  @override
+  Future<CommandReceipt> push(ActivationSession session, Map<String, Object?> row) async {
+    replayed.add(row['record_uid'] as String);
+    return (operation: replayed.last, hash: row['request_hash'] as String, status: 'APPLIED');
+  }
+
+  @override
+  Future<Map<String, Object?>> verifyRecord(
+    ActivationSession session, String domain, String uid, Object local,
+  ) async {
+    comparisons++;
+    return replayed.isEmpty ? {'status': 'missing', 'revision': 0} : {'status': 'match'};
+  }
+}
+
 class _TestReplica implements BusinessReplica {
   @override
   final installation = 'installation';
@@ -365,6 +393,70 @@ void main() {
       await expectLater(validate(), throwsStateError);
     },
   );
+
+  test('Targeted outbox push leaves other records queued', () async {
+    final folder = Directory.systemTemp.createTempSync('kallah_record_push_');
+    final database = await _createDatabase(folder);
+    addTearDown(() async {
+      await database.close();
+      folder.deleteSync(recursive: true);
+    });
+    final db = await database.open();
+    final branch = (await db.query('org_branches')).single['branch_id'] as int;
+    for (final (seq, uid) in [(1, 'other'), (2, 'selected'), (3, 'linked-payment')]) {
+      await db.insert('syn_replica_commands', {
+        'branch_id': branch,
+        'record_uid': 'operation-$uid',
+        'installation_uid': 'installation',
+        'local_seq': seq,
+        'aggregate_kind': 'sales_document',
+        'aggregate_uid': uid,
+        'base_revision': 0,
+        'actor_uid': '101',
+        'policy_revision': 'policy',
+        'function_key': 'sales.billing.post_bill',
+        'command_body': '{}',
+        'request_hash': KallahCrypto.sha256Hex(utf8.encode('{}')),
+        'state': 'PENDING',
+        'modified_at_ms': seq,
+      });
+    }
+    final replica = _SalesReceiptReplica()..lostReceipt = false;
+    final engine = BusinessTransactionEngine(
+      database,
+      () async => ActivationSession(
+        username: 'fixture', licenseKey: 'fixture', deviceKey: 'fixture',
+        databaseKey: 'fixture', tenantUid: 'test-tenant', branchUid: 'test-branch',
+        deviceUid: '42', accessToken: 'fixture',
+        expiresAt: DateTime.now().add(const Duration(days: 1)),
+      ),
+      replica: replica,
+    );
+    expect(await engine.run(
+      active: () => true, push: true, record: (domain: 'sales_document', uid: 'selected'),
+      relatedUids: {'linked-payment'},
+    ), isTrue);
+    expect(replica.sent, ['operation-selected', 'operation-linked-payment']);
+    final rows = await db.query('syn_replica_commands', orderBy: 'local_seq');
+    expect(rows.map((row) => row['state']), ['PENDING', 'APPLIED', 'APPLIED']);
+
+    final transport = BackendTransport();
+    addTearDown(transport.close);
+    final recheck = _RecordRecheckReplica(transport);
+    final recovery = BusinessTransactionEngine(database, engine.sessionProvider, replica: recheck);
+    expect(await recovery.syncRecord(
+      domain: 'sales_document', uid: 'selected',
+      capture: (_) async => <Object>[], active: () => true,
+      enabledDomains: {'sales_document'},
+    ), 'Verified with hosting');
+    expect(recheck.replayed, ['operation-selected']);
+    expect(recheck.comparisons, 2);
+    expect(
+      (await db.query('syn_replica_commands', orderBy: 'local_seq'))
+          .map((row) => row['state']),
+      ['PENDING', 'APPLIED', 'APPLIED'],
+    );
+  });
 
   test('APPLIED graph receipts clear only unchanged owned bill rows', () async {
     final folder = Directory.systemTemp.createTempSync('kallah_bill_ack_');

@@ -12,6 +12,57 @@ export 'scrolling/vertical_scroll.dart';
 export 'sub_module_navigation.dart';
 export 'vertical_gallery.dart';
 
+/// A cloud action confirms only the record that the user selected.
+class RecordSyncButton extends StatefulWidget {
+  const RecordSyncButton({super.key, required this.sync, this.compact = false});
+
+  final Future<String> Function() sync;
+  final bool compact;
+
+  @override
+  State<RecordSyncButton> createState() => _RecordSyncButtonState();
+}
+
+class _RecordSyncButtonState extends State<RecordSyncButton> {
+  bool _checking = false;
+
+  Future<void> _check() async {
+    setState(() => _checking = true);
+    try {
+      final message = await widget.sync();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(message)));
+    } finally {
+      if (mounted) setState(() => _checking = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final icon = _checking
+        ? const SizedBox.square(
+            dimension: 18,
+            child: CircularProgressIndicator(strokeWidth: 2),
+          )
+        : const Icon(Icons.cloud_sync_outlined, size: 20);
+    final action = _checking ? null : _check;
+    if (widget.compact) {
+      return IconButton(
+        tooltip: 'Check this record with hosting',
+        icon: icon,
+        visualDensity: VisualDensity.compact,
+        onPressed: action,
+      );
+    }
+    return OutlinedButton.icon(
+      onPressed: action,
+      icon: icon,
+      label: Text(_checking ? 'Checking…' : 'Sync this record'),
+    );
+  }
+}
+
 /// Compact overview metrics sized from their local viewport, not an aspect ratio.
 class UiOverviewGrid extends StatelessWidget {
   const UiOverviewGrid({super.key, required this.children});

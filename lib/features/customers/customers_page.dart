@@ -474,6 +474,8 @@ class _CustomersPageState extends State<CustomersPage> {
               _detailRow('Loyalty Balance', '$pts pts'),
               _detailRow('Posted Visits', '$visits'),
               _detailRow('Comm. Consent', consent),
+              if (widget.controller != null && c['branch_id'] == p.branchId)
+                RecordSyncButton(sync: () => _service.syncCustomer(uid)),
               if (p.can(CustomersFunctionKeys.customerPreferences))
                 _detailRow('Preferences', pref.isEmpty ? 'Not set' : pref),
               const SizedBox(height: 12),
@@ -875,14 +877,23 @@ class _CustomersPageState extends State<CustomersPage> {
                           '${pts > 0 ? ' · $pts pts' : ''}',
                         ),
                         isThreeLine: grps.isNotEmpty,
-                        trailing:
-                            p.can(CustomersFunctionKeys.addCustomer) &&
-                                c['branch_id'] == p.branchId
-                            ? IconButton(
+                        trailing: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (p.can(CustomersFunctionKeys.addCustomer) &&
+                                c['branch_id'] == p.branchId)
+                              IconButton(
                                 icon: const Icon(Icons.edit_outlined),
                                 onPressed: () => _openCustomerDialog(c),
-                              )
-                            : const Icon(Icons.chevron_right_rounded),
+                              ),
+                            if (widget.controller != null &&
+                                c['branch_id'] == p.branchId)
+                              RecordSyncButton(
+                                compact: true,
+                                sync: () => _service.syncCustomer(uid),
+                              ),
+                          ],
+                        ),
                       ),
                     );
                   },

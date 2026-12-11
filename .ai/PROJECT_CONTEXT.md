@@ -1,3 +1,9 @@
+## 2026-12-11 - DEV record cloud sync
+
+Bill History, Held Bills and the Customer Directory expose a record cloud action. Bill and customer details have Sync this record. Employee access follows the existing signed session and domain permission. The action serializes with background sync, sends only the selected aggregate and its linked payment commands, and compares saved data against canonical hosting rows through DEV API 86d080a. It can replay original acknowledged commands when hosting is behind and verify again, or apply a single consecutive canonical server revision when no local work is unresolved. It does not reconstruct financial data when the original commands or trustworthy canonical evidence are missing.
+
+DEV verification: 62 POS sales/SQLite tests and 13 API financial tests passed. Coverage includes selected bill and linked payment isolation, replay with matching receipts, stale/missing physical rows, and branch isolation. The initial UI scope is sales and customer masters. Live DEV acceptance needs the deployed API and a matching app build.
+
 
 ## 2026-12-06 — Cash Handling Overview UI Redesign
 

@@ -1772,12 +1772,22 @@ class SalesService {
     whereArgs: [policy.branchId, uid],
   );
 
+  Future<String> syncBill(String uid) async {
+    final engine = controller;
+    if (engine == null) return 'Hosting sync is unavailable.';
+    return engine.syncRecord('sales_document', uid, (txn) async {
+      final policy = await foundation.loadPolicyInTransaction(txn);
+      return _captureSaleGraph(txn, policy, saleUid: uid, includeCreatedTerms: true);
+    });
+  }
+
   Future<List<Map<String, Object?>>> _captureSaleGraph(
     Transaction txn,
     ModulePolicySnapshot policy, {
     String? saleUid,
     int? saleId,
     String? paymentUid,
+    bool includeCreatedTerms = false,
   }) async {
     final branch = policy.branchId;
     if (paymentUid != null) {
@@ -1820,6 +1830,13 @@ class SalesService {
     // Parent first, then complete saved lines/payment evidence and their
     // immutable stock/receivable legs. Tombstoned draft lines stay explicit.
     return [
+      if (includeCreatedTerms && sale['customer_id'] != null && sale['posted_at_ms'] != null)
+        ...await read(
+          'mst_party_terms',
+          "branch_id=? AND side='CUSTOMER' AND valid_from_ms=? "
+              "AND party_uid IN (SELECT party_uid FROM mst_parties WHERE party_id=?)",
+          [branch, sale['posted_at_ms'], sale['customer_id']],
+        ),
       ...await read(
         'fin_cash_sessions',
         'branch_id=? AND cash_session_id IN (SELECT cash_session_id '

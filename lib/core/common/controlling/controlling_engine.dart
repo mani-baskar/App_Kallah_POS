@@ -121,6 +121,7 @@ class ControllingEngine {
   bool _active = false, _disposed = false, _checkingNetwork = false;
   int _generation = 0;
   Future<void>? _cycle;
+  bool _recordSyncInProgress = false;
   Future<void>? _mediaCycle;
   DateTime? _lastMediaSync;
   String? _interfaces, _page;
@@ -335,6 +336,7 @@ class ControllingEngine {
   void _startDrain() {
     if (!_active ||
         _disposed ||
+        _recordSyncInProgress ||
         _cycle != null ||
         _retry?.isActive == true ||
         _pending.isEmpty) {
@@ -344,6 +346,64 @@ class ControllingEngine {
       _cycle = null;
       _startDrain();
     });
+  }
+
+  Future<String> syncRecord(
+    String domain,
+    String uid,
+    Future<Object> Function(Transaction) capture,
+  ) async {
+    if (!_active || _disposed) return 'Sync is paused. Open the app and retry.';
+    if (_recordSyncInProgress)
+      return 'Another record is being checked. Try again shortly.';
+    _recordSyncInProgress = true;
+    final generation = _generation;
+    bool active() => _active && !_disposed && generation == _generation;
+    try {
+      await _cycle;
+      if (!active()) return 'Sync paused. Your data is saved.';
+      final replica = _business.replica;
+      await infrastructure.checkCompatibility(negotiation: true);
+      if (replica is HttpBusinessReplica &&
+          infrastructure.capabilityStatus == 'compatible') {
+        final epoch = infrastructure.serverEpoch;
+        if (epoch != null && epoch.isNotEmpty) replica.adoptEpoch(epoch);
+      }
+      if (!active()) return 'Sync paused. Your data is saved.';
+      if (!infrastructure.businessWrites ||
+          replica == null ||
+          replica.epoch != infrastructure.serverEpoch ||
+          replica.filterVersion != infrastructure.serverFilter ||
+          replica.installation != infrastructure.serverInstallation) {
+        return 'Hosting sync is unavailable. Your data is saved.';
+      }
+      return await _business.syncRecord(
+        domain: domain,
+        uid: uid,
+        capture: capture,
+        active: active,
+        enabledDomains: infrastructure.serverDomains,
+      );
+    } on BackendHttpError catch (error) {
+      return switch (error.status) {
+        404 => 'Hosting record check is unavailable. Your data is saved.',
+        409 => 'Hosting could not apply this record. Your data is saved and needs review.',
+        _ =>
+          'Hosting sync is unavailable (${error.status}). Your data is saved.',
+      };
+    } on TimeoutException {
+      return 'Hosting did not respond. Your data is saved. Try again when online.';
+    } catch (error) {
+      developer.log(
+        'Record sync did not finish',
+        name: 'Kallah.Sync',
+        error: error.runtimeType,
+      );
+      return 'Record verification could not finish. Your data is saved.';
+    } finally {
+      _recordSyncInProgress = false;
+      _startDrain();
+    }
   }
 
   Future<bool> _runBusiness({
