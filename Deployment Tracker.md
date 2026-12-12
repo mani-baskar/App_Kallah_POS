@@ -139,3 +139,8 @@ Owner requested customer and supplier business name/address promotion to TST fir
 15 runtime/test paths match DEV ignoring line endings. Changes add optional business name/address to customer and supplier forms, include them on sales receipts/PDF/share and purchase invoices, and preserve synced profile metadata through the existing party model. Reprints read the saved linked profile at print time. No database migration or dependency change.
 
 45 targeted POS tests passed on TST and 38 isolated API sync tests passed on TST. Existing TST devtools_options.yaml is an unrelated untracked file. Hosting deployment, customer/supplier peer sync, physical prints and owner acceptance remain WAITING_OUTPUT. Verify add and edit for both party types, view the same details on a second TST device, and print a sales/purchase invoice before PRD promotion.
+
+
+### PROM-20261212-BILLING - hosting checkpoint
+
+Owner cPanel output confirms Test_v01@4b30f2311797c346ee59060bd7bf7a0eda207271 deployed via the existing gateway mechanism. 34 staging tests, local API/DB/R2 smoke and direct/common TST health passed. An independent TST public health probe also passed. Final common verification still fails while parsing a non-JSON PRD unsupported-method response. That check remains open. No SQL was required. POS Tst_v01@a9c2993fc32a65155248eaf85f12b806eeb702eb debug APK compiled successfully, with com.dnatechy.kallahpos.tst and ARM64/x86_64 verified. APK SHA256 2891a0da700a9ac9aa970138ae129dea9db4559d30b0b97c2b5f4ee08cc41809. Customer/supplier peer sync, print and owner acceptance on this TST build await device results before PRD promotion.
