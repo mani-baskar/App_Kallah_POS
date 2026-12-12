@@ -1672,6 +1672,67 @@ void main() {
   );
 
   test(
+    'Backend conflict diagnostics retain safe API fields without raw replies',
+    () async {
+      final session = ActivationSession(
+        username: 'fixture',
+        licenseKey: 'fixture',
+        deviceKey: 'fixture',
+        databaseKey: 'fixture',
+        tenantUid: 'tenant',
+        branchUid: 'branch',
+        deviceUid: '42',
+        accessToken: 'fixture',
+        expiresAt: DateTime.now().add(const Duration(days: 1)),
+      );
+      final transport = BackendTransport(
+        client: MockClient(
+          (_) async => http.Response(
+            jsonEncode({
+              'success': false,
+              'error': {
+                'code': 'SYNC_V2_CANONICAL_PROJECTION_REQUIRED',
+                'message': 'Missing product identity',
+                'details': {'private': 'omit'},
+              },
+              'request_id': 'req-123',
+              'data': {'private': 'omit'},
+            }),
+            409,
+          ),
+        ),
+      );
+      addTearDown(transport.close);
+      await expectLater(
+        transport.exchange(session, 'POST', '/api/v1/sync/v2/commands'),
+        throwsA(
+          isA<BackendHttpError>()
+              .having((e) => e.status, 'status', 409)
+              .having(
+                (e) => e.code,
+                'code',
+                'SYNC_V2_CANONICAL_PROJECTION_REQUIRED',
+              )
+              .having((e) => e.message, 'message', 'Missing product identity')
+              .having((e) => e.requestId, 'request ID', 'req-123'),
+        ),
+      );
+      for (final body in [
+        '<html>provider error</html>',
+        '{}',
+        '{"success":false,"error":{"code":"invalid code","message":"omit"}}',
+        '{"success":true,"error":{"code":"BAD","message":"omit"}}',
+      ]) {
+        final error = BackendHttpError.fromResponse(409, utf8.encode(body));
+        expect(error.status, 409);
+        expect(error.code, isNull);
+        expect(error.message, isNull);
+        expect(error.requestId, isNull);
+      }
+    },
+  );
+
+  test(
     'Backend transport stops repeated auth rejection and rejects changed scope',
     () async {
       final session = ActivationSession(

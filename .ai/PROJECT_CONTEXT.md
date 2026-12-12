@@ -1,3 +1,7 @@
+## 2026-12-12 - Preserve hosting sync conflict diagnostics (DEV only)
+
+PRD owner reports BD0009 and BD0013 contained only http_409. Read-only hosting result: BD0009 has an APPLIED draft (base 0 -> revision 1, local_seq 47); BD0013 has no matching canonical document/receipt in the query. Exact failing server code cannot be recovered from those reports. BackendTransport discarded structured error envelopes, and Send error can override the displayed message. DEV now retains bounded structured API code/message/request ID in BackendHttpError; record diagnostics keep them in reason/diff so Send error retains the cause. Raw HTML, details and response data are omitted. Three focused Backend tests passed including 401 refresh/scope checks and malformed/non-JSON replies. No hosting/API/data change, build/install, promotion or pending-bill recovery verified.
+
 ## 2026-12-12 - Keep unchanged held bill lines on Release
 
 An unchanged held bill keeps its saved line UIDs during checkout, so posting no longer asks hosting to tombstone and recreate those lines. Payment, stock and credit still go through the existing atomic sale command. Edited held lines still require the existing host line soft-delete migration. Record checks report when current hosting verification is unavailable.

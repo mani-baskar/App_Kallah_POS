@@ -413,8 +413,14 @@ class ControllingEngine {
         'aggregate_kind': domain,
         'aggregate_uid': uid,
         'status': 'http_${error.status}',
-        'reason': 'http_${error.status}',
-        'message': '$msg ($error)',
+        'reason': error.code ?? 'http_${error.status}',
+        'message': msg,
+        'diff': {
+          'http_status': error.status,
+          if (error.code != null) 'server_code': error.code,
+          if (error.message != null) 'server_message': error.message,
+          if (error.requestId != null) 'request_id': error.requestId,
+        },
       };
       return msg;
     } on TimeoutException {
