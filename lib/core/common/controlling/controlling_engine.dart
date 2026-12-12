@@ -121,6 +121,7 @@ class ControllingEngine {
   bool _active = false, _disposed = false, _checkingNetwork = false;
   int _generation = 0;
   Future<void>? _cycle;
+  bool _recordSyncInProgress = false;
   Future<void>? _mediaCycle;
   DateTime? _lastMediaSync;
   String? _interfaces, _page;
@@ -335,6 +336,7 @@ class ControllingEngine {
   void _startDrain() {
     if (!_active ||
         _disposed ||
+        _recordSyncInProgress ||
         _cycle != null ||
         _retry?.isActive == true ||
         _pending.isEmpty) {
@@ -344,6 +346,155 @@ class ControllingEngine {
       _cycle = null;
       _startDrain();
     });
+  }
+
+  Future<String> syncRecord(
+    String domain,
+    String uid,
+    Future<Object> Function(Transaction) capture,
+  ) async {
+    if (!_active || _disposed) return 'Sync is paused. Open the app and retry.';
+    if (_recordSyncInProgress)
+      return 'Another record is being checked. Try again shortly.';
+    _recordSyncInProgress = true;
+    final generation = _generation;
+    bool active() => _active && !_disposed && generation == _generation;
+    try {
+      await _cycle;
+      if (!active()) return 'Sync paused. Your data is saved.';
+      final replica = _business.replica;
+      await infrastructure.checkCompatibility(negotiation: true);
+      if (replica is HttpBusinessReplica &&
+          infrastructure.capabilityStatus == 'compatible') {
+        final epoch = infrastructure.serverEpoch;
+        if (epoch != null && epoch.isNotEmpty) replica.adoptEpoch(epoch);
+      }
+      if (!active()) return 'Sync paused. Your data is saved.';
+      if (!infrastructure.businessWrites ||
+          replica == null ||
+          replica.epoch != infrastructure.serverEpoch ||
+          replica.filterVersion != infrastructure.serverFilter ||
+          replica.installation != infrastructure.serverInstallation) {
+        final reason = !infrastructure.businessWrites
+            ? 'business_writes_disabled'
+            : replica == null
+            ? 'replica_missing'
+            : replica.epoch != infrastructure.serverEpoch
+            ? 'epoch_mismatch'
+            : replica.filterVersion != infrastructure.serverFilter
+            ? 'filter_mismatch'
+            : 'installation_mismatch';
+        final msg =
+            'Could not verify this record with hosting now ($reason). Your data is saved.';
+        _business.lastRecordSyncIssue = {
+          'aggregate_kind': domain,
+          'aggregate_uid': uid,
+          'status': 'unavailable',
+          'reason': reason,
+          'message': msg,
+        };
+        return msg;
+      }
+      return await _business.syncRecord(
+        domain: domain,
+        uid: uid,
+        capture: capture,
+        active: active,
+        enabledDomains: infrastructure.serverDomains,
+      );
+    } on BackendHttpError catch (error) {
+      final msg = switch (error.status) {
+        404 => 'Hosting record check is unavailable. Your data is saved.',
+        409 => 'Hosting could not apply this record. Your data is saved and needs review.',
+        _ =>
+          'Hosting sync is unavailable (${error.status}). Your data is saved.',
+      };
+      _business.lastRecordSyncIssue = {
+        'aggregate_kind': domain,
+        'aggregate_uid': uid,
+        'status': 'http_${error.status}',
+        'reason': 'http_${error.status}',
+        'message': '$msg ($error)',
+      };
+      return msg;
+    } on TimeoutException {
+      const msg =
+          'Hosting did not respond. Your data is saved. Try again when online.';
+      _business.lastRecordSyncIssue = {
+        'aggregate_kind': domain,
+        'aggregate_uid': uid,
+        'status': 'timeout',
+        'message': msg,
+      };
+      return msg;
+    } catch (error) {
+      final detail = '$error'.replaceAll(RegExp(r'\s+'), ' ').trim();
+      final shortDetail = detail.length > 220
+          ? '${detail.substring(0, 220)}…'
+          : detail;
+      developer.log(
+        'Record sync did not finish: ${error.runtimeType}: $shortDetail',
+        name: 'Kallah.Sync',
+        error: error.runtimeType,
+      );
+      final msg =
+          'Record verification could not finish ($shortDetail). Your data is saved.';
+      _business.lastRecordSyncIssue = {
+        'aggregate_kind': domain,
+        'aggregate_uid': uid,
+        'status': 'exception',
+        'reason': '${error.runtimeType}',
+        'message': msg,
+      };
+      return msg;
+    } finally {
+      _recordSyncInProgress = false;
+      _startDrain();
+    }
+  }
+
+  Future<String> reportRecordSyncIssue({
+    String? domain,
+    String? uid,
+    String? label,
+    String? message,
+  }) async {
+    if (!_active || _disposed) {
+      return 'Sync is paused. Open the app and retry.';
+    }
+    final replica = _business.replica;
+    if (replica is! HttpBusinessReplica) {
+      return 'Hosting sync is unavailable.';
+    }
+    try {
+      if (_business.lastRecordSyncIssue != null) {
+        if (label != null && label.isNotEmpty) {
+          _business.lastRecordSyncIssue!['label'] = label;
+        }
+        return await _business.reportLastRecordSyncIssue(
+          overrideMessage: message,
+        );
+      }
+      final session = await _business.sessionProvider();
+      final res = await replica.reportIssue(
+        session,
+        domain: domain ?? 'unknown',
+        uid: uid ?? 'unknown',
+        status: 'error',
+        label: label,
+        message: message ?? 'Record sync issue reported by user.',
+      );
+      final reportId = '${res['report_id'] ?? ''}';
+      return reportId.isEmpty
+          ? 'Error report saved on hosting.'
+          : 'Error report sent to hosting ($reportId).';
+    } on BackendHttpError catch (error) {
+      return 'Could not send error report (${error.status}).';
+    } on TimeoutException {
+      return 'Hosting did not respond. Try again when online.';
+    } catch (_) {
+      return 'Could not send error report right now.';
+    }
   }
 
   Future<bool> _runBusiness({

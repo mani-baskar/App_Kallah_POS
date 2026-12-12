@@ -59,3 +59,11 @@ Open: financial bill soft-delete rejected by current API; print JSON fallback ca
 - Observed failure: tablet had no connected Wi-Fi/IP/default network; phone BA0001 was absent. Reconnected via cold boot; 2 GB runtime allocation reduced severe PC memory pressure. Existing activation/data retained.
 - Peer delivery PASS: phone BA0001 (50.00) recovered automatically; one new tablet Cash test bill BC0002 (25.00) reached phone automatically. Both histories show both bills; exact UID/line/payment hashes match once; 8 bills per device; pending/unresolved 0, no sync hold.
 - Scope: two installed TST Android 1.3.9+15 apps, same branch, different devices, /tst API. No app/API runtime patch, build, DB migration or hosting command. Full case/canonical DB/Windows/offline acceptance NOT_RUN/NOT_VERIFIED; this is not an ACCEPTED 40-case run. Details and APK hashes: .ai/PROJECT_CONTEXT.md.
+
+### PROM-20261212-DEV-TST-SALES-SYNC
+
+Owner approved the current DEV to TST promotion on 2026-12-12. POS source Dev_v01@478b1aaf15f9721fcd317c913f7e3fa8c35360bc; previous promoted DEV source 508e05c; TST base 20a48cceddd0b665825a35a035aaa3db6053b771. The incomplete earlier POS promotion and the subsequent DEV changes are included in this single TST commit. Companion API Test_v01@2896b5b880ab5c130084aceb9f29f6e8bc1219a1 uses DEV API source 707f5a6b6f4af5d285bcbf088345834862798657.
+
+Changes cover Sales Bill History, Held Bills and customer record verification, displayed difference details, the Send Error action, held bill line preservation and replay of an already removed draft line. TST retains its release channel and existing branch-specific history. Ten runtime/test paths match committed DEV, ignoring line endings. The local DEV app.dart diff is formatter-only and is outside the promotion.
+
+Regression results: 57/57 TST POS sales and SQLite sync tests and 38/38 TST API operational sync tests passed. On DEV, BC0010 and BC0011 matched bill IDs and posted amounts across both emulators with empty outboxes. Live TST API, database and device checks are pending the hosting deployment. Verify TST held bill edit/release reaches a peer and record verification reports the same state.

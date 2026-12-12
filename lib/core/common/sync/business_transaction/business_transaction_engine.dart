@@ -422,6 +422,60 @@ class HttpBusinessReplica implements BusinessReplica, SnapshotRecovery {
     }
   }
 
+  Future<Map<String, Object?>> reportIssue(
+    ActivationSession session, {
+    required String domain,
+    required String uid,
+    required String status,
+    String? reason,
+    Object? diff,
+    String? label,
+    required String message,
+  }) async {
+    return transport.exchange(
+      session,
+      'POST',
+      '/api/v1/sync/v2/report-issue',
+      payload: {
+        'aggregate_kind': domain,
+        'aggregate_uid': uid,
+        'status': status,
+        if (reason != null) 'reason': reason,
+        if (diff is Map) 'diff': diff,
+        if (label != null && label.isNotEmpty) 'label': label,
+        'message': message,
+      },
+      proof: proof,
+      maxBytes: 16 * 1024,
+    );
+  }
+
+  Future<Map<String, Object?>> verifyRecord(
+    ActivationSession session,
+    String domain,
+    String uid,
+    Object local,
+  ) async {
+    final data = await transport.exchange(
+      session,
+      'POST',
+      '/api/v1/sync/v2/record-check',
+      payload: {
+        ..._scope(session),
+        'aggregate_kind': domain,
+        'aggregate_uid': uid,
+        'local': local,
+      },
+      proof: proof,
+      maxBytes: byteLimit,
+    );
+    _verifyScope(session, data);
+    if (data['aggregate_kind'] != domain || data['aggregate_uid'] != uid) {
+      throw const FormatException('Record verification scope mismatch');
+    }
+    return data;
+  }
+
   @override
   Future<CommandReceipt> push(
     ActivationSession session,
@@ -844,12 +898,279 @@ class BusinessTransactionEngine {
     });
   }
 
+  Map<String, Object?>? lastRecordSyncIssue;
+
+  Future<String> reportLastRecordSyncIssue({String? overrideMessage}) async {
+    final adapter = replica;
+    final issue = lastRecordSyncIssue;
+    if (adapter is! HttpBusinessReplica || issue == null) {
+      return 'No sync error details available to send.';
+    }
+    final session = await sessionProvider();
+    final res = await adapter.reportIssue(
+      session,
+      domain: '${issue['aggregate_kind'] ?? 'unknown'}',
+      uid: '${issue['aggregate_uid'] ?? ''}',
+      status: '${issue['status'] ?? 'error'}',
+      reason: issue['reason'] as String?,
+      diff: issue['diff'],
+      label: issue['label'] as String?,
+      message: overrideMessage ?? '${issue['message'] ?? ''}',
+    );
+    final reportId = '${res['report_id'] ?? ''}';
+    return reportId.isEmpty
+        ? 'Error report saved on hosting.'
+        : 'Error report sent to hosting ($reportId).';
+  }
+
+  Future<String> syncRecord({
+    required String domain,
+    required String uid,
+    required Future<Object> Function(Transaction) capture,
+    required bool Function() active,
+    required Set<String> enabledDomains,
+  }) async {
+    final adapter = replica;
+    if (adapter is! HttpBusinessReplica || !enabledDomains.contains(domain)) {
+      return 'This record is waiting for server support or access.';
+    }
+    final db = await database.open();
+    final branch = await _branch(db);
+    final session = await sessionProvider();
+    final args = [branch, domain, uid];
+    var local = await db.transaction(capture);
+    final linked = <String>{
+      if (domain == 'sales_document' && local is List)
+        for (final entry in local)
+          if (entry is Map && entry['table'] == 'fin_payments' &&
+              entry['uid_val'] is String)
+            entry['uid_val'] as String,
+    }..remove(uid);
+    final roots = [uid, ...linked];
+    final slots = List.filled(roots.length, '?').join(',');
+    const identityWhere = 'branch_id=? AND entity_kind=? AND entity_uid=?';
+    final commandWhere = 'branch_id=? AND aggregate_kind=? AND aggregate_uid IN ($slots)';
+    Future<String?> hold(DatabaseExecutor txn) async {
+      final unresolved = await txn.query(
+        'syn_replica_commands',
+        columns: ['state'],
+        where: "$commandWhere AND state!='APPLIED' AND deleted_at_ms IS NULL",
+        whereArgs: [branch, domain, ...roots],
+      );
+      if (unresolved.any((row) => row['state'] != 'PENDING')) {
+        return 'This record has changes that need review. Your data is saved.';
+      }
+      if (unresolved.isNotEmpty) {
+        return 'This record is saved and waiting to sync.';
+      }
+      final legacy = await txn.query(
+        'syn_queue',
+        columns: ['event_uid'],
+        where: "branch_uid=? AND direction='PUSH' AND status!='SYNCED' AND record_uid IN ($slots)",
+        whereArgs: [session.branchUid, ...roots],
+        limit: 1,
+      );
+      return legacy.isEmpty ? null : 'An earlier sync entry for this record needs review.';
+    }
+
+    while (active() &&
+        await run(
+          active: active,
+          push: true,
+          enabledDomains: {domain},
+          record: (domain: domain, uid: uid),
+          relatedUids: linked,
+        )) {}
+    if (!active()) return 'Sync paused. Your data is saved.';
+    final pending = await hold(db);
+    if (pending != null) return pending;
+    local = await db.transaction(capture);
+    var reply = await adapter.verifyRecord(session, domain, uid, local);
+    if (!active()) return 'Sync paused. Your data is saved.';
+    final remoteRevision = reply['revision'];
+    if (reply['status'] != 'match' && remoteRevision is int) {
+      final replayed = await _replayMissingRecordCommands(
+        db, adapter, session, args, remoteRevision, active,
+      );
+      if (replayed && active()) {
+        reply = await adapter.verifyRecord(session, domain, uid, local);
+      }
+    }
+    if (reply['status'] == 'different' && reply['aggregate'] is Map) {
+      final revision = reply['revision'];
+      final applied = await db.transaction((txn) async {
+        if (!active() ||
+            await hold(txn) != null ||
+            jsonEncode(await capture(txn)) != jsonEncode(local)) {
+          return false;
+        }
+        final known = await nextCommandRevision(
+          txn,
+          branch: branch,
+          installation: adapter.installation,
+          domain: domain,
+          aggregate: uid,
+        );
+        if (revision is! int || revision != known + 1) return false;
+        final marker = await _beginApply(txn, 'record:$domain', session);
+        await adapter.apply(txn, branch, (
+          domain: domain,
+          aggregateUid: uid,
+          revision: revision,
+          baseRevision: known,
+          sequence: 0,
+          branchUid: session.branchUid!,
+          tenantUid: session.tenantUid!,
+          aggregate: Map<String, Object?>.from(reply['aggregate'] as Map),
+        ));
+        final updated = await txn.update(
+          'syn_replica_identity',
+          {
+            'server_revision': revision,
+            'modified_at_ms': DateTime.now().millisecondsSinceEpoch,
+          },
+          where: identityWhere,
+          whereArgs: args,
+        );
+        if (updated == 0) {
+          await txn.rawInsert(
+            'INSERT INTO syn_replica_identity '
+            '(branch_id,record_uid,entity_kind,entity_uid,server_revision,modified_at_ms) '
+            'VALUES (?,lower(hex(randomblob(16))),?,?,?,?)',
+            [...args, revision, DateTime.now().millisecondsSinceEpoch],
+          );
+        }
+        await txn.delete(
+          'syn_queue',
+          where: 'event_uid=?',
+          whereArgs: [marker],
+        );
+        if (!active()) throw const ReplicaHold('sync_paused');
+        return true;
+      });
+      if (applied) {
+        onDataApplied?.call();
+        local = await db.transaction(capture);
+        reply = await adapter.verifyRecord(session, domain, uid, local);
+      }
+    }
+    if (!active()) return 'Sync paused. Your data is saved.';
+    final after = await db.transaction((txn) async {
+      final pending = await hold(txn);
+      if (pending != null) return pending;
+      if (jsonEncode(await capture(txn)) != jsonEncode(local)) {
+        return 'This record changed during verification. Check it again.';
+      }
+      return null;
+    });
+    if (after != null) return after;
+    final formatted = _formatRecordSyncMessage(reply);
+    if (reply['status'] == 'match') {
+      lastRecordSyncIssue = null;
+    } else {
+      lastRecordSyncIssue = {
+        'aggregate_kind': domain,
+        'aggregate_uid': uid,
+        'status': '${reply['status'] ?? 'error'}',
+        if (reply['reason'] != null) 'reason': '${reply['reason']}',
+        if (reply['diff'] is Map) 'diff': reply['diff'],
+        'message': formatted,
+      };
+    }
+    return formatted;
+  }
+
+  String _formatRecordSyncMessage(Map<String, Object?> reply) {
+    final status = reply['status'];
+    if (status == 'match') return 'Verified with hosting';
+    if (status == 'missing') {
+      return 'This record is missing from hosting. Your device copy is saved and can be pushed again safely without duplicates.';
+    }
+    if (status == 'unverified') {
+      final reason = switch (reply['reason']) {
+        'missing_source_audit' => 'Hosting has no source audit snapshot for this bill yet.',
+        'canonical_check_failed' => 'Hosting canonical rows could not be verified.',
+        'comparison_error' => 'Hosting hit a comparison error for this record.',
+        _ => 'Hosting could not complete verification.',
+      };
+      return 'Could not verify this record with hosting. $reason Your data is saved.';
+    }
+    final parts = <String>[];
+    final diff = reply['diff'];
+    if (diff is Map) {
+      List<String> list(Object? value) => value is List
+          ? value.map((e) => '$e').where((e) => e.isNotEmpty).toList()
+          : const [];
+      final missing = list(diff['missing']);
+      final extra = list(diff['extra']);
+      final diffs = list(diff['diffs']);
+      final counts = list(diff['counts']);
+      if (missing.isNotEmpty) {
+        parts.add('Missing on device: ${missing.join(', ')}');
+      }
+      if (extra.isNotEmpty) {
+        parts.add('Extra on device: ${extra.join(', ')}');
+      }
+      if (diffs.isNotEmpty) {
+        parts.add('Different fields: ${diffs.join(', ')}');
+      }
+      if (counts.isNotEmpty) {
+        parts.add('Row count mismatch: ${counts.join(', ')}');
+      }
+    }
+    if (parts.isEmpty) {
+      return 'Device and hosting differ. Your data is saved and needs review.';
+    }
+    return 'Device and hosting differ. Your data is saved and needs review.\n\n${parts.join('\n')}';
+  }
+
+  // If hosting has an earlier revision, send the same saved commands back
+  // through its normal idempotency and authorization checks.
+  Future<bool> _replayMissingRecordCommands(
+    DatabaseExecutor db,
+    HttpBusinessReplica adapter,
+    ActivationSession session,
+    List<Object> scope,
+    int remoteRevision,
+    bool Function() active,
+  ) async {
+    final rows = await db.query(
+      'syn_replica_commands',
+      where: 'branch_id=? AND aggregate_kind=? AND aggregate_uid=? '
+          "AND installation_uid=? AND state='APPLIED' AND deleted_at_ms IS NULL "
+          'AND base_revision>=?',
+      whereArgs: [...scope, adapter.installation, remoteRevision],
+      orderBy: 'base_revision, local_seq',
+      limit: 21,
+    );
+    if (rows.isEmpty || rows.length > 20) return false;
+    for (var i = 0; i < rows.length; i++) {
+      if (rows[i]['base_revision'] != remoteRevision + i) return false;
+    }
+    for (final row in rows) {
+      if (!active()) return false;
+      final receipt = await adapter.push(session, row);
+      if (receipt.operation != row['record_uid'] ||
+          receipt.hash != row['request_hash'] ||
+          receipt.status != 'APPLIED') {
+        return false;
+      }
+    }
+    return true;
+  }
+
   Future<bool> run({
     required bool Function() active,
     String? stream,
     required bool push,
     Set<String>? enabledDomains,
+    ({String domain, String uid})? record,
+    Set<String> relatedUids = const {},
   }) async {
+    if ((record == null && relatedUids.isNotEmpty) ||
+        (record != null && (!push || stream != null))) {
+      throw ArgumentError('Record scope is only supported for push');
+    }
     final adapter = replica;
     if (!active() || adapter == null || !compatible) return false;
     final session = await sessionProvider();
@@ -873,6 +1194,8 @@ class BusinessTransactionEngine {
       return false;
     }
     if (push) {
+      final roots = [if (record != null) record.uid, ...relatedUids];
+      final rootSlots = List.filled(roots.length, '?').join(',');
       final rows = await db.rawQuery(
         'SELECT c.* FROM syn_replica_commands c WHERE c.branch_id=? AND c.installation_uid=? '
         "AND c.state='PENDING' AND c.deleted_at_ms IS NULL "
@@ -882,12 +1205,14 @@ class BusinessTransactionEngine {
         'AND prior.aggregate_kind=c.aggregate_kind AND prior.aggregate_uid=c.aggregate_uid '
         "AND prior.local_seq<c.local_seq AND prior.state!='APPLIED') "
         'AND c.aggregate_kind IN (${List.filled(pageDomains.length, '?').join(',')}) '
+        '${record == null ? '' : 'AND c.aggregate_kind=? AND c.aggregate_uid IN ($rootSlots) '}'
         'ORDER BY c.local_seq LIMIT ?',
         [
           branch,
           adapter.installation,
           DateTime.now().millisecondsSinceEpoch,
           ...pageDomains,
+          if (record != null) ...[record.domain, ...roots],
           batch,
         ],
       );
@@ -4736,6 +5061,14 @@ abstract final class ModuleDomainAdapter {
 
     if ((isAppendOnlyLedger || isPostedImmutable) &&
         (agg['deleted'] == true || row['deleted_at_ms'] != null)) {
+      // A released bill can replay a line removed while it was still held.
+      // Keep the existing deletion and continue applying the feed.
+      if (postedLine &&
+          table == 'pos_sale_lines' &&
+          existing.single['deleted_at_ms'] != null &&
+          existing.single['sale_id'] == row['sale_id']) {
+        return;
+      }
       throw StateError(
         'Posted/ledger $table facts require a compensating event, not deletion.',
       );

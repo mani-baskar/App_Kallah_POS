@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/common/dropdown_suggestion/dropdown_suggestion_engine.dart';
 import '../../core/common/module_foundation/module_foundation.dart';
+import '../../ui_kit/ui_kit.dart';
 import 'sales_service.dart';
 
 class SalesHoldRecurringPage extends StatefulWidget {
@@ -194,6 +195,17 @@ class _SalesHoldRecurringPageState extends State<SalesHoldRecurringPage> {
                         tooltip: 'Void draft',
                         onPressed: _busy ? null : () => _void(bill),
                         icon: Icon(Icons.cancel_outlined, color: colors.error),
+                      ),
+                    if (bill['sale_uid'] is String && widget.service.controller != null)
+                      RecordSyncButton(
+                        key: ValueKey('sync-held-${bill['sale_uid']}'),
+                        compact: true,
+                        sync: () => widget.service.syncBill(bill['sale_uid'] as String),
+                        onSendError: (msg) => widget.service.reportBillSyncIssue(
+                          bill['sale_uid'] as String,
+                          label: SalesService.shortBillCode(bill),
+                          message: msg,
+                        ),
                       ),
                   ],
                 ),
