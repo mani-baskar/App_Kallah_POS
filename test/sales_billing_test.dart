@@ -505,6 +505,8 @@ void main() {
     await cashService.openRegister(openingPaise: 50000);
     final customerId = await customerService.saveCustomer(
       name: 'Ramesh Kumar',
+      businessName: 'Ramesh Stores',
+      address: '12 Market Street\nMadurai',
       phone: '9876543210',
     );
 
@@ -576,6 +578,18 @@ void main() {
       payments: const [],
       customerId: customerId,
     );
+    final printedSale = await salesService.invoiceForOutput(
+      creditSaleId,
+      SalesFunctionKeys.historyList,
+    );
+    expect(printedSale.customer.name, 'Ramesh Kumar');
+    expect(printedSale.customer.businessName, 'Ramesh Stores');
+    expect(printedSale.customer.address, '12 Market Street Madurai');
+    expect((await salesService.billCustomer(creditSaleId)).details, [
+      'Business: Ramesh Stores',
+      'Address: 12 Market Street Madurai',
+    ]);
+    expect((await salesService.billCustomer(postedCashId)).details, isEmpty);
     snap = await salesService.load();
     expect(SalesService.integer(snap.products.single['stock_milli']), 4000);
     expect(snap.outstanding, 60000);

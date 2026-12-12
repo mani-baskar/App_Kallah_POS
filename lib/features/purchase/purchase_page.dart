@@ -1471,6 +1471,8 @@ class _PurchasePageState extends State<PurchasePage> {
             'business': '',
             'reference': 'Invoice',
             'supplier': 'Supplier',
+            'supplier_business': 'Business',
+            'supplier_address': 'Address',
             'status': 'Status',
             'date': 'Date',
           },
@@ -1486,7 +1488,11 @@ class _PurchasePageState extends State<PurchasePage> {
           fields: {
             'business': header.businessName,
             'reference': '${invoice['purchase_no']}',
-            'supplier': '${invoice['supplier_name'] ?? 'Supplier'}',
+            'supplier': snapshot.supplier.name ?? 'Supplier',
+            if (snapshot.supplier.businessName case final business?)
+              'supplier_business': business,
+            if (snapshot.supplier.address case final address?)
+              'supplier_address': address,
             'status': '${invoice['status']}',
             'date': ModuleFoundation.formatDate(
               ModuleFoundation.number(invoice['created_at_ms']),

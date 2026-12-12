@@ -518,7 +518,11 @@ class SalesService {
     };
   });
 
-  Future<({Map<String, Object?> sale, List<Map<String, Object?>> lines})>
+  Future<({
+    Map<String, Object?> sale,
+    List<Map<String, Object?>> lines,
+    PartyBillingDetails customer,
+  })>
   invoiceForOutput(int saleId, String key) => database.transaction((txn) async {
     final policy = await foundation.loadPolicyInTransaction(txn);
     if (!policy.can(key)) throw StateError('Permission denied for $key');
@@ -532,8 +536,37 @@ class SalesService {
       whereArgs: [saleId],
       orderBy: 'line_no',
     );
-    return (sale: sale, lines: lines);
+    return (
+      sale: sale,
+      lines: lines,
+      customer: await _billCustomer(txn, policy, sale),
+    );
   });
+
+  Future<PartyBillingDetails> billCustomer(int saleId) =>
+      database.transaction((txn) async {
+        final policy = await foundation.loadPolicyInTransaction(txn);
+        final sale = await _sale(txn, saleId, policy.branchId);
+        return _billCustomer(txn, policy, sale);
+      });
+
+  Future<PartyBillingDetails> _billCustomer(
+    Transaction txn,
+    ModulePolicySnapshot policy,
+    Map<String, Object?> sale,
+  ) async {
+    final customerId = sale['customer_id'];
+    if (customerId == null) return const PartyBillingDetails();
+    final rows = await txn.query(
+      'mst_parties',
+      columns: ['party_name', 'address_json'],
+      where: "party_id=? AND tenant_uid=? AND (branch_id=? OR branch_id IS NULL) "
+          "AND party_type IN ('CUSTOMER','BOTH')",
+      whereArgs: [customerId, policy.tenantUid, policy.branchId],
+      limit: 1,
+    );
+    return PartyBillingDetails.fromParty(rows.firstOrNull ?? const {});
+  }
 
   Future<List<Map<String, Object?>>> billLines(int saleId) =>
       database.transaction((txn) async {

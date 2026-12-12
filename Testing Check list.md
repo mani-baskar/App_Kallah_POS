@@ -67,3 +67,12 @@ Owner approved the current DEV to TST promotion on 2026-12-12. POS source Dev_v0
 Changes cover Sales Bill History, Held Bills and customer record verification, displayed difference details, the Send Error action, held bill line preservation and replay of an already removed draft line. TST retains its release channel and existing branch-specific history. Ten runtime/test paths match committed DEV, ignoring line endings. The local DEV app.dart diff is formatter-only and is outside the promotion.
 
 Regression results: 57/57 TST POS sales and SQLite sync tests and 38/38 TST API operational sync tests passed. On DEV, BC0010 and BC0011 matched bill IDs and posted amounts across both emulators with empty outboxes. Live TST API, database and device checks are pending the hosting deployment. Verify TST held bill edit/release reaches a peer and record verification reports the same state.
+
+
+### PROM-20261212-DEV-TST-BILLING-PROFILE
+
+Owner requested customer and supplier business name/address promotion to TST first. POS source Dev_v01@3c6cc3e2291690dbd56b924bb9ae3af11800e44f, target base Tst_v01@78f52c1079f2d70be58ad639a5b321a2c62f1dd8. Companion API Test_v01@4b30f2311797c346ee59060bd7bf7a0eda207271 from DEV eeae347. One feature promotion commit per repository.
+
+15 runtime/test paths match DEV ignoring line endings. Changes add optional business name/address to customer and supplier forms, include them on sales receipts/PDF/share and purchase invoices, and preserve synced profile metadata through the existing party model. Reprints read the saved linked profile at print time. No database migration or dependency change.
+
+45 targeted POS tests passed on TST and 38 isolated API sync tests passed on TST. Existing TST devtools_options.yaml is an unrelated untracked file. Hosting deployment, customer/supplier peer sync, physical prints and owner acceptance remain WAITING_OUTPUT. Verify add and edit for both party types, view the same details on a second TST device, and print a sales/purchase invoice before PRD promotion.

@@ -109,7 +109,9 @@ void main() {
         reorderLevelMilli: 10000,
       );
       await sup.saveSupplier(
-        name: 'Sri Amman Mills',
+        name: 'Selvam',
+        businessName: 'Sri Amman Mills',
+        address: '24 Mill Road, Madurai',
         phone: '+919876500011',
       );
       final initialSnap = await pur.load();
@@ -195,6 +197,9 @@ void main() {
       final output = await pur.invoiceForOutput(finalSnap.purchases.single['purchase_id'] as int);
       expect(output.invoice['purchase_uid'], invUid);
       expect(output.invoice['total_paise'], 87000);
+      expect(output.supplier.name, 'Selvam');
+      expect(output.supplier.businessName, 'Sri Amman Mills');
+      expect(output.supplier.address, '24 Mill Road, Madurai');
       expect(output.lines.single['line_total_paise'], 87000);
       expect(output.lines.single['qty_milli'], 15000);
       await expectLater(pur.invoiceForOutput(-1), throwsStateError);
