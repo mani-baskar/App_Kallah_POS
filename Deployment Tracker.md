@@ -131,3 +131,10 @@ Owner approved TST to PRD migration of the customer and supplier business/addres
 15 runtime/test paths match the TST billing feature, ignoring line endings. Customer/supplier Add/Edit and sales quick-create capture the person, optional business and billing address using the existing party model. Sales auto-print, reprint, shared/saved invoice and purchase invoice include those details. Reprints use the linked profile at print time. PRD SQL changes are unnecessary for this feature. Existing local pubspec version and lockfile edits are outside the promotion commit.
 
 45 targeted POS tests and 38 isolated API tests passed on PRD source. TST hosting deployment and smoke checks are recorded in the TST tracker. PRD hosting deployment, app build/upload and device acceptance await their own results. Existing android-publish.bat / windows-publish.bat route Prd_v01 to the kallah bucket. Publish after the owner has provided PRD API deployment confirmation.
+
+
+### PRD billing profile - hosting confirmation
+
+Owner transcript 99abfc11-7f3c-43b3-b59f-e0a30311b505 confirms API d3513e68fa8a936fadb4189267f4a7de3fc3bfe3 deployed. 34 staging tests, API import/health/protected diagnostics, environment, DB and R2 checks passed. Independent public PRD health returned 200 and report-issue returned AUTH_REQUIRED 401. Final common unsupported-method verifier still has the existing non-JSON parse failure.
+
+Android release is pending. A concurrent external production publisher was detected after a second publisher started. The agent stopped its own publisher before upload. The shared local pubspec now reads 1.4.5+21. Verify the remaining publisher's actual APK version, staged manifest and signing identity before declaring publication complete. The last observed public PRD Android release remained 1.4.2+18.
