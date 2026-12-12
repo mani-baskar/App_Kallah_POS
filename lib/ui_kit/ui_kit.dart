@@ -28,14 +28,26 @@ class _RecordSyncButtonState extends State<RecordSyncButton> {
 
   Future<void> _check() async {
     setState(() => _checking = true);
+    final String message;
     try {
-      final message = await widget.sync();
-      if (!mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(message)));
+      message = await widget.sync();
     } finally {
       if (mounted) setState(() => _checking = false);
     }
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: const Text('Record sync'),
+        content: Text(message),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialog),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
+    );
   }
 
   @override

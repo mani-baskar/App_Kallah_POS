@@ -394,6 +394,34 @@ void main() {
     },
   );
 
+  testWidgets('Record sync result is visible above the detail sheet', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () => showModalBottomSheet<void>(
+                context: context,
+                builder: (_) => RecordSyncButton(
+                  sync: () async => 'Verified with hosting',
+                ),
+              ),
+              child: const Text('Open bill'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Open bill'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Sync this record'));
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(AlertDialog, 'Verified with hosting'), findsOneWidget);
+    await tester.tap(find.text('Close'));
+    await tester.pumpAndSettle();
+    expect(find.text('Sync this record'), findsOneWidget);
+  });
+
   test('Targeted outbox push leaves other records queued', () async {
     final folder = Directory.systemTemp.createTempSync('kallah_record_push_');
     final database = await _createDatabase(folder);
