@@ -3298,3 +3298,11 @@ Known source limitations carried unchanged: posted-bill soft deletion emits fina
 G1 PASS: 56/56 existing sales-billing, sales-redesign, print-engine and inventory regressions; source parity, CRLF-aware diff and release-script syntax checks PASS. No full release APK/EXE build or PRD device acceptance performed. Existing source TST two-device online observations do not substitute for PRD canonical hosting/Windows/offline/full-suite acceptance. No shared gateway/.env, legacy Publish, credentials or existing device/hosting data changed.
 
 Android signing readiness: cached APK hash matches the current production R2 manifest; apksigner validation passed and its public certificate matches the existing owner debug-signing fallback. No signing key changed. Current build process has 0/4 external KALLAH_RELEASE_* variables configured; this verifies continuity with the current direct-R2 install, not Play Store signing readiness.
+
+### PROM-20261212-TST-PRD-SALES-SYNC
+
+Owner authorized this TST to PRD promotion and a one-release exception for the manual R2 acceptance check. Source Tst_v01@78f52c1079f2d70be58ad639a5b321a2c62f1dd8 and target base Prd_v01@55c8d0258c5a230f4430ce21597995e096e3a183. Companion API prd_v01@22afe8ebe1c9fc89ee1e8c9877d3f5df4dc9e4b0.
+
+Promote cloud check and Send Error for sale/customer records plus held bill release and receiver replay recovery. Ten promoted runtime/test files match TST ignoring line endings. Production retains its channel, package, environment and version settings. The existing local pubspec version 1.4.3+19 is used for the Android candidate. It and the lockfile formatting changes stay outside this source commit.
+
+57 isolated POS sales and SQLite sync tests passed. Companion API had 38 isolated passes. Manual PRD acceptance is waived for this release by the owner. No acceptance gate is implemented in either publisher, so no bypass switch or permanent script change is required. Publish the Android artifact after verifying the API and schema on hosting and continuity of the installed signing certificate. Live hosting, device acceptance and R2 publication evidence remain pending.

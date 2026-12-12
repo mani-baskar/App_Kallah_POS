@@ -45,3 +45,11 @@ No deployment run is imported from DEV. Previous branch evidence remains in [.ai
 ### PROM-20261210-TST-PRD - owner override / source promotion
 
 Source Tst_v01@20a48cc -> PRD base 5baf154; SELF:PROM-20261210-TST-PRD-POS; API dependency source Test_v01@6a4fa35. Owner explicitly approved PRD promotion and bypass of testing/release acceptance gates for this release on 2026-12-10. This is an override, not an ACCEPTED test run. G1 PASS: 56/56 existing sales-billing, sales-redesign, print-engine and inventory regressions; source parity, CRLF-aware diff and release-script syntax checks PASS. No full release APK/EXE build or PRD device acceptance performed. Full PRD device/canonical hosting/Windows/offline acceptance NOT_STARTED; no R2 upload. Existing definitions/history remain authoritative for later runs.
+
+### PROM-20261212-TST-PRD-SALES-SYNC
+
+Owner authorized this TST to PRD promotion and a one-release exception for the manual R2 acceptance check. Source Tst_v01@78f52c1079f2d70be58ad639a5b321a2c62f1dd8 and target base Prd_v01@55c8d0258c5a230f4430ce21597995e096e3a183. Companion API prd_v01@22afe8ebe1c9fc89ee1e8c9877d3f5df4dc9e4b0.
+
+Promote cloud check and Send Error for sale/customer records plus held bill release and receiver replay recovery. Ten promoted runtime/test files match TST ignoring line endings. Production retains its channel, package, environment and version settings. The existing local pubspec version 1.4.3+19 is used for the Android candidate. It and the lockfile formatting changes stay outside this source commit.
+
+57 isolated POS sales and SQLite sync tests passed. Companion API had 38 isolated passes. Manual PRD acceptance is waived for this release by the owner. No acceptance gate is implemented in either publisher, so no bypass switch or permanent script change is required. Publish the Android artifact after verifying the API and schema on hosting and continuity of the installed signing certificate. Live hosting, device acceptance and R2 publication evidence remain pending.

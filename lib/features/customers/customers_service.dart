@@ -177,6 +177,64 @@ class CustomersService {
 
   final AppDatabase database;
   final ControllingEngine? controller;
+
+  Future<String> syncCustomer(String uid) async {
+    final engine = controller;
+    if (engine == null) return 'Hosting sync is unavailable.';
+    return engine.syncRecord('customer', uid, (txn) async {
+      final policy = await foundation.loadPolicyInTransaction(txn);
+      final rows = await txn.query(
+        'mst_parties',
+        where: "tenant_uid=? AND branch_id=? AND party_uid=? AND party_type IN ('CUSTOMER','BOTH')",
+        whereArgs: [policy.tenantUid, policy.branchId, uid],
+        limit: 1,
+      );
+      final row = rows.single;
+      final address = row['address_json'];
+      Map details = const {};
+      if (address is String && address.startsWith('{')) {
+        try {
+          final decoded = jsonDecode(address);
+          if (decoded is Map) details = decoded;
+        } on FormatException {
+          // Locally entered addresses can be plain text.
+        }
+      }
+      return <String, Object?>{
+        'customer_uid': uid,
+        if (details.containsKey('customer_code'))
+          'customer_code': details['customer_code'],
+        'customer_name': row['party_name'],
+        'contact_name': details['contact_name'],
+        'phone_e164': row['phone'],
+        'email': details['email'],
+        'address_line': details.isEmpty ? address : details['address_line'],
+        'gstin': row['tax_number'],
+        'status': row['deleted_at_ms'] != null
+            ? 'deleted'
+            : row['is_active'] == 1
+            ? 'active'
+            : 'disabled',
+        'deleted': row['deleted_at_ms'] != null,
+      };
+    });
+  }
+
+  Future<String> reportCustomerSyncIssue(
+    String uid, {
+    String? label,
+    String? message,
+  }) async {
+    final engine = controller;
+    if (engine == null) return 'Hosting sync is unavailable.';
+    return engine.reportRecordSyncIssue(
+      domain: 'customer',
+      uid: uid,
+      label: label,
+      message: message,
+    );
+  }
+
   final ModuleFoundation foundation;
 
   Future<CustomersSnapshot> load() => database.transaction((txn) async {

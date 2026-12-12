@@ -1,10 +1,12 @@
 import '../../core/common/regional_name_service.dart';
+
 import 'package:flutter/material.dart';
 
 import '../../core/common/app_data_provider.dart';
 import '../../core/common/document_share/document_share_engine.dart';
 import '../../core/common/print/bill_printer_config.dart';
 import '../../core/common/print/print_engine.dart';
+import '../../ui_kit/ui_kit.dart';
 import 'sales_service.dart';
 
 enum _InvoiceAction { save, print, whatsApp, share, receiptImage, instagram }
@@ -241,6 +243,7 @@ class _SalesHistoryPageState extends State<SalesHistoryPage> {
   void _preview(Map<String, Object?> sale) {
     final policy = widget.snapshot.policy;
     final shortCode = SalesService.shortBillCode(sale);
+    final uid = sale['sale_uid'] as String?;
     final customer = (sale['customer_name']?.toString() ?? '').trim();
     showModalBottomSheet<void>(
       context: context,
@@ -364,6 +367,15 @@ class _SalesHistoryPageState extends State<SalesHistoryPage> {
                             );
                           }
                         },
+                      ),
+                    if (uid != null && widget.service.controller != null)
+                      RecordSyncButton(
+                        sync: () => widget.service.syncBill(uid),
+                        onSendError: (msg) => widget.service.reportBillSyncIssue(
+                          uid,
+                          label: shortCode,
+                          message: msg,
+                        ),
                       ),
                     for (final action in _InvoiceAction.values)
                       if (policy.can(
@@ -683,6 +695,20 @@ class _SalesHistoryPageState extends State<SalesHistoryPage> {
                                   ? null
                                   : () => _confirmDeleteBill(bill),
                             ),
+                            if (bill['sale_uid'] is String &&
+                                widget.service.controller != null)
+                              RecordSyncButton(
+                                compact: true,
+                                sync: () => widget.service.syncBill(
+                                  bill['sale_uid'] as String,
+                                ),
+                                onSendError: (msg) =>
+                                    widget.service.reportBillSyncIssue(
+                                      bill['sale_uid'] as String,
+                                      label: shortCode,
+                                      message: msg,
+                                    ),
+                              ),
                           ],
                         ),
                       ),

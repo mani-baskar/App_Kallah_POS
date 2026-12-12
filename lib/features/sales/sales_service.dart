@@ -1023,6 +1023,7 @@ class SalesService {
         int saleId;
         var effectiveSaleUid = targetSaleUid;
         var nextLine = 1;
+        var retainedLineIds = const <int>[];
         if (draftSaleId == null) {
           saleId = await txn.insert('pos_sales', {
             'sale_uid': targetSaleUid,
@@ -1044,18 +1045,37 @@ class SalesService {
           }
           effectiveSaleUid = '${old['sale_uid'] ?? targetSaleUid}';
           saleId = draftSaleId;
-          final n = await txn.rawQuery(
-            'SELECT COALESCE(MAX(line_no),0) AS n '
-            'FROM pos_sale_lines WHERE sale_id=?',
-            [saleId],
-          );
-          nextLine = integer(n.single['n']) + 1;
-          await txn.update(
+          final heldLines = await txn.query(
             'pos_sale_lines',
-            {'deleted_at_ms': now},
             where: 'sale_id=? AND deleted_at_ms IS NULL',
             whereArgs: [saleId],
+            orderBy: 'line_no',
           );
+          final sameLines =
+              heldLines.length == resolved.length &&
+              resolved.asMap().entries.every(
+                (line) => line.value.entries.every(
+                  (field) => heldLines[line.key][field.key] == field.value,
+                ),
+              );
+          if (sameLines) {
+            retainedLineIds = [
+              for (final line in heldLines) line['sale_line_id'] as int,
+            ];
+          } else {
+            final n = await txn.rawQuery(
+              'SELECT COALESCE(MAX(line_no),0) AS n '
+              'FROM pos_sale_lines WHERE sale_id=?',
+              [saleId],
+            );
+            nextLine = integer(n.single['n']) + 1;
+            await txn.update(
+              'pos_sale_lines',
+              {'deleted_at_ms': now},
+              where: 'sale_id=? AND deleted_at_ms IS NULL',
+              whereArgs: [saleId],
+            );
+          }
           await txn.update(
             'pos_sales',
             {
@@ -1071,13 +1091,15 @@ class SalesService {
             whereArgs: [saleId],
           );
         }
-        for (final line in resolved) {
-          final id = await txn.insert('pos_sale_lines', {
-            ...line,
-            'sale_line_uid': _uid(),
-            'sale_id': saleId,
-            'line_no': nextLine++,
-          });
+        for (final (index, line) in resolved.indexed) {
+          final id = retainedLineIds.isNotEmpty
+              ? retainedLineIds[index]
+              : await txn.insert('pos_sale_lines', {
+                  ...line,
+                  'sale_line_uid': _uid(),
+                  'sale_id': saleId,
+                  'line_no': nextLine++,
+                });
           if (post && requiredStock.containsKey(line['item_id'])) {
             await txn.insert('inv_stock_movements', {
               'movement_uid': _uid(),
@@ -1772,12 +1794,37 @@ class SalesService {
     whereArgs: [policy.branchId, uid],
   );
 
+  Future<String> syncBill(String uid) async {
+    final engine = controller;
+    if (engine == null) return 'Hosting sync is unavailable.';
+    return engine.syncRecord('sales_document', uid, (txn) async {
+      final policy = await foundation.loadPolicyInTransaction(txn);
+      return _captureSaleGraph(txn, policy, saleUid: uid, includeCreatedTerms: true);
+    });
+  }
+
+  Future<String> reportBillSyncIssue(
+    String uid, {
+    String? label,
+    String? message,
+  }) async {
+    final engine = controller;
+    if (engine == null) return 'Hosting sync is unavailable.';
+    return engine.reportRecordSyncIssue(
+      domain: 'sales_document',
+      uid: uid,
+      label: label,
+      message: message,
+    );
+  }
+
   Future<List<Map<String, Object?>>> _captureSaleGraph(
     Transaction txn,
     ModulePolicySnapshot policy, {
     String? saleUid,
     int? saleId,
     String? paymentUid,
+    bool includeCreatedTerms = false,
   }) async {
     final branch = policy.branchId;
     if (paymentUid != null) {
@@ -1820,6 +1867,13 @@ class SalesService {
     // Parent first, then complete saved lines/payment evidence and their
     // immutable stock/receivable legs. Tombstoned draft lines stay explicit.
     return [
+      if (includeCreatedTerms && sale['customer_id'] != null && sale['posted_at_ms'] != null)
+        ...await read(
+          'mst_party_terms',
+          "branch_id=? AND side='CUSTOMER' AND valid_from_ms=? "
+              "AND party_uid IN (SELECT party_uid FROM mst_parties WHERE party_id=?)",
+          [branch, sale['posted_at_ms'], sale['customer_id']],
+        ),
       ...await read(
         'fin_cash_sessions',
         'branch_id=? AND cash_session_id IN (SELECT cash_session_id '
