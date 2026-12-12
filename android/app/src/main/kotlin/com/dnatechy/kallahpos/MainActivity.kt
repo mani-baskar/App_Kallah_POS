@@ -2,6 +2,11 @@ package com.dnatechy.kallahpos
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.job.JobInfo
+import android.app.job.JobParameters
+import android.app.job.JobScheduler
+import android.app.job.JobService
+import android.content.ComponentName
 import android.app.PendingIntent
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothClass
@@ -31,6 +36,8 @@ import android.os.Looper
 import android.provider.MediaStore
 import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.embedding.engine.dart.DartExecutor
+import io.flutter.FlutterInjector
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import java.io.IOException
@@ -51,7 +58,10 @@ class MainActivity : FlutterFragmentActivity() {
     private var pendingBtPermissionResult: MethodChannel.Result? = null
     private val mainHandler = Handler(Looper.getMainLooper())
 
+    private var pendingSyncChannel: MethodChannel? = null
+
     override fun onDestroy() {
+        PendingBillJobs.detachUi(pendingSyncChannel)
         unregisterUsbReceiver()
         pendingBtPermissionResult?.success(false)
         pendingBtPermissionResult = null
@@ -86,6 +96,19 @@ class MainActivity : FlutterFragmentActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        val syncChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "kallah/pending_sync")
+        pendingSyncChannel = syncChannel
+        PendingBillJobs.attachUi(syncChannel)
+        syncChannel.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "attachForeground" -> PendingBillJobs.waitForWorker(result)
+                "schedule" -> {
+                    try { result.success(PendingBillJobs.schedule(applicationContext)) }
+                    catch (_: Exception) { result.error("SYNC_JOB_UNAVAILABLE", "Background sync will retry on app resume", null) }
+                }
+                else -> result.notImplemented()
+            }
+        }
 
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, downloadsChannel)
             .setMethodCallHandler { call, result ->
@@ -879,5 +902,161 @@ class MainActivity : FlutterFragmentActivity() {
                 resolver.delete(uri, null, null)
             }
         }
+    }
+}
+
+// Android-managed network jobs; kept in the existing native file to preserve structure.
+internal object PendingBillJobs {
+    private const val JOB_ID = 93542
+    private const val SAFETY_JOB_ID = 93543
+    var jobActive = false
+    private const val PREFS = "kallah_pending_sync"
+    var uiChannel: MethodChannel? = null
+        private set
+    var headlessActive = false
+        private set
+    private val foregroundWaiters = mutableListOf<MethodChannel.Result>()
+    var cancelHeadless: (() -> Unit)? = null
+    val foregroundWaiting: Boolean get() = foregroundWaiters.isNotEmpty()
+    fun attachUi(channel: MethodChannel) { uiChannel = channel }
+    var uiDetached: (() -> Unit)? = null
+    fun detachUi(channel: MethodChannel?) {
+        if (uiChannel === channel) {
+            uiChannel = null
+            uiDetached?.invoke()
+        }
+    }
+    fun waitForWorker(result: MethodChannel.Result) {
+        if (headlessActive) {
+            foregroundWaiters.add(result)
+            cancelHeadless?.invoke()
+        } else result.success(null)
+    }
+    fun workerStarted() { headlessActive = true }
+    fun workerEnded() {
+        headlessActive = false
+        cancelHeadless = null
+        val waiters = foregroundWaiters.toList()
+        foregroundWaiters.clear()
+        waiters.forEach { runCatching { it.success(null) } }
+    }
+    fun generation(context: Context): Long = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getLong("generation", 0)
+    fun schedule(context: Context): Boolean {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        prefs.edit().putLong("generation", generation(context) + 1).apply()
+        val scheduler = context.getSystemService(Context.JOB_SCHEDULER_SERVICE) as JobScheduler
+        // Covers a crash between SQLite commit and one-shot registration, and
+        // a new commit racing with the previous job's completion acknowledgement.
+        if (scheduler.getPendingJob(SAFETY_JOB_ID) == null) {
+            val safety = JobInfo.Builder(SAFETY_JOB_ID, ComponentName(context, PendingBillSyncJobService::class.java))
+                .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+                .setPersisted(true)
+                .setPeriodic(15 * 60_000L)
+                .setBackoffCriteria(30_000L, JobInfo.BACKOFF_POLICY_EXPONENTIAL)
+                .build()
+            scheduler.schedule(safety)
+        }
+        // Preserve an existing network wait/backoff rather than replacing a running job.
+        if (scheduler.getPendingJob(JOB_ID) != null) return true
+        val job = JobInfo.Builder(JOB_ID, ComponentName(context, PendingBillSyncJobService::class.java))
+            .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+            .setPersisted(true)
+            .setMinimumLatency(5_000L) // Coalesce rapid bill saves and scheduler calls.
+            .setBackoffCriteria(30_000L, JobInfo.BACKOFF_POLICY_EXPONENTIAL)
+            .build()
+        return scheduler.schedule(job) == JobScheduler.RESULT_SUCCESS
+    }
+}
+
+class PendingBillSyncJobService : JobService() {
+    private val handler = Handler(Looper.getMainLooper())
+    private var engine: FlutterEngine? = null
+    private var channel: MethodChannel? = null
+    private var parameters: JobParameters? = null
+    private var stopped = false
+    private var running = false
+    private var generation = 0L
+    private val startupTimeout = Runnable { finish(true) }
+
+    override fun onStartJob(params: JobParameters): Boolean {
+        if (running || PendingBillJobs.jobActive || PendingBillJobs.headlessActive) {
+            handler.post { jobFinished(params, true) }
+            return true
+        }
+        PendingBillJobs.jobActive = true
+        parameters = params
+        stopped = false
+        running = true
+        generation = PendingBillJobs.generation(this)
+        val ui = PendingBillJobs.uiChannel
+        if (ui != null) {
+            PendingBillJobs.uiDetached = { finish(true) }
+            android.util.Log.i("KallahPendingSync", "started mode=existing-engine")
+            channel = ui
+            dispatch()
+            return true
+        }
+        try {
+            PendingBillJobs.workerStarted()
+            android.util.Log.i("KallahPendingSync", "started mode=headless")
+            val loader = FlutterInjector.instance().flutterLoader()
+            loader.startInitialization(applicationContext)
+            loader.ensureInitializationComplete(applicationContext, null)
+            val worker = FlutterEngine(applicationContext)
+            engine = worker
+            val bridge = MethodChannel(worker.dartExecutor.binaryMessenger, "kallah/pending_sync_worker")
+            channel = bridge
+            PendingBillJobs.cancelHeadless = { bridge.invokeMethod("stop", null) }
+            bridge.setMethodCallHandler { call, result ->
+                if (call.method == "ready") {
+                    handler.removeCallbacks(startupTimeout)
+                    result.success(null)
+                    if (stopped || PendingBillJobs.foregroundWaiting) finish(true) else dispatch()
+                } else result.notImplemented()
+            }
+            handler.postDelayed(startupTimeout, 45_000L)
+            worker.dartExecutor.executeDartEntrypoint(
+                DartExecutor.DartEntrypoint(loader.findAppBundlePath(), "kallahPendingBillsMain")
+            )
+        } catch (_: Exception) { finish(true) }
+        return true
+    }
+    private fun dispatch() {
+        channel?.invokeMethod("run", null, object : MethodChannel.Result {
+            override fun success(result: Any?) { finish(result != true) }
+            override fun error(code: String, message: String?, details: Any?) { finish(true) }
+            override fun notImplemented() { finish(true) }
+        }) ?: finish(true)
+    }
+    private fun finish(retry: Boolean) {
+        if (!running) return
+        running = false
+        PendingBillJobs.jobActive = false
+        PendingBillJobs.uiDetached = null
+        android.util.Log.i("KallahPendingSync", "finished retry=$retry stopped=$stopped")
+        handler.removeCallbacks(startupTimeout)
+        val ownedEngine = engine
+        engine = null
+        channel = null
+        if (ownedEngine != null) {
+            ownedEngine.destroy()
+            PendingBillJobs.workerEnded()
+        } else if (PendingBillJobs.headlessActive) {
+            // Engine construction failed before it could be assigned.
+            PendingBillJobs.workerEnded()
+        }
+        val params = parameters
+        parameters = null
+        if (!stopped && params != null) {
+            jobFinished(params, retry || generation != PendingBillJobs.generation(this))
+        }
+    }
+    override fun onStopJob(params: JobParameters): Boolean {
+        stopped = true
+        android.util.Log.i("KallahPendingSync", "stopped; queue retained")
+        // Let an in-flight refresh/receipt finish before releasing the UI gate.
+        // Dart checks this cancellation at every subsequent sync boundary.
+        channel?.invokeMethod("stop", null)
+        return true
     }
 }

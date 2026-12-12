@@ -57,3 +57,8 @@ Open: Template 04 narrow last-title scrolling; horizontal/vertical/accordion reo
 ### DEV 2026-12-12 - Android update APK reuse
 
 Automated: 3 focused Android/Windows update and notice tests PASS; static analysis no errors/warnings; targeted Android compileDebugKotlin PASS (Flutter asset build excluded; no full APK built). Covers cancel/restart reuse, checksum/partial failures, installed-build cleanup, future/unrelated file preservation. Physical installer Back -> retry -> install -> reopen/cleanup: WAITING_DEVICE_TEST. Android lock sync remains paused; background worker is not implemented. This is not promotion/R2 acceptance.
+
+
+### DEV 2026-12-12 - Locked/background pending bills
+
+PASS: focused SQLite offline/retry/overlap/cancel-replay/installation-isolation test; analysis no errors/warnings; DEV APK build. 5554 screen Asleep + process reclaimed + offline persisted job -> internet restored -> automatic headless job finished (empty queue). Final DEV APK installed in place on 5554/5556; periodic jobs registered, existing-engine jobs completed, and forced final cold-entry smoke completed. SHA-256 d539477edf13aa450389b79b071c67a2f8578b2ca012d82be0c1e8a99c364d01. WAITING_OWNER_TEST: save one offline DEV bill, lock device, restore internet, confirm canonical hosting receipt and peer history exactly once. Android may defer jobs; force-stop needs app reopen. No PRD/R2 acceptance.

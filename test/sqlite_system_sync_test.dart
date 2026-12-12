@@ -423,6 +423,83 @@ void main() {
     expect(find.text('Sync this record'), findsOneWidget);
   });
 
+  test('Background pending bills survive offline lock and retry with one matching receipt', () async {
+    SharedPreferencesAsyncPlatform.instance = InMemorySharedPreferencesAsync.empty();
+    final folder = Directory.systemTemp.createTempSync('kallah_background_bills_');
+    final database = await _createDatabase(folder);
+    final db = await database.open();
+    final branch = (await db.query('org_branches')).single['branch_id'] as int;
+    Future<void> queue(int seq, {String installation = 'installation'}) async {
+      await db.insert('syn_replica_commands', {
+        'branch_id': branch, 'record_uid': 'background-$seq',
+        'installation_uid': installation, 'local_seq': seq,
+        'aggregate_kind': 'sales_document', 'aggregate_uid': 'bill-$seq',
+        'base_revision': 0, 'actor_uid': '101', 'policy_revision': 'policy',
+        'function_key': 'sales.billing.post_bill', 'command_body': '{}',
+        'request_hash': KallahCrypto.sha256Hex(utf8.encode('{}')),
+        'state': 'PENDING', 'modified_at_ms': seq,
+      });
+    }
+    await queue(1);
+    final session = ActivationSession(username: 'fixture', licenseKey: 'fixture',
+      deviceKey: 'fixture', databaseKey: 'fixture', tenantUid: 'test-tenant',
+      branchUid: 'test-branch', deviceUid: '42', accessToken: 'fixture',
+      expiresAt: DateTime.now().add(const Duration(days: 1)));
+    final replica = _SalesReceiptReplica()..lostReceipt = false;
+    var online = false;
+    final client = MockClient((_) async {
+      if (!online) throw const SocketException('offline fixture');
+      return http.Response(jsonEncode({'success': true, 'data': {
+        'contract_version': 2, 'schema_min': 7, 'schema_max': DatabaseTables.version,
+        'tenant_id': 'test-tenant', 'branch_id': 'test-branch', 'device_id': '42',
+        'installation_uid': 'installation', 'epoch': 'epoch-1', 'filter_version': 1,
+        'domains': ['sales_document'], 'business_writes': true,
+      }}), 200);
+    });
+    final controller = ControllingEngine(database: database, initialSession: session,
+      sessionProvider: () async => session, provider: AppDataProvider()..bindDatabase(database),
+      onState: (_, __) {}, onCatalogChanged: () async {}, onSessionRejected: () => fail('No reactivation'),
+      replica: replica, client: client, androidBackgroundJobs: false);
+    addTearDown(() async { await controller.dispose(); client.close(); await database.close(); folder.deleteSync(recursive: true); });
+    controller.pause();
+    expect(await controller.syncPendingInBackground(), isFalse);
+    expect((await db.query('syn_replica_commands')).single['state'], 'PENDING');
+    expect(replica.sent, isEmpty);
+
+    online = true;
+    final receipt = Completer<void>();
+    replica.beforeReceipt = () => receipt.future;
+    final first = controller.syncPendingInBackground();
+    final overlapping = controller.syncPendingInBackground();
+    expect(identical(first, overlapping), isTrue);
+    for (var i = 0; i < 100 && replica.sent.isEmpty; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+    controller.pause(); // A screen lock is not cancellation of the Android job.
+    receipt.complete();
+    expect(await first, isTrue);
+    expect(await overlapping, isTrue);
+    expect(replica.sent, ['background-1']);
+    expect((await db.query('syn_replica_commands')).single['state'], 'APPLIED');
+    expect(replica.pulls, isEmpty); // No page/media polling during a background pass.
+
+    // OS cancellation after server commit retains the original command for replay.
+    await queue(2);
+    replica.beforeReceipt = () async { controller.cancelBackgroundSync(); };
+    expect(await controller.syncPendingInBackground(), isFalse);
+    expect((await db.query('syn_replica_commands', where: 'record_uid=?', whereArgs: ['background-2'])).single['state'], 'PENDING');
+    replica.beforeReceipt = null;
+    expect(await controller.syncPendingInBackground(), isTrue);
+    expect(replica.sent.where((id) => id == 'background-2'), hasLength(2));
+    expect((await db.query('syn_replica_commands', where: 'record_uid=?', whereArgs: ['background-2'])).single['state'], 'APPLIED');
+
+    // Another installation's queue is never pushed or falsely marked complete.
+    await queue(3, installation: 'another-installation');
+    expect(await controller.syncPendingInBackground(), isFalse);
+    expect(replica.sent, isNot(contains('background-3')));
+    expect((await db.query('syn_replica_commands', where: 'record_uid=?', whereArgs: ['background-3'])).single['state'], 'PENDING');
+  });
+
   test('Targeted outbox push leaves other records queued', () async {
     final folder = Directory.systemTemp.createTempSync('kallah_record_push_');
     final database = await _createDatabase(folder);

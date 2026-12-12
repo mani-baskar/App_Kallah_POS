@@ -5,6 +5,7 @@ import 'dart:developer' as developer;
 import 'dart:io';
 
 import 'package:sqflite_common/sqlite_api.dart';
+import 'package:flutter/services.dart';
 
 import 'package:http/http.dart' as http;
 
@@ -39,6 +40,7 @@ class ControllingEngine {
     http.Client? client,
     Future<void> Function()? syncMedia,
     this.notifications,
+    this.androidBackgroundJobs = true,
   }) : _onSessionRejected = onSessionRejected,
        _system = SystemSyncEngine(
          database: database,
@@ -100,9 +102,82 @@ class ControllingEngine {
            }) {
     MediaSyncService.instance.attachSessionProvider(sessionProvider);
     _subscription = database.outboxCommitted.listen(
-      (_) => request({SyncChannel.outbox}),
+      (_) {
+        _scheduleAndroidSync();
+        request({SyncChannel.outbox});
+      },
     );
+    if (Platform.isAndroid && androidBackgroundJobs) {
+      _backgroundChannel.setMethodCallHandler((call) async {
+        if (call.method == 'run') return syncPendingInBackground();
+        if (call.method == 'stop') { cancelBackgroundSync(); return null; }
+        throw MissingPluginException();
+      });
+      _scheduleAndroidSync();
+    }
   }
+  final bool androidBackgroundJobs;
+  static const _backgroundChannel = MethodChannel('kallah/pending_sync');
+  Future<bool>? _backgroundRun;
+  int _backgroundGeneration = 0;
+
+  void _scheduleAndroidSync() {
+    if (!Platform.isAndroid || !androidBackgroundJobs || _disposed) return;
+    unawaited(_backgroundChannel.invokeMethod<void>('schedule').catchError((Object _) {}));
+  }
+
+  void cancelBackgroundSync() { _backgroundGeneration++; }
+
+  /// A bounded push pass independent of UI visibility; durable receipts remain
+  /// the only acknowledgement. The native job owns network/battery constraints.
+  Future<bool> syncPendingInBackground() {
+    if (_disposed || _recordSyncInProgress) return Future.value(false);
+    final running = _backgroundRun;
+    if (running != null) return running;
+    final done = Completer<bool>();
+    _backgroundRun = done.future;
+    final generation = _backgroundGeneration;
+    final until = DateTime.now().add(const Duration(seconds: 75));
+    bool active() => !_disposed && generation == _backgroundGeneration && DateTime.now().isBefore(until);
+    unawaited(() async {
+      try {
+        // Existing foreground uploads/token refresh finish first; new cycles
+        // are gated by _backgroundRun until this pass completes.
+        await _cycle;
+        if (!active()) return false;
+        await infrastructure.refreshCounts();
+        if (infrastructure.pendingCommands == 0 && infrastructure.pendingLegacyRows == 0) return true;
+        await infrastructure.checkCompatibility(negotiation: true);
+        final replica = _business.replica;
+        final epoch = infrastructure.serverEpoch;
+        if (infrastructure.capabilityStatus == 'compatible' && epoch != null && replica is HttpBusinessReplica) {
+          replica.adoptEpoch(epoch);
+        }
+        if (!active() || !infrastructure.businessWrites || replica == null ||
+            replica.installation != infrastructure.serverInstallation ||
+            replica.epoch != epoch || replica.filterVersion != infrastructure.serverFilter) return false;
+        await _business.enqueueLegacyInventory(infrastructure.serverDomains);
+        while (active() && await _business.run(active: active, push: true,
+            enabledDomains: infrastructure.serverDomains)) {}
+        if (!active()) return false;
+        await infrastructure.refreshCounts();
+        return infrastructure.pendingCommands == 0 && infrastructure.pendingLegacyRows == 0;
+      } catch (_) {
+        // Network, permission, schema and receipt conflicts retain the queue.
+        return false;
+      }
+    }().then((result) {
+      _backgroundRun = null;
+      _startDrain();
+      done.complete(result);
+    }, onError: (Object _, StackTrace __) {
+      _backgroundRun = null;
+      _startDrain();
+      done.complete(false);
+    }));
+    return done.future;
+  }
+
   final Future<ActivationSession> Function() _sessionProvider;
   final http.Client _connectivityClient;
   final bool _ownsConnectivityClient;
@@ -337,6 +412,7 @@ class ControllingEngine {
     if (!_active ||
         _disposed ||
         _recordSyncInProgress ||
+        _backgroundRun != null ||
         _cycle != null ||
         _retry?.isActive == true ||
         _pending.isEmpty) {
@@ -353,6 +429,7 @@ class ControllingEngine {
     String uid,
     Future<Object> Function(Transaction) capture,
   ) async {
+    await _backgroundRun;
     if (!_active || _disposed) return 'Sync is paused. Open the app and retry.';
     if (_recordSyncInProgress)
       return 'Another record is being checked. Try again shortly.';
@@ -822,6 +899,7 @@ class ControllingEngine {
   }
 
   void pause() {
+    _scheduleAndroidSync();
     _active = false;
     notifications?.pause();
     _generation++;
@@ -838,6 +916,11 @@ class ControllingEngine {
     _disposed = true;
     MediaSyncService.instance.detachSessionProvider(_sessionProvider);
     pause();
+    cancelBackgroundSync();
+    await _backgroundRun;
+    if (Platform.isAndroid && androidBackgroundJobs) {
+      _backgroundChannel.setMethodCallHandler(null);
+    }
     _system.dispose();
     infrastructure.dispose();
     await _subscription.cancel();
