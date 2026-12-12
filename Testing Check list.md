@@ -46,3 +46,9 @@ Open: Template 04 narrow last-title scrolling; horizontal/vertical/accordion reo
 ### DEV-20261209-140828 - candidate regression
 
 35 unfiltered suites: **379 PASS, 0 fail/skip**. [Results](<Deployment Testing/runs/DEV-20261209-140828/summary.md>). Runtime fixes: Windows focus loss keeps sync running; long-label scroll and icon card sizing. Test fixtures now follow current SQLCipher scope/media-history/preferences contracts. Live devices/API/offline acceptance is still pending; this is not promotion approval. Earlier failed attempts are preserved.
+
+## 2026-12-12 DEV single-record sync smoke test
+
+- POS build `657d031` (DEV Android 1.3.9+15), installed in place on phone emulator 5554. DEV API `86d080a` deployed and public health returned 200.
+- Customer Directory cloud returned Verified with hosting for an existing customer. Bill History detail returned Verified with hosting for BC0007 using the emulator mobile connection. BB0005 returned needs review and its data remains preserved. On an earlier Wi-Fi path, BA0004 and BC0007 showed Hosting sync is unavailable. Wi-Fi was restored after the successful check.
+- 62 POS regression tests, the later result-dialog and targeted queue checks, and 13 isolated API financial tests passed. Replay and unrelated queue isolation are covered by automated tests. This smoke test did not establish live missing-bill recovery, mixed-version acceptance, or coverage for the other modules.
