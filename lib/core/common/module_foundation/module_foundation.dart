@@ -11,6 +11,55 @@ import '../controlling/controlling_engine.dart';
 import '../sync/business_transaction/business_transaction_engine.dart';
 import '../sync/sync_policy.dart';
 
+class PartyBillingDetails {
+  const PartyBillingDetails({this.name, this.businessName, this.address});
+
+  factory PartyBillingDetails.fromParty(Map<String, Object?> party) {
+    final profile = profileFields(party['address_json']);
+    final name = party['party_name']?.toString().trim();
+    final contact = profile['contact_name']?.toString().trim();
+    return PartyBillingDetails(
+      name: contact ?? name,
+      businessName: contact != null && contact != name ? name : null,
+      address: profile['address_line']?.toString(),
+    );
+  }
+
+  final String? name;
+  final String? businessName;
+  final String? address;
+
+  List<String> get details => [
+    if (businessName case final business?) 'Business: $business',
+    if (address case final value?) 'Address: $value',
+  ];
+
+  /// Existing profiles use either plain text or canonical customer metadata.
+  static Map<String, Object?> profileFields(Object? value) {
+    if (value is! String || value.trim().isEmpty) return {};
+    try {
+      final data = jsonDecode(value);
+      if (data is Map<String, dynamic>) {
+        final address = data['address_line'] ?? data['text'] ??
+            data['line1'] ?? data['address'];
+        return {
+          for (final key in ['customer_code', 'supplier_code', 'contact_name', 'email'])
+            if (data[key] is String && (data[key] as String).trim().isNotEmpty)
+              key: (data[key] as String).trim(),
+          if (address is String && address.trim().isNotEmpty)
+            'address_line': address.trim(),
+        };
+      }
+    } on FormatException {
+      // Plain text is supported for profiles created before command sync.
+    }
+    return {'address_line': value.trim()};
+  }
+
+  static String cleanAddress(Object? value) =>
+      (value?.toString() ?? '').replaceAll(RegExp(r'[\x00-\x1f]+'), ' ').trim();
+}
+
 /// Strict Control-First policy snapshot shared by all 14+ KALLAH POS modules.
 ///
 /// Enforces EVERY local SQLite control rule — **including on Primary Owner devices**:
@@ -790,6 +839,7 @@ class ModuleFoundation {
     String? phone,
     String? taxNumber,
     String? address,
+    String? businessName,
     int? partyId,
     int? expectedRowVersion,
     String? newPartyUid,
@@ -825,6 +875,31 @@ class ModuleFoundation {
       return (policy: p, row: rows.single);
     });
     final original = before.row;
+    final isCustomer = side == 'CUSTOMER';
+    final profile = PartyBillingDetails.profileFields(original['address_json']);
+    final business = (businessName ??
+            PartyBillingDetails.fromParty(original).businessName ?? '')
+        .trim();
+    final billingAddress = PartyBillingDetails.cleanAddress(
+      address ?? profile['address_line'],
+    );
+    final nameLimit = business.isEmpty ? 140 : 120;
+    if (cleanName.length > nameLimit || business.length > 140) {
+      throw FormatException(
+        'Name allows $nameLimit characters. Business name allows 140.',
+      );
+    }
+    if (billingAddress.length > 255) {
+      throw const FormatException('Billing address allows 255 characters.');
+    }
+    final partyName = business.isEmpty ? cleanName : business;
+    final codeKey = isCustomer ? 'customer_code' : 'supplier_code';
+    final billingProfile = <String, Object?>{
+      if (profile[codeKey] != null) codeKey: profile[codeKey],
+      if (profile['email'] != null) 'email': profile['email'],
+      if (business.isNotEmpty) 'contact_name': cleanName,
+      if (billingAddress.isNotEmpty) 'address_line': billingAddress,
+    };
     final uid = partyId == null
         ? newPartyUid ??
               await newUid(
@@ -840,10 +915,10 @@ class ModuleFoundation {
     final row = <String, Object?>{
       'party_uid': uid,
       'party_type': original['party_type'] ?? side,
-      'party_name': cleanName,
+      'party_name': partyName,
       'phone': cleanPhone,
       'tax_number': tax.isEmpty ? null : tax,
-      'address_json': addr.isEmpty ? null : addr,
+      'address_json': billingProfile.isEmpty ? null : jsonEncode(billingProfile),
       'is_active': isActive ? 1 : 0,
       'row_version': partyId == null ? 1 : revision + 1,
       'last_updated': now,
@@ -856,8 +931,13 @@ class ModuleFoundation {
         'tax_number': taxKey,
       }.entries) {
         final key = field.value;
+        final changed = field.key == 'address_json'
+            ? billingAddress != PartyBillingDetails.cleanAddress(
+                PartyBillingDetails.profileFields(old['address_json'])['address_line'],
+              )
+            : row[field.key] != old[field.key];
         if (key != null &&
-            row[field.key] != old[field.key] &&
+            changed &&
             (!p.can(key) ||
                 (controller != null && !p.writeLeaseFunctions.contains(key)))) {
           throw StateError('Permission or write lease denied for $key.');
@@ -877,13 +957,13 @@ class ModuleFoundation {
           'table': 'mst_parties',
           'uid_col': 'party_uid',
           'uid_val': uid,
-          if (side == 'CUSTOMER') ...{
-            'customer_name': cleanName,
-            'phone_e164': cleanPhone,
-            'gstin': row['tax_number'],
-            'address_line': row['address_json'],
-            'status': isActive ? 'active' : 'inactive',
-          },
+          ...billingProfile,
+          (isCustomer ? 'customer_name' : 'supplier_name'): partyName,
+          'contact_name': billingProfile['contact_name'],
+          'phone_e164': cleanPhone,
+          'gstin': row['tax_number'],
+          'address_line': billingProfile['address_line'],
+          'status': isActive ? 'active' : 'inactive',
           'row': row,
           'expected_row_version': revision,
         },

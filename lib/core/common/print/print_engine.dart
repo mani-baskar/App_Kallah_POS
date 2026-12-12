@@ -629,6 +629,7 @@ abstract final class PrintEngine {
     required String invoiceNo,
     required String dateTimeText,
     String? customerName,
+    List<String> customerDetails = const [],
     required String paymentMode,
     required List<ReceiptLineItem> items,
     required String subtotalText,
@@ -683,6 +684,10 @@ abstract final class PrintEngine {
             maxWidth: width,
           )
         : null;
+    final metaCustomerDetails = [
+      for (final detail in customerDetails)
+        await localText(detail, size: bodySize, maxWidth: width),
+    ];
     final metaMode = await localText(
       'Mode: $paymentMode',
       size: bodySize,
@@ -841,6 +846,7 @@ abstract final class PrintEngine {
             metaInvoice,
             metaDate,
             ?metaCustomer,
+            ...metaCustomerDetails,
             metaMode,
             dashedDivider(),
             pw.Row(
@@ -893,6 +899,7 @@ abstract final class PrintEngine {
     required String invoiceNo,
     required String dateTimeText,
     required String customerName,
+    List<String> customerDetails = const [],
     required String paymentMode,
     required List<ReceiptLineItem> items,
     required String subtotalText,
@@ -946,6 +953,10 @@ abstract final class PrintEngine {
       maxWidth: width * 0.5,
       bold: true,
     );
+    final customerDetailWidgets = [
+      for (final detail in customerDetails)
+        await localText(detail, size: bodySize, maxWidth: width - 20),
+    ];
     final billMeta = await localText(
       'Bill No: $invoiceNo  |  Date: $dateTimeText  |  Mode: $paymentMode',
       size: bodySize - 0.5,
@@ -1097,6 +1108,7 @@ abstract final class PrintEngine {
               crossAxisAlignment: pw.CrossAxisAlignment.start,
               children: [
                 customerWidget,
+                ...customerDetailWidgets,
                 pw.SizedBox(height: 4),
                 billMeta,
               ],

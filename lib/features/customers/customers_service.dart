@@ -190,16 +190,7 @@ class CustomersService {
         limit: 1,
       );
       final row = rows.single;
-      final address = row['address_json'];
-      Map details = const {};
-      if (address is String && address.startsWith('{')) {
-        try {
-          final decoded = jsonDecode(address);
-          if (decoded is Map) details = decoded;
-        } on FormatException {
-          // Locally entered addresses can be plain text.
-        }
-      }
+      final details = PartyBillingDetails.profileFields(row['address_json']);
       return <String, Object?>{
         'customer_uid': uid,
         if (details.containsKey('customer_code'))
@@ -208,7 +199,7 @@ class CustomersService {
         'contact_name': details['contact_name'],
         'phone_e164': row['phone'],
         'email': details['email'],
-        'address_line': details.isEmpty ? address : details['address_line'],
+        'address_line': details['address_line'],
         'gstin': row['tax_number'],
         'status': row['deleted_at_ms'] != null
             ? 'deleted'
@@ -530,6 +521,7 @@ class CustomersService {
     String? newPartyUid,
     int? expectedRowVersion,
     required String name,
+    String? businessName,
     String? phone,
     String? taxNumber,
     String? address,
@@ -539,6 +531,7 @@ class CustomersService {
     canonicalKey: CustomersFunctionKeys.addCustomer,
     domain: 'customer',
     name: name,
+    businessName: businessName,
     phone: phone,
     taxNumber: taxNumber,
     address: address,

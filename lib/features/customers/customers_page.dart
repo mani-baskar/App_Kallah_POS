@@ -414,7 +414,8 @@ class _CustomersPageState extends State<CustomersPage> {
       return;
     }
     final uid = '${c['party_uid']}';
-    final name = '${c['party_name']}';
+    final billing = PartyBillingDetails.fromParty(c);
+    final name = billing.name ?? '${c['party_name']}';
     final pref = data.preferencesByParty[uid] ?? '';
     final grps = data.groupsForParty(uid);
     final pts = data.loyaltyPointsByParty[uid] ?? 0;
@@ -466,10 +467,12 @@ class _CustomersPageState extends State<CustomersPage> {
                 ],
               ),
               const Divider(height: 20),
+              if (billing.businessName case final business?)
+                _detailRow('Business Name', business),
               if (p.can(CustomersFunctionKeys.taxIdentity))
                 _detailRow('Tax / GSTIN', '${c['tax_number'] ?? '-'}'),
               if (p.can(CustomersFunctionKeys.addressesAndPreferredAddress))
-                _detailRow('Preferred Address', '${c['address_json'] ?? '-'}'),
+                _detailRow('Billing Address', billing.address ?? '-'),
               _detailRow('Groups', grps.isEmpty ? 'None' : grps.join(', ')),
               _detailRow('Loyalty Balance', '$pts pts'),
               _detailRow('Posted Visits', '$visits'),
@@ -1578,18 +1581,20 @@ class _CustomerDialog extends StatefulWidget {
 }
 
 class _CustomerDialogState extends State<_CustomerDialog> {
-  late final _name = TextEditingController(
-    text: '${widget.existing?['party_name'] ?? ''}',
+  late final _billing = PartyBillingDetails.fromParty(
+    widget.existing ?? const {},
   );
+  late final _name = TextEditingController(
+    text: _billing.name,
+  );
+  late final _business = TextEditingController(text: _billing.businessName);
   late final _phone = TextEditingController(
     text: '${widget.existing?['phone'] ?? ''}',
   );
   late final _gst = TextEditingController(
     text: '${widget.existing?['tax_number'] ?? ''}',
   );
-  late final _addr = TextEditingController(
-    text: '${widget.existing?['address_json'] ?? ''}',
-  );
+  late final _addr = TextEditingController(text: _billing.address);
   late bool _active =
       ModuleFoundation.number(widget.existing?['is_active'] ?? 1) == 1;
   bool _saving = false;
@@ -1598,6 +1603,7 @@ class _CustomerDialogState extends State<_CustomerDialog> {
   @override
   void dispose() {
     _name.dispose();
+    _business.dispose();
     _phone.dispose();
     _gst.dispose();
     _addr.dispose();
@@ -1615,6 +1621,7 @@ class _CustomerDialogState extends State<_CustomerDialog> {
         newPartyUid: widget.partyUid,
         expectedRowVersion: widget.existing?['row_version'] as int?,
         name: _name.text,
+        businessName: _business.text,
         phone: _phone.text,
         taxNumber: _gst.text,
         address: _addr.text,
@@ -1646,6 +1653,11 @@ class _CustomerDialogState extends State<_CustomerDialog> {
               labelText: 'Customer name *',
               autofocus: true,
             ),
+            TextField(
+              controller: _business,
+              textCapitalization: TextCapitalization.words,
+              decoration: const InputDecoration(labelText: 'Business name (optional)'),
+            ),
             const SizedBox(height: 10),
             EntityImagePickerField(
               entityKind: 'customer',
@@ -1671,11 +1683,14 @@ class _CustomerDialogState extends State<_CustomerDialog> {
             ),
             TextField(
               controller: _addr,
+              keyboardType: TextInputType.streetAddress,
+              minLines: 2,
+              maxLines: 3,
               enabled: widget.policy.can(
                 CustomersFunctionKeys.addressesAndPreferredAddress,
               ),
               decoration: const InputDecoration(
-                labelText: 'Preferred Address (optional)',
+                labelText: 'Billing address (optional)',
               ),
             ),
             SwitchListTile(

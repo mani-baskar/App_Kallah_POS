@@ -3375,3 +3375,12 @@ Owner requested this documentation/data update in DEV/Dev_v01 and both other POS
 ### 2026-12-12 - DEV sale feed retry
 
 The DEV tablet showed BC0010 and BC0011 as POSTED with an empty outbox. The phone had neither bill and its sales feed stopped at an older held-draft line already deleted locally. Runtime inspection confirmed both the incoming and stored line were deleted and the parent was already posted. Business sync now treats that same-sale replay as a no-op and can continue the feed. An active posted line still cannot be deleted. The focused SQLite checkout regression passed both checks. This specific fix is in POS and needs an updated DEV APK. Recheck both existing bills after installation before promoting to TST.
+
+
+### 2026-12-12 - Billing details for customers and suppliers
+
+The DEV Customer and Supplier Add/Edit screens capture a person's name, optional business name and billing address. Quick New Customer in Sales uses the same fields. The existing canonical party name holds the business if supplied and contact_name holds the person. Older plain-text address profiles are still readable. The new forms preserve synced customer codes and email metadata.
+
+Sales receipts, invoice printing, and saved or shared invoices show the linked customer details. Purchase print output shows supplier contact, business and address. Reprints read the linked profile at print time. Walk-in bills and profiles without optional details retain their existing layout. No SQLite or hosting schema changes.
+
+45 targeted POS tests passed. DEV API companion eeae347 preserves supplier details in peer sync and passed 38 isolated tests. DEV hosting needs that API commit for supplier peer delivery. Physical printer testing remains pending.
