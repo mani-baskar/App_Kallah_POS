@@ -778,11 +778,12 @@ class MainActivity : FlutterFragmentActivity() {
     private fun verifyAndPrepareUpdateApk(source: File, expectedSha256: String): File {
         val temporaryRoot = cacheDir.canonicalPath + File.separator
         val apkFile = source.canonicalFile
-        if (!apkFile.path.startsWith(temporaryRoot) ||
+        val updateRoot = File(filesDir, "kallah_update").canonicalPath + File.separator
+        if ((!apkFile.path.startsWith(temporaryRoot) && !apkFile.path.startsWith(updateRoot)) ||
             !apkFile.isFile ||
             apkFile.length() <= 0L ||
             !apkFile.name.endsWith(".apk", ignoreCase = true)) {
-            throw SecurityException("Update APK must be a non-empty file inside app cache")
+            throw SecurityException("Update APK must be a non-empty file inside private update storage")
         }
 
         val digest = MessageDigest.getInstance("SHA-256")
@@ -808,7 +809,7 @@ class MainActivity : FlutterFragmentActivity() {
         if (apkFile.path.startsWith(shareRootPrefix)) {
             return apkFile
         }
-        val targetFile = File(shareRoot, "kallah-pos-update.apk")
+        val targetFile = File(shareRoot, apkFile.name)
         apkFile.inputStream().use { input ->
             targetFile.outputStream().use { output ->
                 input.copyTo(output, bufferSize = 64 * 1024)

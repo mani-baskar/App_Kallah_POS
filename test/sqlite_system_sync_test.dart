@@ -24,6 +24,7 @@ import 'package:app_kallah_pos/features/administration/license_devices_page.dart
 import 'package:app_kallah_pos/ui_kit/ui_kit.dart';
 import 'package:cryptography/cryptography.dart' show Sha256, Ed25519;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show PlatformException;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -2961,7 +2962,12 @@ void main() {
     final folder = await Directory.systemTemp.createTemp('kallah_r2_update_');
     final db = await _createDatabase(folder);
     const fakeApkBytes = <int>[0x50, 0x4B, 0x03, 0x04, 0xAA, 0xBB, 0xCC, 0xDD];
-    final fakeSha256 = 'a' * 64;
+    final digest = await Sha256().hash(fakeApkBytes);
+    final fakeSha256 = digest.bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+    var downloadCount = 0, installCount = 0;
+    var downloadedBytes = fakeApkBytes;
+    var reportedHash = fakeSha256;
+    var failInstaller = false;
     String? installedApkPath;
     String? installedSha256;
 
@@ -2978,7 +2984,7 @@ void main() {
               'version_code': 3,
               'force_update': false,
               'release_notes': 'KALLAH POS 1.0 (build 3) bug fixes',
-              'sha256': fakeSha256,
+              'sha256': reportedHash,
               'file_size_bytes': fakeApkBytes.length,
               'download_url':
                   'https://r2.example.invalid/kallah-pos-v1.0.0-b3.apk',
@@ -2990,8 +2996,9 @@ void main() {
         );
       }
       if (request.url.host == 'r2.example.invalid') {
+        downloadCount++;
         return http.Response.bytes(
-          fakeApkBytes,
+          downloadedBytes,
           200,
           headers: {'content-length': '${fakeApkBytes.length}'},
         );
@@ -3032,7 +3039,7 @@ void main() {
       accessToken: 'test-token',
     );
     List<SystemNotice> currentNotices = const [];
-    final worker = SystemSyncEngine(
+    SystemSyncEngine makeWorker({int installedBuild = 2}) => SystemSyncEngine(
       database: db,
       initialSession: session,
       sessionProvider: () async => session,
@@ -3042,15 +3049,19 @@ void main() {
       onSessionRejected: () {},
       client: mockClient,
       tempDirectoryProvider: () async => folder,
+      updateDirectoryProvider: () async => folder,
       installedVersionOverride: '1.0.0',
-      installedBuildNumberOverride: 2,
+      installedBuildNumberOverride: installedBuild,
       platformOverride: TargetPlatform.android,
       apkInstaller: (apkPath, expectedSha256) async {
+        installCount++;
+        if (failInstaller) throw PlatformException(code: 'INSTALLER_OPEN_FAILED');
         installedApkPath = apkPath;
         installedSha256 = expectedSha256;
       },
     );
 
+    final worker = makeWorker();
     try {
       worker.activate();
       await worker.syncNow();
@@ -3067,6 +3078,60 @@ void main() {
       expect(installedSha256, fakeSha256);
       expect(installedApkPath, isNotNull);
       expect(File(installedApkPath!).readAsBytesSync(), fakeApkBytes);
+
+      expect(downloadCount, 1);
+      // Cancelling/backing out of Android installer keeps the verified APK.
+      expect(await worker.installUpdate(notice), isTrue);
+      expect(downloadCount, 1);
+      expect(installCount, 2);
+      failInstaller = true;
+      expect(await worker.installUpdate(notice), isFalse);
+      expect(downloadCount, 1);
+      failInstaller = false;
+
+      // A fresh engine/process uses the same verified private download.
+      final restarted = makeWorker();
+      try {
+        expect(await restarted.installUpdate(notice), isTrue);
+        expect(downloadCount, 1);
+      } finally { restarted.dispose(); }
+
+      // Corrupt local files are replaced; bad/partial downloads never get installed.
+      await File(installedApkPath!).writeAsBytes([1, 2]);
+      expect(await worker.installUpdate(notice), isTrue);
+      expect(downloadCount, 2);
+      final beforeBadInstall = installCount;
+      reportedHash = 'f' * 64;
+      expect(await worker.installUpdate(notice), isFalse);
+      expect(worker.updateError, contains('checksum mismatch'));
+      expect(installCount, beforeBadInstall);
+      reportedHash = fakeSha256;
+      await File(installedApkPath!).delete();
+      downloadedBytes = [1, 2];
+      expect(await worker.installUpdate(notice), isFalse);
+      expect(installCount, beforeBadInstall);
+      expect(await File('${installedApkPath!}.part').exists(), isFalse);
+      downloadedBytes = fakeApkBytes;
+      expect(await worker.installUpdate(notice), isTrue);
+
+      // Only installed/older owned APKs are removed after the installed build is read.
+      final retained = File(installedApkPath!);
+      final future = File(path.join(retained.parent.path, 'kallah-pos-update-b9-$fakeSha256.apk'));
+      await future.writeAsBytes(fakeApkBytes);
+      final share = Directory(path.join(folder.path, 'share_plus'));
+      await share.create();
+      final sharedApk = await retained.copy(path.join(share.path, path.basename(retained.path)));
+      final unrelated = File(path.join(share.path, 'receipt.pdf'));
+      await unrelated.writeAsString('keep');
+      final updated = makeWorker(installedBuild: 3);
+      try {
+        updated.activate();
+        await updated.checkAppUpdateNow();
+        expect(await retained.exists(), isFalse);
+        expect(await sharedApk.exists(), isFalse);
+        expect(await future.exists(), isTrue);
+        expect(await unrelated.exists(), isTrue);
+      } finally { updated.dispose(); }
 
       await worker.dismissAll();
       expect(currentNotices, isEmpty);

@@ -52,3 +52,8 @@ Open: Template 04 narrow last-title scrolling; horizontal/vertical/accordion reo
 - POS build `657d031` (DEV Android 1.3.9+15), installed in place on phone emulator 5554. DEV API `86d080a` deployed and public health returned 200.
 - Customer Directory cloud returned Verified with hosting for an existing customer. Bill History detail returned Verified with hosting for BC0007 using the emulator mobile connection. BB0005 returned needs review and its data remains preserved. On an earlier Wi-Fi path, BA0004 and BC0007 showed Hosting sync is unavailable. Wi-Fi was restored after the successful check.
 - 62 POS regression tests, the later result-dialog and targeted queue checks, and 13 isolated API financial tests passed. Replay and unrelated queue isolation are covered by automated tests. This smoke test did not establish live missing-bill recovery, mixed-version acceptance, or coverage for the other modules.
+
+
+### DEV 2026-12-12 - Android update APK reuse
+
+Automated: 3 focused Android/Windows update and notice tests PASS; static analysis no errors/warnings; targeted Android compileDebugKotlin PASS (Flutter asset build excluded; no full APK built). Covers cancel/restart reuse, checksum/partial failures, installed-build cleanup, future/unrelated file preservation. Physical installer Back -> retry -> install -> reopen/cleanup: WAITING_DEVICE_TEST. Android lock sync remains paused; background worker is not implemented. This is not promotion/R2 acceptance.
