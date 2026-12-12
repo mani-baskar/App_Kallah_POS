@@ -375,7 +375,25 @@ class ControllingEngine {
           replica.epoch != infrastructure.serverEpoch ||
           replica.filterVersion != infrastructure.serverFilter ||
           replica.installation != infrastructure.serverInstallation) {
-        return 'Could not verify this record with hosting now. Your data is saved.';
+        final reason = !infrastructure.businessWrites
+            ? 'business_writes_disabled'
+            : replica == null
+            ? 'replica_missing'
+            : replica.epoch != infrastructure.serverEpoch
+            ? 'epoch_mismatch'
+            : replica.filterVersion != infrastructure.serverFilter
+            ? 'filter_mismatch'
+            : 'installation_mismatch';
+        final msg =
+            'Could not verify this record with hosting now ($reason). Your data is saved.';
+        _business.lastRecordSyncIssue = {
+          'aggregate_kind': domain,
+          'aggregate_uid': uid,
+          'status': 'unavailable',
+          'reason': reason,
+          'message': msg,
+        };
+        return msg;
       }
       return await _business.syncRecord(
         domain: domain,
@@ -385,21 +403,50 @@ class ControllingEngine {
         enabledDomains: infrastructure.serverDomains,
       );
     } on BackendHttpError catch (error) {
-      return switch (error.status) {
+      final msg = switch (error.status) {
         404 => 'Hosting record check is unavailable. Your data is saved.',
         409 => 'Hosting could not apply this record. Your data is saved and needs review.',
         _ =>
           'Hosting sync is unavailable (${error.status}). Your data is saved.',
       };
+      _business.lastRecordSyncIssue = {
+        'aggregate_kind': domain,
+        'aggregate_uid': uid,
+        'status': 'http_${error.status}',
+        'reason': 'http_${error.status}',
+        'message': '$msg ($error)',
+      };
+      return msg;
     } on TimeoutException {
-      return 'Hosting did not respond. Your data is saved. Try again when online.';
+      const msg =
+          'Hosting did not respond. Your data is saved. Try again when online.';
+      _business.lastRecordSyncIssue = {
+        'aggregate_kind': domain,
+        'aggregate_uid': uid,
+        'status': 'timeout',
+        'message': msg,
+      };
+      return msg;
     } catch (error) {
+      final detail = '$error'.replaceAll(RegExp(r'\s+'), ' ').trim();
+      final shortDetail = detail.length > 220
+          ? '${detail.substring(0, 220)}…'
+          : detail;
       developer.log(
-        'Record sync did not finish',
+        'Record sync did not finish: ${error.runtimeType}: $shortDetail',
         name: 'Kallah.Sync',
         error: error.runtimeType,
       );
-      return 'Record verification could not finish. Your data is saved.';
+      final msg =
+          'Record verification could not finish ($shortDetail). Your data is saved.';
+      _business.lastRecordSyncIssue = {
+        'aggregate_kind': domain,
+        'aggregate_uid': uid,
+        'status': 'exception',
+        'reason': '${error.runtimeType}',
+        'message': msg,
+      };
+      return msg;
     } finally {
       _recordSyncInProgress = false;
       _startDrain();

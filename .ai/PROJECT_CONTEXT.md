@@ -3359,3 +3359,14 @@ Owner requested this documentation/data update in DEV/Dev_v01 and both other POS
   - `lib/ui_kit/ui_kit.dart`: Upgraded `RecordSyncButton` dialog to `_RecordSyncResultDialog` showing a **`Send Error`** button whenever verification does not return `Verified with hosting`.
   - Wired `onSendError` with record labels in `sales_service.dart`, `sales_history_page.dart`, `sales_hold_recurring_page.dart`, `customers_service.dart`, and `customers_page.dart`.
 - **Verification:** `dart analyze` (0 errors), `flutter test test/sqlite_system_sync_test.dart` (**47/47 passed**). Companion API `Dev_v01` deploy (`deploy.sh --dev`) required for live `modified_at_ms` match and `report-issue` endpoint (zero DB migration).
+
+## 2026-12-12 — Surface exact syncRecord error reasons & record Send Error context (`Dev_v01`)
+
+- **Live Finding (`BC0010` — held with Madhesh, released with New customer 3, Pending ₹1000.00):**
+  - API simulation of hold(Customer A) → release(Customer B, unpaid & UPI PENDING) passed `200 APPLIED` in all 3 cases.
+  - On `emulator-5556` (tablet), `BC0010` initially returned `Could not verify this record with hosting now` (and `Send Error` saved `sissue-1a066e845936482e8cb8176fcce25196` to hosting), then `Record verification could not finish.` because `ControllingEngine.syncRecord` swallowed exceptions and omitted `lastRecordSyncIssue`.
+  - After rebuilding/installing this diagnostic fix on `emulator-5556`, tapping `Sync this record` on `BC0010` returned **`Verified with hosting`**.
+  - On `emulator-5554` (phone), `BC0010` was not yet pulled — consistent with the concurrent `v2_changes` `lock_branch=False` snapshot race fixed in companion API `Dev_v01@707f5a6`.
+- **Changes (`lib/core/common/controlling/controlling_engine.dart`):**
+  - Surface explicit guard reasons (`business_writes_disabled`, `replica_missing`, `epoch_mismatch`, `filter_mismatch`, `installation_mismatch`), HTTP status details, and caught exception summaries directly in the `Record sync` dialog and store them in `_business.lastRecordSyncIssue` for `Send Error`.
+- **Verification:** `dart analyze` (0 errors), `flutter test test/sqlite_system_sync_test.dart` (**47/47 passed**). Installed on `emulator-5556` (verified `BC0010 -> Verified with hosting`). Deploy API `Dev_v01@707f5a6` via `bash Scripts/hosting/deploy.sh --dev` (zero DB migration).
