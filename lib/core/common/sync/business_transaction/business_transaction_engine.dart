@@ -1011,11 +1011,51 @@ class BusinessTransactionEngine {
       return null;
     });
     if (after != null) return after;
-    return switch (reply['status']) {
-      'match' => 'Verified with hosting',
-      'missing' => 'This record is missing from hosting. Your device copy is saved and needs review.',
-      _ => 'Device and hosting differ. Your data is saved and needs review.',
-    };
+    return _formatRecordSyncMessage(reply);
+  }
+
+  String _formatRecordSyncMessage(Map<String, Object?> reply) {
+    final status = reply['status'];
+    if (status == 'match') return 'Verified with hosting';
+    if (status == 'missing') {
+      return 'This record is missing from hosting. Your device copy is saved and can be pushed again safely without duplicates.';
+    }
+    if (status == 'unverified') {
+      final reason = switch (reply['reason']) {
+        'missing_source_audit' => 'Hosting has no source audit snapshot for this bill yet.',
+        'canonical_check_failed' => 'Hosting canonical rows could not be verified.',
+        'comparison_error' => 'Hosting hit a comparison error for this record.',
+        _ => 'Hosting could not complete verification.',
+      };
+      return 'Could not verify this record with hosting. $reason Your data is saved.';
+    }
+    final parts = <String>[];
+    final diff = reply['diff'];
+    if (diff is Map) {
+      List<String> list(Object? value) => value is List
+          ? value.map((e) => '$e').where((e) => e.isNotEmpty).toList()
+          : const [];
+      final missing = list(diff['missing']);
+      final extra = list(diff['extra']);
+      final diffs = list(diff['diffs']);
+      final counts = list(diff['counts']);
+      if (missing.isNotEmpty) {
+        parts.add('Missing on device: ${missing.join(', ')}');
+      }
+      if (extra.isNotEmpty) {
+        parts.add('Extra on device: ${extra.join(', ')}');
+      }
+      if (diffs.isNotEmpty) {
+        parts.add('Different fields: ${diffs.join(', ')}');
+      }
+      if (counts.isNotEmpty) {
+        parts.add('Row count mismatch: ${counts.join(', ')}');
+      }
+    }
+    if (parts.isEmpty) {
+      return 'Device and hosting differ. Your data is saved and needs review.';
+    }
+    return 'Device and hosting differ. Your data is saved and needs review.\n\n${parts.join('\n')}';
   }
 
   // If hosting has an earlier revision, send the same saved commands back

@@ -3334,3 +3334,18 @@ Owner requested this documentation/data update in DEV/Dev_v01 and both other POS
   - `dart analyze lib test/inventory_module_test.dart`: **0 errors** (1 pre-existing warning in `lib/app.dart`).
   - `flutter test test/inventory_module_test.dart test/sales_billing_test.dart test/orders_redesign_test.dart test/administration_module_test.dart test/cash_module_test.dart`: **67/67 passed** (`11/11` in `inventory_module_test.dart` + `56/56` across the 4 sibling suites).
   - Built `flutter build apk --debug --target-platform android-arm64` and installed in-place (`adb -s ZD2232WCSL install -r -t`) on connected `motorola_edge_70_pro_` (`com.dnatechy.kallahpos.dev` v1.3.9+15) without clearing encrypted SQLite data or active session, then relaunched the app. Manual on-device visual acceptance ready for user check; TST/PRD promotion pending user sign-off on DEV.
+
+## 2026-12-12 — Clear Record Sync Status & Diff Diagnostics (`Dev_v01`)
+
+- **Problem (reported on connected emulators `emulator-5554` / `emulator-5556`):**
+  - `BB0004` (`New customer 3`, Due `₹225.00`) exists on both emulators, yet tapping its cloud sync button displayed the generic message `Device and hosting differ. Your data is saved and needs review.` with no distinction between `different` and `unverified` and no detail about which table/field differed.
+- **Root Cause & Fix:**
+  - `lib/core/common/sync/business_transaction/business_transaction_engine.dart`:
+    - Extracted `_formatRecordSyncMessage(Map<String, Object?> reply)` so `unverified` (e.g. `missing_source_audit`, `canonical_check_failed`, `comparison_error`) is clearly distinguished from `different` instead of falling through to `"Device and hosting differ"`.
+    - For `different`, formats bounded server-supplied `diff` (`missing`, `extra`, `diffs`, `counts`) directly in the `Record sync` dialog while preserving idempotent original-operation replay and peer safety.
+    - For `missing`, clarifies that the local copy is saved and can be pushed again safely without duplicates.
+  - Companion DEV API change (`api.kallah.in` `Dev_v01`): `_v2_sale_row_diff` normalizes `Decimal` / `isoformat(sep=" ")` / `.000000` timestamps consistently with `_v2_apply_graph` and returns bounded `diff` / `reason` metadata on `POST /api/v1/sync/v2/record-check`.
+- **Verification:**
+  - POS `flutter test test/sqlite_system_sync_test.dart`: **47/47 passed**.
+  - API `FinancialSyncV2Tests`: **14/14 passed**.
+  - Note: API DEV branch must be deployed to DEV hosting (`deploy.sh --dev`) for the server-side `diff`/`reason` fields and timestamp normalization to take effect on live `BB0004`/`BB0005` checks.
