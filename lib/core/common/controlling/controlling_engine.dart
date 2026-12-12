@@ -375,7 +375,7 @@ class ControllingEngine {
           replica.epoch != infrastructure.serverEpoch ||
           replica.filterVersion != infrastructure.serverFilter ||
           replica.installation != infrastructure.serverInstallation) {
-        return 'Hosting sync is unavailable. Your data is saved.';
+        return 'Could not verify this record with hosting now. Your data is saved.';
       }
       return await _business.syncRecord(
         domain: domain,

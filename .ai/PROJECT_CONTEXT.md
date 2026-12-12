@@ -1,3 +1,9 @@
+## 2026-12-12 - Keep unchanged held bill lines on Release
+
+An unchanged held bill keeps its saved line UIDs during checkout, so posting no longer asks hosting to tombstone and recreate those lines. Payment, stock and credit still go through the existing atomic sale command. Edited held lines still require the existing host line soft-delete migration. Record checks report when current hosting verification is unavailable.
+
+Verified one focused SQLite checkout test (holds, original line UID on checkout, stock and cash/credit). Companion DEV API tests verified the old-schema hold-to-post path and the peer POSTED change; an existing edited checkout rejected by missing schema succeeded when retried with the same operation after adding the column to the isolated fixture. No live device test or PRD recovery in this change.
+
 ## 2026-12-11 - DEV record cloud sync
 
 Bill History, Held Bills and the Customer Directory expose a record cloud action. Bill and customer details have Sync this record. Employee access follows the existing signed session and domain permission. The action serializes with background sync, sends only the selected aggregate and its linked payment commands, and compares saved data against canonical hosting rows through DEV API 86d080a. It can replay original acknowledged commands when hosting is behind and verify again, or apply a single consecutive canonical server revision when no local work is unresolved. It does not reconstruct financial data when the original commands or trustworthy canonical evidence are missing.

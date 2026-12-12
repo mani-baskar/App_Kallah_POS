@@ -519,6 +519,13 @@ void main() {
     expect(SalesService.integer(snap.products.single['stock_milli']), 10000);
     expect((await cashService.load()).drawerBalancePaise, 50000);
 
+    final heldLines = await (await db.open()).query(
+      'pos_sale_lines',
+      where: 'sale_id=?',
+      whereArgs: [heldSaleId],
+    );
+    final heldLineUid = heldLines.single['sale_line_uid'];
+
     // 2. RESUME HELD BILL -> CASH CHECKOUT (2 PCS = ₹400.00) -> POSTED, stock 8 PCS, drawer ₹900.00
     final postedCashId = await salesService.saveBill(
       lines: [SalesLineInput(itemId: itemId, qtyMilli: 2000)],
@@ -527,6 +534,13 @@ void main() {
       payments: const [SalesPaymentInput(method: 'CASH', amountPaise: 40000)],
     );
     expect(postedCashId, heldSaleId);
+    final postedLines = await (await db.open()).query(
+      'pos_sale_lines',
+      where: 'sale_id=?',
+      whereArgs: [heldSaleId],
+    );
+    expect(postedLines.single['sale_line_uid'], heldLineUid);
+    expect(postedLines.single['deleted_at_ms'], isNull);
     snap = await salesService.load();
     expect(snap.drafts, isEmpty);
     expect(snap.posted, hasLength(1));

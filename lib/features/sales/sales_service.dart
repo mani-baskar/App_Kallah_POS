@@ -1023,6 +1023,7 @@ class SalesService {
         int saleId;
         var effectiveSaleUid = targetSaleUid;
         var nextLine = 1;
+        var retainedLineIds = const <int>[];
         if (draftSaleId == null) {
           saleId = await txn.insert('pos_sales', {
             'sale_uid': targetSaleUid,
@@ -1044,18 +1045,37 @@ class SalesService {
           }
           effectiveSaleUid = '${old['sale_uid'] ?? targetSaleUid}';
           saleId = draftSaleId;
-          final n = await txn.rawQuery(
-            'SELECT COALESCE(MAX(line_no),0) AS n '
-            'FROM pos_sale_lines WHERE sale_id=?',
-            [saleId],
-          );
-          nextLine = integer(n.single['n']) + 1;
-          await txn.update(
+          final heldLines = await txn.query(
             'pos_sale_lines',
-            {'deleted_at_ms': now},
             where: 'sale_id=? AND deleted_at_ms IS NULL',
             whereArgs: [saleId],
+            orderBy: 'line_no',
           );
+          final sameLines =
+              heldLines.length == resolved.length &&
+              resolved.asMap().entries.every(
+                (line) => line.value.entries.every(
+                  (field) => heldLines[line.key][field.key] == field.value,
+                ),
+              );
+          if (sameLines) {
+            retainedLineIds = [
+              for (final line in heldLines) line['sale_line_id'] as int,
+            ];
+          } else {
+            final n = await txn.rawQuery(
+              'SELECT COALESCE(MAX(line_no),0) AS n '
+              'FROM pos_sale_lines WHERE sale_id=?',
+              [saleId],
+            );
+            nextLine = integer(n.single['n']) + 1;
+            await txn.update(
+              'pos_sale_lines',
+              {'deleted_at_ms': now},
+              where: 'sale_id=? AND deleted_at_ms IS NULL',
+              whereArgs: [saleId],
+            );
+          }
           await txn.update(
             'pos_sales',
             {
@@ -1071,13 +1091,15 @@ class SalesService {
             whereArgs: [saleId],
           );
         }
-        for (final line in resolved) {
-          final id = await txn.insert('pos_sale_lines', {
-            ...line,
-            'sale_line_uid': _uid(),
-            'sale_id': saleId,
-            'line_no': nextLine++,
-          });
+        for (final (index, line) in resolved.indexed) {
+          final id = retainedLineIds.isNotEmpty
+              ? retainedLineIds[index]
+              : await txn.insert('pos_sale_lines', {
+                  ...line,
+                  'sale_line_uid': _uid(),
+                  'sale_id': saleId,
+                  'line_no': nextLine++,
+                });
           if (post && requiredStock.containsKey(line['item_id'])) {
             await txn.insert('inv_stock_movements', {
               'movement_uid': _uid(),
