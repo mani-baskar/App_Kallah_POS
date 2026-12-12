@@ -1,3 +1,5 @@
+import 'package:sqflite_common/sqlite_api.dart' show Transaction;
+
 import 'dart:convert';
 
 import '../../core/common/controlling/controlling_engine.dart';
