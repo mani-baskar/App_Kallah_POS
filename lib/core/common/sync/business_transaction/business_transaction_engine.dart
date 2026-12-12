@@ -5061,6 +5061,14 @@ abstract final class ModuleDomainAdapter {
 
     if ((isAppendOnlyLedger || isPostedImmutable) &&
         (agg['deleted'] == true || row['deleted_at_ms'] != null)) {
+      // A released bill can replay a line removed while it was still held.
+      // Keep the existing deletion and continue applying the feed.
+      if (postedLine &&
+          table == 'pos_sale_lines' &&
+          existing.single['deleted_at_ms'] != null &&
+          existing.single['sale_id'] == row['sale_id']) {
+        return;
+      }
       throw StateError(
         'Posted/ledger $table facts require a compensating event, not deletion.',
       );

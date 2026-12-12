@@ -3370,3 +3370,8 @@ Owner requested this documentation/data update in DEV/Dev_v01 and both other POS
 - **Changes (`lib/core/common/controlling/controlling_engine.dart`):**
   - Surface explicit guard reasons (`business_writes_disabled`, `replica_missing`, `epoch_mismatch`, `filter_mismatch`, `installation_mismatch`), HTTP status details, and caught exception summaries directly in the `Record sync` dialog and store them in `_business.lastRecordSyncIssue` for `Send Error`.
 - **Verification:** `dart analyze` (0 errors), `flutter test test/sqlite_system_sync_test.dart` (**47/47 passed**). Installed on `emulator-5556` (verified `BC0010 -> Verified with hosting`). Deploy API `Dev_v01@707f5a6` via `bash Scripts/hosting/deploy.sh --dev` (zero DB migration).
+
+
+### 2026-12-12 - DEV sale feed retry
+
+The DEV tablet showed BC0010 and BC0011 as POSTED with an empty outbox. The phone had neither bill and its sales feed stopped at an older held-draft line already deleted locally. Runtime inspection confirmed both the incoming and stored line were deleted and the parent was already posted. Business sync now treats that same-sale replay as a no-op and can continue the feed. An active posted line still cannot be deleted. The focused SQLite checkout regression passed both checks. This specific fix is in POS and needs an updated DEV APK. Recheck both existing bills after installation before promoting to TST.

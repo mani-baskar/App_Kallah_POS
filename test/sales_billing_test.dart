@@ -739,6 +739,7 @@ void main() {
       bool post = true,
       int? held,
       int payment = 20000,
+      int qtyMilli = 1000,
     }) => salesService.saveBill(
       customerId: customer,
       post: post,
@@ -746,7 +747,7 @@ void main() {
       lines: [
         SalesLineInput(
           itemId: itemId,
-          qtyMilli: 1000,
+          qtyMilli: qtyMilli,
           unitPricePaise: price,
           priceCustomerId: customer,
           rememberCustomerPrice: remember,
@@ -766,6 +767,7 @@ void main() {
       price: 18000,
       remember: true,
       post: false,
+      qtyMilli: 2000,
     );
     expect(await raw.query('mst_customer_item_prices'), isEmpty);
     expect(
@@ -779,6 +781,34 @@ void main() {
       held: priceHold,
       payment: 18000,
     );
+    final releasedLines = await db.transaction(
+      (txn) => ModuleDomainAdapter.captureRows(
+        txn,
+        branch: branch,
+        tenantUid: 'tenant-sales',
+        domain: 'sales_document',
+        table: 'pos_sale_lines',
+        where: 'sale_id=?',
+        whereArgs: [agreed],
+      ),
+    );
+    Future<void> replayDeletedLine(Map<String, Object?> image) => db.transaction(
+      (txn) => ModuleDomainAdapter.apply(txn, branch, (
+        sequence: 1,
+        domain: 'sales_document',
+        branchUid: 'branch-sales',
+        tenantUid: 'tenant-sales',
+        aggregateUid: image['uid_val'] as String,
+        baseRevision: 1,
+        revision: 2,
+        aggregate: {...image, 'deleted': true},
+      )),
+    );
+    final deletedLine = releasedLines.singleWhere((row) => row['deleted'] == true);
+    final activeLine = releasedLines.singleWhere((row) => row['deleted'] == false);
+    await replayDeletedLine(deletedLine);
+    await expectLater(replayDeletedLine(activeLine), throwsStateError);
+    expect((await salesService.billLines(agreed)).single['qty_milli'], 1000);
     expect((await salesService.customerPrices(customerId))[itemId], (
       pricePaise: 18000,
       version: 1,
