@@ -111,9 +111,8 @@ class _SalesHistoryPageState extends State<SalesHistoryPage> {
             discountPaise: SalesService.integer(sale['discount_paise']),
             taxPaise: SalesService.integer(sale['tax_paise']),
             totalPaise: SalesService.integer(sale['total_paise']),
-            customerName: '${sale['customer_name'] ?? ''}'.trim().isEmpty
-                ? null
-                : '${sale['customer_name'] ?? ''}'.trim(),
+            customerName: snapshot.customer.name,
+            customerDetails: snapshot.customer.details,
           ),
           authorize: authorize,
         );
@@ -136,6 +135,8 @@ class _SalesHistoryPageState extends State<SalesHistoryPage> {
         title: '${header.businessName} · INVOICE $shortCode',
         details: [
           if (header.subtitle != null) header.subtitle!,
+          if (snapshot.customer.name case final name?) 'Customer: $name',
+          ...snapshot.customer.details,
           'Total ${header.currencySymbol}${money(sale['total_paise'])}',
           'Discount ${header.currencySymbol}${money(sale['discount_paise'])} · Tax ${header.currencySymbol}${money(sale['tax_paise'])}',
         ],

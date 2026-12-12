@@ -444,6 +444,11 @@ void main() {
           shopName: brand.businessName,
           invoiceNo: 'B001',
           dateTimeText: '07-12-2026',
+          customerName: 'ரமேஷ்',
+          customerDetails: const [
+            'Business: Ramesh Stores',
+            'Address: 12 Market Street, Madurai, Tamil Nadu',
+          ],
           paymentMode: 'CASH',
           items: const [
             ReceiptLineItem(

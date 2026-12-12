@@ -451,7 +451,8 @@ class _SuppliersPageState extends State<SuppliersPage> {
   void _showSupplierSheet(SuppliersSnapshot data, Map<String, Object?> s) {
     final p = data.policy;
     final uid = '${s['party_uid']}';
-    final name = '${s['party_name']}';
+    final billing = PartyBillingDetails.fromParty(s);
+    final name = billing.name ?? '${s['party_name']}';
     final terms = data.termsByParty[uid];
     showModalBottomSheet<void>(
       context: context,
@@ -500,7 +501,9 @@ class _SuppliersPageState extends State<SuppliersPage> {
               ),
               const Divider(height: 20),
               _detailRow('GSTIN', '${s['tax_number'] ?? '-'}'),
-              _detailRow('Address', '${s['address_json'] ?? '-'}'),
+              if (billing.businessName case final business?)
+                _detailRow('Business Name', business),
+              _detailRow('Billing Address', billing.address ?? '-'),
               if (p.can(SuppliersFunctionKeys.relationshipTerms)) ...[
                 _detailRow(
                   'Payment Terms',
@@ -1503,18 +1506,18 @@ class _SupplierDialog extends StatefulWidget {
 }
 
 class _SupplierDialogState extends State<_SupplierDialog> {
+  late final _billing = PartyBillingDetails.fromParty(widget.existing ?? const {});
   late final _name = TextEditingController(
-    text: '${widget.existing?['party_name'] ?? ''}',
+    text: _billing.name,
   );
+  late final _business = TextEditingController(text: _billing.businessName);
   late final _phone = TextEditingController(
     text: '${widget.existing?['phone'] ?? ''}',
   );
   late final _gst = TextEditingController(
     text: '${widget.existing?['tax_number'] ?? ''}',
   );
-  late final _addr = TextEditingController(
-    text: '${widget.existing?['address_json'] ?? ''}',
-  );
+  late final _addr = TextEditingController(text: _billing.address);
   late bool _active =
       ModuleFoundation.number(widget.existing?['is_active'] ?? 1) == 1;
   bool _saving = false;
@@ -1523,6 +1526,7 @@ class _SupplierDialogState extends State<_SupplierDialog> {
   @override
   void dispose() {
     _name.dispose();
+    _business.dispose();
     _phone.dispose();
     _gst.dispose();
     _addr.dispose();
@@ -1543,6 +1547,11 @@ class _SupplierDialogState extends State<_SupplierDialog> {
               kind: 'supplier',
               labelText: 'Supplier name *',
               autofocus: true,
+            ),
+            TextField(
+              controller: _business,
+              textCapitalization: TextCapitalization.words,
+              decoration: const InputDecoration(labelText: 'Business name (optional)'),
             ),
             const SizedBox(height: 10),
             EntityImagePickerField(
@@ -1566,8 +1575,11 @@ class _SupplierDialogState extends State<_SupplierDialog> {
             ),
             TextField(
               controller: _addr,
+              keyboardType: TextInputType.streetAddress,
+              minLines: 2,
+              maxLines: 3,
               decoration: const InputDecoration(
-                labelText: 'Address (optional)',
+                labelText: 'Billing address (optional)',
               ),
             ),
             SwitchListTile(
@@ -1604,6 +1616,7 @@ class _SupplierDialogState extends State<_SupplierDialog> {
                     newPartyUid: widget.partyUid,
                     expectedRowVersion: widget.existing?['row_version'] as int?,
                     name: _name.text,
+                    businessName: _business.text,
                     phone: _phone.text,
                     taxNumber: _gst.text,
                     address: _addr.text,

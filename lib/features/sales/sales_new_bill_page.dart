@@ -1336,6 +1336,7 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
                 .trim();
 
         if (_printerSettings.autoPrintOnSave) {
+          final customer = await widget.service.billCustomer(saleId);
           printOutcome = await BillPrinterConfig.printBill(
             database: widget.service.database,
             fallbackBranchName: widget.snapshot.policy.branchName,
@@ -1349,7 +1350,9 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
               discountPaise: savedDiscPaise,
               taxPaise: savedTaxPaise,
               totalPaise: savedTotalPaise,
-              customerName: customerName.isEmpty ? null : customerName,
+              customerName: customer.name ??
+                  (customerName.isEmpty ? null : customerName),
+              customerDetails: customer.details,
             ),
             authorize: () async {},
           );
@@ -4326,6 +4329,8 @@ class _QuickNewCustomerDialog extends StatefulWidget {
 class _QuickNewCustomerDialogState extends State<_QuickNewCustomerDialog> {
   final TextEditingController _name = TextEditingController();
   final TextEditingController _phone = TextEditingController();
+  final TextEditingController _business = TextEditingController();
+  final TextEditingController _address = TextEditingController();
   bool _saving = false;
   String? _error;
 
@@ -4333,6 +4338,8 @@ class _QuickNewCustomerDialogState extends State<_QuickNewCustomerDialog> {
   void dispose() {
     _name.dispose();
     _phone.dispose();
+    _business.dispose();
+    _address.dispose();
     super.dispose();
   }
 
@@ -4354,6 +4361,8 @@ class _QuickNewCustomerDialogState extends State<_QuickNewCustomerDialog> {
       final id = await custService.saveCustomer(
         name: cleanName,
         phone: _phone.text.trim().isEmpty ? null : _phone.text.trim(),
+        businessName: _business.text,
+        address: _address.text,
       );
       if (!mounted) return;
       Navigator.pop(context, (id, cleanName));
@@ -4367,6 +4376,7 @@ class _QuickNewCustomerDialogState extends State<_QuickNewCustomerDialog> {
   @override
   Widget build(BuildContext context) => AlertDialog(
     title: const Text('New customer'),
+    scrollable: true,
     content: Column(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -4388,12 +4398,24 @@ class _QuickNewCustomerDialogState extends State<_QuickNewCustomerDialog> {
         ),
         const SizedBox(height: 10),
         TextField(
+          controller: _business,
+          textCapitalization: TextCapitalization.words,
+          decoration: const InputDecoration(labelText: 'Business name (optional)'),
+        ),
+        TextField(
           controller: _phone,
           keyboardType: TextInputType.phone,
           decoration: const InputDecoration(
             labelText: 'Phone (optional)',
             border: OutlineInputBorder(),
           ),
+        ),
+        TextField(
+          controller: _address,
+          keyboardType: TextInputType.streetAddress,
+          minLines: 2,
+          maxLines: 3,
+          decoration: const InputDecoration(labelText: 'Billing address (optional)'),
         ),
       ],
     ),

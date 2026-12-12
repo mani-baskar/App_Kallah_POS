@@ -74,6 +74,7 @@ class BillPrintRequest {
     required this.taxPaise,
     required this.totalPaise,
     this.customerName,
+    this.customerDetails = const [],
   });
 
   final String billCode;
@@ -85,6 +86,7 @@ class BillPrintRequest {
   final int taxPaise;
   final int totalPaise;
   final String? customerName;
+  final List<String> customerDetails;
 }
 
 class BillPrintOutcome {
@@ -475,6 +477,7 @@ abstract final class BillPrinterConfig {
         invoiceNo: request.billCode,
         dateTimeText: dateText,
         customerName: request.customerName,
+        customerDetails: request.customerDetails,
         paymentMode: request.paymentModeLabel,
         items: request.items,
         subtotalText: subtotalText,
@@ -496,6 +499,7 @@ abstract final class BillPrinterConfig {
       customerName: (request.customerName ?? '').trim().isNotEmpty
           ? request.customerName!.trim()
           : 'Walk-in Customer',
+      customerDetails: request.customerDetails,
       paymentMode: request.paymentModeLabel,
       items: request.items,
       subtotalText: subtotalText,

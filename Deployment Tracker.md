@@ -122,3 +122,12 @@ Owner authorized this TST to PRD promotion and a one-release exception for the m
 Promote cloud check and Send Error for sale/customer records plus held bill release and receiver replay recovery. Ten promoted runtime/test files match TST ignoring line endings. Production retains its channel, package, environment and version settings. The existing local pubspec version 1.4.3+19 is used for the Android candidate. It and the lockfile formatting changes stay outside this source commit.
 
 57 isolated POS sales and SQLite sync tests passed. Companion API had 38 isolated passes. Manual PRD acceptance is waived for this release by the owner. No acceptance gate is implemented in either publisher, so no bypass switch or permanent script change is required. Publish the Android artifact after verifying the API and schema on hosting and continuity of the installed signing certificate. Live hosting, device acceptance and R2 publication evidence remain pending.
+
+
+### PROM-20261212-TST-PRD-BILLING-PROFILE
+
+Owner approved TST to PRD migration of the customer and supplier business/address feature. Source Tst_v01@95d8ba114f55314f5c7be8db1f89a374f4af41d6, target base Prd_v01@63a34d4c45801efecaf25938498c21ae68b894df. Companion API prd_v01@d3513e68fa8a936fadb4189267f4a7de3fc3bfe3. One promotion commit per repository.
+
+15 runtime/test paths match the TST billing feature, ignoring line endings. Customer/supplier Add/Edit and sales quick-create capture the person, optional business and billing address using the existing party model. Sales auto-print, reprint, shared/saved invoice and purchase invoice include those details. Reprints use the linked profile at print time. PRD SQL changes are unnecessary for this feature. Existing local pubspec version and lockfile edits are outside the promotion commit.
+
+45 targeted POS tests and 38 isolated API tests passed on PRD source. TST hosting deployment and smoke checks are recorded in the TST tracker. PRD hosting deployment, app build/upload and device acceptance await their own results. Existing android-publish.bat / windows-publish.bat route Prd_v01 to the kallah bucket. Publish after the owner has provided PRD API deployment confirmation.

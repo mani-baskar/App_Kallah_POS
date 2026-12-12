@@ -115,7 +115,11 @@ class PurchaseService {
     }
   }
 
-  Future<({Map<String, Object?> invoice, List<Map<String, Object?>> lines})>
+  Future<({
+    Map<String, Object?> invoice,
+    List<Map<String, Object?>> lines,
+    PartyBillingDetails supplier,
+  })>
   invoiceForOutput(int purchaseId) => database.transaction((txn) async {
     final policy = await foundation.loadPolicyInTransaction(txn);
     if (!policy.canAny([
@@ -125,8 +129,9 @@ class PurchaseService {
       throw StateError('Supplier invoice print access denied.');
     }
     final invoices = await txn.rawQuery(
-      'SELECT d.*,s.party_name AS supplier_name FROM pos_purchases d '
+      'SELECT d.*,s.party_name AS supplier_name,s.address_json AS supplier_address FROM pos_purchases d '
       'LEFT JOIN mst_parties s ON s.party_id=d.supplier_id AND s.tenant_uid=? '
+      "AND (s.branch_id=d.branch_id OR s.branch_id IS NULL) AND s.party_type IN ('SUPPLIER','BOTH') "
       'WHERE d.purchase_id=? AND d.branch_id=? AND d.deleted_at_ms IS NULL',
       [policy.tenantUid, purchaseId, policy.branchId],
     );
@@ -139,7 +144,15 @@ class PurchaseService {
       'WHERE l.purchase_id=? AND l.deleted_at_ms IS NULL ORDER BY l.line_no',
       [policy.tenantUid, purchaseId],
     );
-    return (invoice: invoices.single, lines: lines);
+    final invoice = invoices.single;
+    return (
+      invoice: invoice,
+      lines: lines,
+      supplier: PartyBillingDetails.fromParty({
+        'party_name': invoice['supplier_name'],
+        'address_json': invoice['supplier_address'],
+      }),
+    );
   });
 
   Future<PurchaseSnapshot> load() => database.transaction((txn) async {
