@@ -371,6 +371,11 @@ class _SalesHistoryPageState extends State<SalesHistoryPage> {
                     if (uid != null && widget.service.controller != null)
                       RecordSyncButton(
                         sync: () => widget.service.syncBill(uid),
+                        onSendError: (msg) => widget.service.reportBillSyncIssue(
+                          uid,
+                          label: shortCode,
+                          message: msg,
+                        ),
                       ),
                     for (final action in _InvoiceAction.values)
                       if (policy.can(
@@ -697,6 +702,12 @@ class _SalesHistoryPageState extends State<SalesHistoryPage> {
                                 sync: () => widget.service.syncBill(
                                   bill['sale_uid'] as String,
                                 ),
+                                onSendError: (msg) =>
+                                    widget.service.reportBillSyncIssue(
+                                      bill['sale_uid'] as String,
+                                      label: shortCode,
+                                      message: msg,
+                                    ),
                               ),
                           ],
                         ),

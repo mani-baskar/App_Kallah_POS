@@ -475,7 +475,14 @@ class _CustomersPageState extends State<CustomersPage> {
               _detailRow('Posted Visits', '$visits'),
               _detailRow('Comm. Consent', consent),
               if (widget.controller != null && c['branch_id'] == p.branchId)
-                RecordSyncButton(sync: () => _service.syncCustomer(uid)),
+                RecordSyncButton(
+                  sync: () => _service.syncCustomer(uid),
+                  onSendError: (msg) => _service.reportCustomerSyncIssue(
+                    uid,
+                    label: '${c['party_name'] ?? ''}',
+                    message: msg,
+                  ),
+                ),
               if (p.can(CustomersFunctionKeys.customerPreferences))
                 _detailRow('Preferences', pref.isEmpty ? 'Not set' : pref),
               const SizedBox(height: 12),
@@ -891,6 +898,12 @@ class _CustomersPageState extends State<CustomersPage> {
                               RecordSyncButton(
                                 compact: true,
                                 sync: () => _service.syncCustomer(uid),
+                                onSendError: (msg) =>
+                                    _service.reportCustomerSyncIssue(
+                                      uid,
+                                      label: '${c['party_name'] ?? ''}',
+                                      message: msg,
+                                    ),
                               ),
                           ],
                         ),

@@ -1803,6 +1803,21 @@ class SalesService {
     });
   }
 
+  Future<String> reportBillSyncIssue(
+    String uid, {
+    String? label,
+    String? message,
+  }) async {
+    final engine = controller;
+    if (engine == null) return 'Hosting sync is unavailable.';
+    return engine.reportRecordSyncIssue(
+      domain: 'sales_document',
+      uid: uid,
+      label: label,
+      message: message,
+    );
+  }
+
   Future<List<Map<String, Object?>>> _captureSaleGraph(
     Transaction txn,
     ModulePolicySnapshot policy, {

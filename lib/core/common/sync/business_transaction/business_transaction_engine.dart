@@ -422,6 +422,34 @@ class HttpBusinessReplica implements BusinessReplica, SnapshotRecovery {
     }
   }
 
+  Future<Map<String, Object?>> reportIssue(
+    ActivationSession session, {
+    required String domain,
+    required String uid,
+    required String status,
+    String? reason,
+    Object? diff,
+    String? label,
+    required String message,
+  }) async {
+    return transport.exchange(
+      session,
+      'POST',
+      '/api/v1/sync/v2/report-issue',
+      payload: {
+        'aggregate_kind': domain,
+        'aggregate_uid': uid,
+        'status': status,
+        if (reason != null) 'reason': reason,
+        if (diff is Map) 'diff': diff,
+        if (label != null && label.isNotEmpty) 'label': label,
+        'message': message,
+      },
+      proof: proof,
+      maxBytes: 16 * 1024,
+    );
+  }
+
   Future<Map<String, Object?>> verifyRecord(
     ActivationSession session,
     String domain,
@@ -870,6 +898,31 @@ class BusinessTransactionEngine {
     });
   }
 
+  Map<String, Object?>? lastRecordSyncIssue;
+
+  Future<String> reportLastRecordSyncIssue({String? overrideMessage}) async {
+    final adapter = replica;
+    final issue = lastRecordSyncIssue;
+    if (adapter is! HttpBusinessReplica || issue == null) {
+      return 'No sync error details available to send.';
+    }
+    final session = await sessionProvider();
+    final res = await adapter.reportIssue(
+      session,
+      domain: '${issue['aggregate_kind'] ?? 'unknown'}',
+      uid: '${issue['aggregate_uid'] ?? ''}',
+      status: '${issue['status'] ?? 'error'}',
+      reason: issue['reason'] as String?,
+      diff: issue['diff'],
+      label: issue['label'] as String?,
+      message: overrideMessage ?? '${issue['message'] ?? ''}',
+    );
+    final reportId = '${res['report_id'] ?? ''}';
+    return reportId.isEmpty
+        ? 'Error report saved on hosting.'
+        : 'Error report sent to hosting ($reportId).';
+  }
+
   Future<String> syncRecord({
     required String domain,
     required String uid,
@@ -1011,7 +1064,20 @@ class BusinessTransactionEngine {
       return null;
     });
     if (after != null) return after;
-    return _formatRecordSyncMessage(reply);
+    final formatted = _formatRecordSyncMessage(reply);
+    if (reply['status'] == 'match') {
+      lastRecordSyncIssue = null;
+    } else {
+      lastRecordSyncIssue = {
+        'aggregate_kind': domain,
+        'aggregate_uid': uid,
+        'status': '${reply['status'] ?? 'error'}',
+        if (reply['reason'] != null) 'reason': '${reply['reason']}',
+        if (reply['diff'] is Map) 'diff': reply['diff'],
+        'message': formatted,
+      };
+    }
+    return formatted;
   }
 
   String _formatRecordSyncMessage(Map<String, Object?> reply) {

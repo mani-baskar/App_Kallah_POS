@@ -220,6 +220,21 @@ class CustomersService {
     });
   }
 
+  Future<String> reportCustomerSyncIssue(
+    String uid, {
+    String? label,
+    String? message,
+  }) async {
+    final engine = controller;
+    if (engine == null) return 'Hosting sync is unavailable.';
+    return engine.reportRecordSyncIssue(
+      domain: 'customer',
+      uid: uid,
+      label: label,
+      message: message,
+    );
+  }
+
   final ModuleFoundation foundation;
 
   Future<CustomersSnapshot> load() => database.transaction((txn) async {

@@ -406,6 +406,50 @@ class ControllingEngine {
     }
   }
 
+  Future<String> reportRecordSyncIssue({
+    String? domain,
+    String? uid,
+    String? label,
+    String? message,
+  }) async {
+    if (!_active || _disposed) {
+      return 'Sync is paused. Open the app and retry.';
+    }
+    final replica = _business.replica;
+    if (replica is! HttpBusinessReplica) {
+      return 'Hosting sync is unavailable.';
+    }
+    try {
+      if (_business.lastRecordSyncIssue != null) {
+        if (label != null && label.isNotEmpty) {
+          _business.lastRecordSyncIssue!['label'] = label;
+        }
+        return await _business.reportLastRecordSyncIssue(
+          overrideMessage: message,
+        );
+      }
+      final session = await _business.sessionProvider();
+      final res = await replica.reportIssue(
+        session,
+        domain: domain ?? 'unknown',
+        uid: uid ?? 'unknown',
+        status: 'error',
+        label: label,
+        message: message ?? 'Record sync issue reported by user.',
+      );
+      final reportId = '${res['report_id'] ?? ''}';
+      return reportId.isEmpty
+          ? 'Error report saved on hosting.'
+          : 'Error report sent to hosting ($reportId).';
+    } on BackendHttpError catch (error) {
+      return 'Could not send error report (${error.status}).';
+    } on TimeoutException {
+      return 'Hosting did not respond. Try again when online.';
+    } catch (_) {
+      return 'Could not send error report right now.';
+    }
+  }
+
   Future<bool> _runBusiness({
     required bool Function() active,
     required bool push,

@@ -201,6 +201,11 @@ class _SalesHoldRecurringPageState extends State<SalesHoldRecurringPage> {
                         key: ValueKey('sync-held-${bill['sale_uid']}'),
                         compact: true,
                         sync: () => widget.service.syncBill(bill['sale_uid'] as String),
+                        onSendError: (msg) => widget.service.reportBillSyncIssue(
+                          bill['sale_uid'] as String,
+                          label: SalesService.shortBillCode(bill),
+                          message: msg,
+                        ),
                       ),
                   ],
                 ),

@@ -3349,3 +3349,13 @@ Owner requested this documentation/data update in DEV/Dev_v01 and both other POS
   - POS `flutter test test/sqlite_system_sync_test.dart`: **47/47 passed**.
   - API `FinancialSyncV2Tests`: **14/14 passed**.
   - Note: API DEV branch must be deployed to DEV hosting (`deploy.sh --dev`) for the server-side `diff`/`reason` fields and timestamp normalization to take effect on live `BB0004`/`BB0005` checks.
+
+## 2026-12-12 — Send Error Button & Hosting Sync Issue Reporting (`Dev_v01`)
+
+- **Live Finding:** On both `emulator-5554` and `emulator-5556`, tapping cloud sync on `BB0004`/`BB0005`/`BB0007` surfaced `Different fields: crd_obligations.modified_at_ms` (fixed in companion API `Dev_v01` `_v2_sale_row_diff` to match `_v2_apply_graph`).
+- **POS Changes:**
+  - `lib/core/common/sync/business_transaction/business_transaction_engine.dart`: Added `HttpBusinessReplica.reportIssue(...)` (`POST /api/v1/sync/v2/report-issue`), `lastRecordSyncIssue`, and `reportLastRecordSyncIssue()`.
+  - `lib/core/common/controlling/controlling_engine.dart`: Added `reportRecordSyncIssue(...)`.
+  - `lib/ui_kit/ui_kit.dart`: Upgraded `RecordSyncButton` dialog to `_RecordSyncResultDialog` showing a **`Send Error`** button whenever verification does not return `Verified with hosting`.
+  - Wired `onSendError` with record labels in `sales_service.dart`, `sales_history_page.dart`, `sales_hold_recurring_page.dart`, `customers_service.dart`, and `customers_page.dart`.
+- **Verification:** `dart analyze` (0 errors), `flutter test test/sqlite_system_sync_test.dart` (**47/47 passed**). Companion API `Dev_v01` deploy (`deploy.sh --dev`) required for live `modified_at_ms` match and `report-issue` endpoint (zero DB migration).

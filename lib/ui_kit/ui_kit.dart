@@ -14,9 +14,15 @@ export 'vertical_gallery.dart';
 
 /// A cloud action confirms only the record that the user selected.
 class RecordSyncButton extends StatefulWidget {
-  const RecordSyncButton({super.key, required this.sync, this.compact = false});
+  const RecordSyncButton({
+    super.key,
+    required this.sync,
+    this.onSendError,
+    this.compact = false,
+  });
 
   final Future<String> Function() sync;
+  final Future<String> Function(String message)? onSendError;
   final bool compact;
 
   @override
@@ -35,17 +41,13 @@ class _RecordSyncButtonState extends State<RecordSyncButton> {
       if (mounted) setState(() => _checking = false);
     }
     if (!mounted) return;
+    final canReport =
+        widget.onSendError != null && message != 'Verified with hosting';
     await showDialog<void>(
       context: context,
-      builder: (dialog) => AlertDialog(
-        title: const Text('Record sync'),
-        content: Text(message),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialog),
-            child: const Text('Close'),
-          ),
-        ],
+      builder: (dialog) => _RecordSyncResultDialog(
+        message: message,
+        onSendError: canReport ? () => widget.onSendError!(message) : null,
       ),
     );
   }
@@ -71,6 +73,90 @@ class _RecordSyncButtonState extends State<RecordSyncButton> {
       onPressed: action,
       icon: icon,
       label: Text(_checking ? 'Checking…' : 'Sync this record'),
+    );
+  }
+}
+
+class _RecordSyncResultDialog extends StatefulWidget {
+  const _RecordSyncResultDialog({
+    required this.message,
+    this.onSendError,
+  });
+
+  final String message;
+  final Future<String> Function()? onSendError;
+
+  @override
+  State<_RecordSyncResultDialog> createState() =>
+      _RecordSyncResultDialogState();
+}
+
+class _RecordSyncResultDialogState extends State<_RecordSyncResultDialog> {
+  bool _sending = false;
+  bool _sent = false;
+  String? _reportStatus;
+
+  Future<void> _send() async {
+    final cb = widget.onSendError;
+    if (cb == null || _sending || _sent) return;
+    setState(() => _sending = true);
+    try {
+      final reply = await cb();
+      if (!mounted) return;
+      setState(() {
+        _sending = false;
+        _sent = reply.startsWith('Error report');
+        _reportStatus = reply;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _sending = false;
+        _reportStatus = 'Could not send error report right now.';
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Record sync'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(widget.message),
+          if (_reportStatus != null) ...[
+            const SizedBox(height: 12),
+            Text(
+              _reportStatus!,
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: _sent
+                        ? Colors.green.shade800
+                        : Theme.of(context).colorScheme.error,
+                    fontWeight: FontWeight.w600,
+                  ),
+            ),
+          ],
+        ],
+      ),
+      actions: [
+        if (widget.onSendError != null && !_sent)
+          TextButton.icon(
+            onPressed: _sending ? null : _send,
+            icon: _sending
+                ? const SizedBox.square(
+                    dimension: 14,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.bug_report_outlined, size: 18),
+            label: Text(_sending ? 'Sending...' : 'Send Error'),
+          ),
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Close'),
+        ),
+      ],
     );
   }
 }
