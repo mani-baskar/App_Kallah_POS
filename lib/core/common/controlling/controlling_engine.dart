@@ -424,6 +424,62 @@ class ControllingEngine {
     });
   }
 
+  bool get canPreviewRecordRepair =>
+      _system.initialSession.roleCode == 'owner' && _business.replica is HttpBusinessReplica;
+
+  Future<T> _withRecordRepair<T>(Future<T> Function() work) async {
+    await _backgroundRun;
+    if (!_active || _disposed || _recordSyncInProgress || !canPreviewRecordRepair) {
+      throw StateError('Record repair is unavailable');
+    }
+    _recordSyncInProgress = true;
+    final generation = _generation;
+    try {
+      await _cycle;
+      if (!_active || _disposed || generation != _generation) {
+        throw StateError('Record repair is paused');
+      }
+      return await work();
+    } finally {
+      _recordSyncInProgress = false;
+      _startDrain();
+    }
+  }
+
+  Future<({Object? hosting, Object device, Future<String> Function() apply})>
+      previewRecordRepair(
+    String domain,
+    String uid,
+    Future<Object> Function(Transaction) capture,
+  ) => _withRecordRepair(() async {
+    await infrastructure.checkCompatibility(negotiation: true);
+    final replica = _business.replica;
+    final epoch = infrastructure.serverEpoch;
+    if (replica is! HttpBusinessReplica || epoch == null ||
+        !infrastructure.businessWrites ||
+        infrastructure.serverInstallation != replica.installation ||
+        infrastructure.serverFilter != replica.filterVersion ||
+        !infrastructure.serverDomains.contains(domain)) {
+      throw StateError('Hosting repair is unavailable for this record');
+    }
+    replica.adoptEpoch(epoch);
+    return _business.previewRecordRepair(
+      domain: domain,
+      uid: uid,
+      capture: capture,
+      runApply: (apply) async {
+        try {
+          return await _withRecordRepair(apply);
+        } on BackendHttpError catch (error) {
+          if (error.status == 409 || error.status == 403) {
+            return error.message ?? 'Hosting declined the repair. Open a fresh preview.';
+          }
+          rethrow;
+        }
+      },
+    );
+  });
+
   Future<String> syncRecord(
     String domain,
     String uid,

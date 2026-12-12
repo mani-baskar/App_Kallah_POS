@@ -12,17 +12,22 @@ export 'scrolling/vertical_scroll.dart';
 export 'sub_module_navigation.dart';
 export 'vertical_gallery.dart';
 
+typedef RecordRepairPreview =
+    ({Object? hosting, Object device, Future<String> Function() apply});
+
 /// A cloud action confirms only the record that the user selected.
 class RecordSyncButton extends StatefulWidget {
   const RecordSyncButton({
     super.key,
     required this.sync,
     this.onSendError,
+    this.previewRepair,
     this.compact = false,
   });
 
   final Future<String> Function() sync;
   final Future<String> Function(String message)? onSendError;
+  final Future<RecordRepairPreview> Function()? previewRepair;
   final bool compact;
 
   @override
@@ -48,6 +53,7 @@ class _RecordSyncButtonState extends State<RecordSyncButton> {
       builder: (dialog) => _RecordSyncResultDialog(
         message: message,
         onSendError: canReport ? () => widget.onSendError!(message) : null,
+        previewRepair: canReport ? widget.previewRepair : null,
       ),
     );
   }
@@ -81,10 +87,12 @@ class _RecordSyncResultDialog extends StatefulWidget {
   const _RecordSyncResultDialog({
     required this.message,
     this.onSendError,
+    this.previewRepair,
   });
 
   final String message;
   final Future<String> Function()? onSendError;
+  final Future<RecordRepairPreview> Function()? previewRepair;
 
   @override
   State<_RecordSyncResultDialog> createState() =>
@@ -94,6 +102,8 @@ class _RecordSyncResultDialog extends StatefulWidget {
 class _RecordSyncResultDialogState extends State<_RecordSyncResultDialog> {
   bool _sending = false;
   bool _sent = false;
+  bool _loadingPreview = false;
+  bool _verified = false;
   String? _reportStatus;
 
   Future<void> _send() async {
@@ -117,6 +127,32 @@ class _RecordSyncResultDialogState extends State<_RecordSyncResultDialog> {
     }
   }
 
+  Future<void> _openPreview() async {
+    setState(() => _loadingPreview = true);
+    try {
+      final preview = await widget.previewRepair!();
+      if (!mounted) return;
+      final status = await showDialog<String>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => _RecordRepairDialog(preview: preview),
+      );
+      if (mounted && status != null) {
+        setState(() {
+          _verified = status == 'Verified with hosting';
+          _reportStatus = _verified ? null : status;
+          if (_verified) _sent = true;
+        });
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() => _reportStatus = 'Could not load the repair preview. Try again when hosting is available.');
+      }
+    } finally {
+      if (mounted) setState(() => _loadingPreview = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
@@ -125,7 +161,7 @@ class _RecordSyncResultDialogState extends State<_RecordSyncResultDialog> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(widget.message),
+          Text(_verified ? 'Verified with hosting' : widget.message),
           if (_reportStatus != null) ...[
             const SizedBox(height: 12),
             Text(
@@ -140,10 +176,17 @@ class _RecordSyncResultDialogState extends State<_RecordSyncResultDialog> {
           ],
         ],
       ),
+      actionsAlignment: !_verified && widget.previewRepair != null
+          ? MainAxisAlignment.spaceBetween : MainAxisAlignment.end,
       actions: [
+        if (!_verified && widget.previewRepair != null)
+          TextButton(
+            onPressed: _loadingPreview || _sending ? null : _openPreview,
+            child: Text(_loadingPreview ? 'Loading…' : 'Insert this row'),
+          ),
         if (widget.onSendError != null && !_sent)
           TextButton.icon(
-            onPressed: _sending ? null : _send,
+            onPressed: _sending || _loadingPreview ? null : _send,
             icon: _sending
                 ? const SizedBox.square(
                     dimension: 14,
@@ -159,6 +202,89 @@ class _RecordSyncResultDialogState extends State<_RecordSyncResultDialog> {
       ],
     );
   }
+}
+
+class _RecordRepairDialog extends StatefulWidget {
+  const _RecordRepairDialog({required this.preview});
+  final RecordRepairPreview preview;
+
+  @override
+  State<_RecordRepairDialog> createState() => _RecordRepairDialogState();
+}
+
+class _RecordRepairDialogState extends State<_RecordRepairDialog> {
+  bool _applying = false;
+  String? _error;
+
+  Future<void> _apply() async {
+    setState(() {
+      _applying = true;
+      _error = null;
+    });
+    try {
+      final status = await widget.preview.apply();
+      if (mounted) Navigator.pop(context, status);
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _applying = false;
+          _error = 'Could not confirm the repair. Retry or open a fresh preview.';
+        });
+      }
+    }
+  }
+
+  Widget _values(Object? value) {
+    if (value is List) {
+      return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        for (final row in value) Padding(
+          padding: const EdgeInsets.only(bottom: 8), child: _values(row),
+        ),
+      ]);
+    }
+    if (value is Map) {
+      if (value['table'] is String && value['row'] is Map) {
+        return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(value['table'] as String, style: const TextStyle(fontWeight: FontWeight.bold)),
+          _values(value['row']),
+        ]);
+      }
+      return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        for (final entry in value.entries)
+          if (entry.value is Map || entry.value is List) ...[
+            Text(entry.key.toString(), style: const TextStyle(fontWeight: FontWeight.bold)),
+            _values(entry.value),
+          ] else if (!const {'sync_status', 'last_updated', 'modified_at_ms',
+              'row_version', 'record_version', 'customer_uid', 'deleted'}.contains(entry.key))
+            Text('${entry.key.toString().replaceAll('_', ' ')}  ${entry.value ?? '—'}'),
+      ]);
+    }
+    return Text(value?.toString() ?? 'Missing on hosting');
+  }
+
+  @override
+  Widget build(BuildContext context) => PopScope(
+    canPop: !_applying,
+    child: AlertDialog(
+      title: const Text('Insert this row'),
+      scrollable: true,
+      content: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text('Hosting', style: Theme.of(context).textTheme.titleMedium),
+        _values(widget.preview.hosting),
+        const Divider(),
+        Text('This device', style: Theme.of(context).textTheme.titleMedium),
+        _values(widget.preview.device),
+        if (_error != null)
+          Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+      ]),
+      actions: [
+        TextButton(onPressed: _applying ? null : () => Navigator.pop(context),
+            child: const Text('Cancel')),
+        FilledButton(onPressed: _applying ? null : _apply,
+            child: Text(_applying ? 'Applying…' : 'Force Insert')),
+      ],
+    ),
+  );
 }
 
 /// Compact overview metrics sized from their local viewport, not an aspect ratio.

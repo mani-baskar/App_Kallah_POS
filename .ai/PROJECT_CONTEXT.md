@@ -1,3 +1,9 @@
+## 2026-12-13 - Owner row repair (DEV)
+
+Verified record-sync dialogs show only Close. Sales History, Held Bills and Customer actions show Insert this row left of Send Error only on issues and for owners. The preview displays hosting and device values and requires Force Insert to submit the scoped confirmation. The DEV API rechecks the preview and commits canonical evidence and a manual_record_repair audit in one transaction. The client verifies hosting before retiring the selected installation's superseded proposals and acknowledging unchanged sale rows. Immutable posted evidence and unrelated records are protected. Pending linked operations still use normal sync.
+
+Verification: 50 SQLite/system-sync tests passed, including both popup outcomes. DEV API operational sync suite passed 42 tests. A subsequent evidence-omission guard was verified with all four focused repair tests. API deployment and live device repair are separate acceptance steps. No schema migration.
+
 ## 2026-12-12 - Android pending-bill background sync (DEV)
 
 Existing Android JobScheduler now owns persisted network-constrained outbox jobs: one-shot 93542 after commit/pause/startup (5-second coalescing), plus network-only 15-minute safety job 93543 for crash/registration and completion races. Backoff retains pending commands on offline/server/permission/schema failure. Android may defer jobs for battery/Doze; force-stop requires reopening the app. No always-on foreground service, new dependency or source file.

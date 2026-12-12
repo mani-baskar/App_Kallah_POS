@@ -372,6 +372,9 @@ class _SalesHistoryPageState extends State<SalesHistoryPage> {
                     if (uid != null && widget.service.controller != null)
                       RecordSyncButton(
                         sync: () => widget.service.syncBill(uid),
+                        previewRepair: widget.service.controller?.canPreviewRecordRepair == true
+                            ? () => widget.service.previewBillRepair(uid)
+                            : null,
                         onSendError: (msg) => widget.service.reportBillSyncIssue(
                           uid,
                           label: shortCode,
@@ -703,6 +706,9 @@ class _SalesHistoryPageState extends State<SalesHistoryPage> {
                                 sync: () => widget.service.syncBill(
                                   bill['sale_uid'] as String,
                                 ),
+                                previewRepair: widget.service.controller?.canPreviewRecordRepair == true
+                                    ? () => widget.service.previewBillRepair(bill['sale_uid'] as String)
+                                    : null,
                                 onSendError: (msg) =>
                                     widget.service.reportBillSyncIssue(
                                       bill['sale_uid'] as String,

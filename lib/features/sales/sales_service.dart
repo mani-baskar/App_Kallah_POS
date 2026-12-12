@@ -1830,10 +1830,17 @@ class SalesService {
   Future<String> syncBill(String uid) async {
     final engine = controller;
     if (engine == null) return 'Hosting sync is unavailable.';
-    return engine.syncRecord('sales_document', uid, (txn) async {
-      final policy = await foundation.loadPolicyInTransaction(txn);
-      return _captureSaleGraph(txn, policy, saleUid: uid, includeCreatedTerms: true);
-    });
+    return engine.syncRecord('sales_document', uid, (txn) => _captureSaleForSync(txn, uid));
+  }
+
+  Future<({Object? hosting, Object device, Future<String> Function() apply})>
+      previewBillRepair(String uid) =>
+      controller!.previewRecordRepair('sales_document', uid,
+          (txn) => _captureSaleForSync(txn, uid));
+
+  Future<Object> _captureSaleForSync(Transaction txn, String uid) async {
+    final policy = await foundation.loadPolicyInTransaction(txn);
+    return _captureSaleGraph(txn, policy, saleUid: uid, includeCreatedTerms: true);
   }
 
   Future<String> reportBillSyncIssue(

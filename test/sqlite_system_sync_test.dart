@@ -405,6 +405,8 @@ void main() {
                 context: context,
                 builder: (_) => RecordSyncButton(
                   sync: () async => 'Verified with hosting',
+                  onSendError: (_) async => throw StateError('Should not report'),
+                  previewRepair: () async => throw StateError('Should not preview'),
                 ),
               ),
               child: const Text('Open bill'),
@@ -418,9 +420,45 @@ void main() {
     await tester.tap(find.text('Sync this record'));
     await tester.pumpAndSettle();
     expect(find.widgetWithText(AlertDialog, 'Verified with hosting'), findsOneWidget);
+    expect(find.text('Insert this row'), findsNothing);
+    expect(find.text('Send Error'), findsNothing);
     await tester.tap(find.text('Close'));
     await tester.pumpAndSettle();
     expect(find.text('Sync this record'), findsOneWidget);
+  });
+
+  testWidgets('Record sync issues offer preview and require Force Insert', (tester) async {
+    var applied = 0;
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: RecordSyncButton(
+      sync: () async => 'Saved bill needs review',
+      onSendError: (_) async => 'Error report sent',
+      previewRepair: () async => (
+        hosting: {'Status': 'Draft'}, device: {'Status': 'Posted'},
+        apply: () async {
+          applied++;
+          return 'Verified with hosting';
+        },
+      ),
+    ))));
+    await tester.tap(find.text('Sync this record'));
+    await tester.pumpAndSettle();
+    expect(find.text('Send Error'), findsOneWidget);
+    expect(tester.getTopLeft(find.text('Insert this row')).dx,
+        lessThan(tester.getTopLeft(find.text('Send Error')).dx));
+    await tester.tap(find.text('Insert this row'));
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(find.text('Hosting')).dy,
+        lessThan(tester.getTopLeft(find.text('This device')).dy));
+    expect(find.text('Status  Draft'), findsOneWidget);
+    expect(find.text('Status  Posted'), findsOneWidget);
+    expect(applied, 0);
+    await tester.tap(find.text('Force Insert'));
+    await tester.pumpAndSettle();
+    expect(applied, 1);
+    expect(find.text('Verified with hosting'), findsOneWidget);
+    expect(find.text('Insert this row'), findsNothing);
+    expect(find.text('Send Error'), findsNothing);
+    expect(find.text('Close'), findsOneWidget);
   });
 
   test('Background pending bills survive offline lock and retry with one matching receipt', () async {
