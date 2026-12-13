@@ -30,6 +30,8 @@ class FeedbackRecorder {
     private var targetWidth = 0
     private var targetHeight = 0
     private var frameCount = 0
+    private var firstPtsUs = -1L
+    private var lastPtsUs = -1L
     private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
 
     fun start(outputPath: String, width: Int, height: Int, fps: Int) {
@@ -65,6 +67,8 @@ class FeedbackRecorder {
             videoTrackIndex = -1
             muxerStarted = false
             frameCount = 0
+            firstPtsUs = -1L
+            lastPtsUs = -1L
         }
     }
 
@@ -171,6 +175,11 @@ class FeedbackRecorder {
                     if (bufferInfo.size > 0 && muxerStarted && videoTrackIndex >= 0) {
                         encodedData.position(bufferInfo.offset)
                         encodedData.limit(bufferInfo.offset + bufferInfo.size)
+                        if (firstPtsUs < 0L) firstPtsUs = bufferInfo.presentationTimeUs
+                        var normPts = bufferInfo.presentationTimeUs - firstPtsUs
+                        if (normPts <= lastPtsUs) normPts = lastPtsUs + 1_000L
+                        lastPtsUs = normPts
+                        bufferInfo.presentationTimeUs = normPts
                         muxer.writeSampleData(videoTrackIndex, encodedData, bufferInfo)
                     }
                 }
@@ -226,23 +235,30 @@ class FeedbackRecorder {
 
             val buffer = ByteBuffer.allocate(256 * 1024)
             val info = MediaCodec.BufferInfo()
+            var firstVideoPts = -1L
             var maxVideoPts = 0L
             while (true) {
                 val size = vExtractor.readSampleData(buffer, 0)
                 if (size < 0) break
+                val rawPts = vExtractor.sampleTime.coerceAtLeast(0L)
+                if (firstVideoPts < 0L) firstVideoPts = rawPts
+                val normPts = (rawPts - firstVideoPts).coerceAtLeast(0L)
                 info.offset = 0
                 info.size = size
-                info.presentationTimeUs = vExtractor.sampleTime
+                info.presentationTimeUs = normPts
                 info.flags = vExtractor.sampleFlags
-                if (info.presentationTimeUs > maxVideoPts) maxVideoPts = info.presentationTimeUs
+                if (normPts > maxVideoPts) maxVideoPts = normPts
                 muxer.writeSampleData(vDstTrack, buffer, info)
                 vExtractor.advance()
             }
             if (aDstTrack >= 0) {
+                var firstAudioPts = -1L
                 while (true) {
                     val size = aExtractor.readSampleData(buffer, 0)
                     if (size < 0) break
-                    val pts = aExtractor.sampleTime
+                    val rawPts = aExtractor.sampleTime.coerceAtLeast(0L)
+                    if (firstAudioPts < 0L) firstAudioPts = rawPts
+                    val pts = (rawPts - firstAudioPts).coerceAtLeast(0L)
                     if (maxVideoPts > 0L && pts > maxVideoPts + 500_000L) break
                     info.offset = 0
                     info.size = size

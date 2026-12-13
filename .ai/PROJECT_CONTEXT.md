@@ -3438,3 +3438,5 @@ Sales receipts, invoice printing, and saved or shared invoices show the linked c
   - Android `:app:compileDebugKotlin`: **BUILD SUCCESSFUL**.
   - Targeted tests (`v1_final_features_test`, `print_engine_test`, `sales_billing_test`, `sales_redesign_test`, `sqlite_system_sync_test`, `inventory_module_test`, `administration_module_test`, `cash_module_test`): all passed.
 - **Pending:** Companion API `Dev_v01` hosting deploy (`deploy.sh --dev`), DEV APK build/install, physical thermal printer + Bluetooth/Wi-Fi auto-cut check, and live device-to-device acceptance.
+
+- **Follow-up fix (2026-12-13 — Feedback MP4 Video Capture):** Fixed `kallah/feedback_recorder` MethodChannel argument key mismatch (`path`/`rgba` vs `outputPath`/`bytes`) in `lib/core/common/feedback/in_app_feedback_recorder.dart` & `MainActivity.kt` that caused video start to fail and fall back to `.m4a` audio-only; normalized video/audio presentation timestamps to `0 us` in `FeedbackRecorder.kt` so H.264 video + AAC audio mux in sync from `00:00`.

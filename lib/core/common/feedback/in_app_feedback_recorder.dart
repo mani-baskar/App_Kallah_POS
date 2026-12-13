@@ -210,7 +210,7 @@ class FeedbackRecordingController extends ChangeNotifier {
     _pixelRatio = ratio;
     try {
       final ok = await _channel.invokeMethod<bool>('start', <String, Object>{
-        'outputPath': outputPath,
+        'path': outputPath,
         'width': width,
         'height': height,
         'fps': targetFps,
@@ -234,7 +234,7 @@ class FeedbackRecordingController extends ChangeNotifier {
       final bytes = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
       if (bytes == null || !_isRecording) return;
       await _channel.invokeMethod<bool>('addFrame', <String, Object>{
-        'bytes': bytes.buffer.asUint8List(
+        'rgba': bytes.buffer.asUint8List(
           bytes.offsetInBytes,
           bytes.lengthInBytes,
         ),

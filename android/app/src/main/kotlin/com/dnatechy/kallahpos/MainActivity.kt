@@ -119,7 +119,7 @@ class MainActivity : FlutterFragmentActivity() {
             .setMethodCallHandler { call, result ->
                 when (call.method) {
                     "start" -> {
-                        val path = call.argument<String>("path")
+                        val path = call.argument<String>("path") ?: call.argument<String>("outputPath")
                         val width = call.argument<Int>("width") ?: 480
                         val height = call.argument<Int>("height") ?: 800
                         val fps = call.argument<Int>("fps") ?: 15
@@ -139,7 +139,7 @@ class MainActivity : FlutterFragmentActivity() {
                         }
                     }
                     "addFrame" -> {
-                        val bytes = call.argument<ByteArray>("rgba")
+                        val bytes = call.argument<ByteArray>("rgba") ?: call.argument<ByteArray>("bytes")
                         val width = call.argument<Int>("width") ?: 0
                         val height = call.argument<Int>("height") ?: 0
                         if (bytes == null || width <= 0 || height <= 0) {
