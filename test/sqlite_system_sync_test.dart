@@ -3960,7 +3960,7 @@ void main() {
       expect(kallahTemp.existsSync(), isFalse);
       expect(unrelated.existsSync(), isTrue);
 
-      // 7. Non-owner / secondary device (device #43, MANAGER #102) MUST be blocked from Owner device actions
+      // 7. Secondary device with granted admin permissions is allowed (no hardcoded role block)
       final managerDb = AppDatabase(
         databaseFactory: databaseFactoryFfiNoIsolate,
         databasePath: database.databasePath,
@@ -3974,18 +3974,15 @@ void main() {
         final mgrService = AdministrationService(managerDb);
         final mgrPolicy = await mgrService.loadPolicy();
         expect(mgrPolicy.actor.roleCode, 'MANAGER');
-        expect(mgrPolicy.actor.isOwnerDevice, isFalse);
-        await expectLater(
-          () => mgrService.requestPrepareStaffDevice(
-            deviceLabel: 'Unauthorized Device',
-            platform: 'android',
-            staffUserId: 102,
-            roleCode: 'EMPLOYEE',
-            allowedModules: const ['sales'],
-            reason: 'Manager cannot prepare devices',
-          ),
-          throwsA(isA<AdminAccessDeniedException>()),
+        final mgrEnrollUid = await mgrService.requestPrepareStaffDevice(
+          deviceLabel: 'Permitted Device',
+          platform: 'android',
+          staffUserId: 102,
+          roleCode: 'EMPLOYEE',
+          allowedModules: const ['sales'],
+          reason: 'Admin-granted manager can prepare devices',
         );
+        expect(mgrEnrollUid, startsWith('devenroll:'));
       } finally {
         await managerDb.close();
       }

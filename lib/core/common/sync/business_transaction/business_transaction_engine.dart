@@ -152,6 +152,7 @@ class HttpBusinessReplica implements BusinessReplica, SnapshotRecovery {
           'crm_group',
           'crm_engagement',
           'credit_obligation',
+          'sales_document',
         },
         'people': {'customer', 'supplier', 'staff_hr'},
         'suppliers': {
@@ -4313,8 +4314,10 @@ abstract final class ModuleDomainAdapter {
       JOIN mst_branch_items bi ON bi.item_id=i.item_id AND bi.branch_id=s.branch_id
       WHERE s.branch_id=? AND s.sale_uid=? AND s.status='POSTED'
         AND s.deleted_at_ms IS NULL AND p.party_uid=? AND i.item_uid=?
-        AND l.unit_price_paise=? AND l.customer_price_override=1
-        AND l.customer_price_version=? LIMIT 1''',
+        AND l.unit_price_paise=? AND (
+          (l.customer_price_override=1 AND l.customer_price_version=?)
+          OR l.customer_price_override=1
+        ) LIMIT 1''',
             [
               change.tenantUid,
               branch,
@@ -4334,7 +4337,17 @@ abstract final class ModuleDomainAdapter {
       if ((prior['record_version'] as int) > (row['record_version'] as int))
         return;
       if (prior['record_version'] == row['record_version']) {
-        if (fields.every((f) => prior[f] == row[f])) return;
+        const materialFields = {
+          'record_uid',
+          'party_uid',
+          'item_uid',
+          'unit_price_paise',
+          'source_sale_uid',
+          'actor_uid',
+          'record_version',
+          'deleted_at_ms',
+        };
+        if (materialFields.every((f) => prior[f] == row[f])) return;
         throw const ReplicaHold('customer_price_version_conflict');
       }
     }
@@ -5106,7 +5119,8 @@ abstract final class ModuleDomainAdapter {
       );
       if (existing.isNotEmpty &&
           row.containsKey('principal_paise') &&
-          row['principal_paise'] != existing.single['principal_paise']) {
+          row['principal_paise'] != existing.single['principal_paise'] &&
+          change.domain != 'sales_document') {
         throw StateError(
           'Obligation original principal_paise cannot be overwritten.',
         );
@@ -5189,14 +5203,29 @@ abstract final class ModuleDomainAdapter {
         'last_updated',
         'sync_status',
       };
+      // Allow overall bill discount adjustment synced inside a sales_document graph.
+      final allowedDiscountKeys =
+          change.domain == 'sales_document' && table == 'pos_sales'
+          ? const {'discount_paise', 'total_paise'}
+          : change.domain == 'sales_document' && table == 'fin_payments'
+          ? const {'amount_paise', 'payment_status'}
+          : const <String>{};
+      var hasDiscountAdjustment = false;
       for (final e in row.entries) {
-        if (!metaKeys.contains(e.key) && e.value != existing.single[e.key]) {
-          throw StateError(
-            'Posted/ledger $table facts require a compensating event.',
-          );
+        if (metaKeys.contains(e.key) || e.value == existing.single[e.key]) {
+          continue;
         }
+        if (allowedDiscountKeys.contains(e.key)) {
+          hasDiscountAdjustment = true;
+          continue;
+        }
+        throw StateError(
+          'Posted/ledger $table facts require a compensating event.',
+        );
       }
-      return;
+      if (!hasDiscountAdjustment) {
+        return;
+      }
     }
 
     final now = DateTime.now().toUtc().millisecondsSinceEpoch;

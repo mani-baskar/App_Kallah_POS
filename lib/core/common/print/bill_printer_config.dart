@@ -655,7 +655,14 @@ abstract final class BillPrinterConfig {
           name: 'Slip_${billCode}_${entry.key}',
           authorize: authorize,
         );
-        if (ok) printedNames.add(catName);
+        if (ok) {
+          printedNames.add(catName);
+          if (printedNames.length < grouped.length) {
+            // Brief pause between consecutive counter slips so cutter & BT/TCP
+            // socket finish cleanly before opening the next slip.
+            await Future<void>.delayed(const Duration(milliseconds: 500));
+          }
+        }
       }
       return BillCategorySlipOutcome(
         slipsPrinted: printedNames.length,

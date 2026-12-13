@@ -424,8 +424,7 @@ class ControllingEngine {
     });
   }
 
-  bool get canPreviewRecordRepair =>
-      _system.initialSession.roleCode == 'owner' && _business.replica is HttpBusinessReplica;
+  bool get canPreviewRecordRepair => _business.replica is HttpBusinessReplica;
 
   Future<T> _withRecordRepair<T>(Future<T> Function() work) async {
     await _backgroundRun;

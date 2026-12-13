@@ -251,7 +251,9 @@ class InventoryPolicySnapshot {
   static String _token(String s) =>
       s.replaceAll(RegExp(r'[^A-Za-z0-9]'), '').toLowerCase();
 
-  bool get isSupervisor => actorRole == 'OWNER' || actorRole == 'MANAGER';
+  /// Role-name restrictions are disabled; access is governed strictly by
+  /// Admin-granted feature permissions (`can(canonicalKey)`).
+  bool get isSupervisor => true;
 
   bool can(String canonicalKey) {
     if (accessError != null || deviceLocked || !moduleEnabled) return false;

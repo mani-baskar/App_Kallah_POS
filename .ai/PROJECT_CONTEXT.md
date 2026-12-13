@@ -3408,3 +3408,33 @@ The DEV Customer and Supplier Add/Edit screens capture a person's name, optional
 Sales receipts, invoice printing, and saved or shared invoices show the linked customer details. Purchase print output shows supplier contact, business and address. Reprints read the linked profile at print time. Walk-in bills and profiles without optional details retain their existing layout. No SQLite or hosting schema changes.
 
 45 targeted POS tests passed. DEV API companion eeae347 preserves supplier details in peer sync and passed 38 isolated tests. DEV hosting needs that API commit for supplier peer delivery. Physical printer testing remains pending.
+
+
+## 2026-12-13 - v1 Final Update on DEV (`Dev_v01`): 8 Fixes & Features
+
+1. **Customer-Specific Price Sync & Immediate Tile Display:**
+   - Added `'sales_document'` to `pages['customers']` and hardened `_applyCustomerPrice` in `lib/core/common/sync/business_transaction/business_transaction_engine.dart` (ignore volatile `modified_at_ms` on same-version replay to prevent `customer_price_version_conflict` holds).
+   - Passed `customPricePaise` to `_PosBillProductTile` in `lib/features/sales/sales_new_bill_page.dart` so selecting a customer immediately shows their custom rate (`★` highlight) on product tiles and cart.
+2. **Customer Name + Business Name on All Bill Prints (Including Pre-Update Bills):**
+   - Enhanced `PartyBillingDetails` (`lib/core/common/module_foundation/module_foundation.dart`) with `displayLabel` (`Name · Business`) and alternate JSON key parsing (`business_name`/`company_name`/`shop_name`).
+   - Added `customer_address_json` subquery in `SalesService.load()` and relaxed `_billCustomer` lookup to tenant-scoped `party_id=? AND tenant_uid=?` so older pre-`3c6cc3e` bills also resolve live customer + business details on Bill History, Thermal, A4/A5 Invoice, PDF/WhatsApp, and Counter Slips.
+3. **Repeat Sale in Bill History:**
+   - Added `Repeat Sale` button on Bill History rows (`history-repeat-*`) and preview bottom sheet (`preview-repeat-*`), wired through `SalesPage` (`_repeatSaleId`) into `SalesNewBillPage._loadRepeatSale()` with `draftSaleId == null`, ensuring Cash/UPI/Credit creates a brand-new sale and never modifies the original bill.
+4. **Thermal 58mm/80mm Centering & Reliable Auto-Cut:**
+   - `lib/core/common/print/printer_escpos_adapter.dart`: Added `ESC a 1` center alignment in `headerCommands` (`[0x1b, 0x40, 0x1b, 0x61, 0x01]`), switched `trailerCommands(autoCut: true)` to `LF` + `ESC d 5` + `GS V 66 0` Function B feed-and-cut, and added 2 KB paced chunks + 500 ms drain before `socket.close()` in `sendNetwork`.
+   - `android/app/src/main/kotlin/com/dnatechy/kallahpos/MainActivity.kt`: Paced Bluetooth RFCOMM to 1 KB chunks / 22 ms + 900-1500 ms post-flush drain; added USB drain pause; closed failed secure BT socket before insecure fallback.
+   - `lib/core/common/print/bill_printer_config.dart`: Added 500 ms gap between back-to-back counter slips in `printCategorySlips`.
+5. **In-App RGB Screen + Voice Feedback Recorder (15 fps, Max 60 s, R2 Upload):**
+   - Added Android native H.264 + AAC MP4 recorder (`android/app/src/main/kotlin/com/dnatechy/kallahpos/FeedbackRecorder.kt`) wired via `MethodChannel('kallah/feedback_recorder')` in `MainActivity.kt` (strictly in-app `RepaintBoundary` capture, zero `MediaProjection`).
+   - Added `lib/core/common/feedback/in_app_feedback_recorder.dart` (`FeedbackRecordingController` + `FeedbackRecordingOverlay` with animated rotating RGB outer frame, bottom-center `REC MM:SS / 01:00` + `Stop` button, presigned R2 upload via `/api/v1/feedback/upload-url` & `/complete`, and OS notification bar + in-app drawer confirmation).
+   - Wired header helper button (`feedback-record-button`) and `MaterialApp.builder` overlay in `lib/app.dart`.
+6. **Overall Bill Discount (New Billing + Posted Bill History Edit + Sync + Print):**
+   - Added reusable `showOverallBillDiscountDialog` in `lib/ui_kit/ui_kit.dart` (two-way Discount <-> Final Total inputs + smart round-down chips like `₹512 -> ₹500`).
+   - Added tappable Total/Discount pill (`bill-overall-discount-btn`) in `sales_new_bill_page.dart`, `Edit Discount` / `Add Discount` button in `sales_history_page.dart`, and `SalesService.updatePostedBillDiscount(...)` reconciling `pos_sales`, `fin_payments`, and `crd_obligations` atomically with v2 sync (`sales.billing.apply_bill_discount`).
+7. **Remove Hardcoded Role Restrictions (Permission-First Access):**
+   - Removed hardcoded `OWNER`/`MANAGER`/`isSupervisor` blocks in `module_foundation.dart`, `inventory_service.dart`, `data_import_service.dart`, `controlling_engine.dart`, `sales_service.dart`, and `sales_new_bill_page.dart`; Admin-configured `app_features` grants and active device checks remain enforced.
+- **Verification:**
+  - `dart analyze` across all 14 modified/new Dart files: **0 errors**.
+  - Android `:app:compileDebugKotlin`: **BUILD SUCCESSFUL**.
+  - Targeted tests (`v1_final_features_test`, `print_engine_test`, `sales_billing_test`, `sales_redesign_test`, `sqlite_system_sync_test`, `inventory_module_test`, `administration_module_test`, `cash_module_test`): all passed.
+- **Pending:** Companion API `Dev_v01` hosting deploy (`deploy.sh --dev`), DEV APK build/install, physical thermal printer + Bluetooth/Wi-Fi auto-cut check, and live device-to-device acceptance.

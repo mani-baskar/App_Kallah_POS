@@ -51,6 +51,9 @@ class MainActivity : FlutterFragmentActivity() {
     private val appUpdaterChannel = "kallah/app_updater"
     private val usbPrinterChannel = "kallah/usb_printer"
     private val btPrinterChannel = "kallah/bt_printer"
+    private val feedbackRecorderChannel = "kallah/feedback_recorder"
+    private val feedbackRecorder = FeedbackRecorder()
+    private val feedbackExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
     private val usbPermissionAction = "com.dnatechy.kallahpos.USB_PRINTER_PERMISSION"
     private val btPermissionRequestCode = 9412
     private val sppUuid: UUID = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB")
@@ -62,6 +65,8 @@ class MainActivity : FlutterFragmentActivity() {
 
     override fun onDestroy() {
         PendingBillJobs.detachUi(pendingSyncChannel)
+        feedbackExecutor.execute { feedbackRecorder.cancel() }
+        feedbackExecutor.shutdown()
         unregisterUsbReceiver()
         pendingBtPermissionResult?.success(false)
         pendingBtPermissionResult = null
@@ -109,6 +114,69 @@ class MainActivity : FlutterFragmentActivity() {
                 else -> result.notImplemented()
             }
         }
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, feedbackRecorderChannel)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "start" -> {
+                        val path = call.argument<String>("path")
+                        val width = call.argument<Int>("width") ?: 480
+                        val height = call.argument<Int>("height") ?: 800
+                        val fps = call.argument<Int>("fps") ?: 15
+                        if (path.isNullOrBlank()) {
+                            result.error("INVALID_ARGS", "Output path required", null)
+                            return@setMethodCallHandler
+                        }
+                        feedbackExecutor.execute {
+                            try {
+                                feedbackRecorder.start(path, width, height, fps)
+                                mainHandler.post { result.success(true) }
+                            } catch (e: Exception) {
+                                mainHandler.post {
+                                    result.error("FEEDBACK_START_FAILED", e.message ?: "Failed to start encoder", null)
+                                }
+                            }
+                        }
+                    }
+                    "addFrame" -> {
+                        val bytes = call.argument<ByteArray>("rgba")
+                        val width = call.argument<Int>("width") ?: 0
+                        val height = call.argument<Int>("height") ?: 0
+                        if (bytes == null || width <= 0 || height <= 0) {
+                            result.success(false)
+                            return@setMethodCallHandler
+                        }
+                        feedbackExecutor.execute {
+                            try {
+                                feedbackRecorder.addFrame(bytes, width, height)
+                                mainHandler.post { result.success(true) }
+                            } catch (_: Exception) {
+                                mainHandler.post { result.success(false) }
+                            }
+                        }
+                    }
+                    "finish" -> {
+                        val audioPath = call.argument<String>("audioPath")
+                        feedbackExecutor.execute {
+                            try {
+                                val outPath = feedbackRecorder.finish(audioPath)
+                                mainHandler.post { result.success(outPath) }
+                            } catch (e: Exception) {
+                                mainHandler.post {
+                                    result.error("FEEDBACK_FINISH_FAILED", e.message ?: "Failed to finalize video", null)
+                                }
+                            }
+                        }
+                    }
+                    "cancel" -> {
+                        feedbackExecutor.execute {
+                            feedbackRecorder.cancel()
+                            mainHandler.post { result.success(true) }
+                        }
+                    }
+                    else -> result.notImplemented()
+                }
+            }
 
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, downloadsChannel)
             .setMethodCallHandler { call, result ->
@@ -592,8 +660,13 @@ class MainActivity : FlutterFragmentActivity() {
         try {
             socket = try {
                 val s = device.createRfcommSocketToServiceRecord(sppUuid)
-                s.connect()
-                s
+                try {
+                    s.connect()
+                    s
+                } catch (e: Exception) {
+                    try { s.close() } catch (_: Exception) {}
+                    throw e
+                }
             } catch (_: Exception) {
                 // Fallback to insecure RFCOMM SPP for older ESC/POS thermal printers.
                 val fallback = device.createInsecureRfcommSocketToServiceRecord(sppUuid)
@@ -601,7 +674,9 @@ class MainActivity : FlutterFragmentActivity() {
                 fallback
             }
             val out = socket.outputStream
-            val chunkSize = 4096
+            // 1 KB paced chunks match BT RFCOMM SPP MTU & thermal UART FIFOs
+            // so trailing ESC/POS auto-cut bytes are never truncated.
+            val chunkSize = 1024
             var offset = 0
             while (offset < bytes.size) {
                 val len = minOf(chunkSize, bytes.size - offset)
@@ -609,12 +684,13 @@ class MainActivity : FlutterFragmentActivity() {
                 out.flush()
                 offset += len
                 if (offset < bytes.size) {
-                    Thread.sleep(15L)
+                    Thread.sleep(22L)
                 }
             }
             out.flush()
-            // Allow printer Bluetooth buffer to finish draining before closing socket.
-            Thread.sleep(350L)
+            // Allow printer Bluetooth + thermal head buffer to drain trailing cut command.
+            val drainMs = minOf(1500L, maxOf(900L, bytes.size / 120L))
+            Thread.sleep(drainMs)
         } finally {
             try {
                 socket?.close()
@@ -783,11 +859,13 @@ class MainActivity : FlutterFragmentActivity() {
                     bytes.copyOfRange(offset, offset + len)
                 }
                 val sent = connection.bulkTransfer(outEndpoint, chunk, chunk.size, 5000)
-                if (sent < 0) {
+                if (sent <= 0) {
                     throw IOException("USB bulk transfer failed at byte $offset of ${bytes.size}")
                 }
                 offset += sent
             }
+            // Brief drain pause so USB-to-serial bridge finishes forwarding cut command.
+            Thread.sleep(150L)
         } finally {
             if (claimed) {
                 try {

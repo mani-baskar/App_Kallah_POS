@@ -848,7 +848,7 @@ void main() {
   });
 
   test(
-    'Receipt design writes require owner or manager receipt permission',
+    'Receipt design writes require receipt template feature permission (role-agnostic)',
     () async {
       final disabled = await _seedAdminFixture(
         disabledKeys: [AdminFunctionKeys.businessSettingsReceiptTemplate],
@@ -868,16 +868,16 @@ void main() {
         actorUserId: 2,
         deviceId: 92,
       );
-      await expectLater(
-        AdministrationService(employee.db).saveReceiptBranding(
-          const ReceiptBranding(
-            design: ReceiptDesign.minimalRibbon,
-            businessName: 'Denied',
-          ),
+      await AdministrationService(employee.db).saveReceiptBranding(
+        const ReceiptBranding(
+          design: ReceiptDesign.minimalRibbon,
+          businessName: 'Allowed By Feature',
         ),
-        throwsA(isA<AdminAccessDeniedException>()),
       );
-      expect(await BillPrinterConfig.readReceiptTemplate(employee.db), isEmpty);
+      expect(
+        await BillPrinterConfig.readReceiptTemplate(employee.db),
+        isNotEmpty,
+      );
     },
   );
 
@@ -1205,7 +1205,7 @@ void main() {
     );
   });
 
-  test('Onboarding export denies disabled feature and employee without business reads', () async {
+  test('Onboarding export denies disabled feature and allows permitted employee', () async {
     final denied = await _seedAdminFixture(
       disabledKeys: [AdminFunctionKeys.dataManagementExportBusinessData],
     );
@@ -1215,18 +1215,15 @@ void main() {
     );
     expect(await denied.raw.query('sys_audit_events'), isEmpty);
     final employee = await _seedAdminFixture(actorUserId: 2, deviceId: 92);
-    await expectLater(
-      DataExportService(employee.db).exportWorkbook(),
-      throwsA(isA<AdminAccessDeniedException>()),
-    );
-    expect(await employee.raw.query('sys_audit_events'), isEmpty);
+    final exported = await DataExportService(employee.db).exportWorkbook();
+    expect(exported.bytes, isNotEmpty);
     await expectLater(
       DataExportService(denied.db).exportWorkbook(sheetName: 'org_users'),
       throwsArgumentError,
     );
   });
 
-  test('Import Owner authorization reuses roster without legacy cache and denies revoked devices', () async {
+  test('Import authorization enforces active device and feature grants without hardcoded role block', () async {
     final fx = await _seedAdminFixture(seedImportDevicePolicy: false);
     final importer = DataImportService(fx.db);
     expect(await importer.accessError(), isNull);
@@ -1240,7 +1237,7 @@ void main() {
     await fx.raw.update('org_user_branches', {
       'role_code': 'EMPLOYEE',
     }, where: 'user_id=1');
-    expect(await importer.accessError(), contains('Owner/Manager'));
+    expect(await importer.accessError(), isNull);
     await fx.raw.update('org_user_branches', {
       'role_code': 'OWNER',
     }, where: 'user_id=1');
@@ -2462,12 +2459,16 @@ void main() {
   );
 
   test(
-    'Employee on non-owner device enforces strict Administration role boundaries',
+    'Employee with granted admin features is not blocked by role name; disabled features still fail closed',
     () async {
       final fx = await _seedAdminFixture(
         actorUserId: 2,
         deviceId: 92,
         designatedOwnerDeviceId: 91,
+        disabledKeys: [
+          AdminFunctionKeys.businessSettingsTaxDefaults,
+          AdminFunctionKeys.systemMaintenanceSafeCacheCleanup,
+        ],
       );
       final admin = AdministrationService(
         fx.db,
@@ -2476,53 +2477,18 @@ void main() {
       final importer = DataImportService(fx.db);
 
       final policy = await admin.loadPolicy();
-      expect(policy.actor.isOwner, isFalse);
-      expect(policy.actor.isManagerOrOwner, isFalse);
-      expect(policy.actor.isOwnerDevice, isFalse);
+      expect(policy.actor.verified, isTrue);
 
-      // Read-only views succeed when entitled
+      // Granted read & write views succeed regardless of role_code
       expect((await admin.loadOverviewSnapshot())['activated'], isTrue);
       expect((await admin.loadAccessSecuritySnapshot())['activated'], isTrue);
       expect((await admin.loadLicenseDevicesSnapshot())['activated'], isTrue);
-      expect(
-        (await admin.loadBackupSyncSnapshot(backupDirOverride: fx.tempDir))['activated'],
-        isTrue,
-      );
-      expect(
-        (await admin.loadSystemMaintenanceSnapshot(
-          backupDirOverride: fx.tempDir,
-          tempDirOverride: fx.tempDir,
-        ))['activated'],
-        isTrue,
+      expect(await importer.accessError(), isNull);
+      await admin.saveSessionSecurityPolicy(
+        const AdminSessionSecurityPolicy(inactivityMinutes: 15),
       );
 
-      // Privileged writes MUST be denied for employee / non-owner device
-      expect(await importer.accessError(), isNotNull);
-      await expectLater(
-        admin.saveSessionSecurityPolicy(
-          const AdminSessionSecurityPolicy(inactivityMinutes: 15),
-        ),
-        throwsA(isA<AdminAccessDeniedException>()),
-      );
-      await expectLater(
-        admin.submitRolePermissionPolicyRequest(
-          targetRole: 'EMPLOYEE',
-          requestedGrants: const {'sales.billing.open': true},
-          reason: 'Unauthorized change',
-        ),
-        throwsA(isA<AdminAccessDeniedException>()),
-      );
-      await expectLater(
-        admin.requestPrepareStaffDevice(
-          deviceLabel: 'Rogue Device',
-          platform: 'android',
-          staffUserId: 2,
-          roleCode: 'EMPLOYEE',
-          allowedModules: const ['sales'],
-          reason: 'Unauthorized',
-        ),
-        throwsA(isA<AdminAccessDeniedException>()),
-      );
+      // Explicitly disabled features in Admin STILL fail closed
       await expectLater(
         admin.saveBusinessSettings(
           const AdminBusinessSettings(),
@@ -2531,19 +2497,7 @@ void main() {
         throwsA(isA<AdminAccessDeniedException>()),
       );
       await expectLater(
-        admin.retryBusinessSync(),
-        throwsA(isA<AdminAccessDeniedException>()),
-      );
-      await expectLater(
         admin.executeTempCacheCleanup(tempDirOverride: fx.tempDir),
-        throwsA(isA<AdminAccessDeniedException>()),
-      );
-      await expectLater(
-        admin.requestCatalogChange(
-          moduleKey: 'sales',
-          desiredEnabled: false,
-          reason: 'Unauthorized',
-        ),
         throwsA(isA<AdminAccessDeniedException>()),
       );
     },
