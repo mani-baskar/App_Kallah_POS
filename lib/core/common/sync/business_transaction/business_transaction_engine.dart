@@ -1327,7 +1327,45 @@ class BusinessTransactionEngine {
       );
       for (final row in rows) {
         if (!active()) return false;
-        final receipt = await adapter.push(session, row);
+        var commandRow = row;
+        late CommandReceipt receipt;
+        const seqSteps = <int>[1, 2, 5, 10, 25, 100];
+        var seqAttempt = 0;
+        while (true) {
+          try {
+            receipt = await adapter.push(session, commandRow);
+            break;
+          } on BackendHttpError catch (error) {
+            final isSeqCollision =
+                error.status == 409 &&
+                error.code == 'IDEMPOTENCY_CONFLICT' &&
+                (error.message?.contains('Installation sequence reused') ??
+                    false);
+            if (!isSeqCollision || seqAttempt >= seqSteps.length || !active()) {
+              rethrow;
+            }
+            final step = seqSteps[seqAttempt++];
+            final currentSeq = (commandRow['local_seq'] as int?) ?? 0;
+            commandRow = await db.transaction((txn) async {
+              final maxRow = (await txn.rawQuery(
+                'SELECT COALESCE(MAX(local_seq),0) AS m FROM syn_replica_commands '
+                'WHERE branch_id=? AND installation_uid=?',
+                [branch, adapter.installation],
+              )).single;
+              final maxSeq = (maxRow['m'] as int?) ?? 0;
+              final nextSeq =
+                  (maxSeq >= currentSeq ? maxSeq : currentSeq) + step;
+              await txn.update(
+                'syn_replica_commands',
+                {'local_seq': nextSeq},
+                where:
+                    "branch_id=? AND installation_uid=? AND record_uid=? AND state='PENDING'",
+                whereArgs: [branch, adapter.installation, row['record_uid']],
+              );
+              return <String, Object?>{...commandRow, 'local_seq': nextSeq};
+            });
+          }
+        }
         if (!active()) return false;
         if (receipt.operation != row['record_uid'] ||
             receipt.hash != row['request_hash'] ||

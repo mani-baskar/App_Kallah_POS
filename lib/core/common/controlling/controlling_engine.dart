@@ -537,7 +537,9 @@ class ControllingEngine {
     } on BackendHttpError catch (error) {
       final msg = switch (error.status) {
         404 => 'Hosting record check is unavailable. Your data is saved.',
-        409 => 'Hosting could not apply this record. Your data is saved and needs review.',
+        409 => error.message != null && error.message!.isNotEmpty
+            ? 'Hosting could not apply this record: ${error.message}'
+            : 'Hosting could not apply this record. Your data is saved and needs review.',
         _ =>
           'Hosting sync is unavailable (${error.status}). Your data is saved.',
       };
@@ -667,7 +669,9 @@ class ControllingEngine {
                 ? 'authentication_required'
                 : 'session_refresh_unavailable'
           : error is BackendHttpError
-          ? 'http_' + error.status.toString()
+          ? (error.message != null && error.message!.isNotEmpty
+                ? 'http_${error.status}: ${error.message}'
+                : 'http_${error.status}')
           : error is SocketException ||
                 error is http.ClientException ||
                 error is HttpException ||

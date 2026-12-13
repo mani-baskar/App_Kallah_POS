@@ -3440,3 +3440,8 @@ Sales receipts, invoice printing, and saved or shared invoices show the linked c
 - **Pending:** Companion API `Dev_v01` hosting deploy (`deploy.sh --dev`), DEV APK build/install, physical thermal printer + Bluetooth/Wi-Fi auto-cut check, and live device-to-device acceptance.
 
 - **Follow-up fix (2026-12-13 — Feedback MP4 Video Capture):** Fixed `kallah/feedback_recorder` MethodChannel argument key mismatch (`path`/`rgba` vs `outputPath`/`bytes`) in `lib/core/common/feedback/in_app_feedback_recorder.dart` & `MainActivity.kt` that caused video start to fail and fall back to `.m4a` audio-only; normalized video/audio presentation timestamps to `0 us` in `FeedbackRecorder.kt` so H.264 video + AAC audio mux in sync from `00:00`.
+
+- **Follow-up fix (2026-12-13 — Self-healing `Installation sequence reused` 409 & surfacing 409 messages):**
+  - Live check on `emulator-5554` (`BB0011`, ₹165.00 with -₹5.00 overall bill discount) revealed `HTTP 409 IDEMPOTENCY_CONFLICT: Installation sequence reused` because the emulator's cold boot rolled local SQLite `local_seq` behind hosting's `ops_replica_log`.
+  - Updated `lib/core/common/sync/business_transaction/business_transaction_engine.dart` to detect `409 IDEMPOTENCY_CONFLICT` (`Installation sequence reused`), advance `syn_replica_commands.local_seq` past the collision (bounded step backoff), and retry the exact same `operation_uid` automatically without losing idempotency or disturbing normal sync.
+  - Updated `lib/core/common/controlling/controlling_engine.dart` to surface `error.message` in `409` record-sync dialogs and `outbox` hold diagnostics.
