@@ -5,6 +5,7 @@ import 'package:sqflite_common/sqlite_api.dart';
 import '../../../../activation/secure_device_store.dart';
 import '../../../../features/inventory/inventory_service.dart';
 import '../../../database/app_database.dart';
+import '../../../config/app_environment.dart';
 import '../infrastructure/infrastructure_engine.dart';
 import '../sync_policy.dart';
 import '../../regional_name_service.dart';
@@ -151,6 +152,7 @@ class HttpBusinessReplica implements BusinessReplica, SnapshotRecovery {
           'crm_group',
           'crm_engagement',
           'credit_obligation',
+          'sales_document',
         },
         'people': {'customer', 'supplier', 'staff_hr'},
         'suppliers': {
@@ -455,7 +457,16 @@ class HttpBusinessReplica implements BusinessReplica, SnapshotRecovery {
     String domain,
     String uid,
     Object local,
-  ) async {
+  ) => _exchangeRecord(session, domain, uid, local);
+
+  Future<Map<String, Object?>> _exchangeRecord(
+    ActivationSession session,
+    String domain,
+    String uid,
+    Object local, {
+    String? repair,
+    String? repairToken,
+  }) async {
     final data = await transport.exchange(
       session,
       'POST',
@@ -465,6 +476,8 @@ class HttpBusinessReplica implements BusinessReplica, SnapshotRecovery {
         'aggregate_kind': domain,
         'aggregate_uid': uid,
         'local': local,
+        if (repair != null) 'repair': repair,
+        if (repairToken != null) 'repair_token': repairToken,
       },
       proof: proof,
       maxBytes: byteLimit,
@@ -923,6 +936,102 @@ class BusinessTransactionEngine {
         : 'Error report sent to hosting ($reportId).';
   }
 
+  Future<({Object? hosting, Object device, Future<String> Function() apply})>
+      previewRecordRepair({
+    required String domain,
+    required String uid,
+    required Future<Object> Function(Transaction) capture,
+    required Future<String> Function(Future<String> Function() apply) runApply,
+  }) async {
+    final adapter = replica;
+    if (adapter is! HttpBusinessReplica) throw StateError('Hosting unavailable');
+    final session = await sessionProvider();
+    final db = await database.open();
+    final branch = await _branch(db);
+    final device = await db.transaction(capture);
+    final saved = jsonEncode(device);
+    final preview = await adapter._exchangeRecord(session, domain, uid, device,
+        repair: 'preview');
+    final token = preview['repair_token'];
+    if (token is! String || token.isEmpty) {
+      throw const FormatException('Hosting repair preview is unavailable');
+    }
+
+    Future<String> apply() async {
+      final current = await sessionProvider();
+      if (!AppEnvironment.sameRoute(current, session) ||
+          current.tenantUid != session.tenantUid ||
+          current.branchUid != session.branchUid ||
+          current.deviceUid != session.deviceUid ||
+          current.userId != session.userId ||
+          current.databaseKey != session.databaseKey) {
+        return 'Session changed. Open a fresh preview.';
+      }
+      if (jsonEncode(await db.transaction(capture)) != saved) {
+        return 'This device changed the record. Open a fresh preview.';
+      }
+      final reply = await adapter._exchangeRecord(session, domain, uid, device,
+          repair: 'apply', repairToken: token);
+      final revision = reply['revision'];
+      if (reply['status'] != 'repaired' || revision is! int || revision < 1) {
+        throw const FormatException('Repair receipt is unavailable');
+      }
+      final checked = await adapter.verifyRecord(session, domain, uid, device);
+      if (checked['status'] != 'match') {
+        return 'Hosting saved the repair. The record still needs verification.';
+      }
+      final reconciled = await db.transaction((txn) async {
+        if (jsonEncode(await capture(txn)) != saved) return false;
+        final now = DateTime.now().millisecondsSinceEpoch;
+        // Retain superseded command history. Other installations' work remains
+        // available for review, and older feed revisions cannot undo this repair.
+        await txn.update(
+          'syn_replica_commands',
+          {'deleted_at_ms': now, 'modified_at_ms': now},
+          where: "branch_id=? AND installation_uid=? AND aggregate_kind=? "
+              "AND aggregate_uid=? AND state!='APPLIED' AND deleted_at_ms IS NULL",
+          whereArgs: [branch, adapter.installation, domain, uid],
+        );
+        if (domain == 'sales_document') {
+          await ModuleDomainAdapter.acknowledgeCommand(
+            txn,
+            branch: branch,
+            tenantUid: session.tenantUid!,
+            command: {
+              'aggregate_kind': domain,
+              'aggregate_uid': uid,
+              'command_body': jsonEncode({
+                'canonical_graph': {'version': 1, 'rows': device},
+              }),
+            },
+          );
+        }
+        final changed = await txn.rawUpdate(
+          'UPDATE syn_replica_identity SET server_revision=max(server_revision,?), '
+          'modified_at_ms=? WHERE branch_id=? AND entity_kind=? AND entity_uid=?',
+          [revision, now, branch, domain, uid],
+        );
+        if (changed == 0) {
+          await txn.rawInsert(
+            'INSERT INTO syn_replica_identity '
+            '(branch_id,record_uid,entity_kind,entity_uid,server_revision,modified_at_ms) '
+            'VALUES (?,lower(hex(randomblob(16))),?,?,?,?)',
+            [branch, domain, uid, revision, now],
+          );
+        }
+        return true;
+      });
+      if (!reconciled) {
+        return 'Hosting saved the repair. This device changed the record again.';
+      }
+      onDataApplied?.call();
+      return 'Verified with hosting';
+    }
+
+    return (hosting: preview['hosting'], device: device,
+        apply: () => runApply(apply));
+  }
+
   Future<String> syncRecord({
     required String domain,
     required String uid,
@@ -1203,7 +1312,7 @@ class BusinessTransactionEngine {
         'AND NOT EXISTS (SELECT 1 FROM syn_replica_commands prior WHERE '
         'prior.branch_id=c.branch_id AND prior.installation_uid=c.installation_uid '
         'AND prior.aggregate_kind=c.aggregate_kind AND prior.aggregate_uid=c.aggregate_uid '
-        "AND prior.local_seq<c.local_seq AND prior.state!='APPLIED') "
+        "AND prior.local_seq<c.local_seq AND prior.state!='APPLIED' AND prior.deleted_at_ms IS NULL) "
         'AND c.aggregate_kind IN (${List.filled(pageDomains.length, '?').join(',')}) '
         '${record == null ? '' : 'AND c.aggregate_kind=? AND c.aggregate_uid IN ($rootSlots) '}'
         'ORDER BY c.local_seq LIMIT ?',
@@ -1218,7 +1327,45 @@ class BusinessTransactionEngine {
       );
       for (final row in rows) {
         if (!active()) return false;
-        final receipt = await adapter.push(session, row);
+        var commandRow = row;
+        late CommandReceipt receipt;
+        const seqSteps = <int>[1, 2, 5, 10, 25, 100];
+        var seqAttempt = 0;
+        while (true) {
+          try {
+            receipt = await adapter.push(session, commandRow);
+            break;
+          } on BackendHttpError catch (error) {
+            final isSeqCollision =
+                error.status == 409 &&
+                error.code == 'IDEMPOTENCY_CONFLICT' &&
+                (error.message?.contains('Installation sequence reused') ??
+                    false);
+            if (!isSeqCollision || seqAttempt >= seqSteps.length || !active()) {
+              rethrow;
+            }
+            final step = seqSteps[seqAttempt++];
+            final currentSeq = (commandRow['local_seq'] as int?) ?? 0;
+            commandRow = await db.transaction((txn) async {
+              final maxRow = (await txn.rawQuery(
+                'SELECT COALESCE(MAX(local_seq),0) AS m FROM syn_replica_commands '
+                'WHERE branch_id=? AND installation_uid=?',
+                [branch, adapter.installation],
+              )).single;
+              final maxSeq = (maxRow['m'] as int?) ?? 0;
+              final nextSeq =
+                  (maxSeq >= currentSeq ? maxSeq : currentSeq) + step;
+              await txn.update(
+                'syn_replica_commands',
+                {'local_seq': nextSeq},
+                where:
+                    "branch_id=? AND installation_uid=? AND record_uid=? AND state='PENDING'",
+                whereArgs: [branch, adapter.installation, row['record_uid']],
+              );
+              return <String, Object?>{...commandRow, 'local_seq': nextSeq};
+            });
+          }
+        }
         if (!active()) return false;
         if (receipt.operation != row['record_uid'] ||
             receipt.hash != row['request_hash'] ||
@@ -4205,8 +4352,10 @@ abstract final class ModuleDomainAdapter {
       JOIN mst_branch_items bi ON bi.item_id=i.item_id AND bi.branch_id=s.branch_id
       WHERE s.branch_id=? AND s.sale_uid=? AND s.status='POSTED'
         AND s.deleted_at_ms IS NULL AND p.party_uid=? AND i.item_uid=?
-        AND l.unit_price_paise=? AND l.customer_price_override=1
-        AND l.customer_price_version=? LIMIT 1''',
+        AND l.unit_price_paise=? AND (
+          (l.customer_price_override=1 AND l.customer_price_version=?)
+          OR l.customer_price_override=1
+        ) LIMIT 1''',
             [
               change.tenantUid,
               branch,
@@ -4226,7 +4375,17 @@ abstract final class ModuleDomainAdapter {
       if ((prior['record_version'] as int) > (row['record_version'] as int))
         return;
       if (prior['record_version'] == row['record_version']) {
-        if (fields.every((f) => prior[f] == row[f])) return;
+        const materialFields = {
+          'record_uid',
+          'party_uid',
+          'item_uid',
+          'unit_price_paise',
+          'source_sale_uid',
+          'actor_uid',
+          'record_version',
+          'deleted_at_ms',
+        };
+        if (materialFields.every((f) => prior[f] == row[f])) return;
         throw const ReplicaHold('customer_price_version_conflict');
       }
     }
@@ -4998,7 +5157,8 @@ abstract final class ModuleDomainAdapter {
       );
       if (existing.isNotEmpty &&
           row.containsKey('principal_paise') &&
-          row['principal_paise'] != existing.single['principal_paise']) {
+          row['principal_paise'] != existing.single['principal_paise'] &&
+          change.domain != 'sales_document') {
         throw StateError(
           'Obligation original principal_paise cannot be overwritten.',
         );
@@ -5081,14 +5241,29 @@ abstract final class ModuleDomainAdapter {
         'last_updated',
         'sync_status',
       };
+      // Allow overall bill discount adjustment synced inside a sales_document graph.
+      final allowedDiscountKeys =
+          change.domain == 'sales_document' && table == 'pos_sales'
+          ? const {'discount_paise', 'total_paise'}
+          : change.domain == 'sales_document' && table == 'fin_payments'
+          ? const {'amount_paise', 'payment_status'}
+          : const <String>{};
+      var hasDiscountAdjustment = false;
       for (final e in row.entries) {
-        if (!metaKeys.contains(e.key) && e.value != existing.single[e.key]) {
-          throw StateError(
-            'Posted/ledger $table facts require a compensating event.',
-          );
+        if (metaKeys.contains(e.key) || e.value == existing.single[e.key]) {
+          continue;
         }
+        if (allowedDiscountKeys.contains(e.key)) {
+          hasDiscountAdjustment = true;
+          continue;
+        }
+        throw StateError(
+          'Posted/ledger $table facts require a compensating event.',
+        );
       }
-      return;
+      if (!hasDiscountAdjustment) {
+        return;
+      }
     }
 
     final now = DateTime.now().toUtc().millisecondsSinceEpoch;

@@ -20,6 +20,7 @@ import 'Secret Page/secret_db_service.dart';
 import 'activation/activation_service.dart';
 import 'activation/secure_device_store.dart';
 import 'core/common/app_data_provider.dart';
+import 'core/common/feedback/in_app_feedback_recorder.dart';
 import 'core/common/test_page.dart';
 import 'core/common/notification/notification_engine.dart';
 import 'core/common/notification/notification_native_adapter.dart';
@@ -270,12 +271,11 @@ ThemeData _buildTheme(_ThemePreset preset) {
       elevation: 0,
     ),
     drawerTheme: DrawerThemeData(backgroundColor: p.sidebar),
-    textTheme: (p.brightness == Brightness.dark
-        ? Typography.material2021().white
-        : Typography.material2021().black).apply(
-      bodyColor: p.ink,
-      displayColor: p.ink,
-    ),
+    textTheme:
+        (p.brightness == Brightness.dark
+                ? Typography.material2021().white
+                : Typography.material2021().black)
+            .apply(bodyColor: p.ink, displayColor: p.ink),
   );
 }
 
@@ -369,14 +369,19 @@ Future<List<_Module>> _readModuleAssets(AppDataProvider provider) async {
 class KallahApp extends StatefulWidget {
   // Windows inactive means focus moved to another visible window. It must not
   // stop branch sync; hidden/paused/detached still suspend background work.
-  static bool keepsSyncRunning(AppLifecycleState state, TargetPlatform platform) =>
+  static bool keepsSyncRunning(
+    AppLifecycleState state,
+    TargetPlatform platform,
+  ) =>
       state == AppLifecycleState.resumed ||
-      (!kIsWeb && platform == TargetPlatform.windows && state == AppLifecycleState.inactive);
+      (!kIsWeb &&
+          platform == TargetPlatform.windows &&
+          state == AppLifecycleState.inactive);
 
   const KallahApp({super.key})
-      : _skipActivation = false,
-        authenticatePrivacy = null,
-        onSecretAccessTriggered = null;
+    : _skipActivation = false,
+      authenticatePrivacy = null,
+      onSecretAccessTriggered = null;
 
   // Existing UI regression tests intentionally bypass the production activation gate.
   @visibleForTesting
@@ -400,16 +405,21 @@ class _KallahAppState extends State<KallahApp>
     with WidgetsBindingObserver, SingleTickerProviderStateMixin {
   final _scaffoldKey = GlobalKey<ScaffoldState>();
   final _scaffoldMessengerKey = GlobalKey<ScaffoldMessengerState>();
+  final _feedbackCaptureKey = GlobalKey();
+  late final FeedbackRecordingController _feedbackRecorder;
+  bool _feedbackWasActive = false;
   DateTime? _lastBackPressedAt;
   final _navigatorKey = GlobalKey<NavigatorState>();
   final AppDataProvider _provider = AppDataProvider.shared;
   final ActivationService _activationService = ActivationService();
   final LocalAuthentication _localAuthentication = LocalAuthentication();
-  bool _desktopSidebarExpanded = !kIsWeb &&
-      defaultTargetPlatform == TargetPlatform.windows;
+  bool _desktopSidebarExpanded =
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.windows;
   bool _workspaceFullscreen = false;
   String? _pendingCashAction;
-  static const MethodChannel _windowThemeChannel = MethodChannel('kallah/window_theme');
+  static const MethodChannel _windowThemeChannel = MethodChannel(
+    'kallah/window_theme',
+  );
   Timer? _dashboardPrivacyIdleTimer;
   bool _dashboardPrivacyUnlocked = false;
   bool _dashboardPrivacyAuthenticating = false;
@@ -430,8 +440,17 @@ class _KallahAppState extends State<KallahApp>
   StreamSubscription<List<NotificationEntry>>? _notificationSubscription;
   StreamSubscription<NotificationEntry>? _popupSubscription;
   List<NotificationEntry> _notificationEntries = const [];
-  List<NotificationEntry> get _localNotifications => _notificationEntries.where((n) => !n.isSystemNotice).toList();
-  int get _notificationUnread => _localNotifications.where((n) => !n.read).length + _systemNotices.where((n) => !_notificationEntries.any((e) => e.isSystemNotice && e.eventKey == n.id && e.read)).length;
+  List<NotificationEntry> get _localNotifications =>
+      _notificationEntries.where((n) => !n.isSystemNotice).toList();
+  int get _notificationUnread =>
+      _localNotifications.where((n) => !n.read).length +
+      _systemNotices
+          .where(
+            (n) => !_notificationEntries.any(
+              (e) => e.isSystemNotice && e.eventKey == n.id && e.read,
+            ),
+          )
+          .length;
   Timer? _activationExpiryTimer;
   Timer? _secretAccessTapResetTimer;
   int _secretAccessTapCount = 0;
@@ -446,13 +465,14 @@ class _KallahAppState extends State<KallahApp>
   String? _currentUserRoleCode;
   String _appVersion = 'Unavailable';
 
-  String get _currentUserRoleLabel => switch (_currentUserRoleCode?.toUpperCase()) {
-    'OWNER' => 'Owner',
-    'MANAGER' => 'Manager',
-    'SENIOR_EMPLOYEE' => 'Senior Employee',
-    'EMPLOYEE' => 'Employee',
-    _ => 'Not assigned',
-  };
+  String get _currentUserRoleLabel =>
+      switch (_currentUserRoleCode?.toUpperCase()) {
+        'OWNER' => 'Owner',
+        'MANAGER' => 'Manager',
+        'SENIOR_EMPLOYEE' => 'Senior Employee',
+        'EMPLOYEE' => 'Employee',
+        _ => 'Not assigned',
+      };
   String _selectedId = 'dashboard';
   String? _error;
   bool _loading = true;
@@ -464,6 +484,9 @@ class _KallahAppState extends State<KallahApp>
       vsync: this,
       duration: const Duration(milliseconds: 800),
     );
+    _feedbackRecorder = FeedbackRecordingController(
+      skipPlatformChannels: widget._skipActivation,
+    )..addListener(_onFeedbackRecorderChanged);
     WidgetsBinding.instance.addObserver(this);
     unawaited(_syncWindowsTitleBar());
     unawaited(_loadAppVersion());
@@ -497,7 +520,9 @@ class _KallahAppState extends State<KallahApp>
     try {
       final info = await PackageInfo.fromPlatform();
       if (mounted) {
-        setState(() => _appVersion = info.version.replaceFirst(RegExp(r'\.0$'), ''));
+        setState(
+          () => _appVersion = info.version.replaceFirst(RegExp(r'\.0$'), ''),
+        );
       }
     } catch (_) {
       // Package information can be absent from widget tests.
@@ -509,7 +534,8 @@ class _KallahAppState extends State<KallahApp>
     // A background/lock transition while already unlocked must hide values at once.
     // During the OS authentication prompt the dashboard is still locked; local_auth
     // returns failure when that prompt is interrupted by backgrounding.
-    if (state != AppLifecycleState.resumed && !_dashboardPrivacyAuthenticating) {
+    if (state != AppLifecycleState.resumed &&
+        !_dashboardPrivacyAuthenticating) {
       _lockDashboardPrivacy();
     }
     if (KallahApp.keepsSyncRunning(state, defaultTargetPlatform)) {
@@ -567,8 +593,7 @@ class _KallahAppState extends State<KallahApp>
     if (!mounted) return false;
     setState(() {
       _dashboardPrivacyAuthenticating = false;
-      _dashboardPrivacyUnlocked =
-          authenticated && _selectedId == 'dashboard';
+      _dashboardPrivacyUnlocked = authenticated && _selectedId == 'dashboard';
     });
     if (_dashboardPrivacyUnlocked) _recordDashboardActivity();
     return _dashboardPrivacyUnlocked;
@@ -705,18 +730,26 @@ class _KallahAppState extends State<KallahApp>
           )
         : null;
     NotificationEngine? notificationEngine;
-    if (database.userId != null && database.deviceId != null &&
-        database.tenantUid?.isNotEmpty == true && database.branchUid?.isNotEmpty == true) {
-      final nativeAdapter = !kIsWeb && (Platform.isAndroid || Platform.isWindows)
-          ? (_nativeNotificationAdapter ??= PlatformNotificationNativeAdapter()) : null;
-      final engine = NotificationEngine.forSession(database, nativeAdapter: nativeAdapter);
+    if (database.userId != null &&
+        database.deviceId != null &&
+        database.tenantUid?.isNotEmpty == true &&
+        database.branchUid?.isNotEmpty == true) {
+      final nativeAdapter =
+          !kIsWeb && (Platform.isAndroid || Platform.isWindows)
+          ? (_nativeNotificationAdapter ??= PlatformNotificationNativeAdapter())
+          : null;
+      final engine = NotificationEngine.forSession(
+        database,
+        nativeAdapter: nativeAdapter,
+      );
       notificationEngine = engine;
       _notifications = engine;
       engine.attach();
       engine.registerAction('notification.test', (_) async {
         if (!mounted || !identical(_notifications, engine)) return false;
         _scaffoldMessengerKey.currentState?.showSnackBar(
-          const SnackBar(content: Text('Notification test action executed')));
+          const SnackBar(content: Text('Notification test action executed')),
+        );
         return true;
       });
       _notificationSubscription = engine.watchNotifications().listen((entries) {
@@ -732,9 +765,15 @@ class _KallahAppState extends State<KallahApp>
       });
       _popupSubscription = engine.popups.listen((entry) {
         if (!mounted || !identical(_notifications, engine)) return;
-        _scaffoldMessengerKey.currentState?.showSnackBar(SnackBar(content: Text(entry.title)));
-        if (engine.preferences.sound) unawaited(SystemSound.play(SystemSoundType.click).catchError((Object _) {}));
-        if (engine.preferences.vibration) unawaited(HapticFeedback.lightImpact().catchError((Object _) {}));
+        _scaffoldMessengerKey.currentState?.showSnackBar(
+          SnackBar(content: Text(entry.title)),
+        );
+        if (engine.preferences.sound)
+          unawaited(
+            SystemSound.play(SystemSoundType.click).catchError((Object _) {}),
+          );
+        if (engine.preferences.vibration)
+          unawaited(HapticFeedback.lightImpact().catchError((Object _) {}));
       });
     }
     final worker = ControllingEngine(
@@ -765,9 +804,14 @@ class _KallahAppState extends State<KallahApp>
   }
 
   void _showPendingNativeDrawer() {
-    if (!_pendingNativeDrawer || !mounted || _loading || _activationSession == null) return;
+    if (!_pendingNativeDrawer ||
+        !mounted ||
+        _loading ||
+        _activationSession == null)
+      return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !_pendingNativeDrawer || _activationSession == null) return;
+      if (!mounted || !_pendingNativeDrawer || _activationSession == null)
+        return;
       if (_workspaceFullscreen) {
         setState(() => _workspaceFullscreen = false);
         _showPendingNativeDrawer();
@@ -783,7 +827,8 @@ class _KallahAppState extends State<KallahApp>
   Future<void> _cancelUnscopedNativeNotifications() async {
     if (kIsWeb || !Platform.isAndroid) return;
     try {
-      final adapter = _nativeNotificationAdapter ??= PlatformNotificationNativeAdapter();
+      final adapter = _nativeNotificationAdapter ??=
+          PlatformNotificationNativeAdapter();
       await adapter.initialize((_) {});
       await adapter.cancelAll();
     } catch (_) {
@@ -914,8 +959,7 @@ class _KallahAppState extends State<KallahApp>
 
     _activationCheckInProgress = true;
     try {
-      final verified =
-          await _activationService.validateDeviceSession(session);
+      final verified = await _activationService.validateDeviceSession(session);
       final database = _database;
       if (database == null) {
         throw StateError('Encrypted database is not open');
@@ -956,6 +1000,8 @@ class _KallahAppState extends State<KallahApp>
     _dashboardPrivacyIdleTimer?.cancel();
     _activationExpiryTimer?.cancel();
     _secretAccessTapResetTimer?.cancel();
+    _feedbackRecorder.removeListener(_onFeedbackRecorderChanged);
+    _feedbackRecorder.dispose();
     _syncRotationController.dispose();
     final database = _database;
     unawaited(_stopController().then((_) => database?.close()));
@@ -1045,8 +1091,9 @@ class _KallahAppState extends State<KallahApp>
     return null;
   }
 
-  bool get _peopleEnabled => _enabledModules.any((m) =>
-      const {'customers', 'suppliers', 'employees'}.contains(m.id));
+  bool get _peopleEnabled => _enabledModules.any(
+    (m) => const {'customers', 'suppliers', 'employees'}.contains(m.id),
+  );
 
   // Disabled shortcuts-ஐ database-ல் நீக்காமல் UI-ல் மட்டும் skip செய்கிறோம்.
   bool _visibleShortcut(String id) =>
@@ -1250,20 +1297,24 @@ class _KallahAppState extends State<KallahApp>
               code: code,
             ),
             openVerifiedConsole: () async {
-              if (!mounted || _activationSession == null ||
+              if (!mounted ||
+                  _activationSession == null ||
                   !identical(_database, activeDatabase)) {
                 throw StateError('POS activation expired. Access denied.');
               }
               // Reuse the exact activation-bound SQLCipher connection.
               await activeDatabase.open();
-              if (!mounted || _activationSession == null ||
+              if (!mounted ||
+                  _activationSession == null ||
                   !identical(_database, activeDatabase)) {
                 throw StateError('Device session expired. Access denied.');
               }
               consoleActive = true;
               return SecretDbService(
                 activeDatabase,
-                isActive: () => consoleActive && mounted &&
+                isActive: () =>
+                    consoleActive &&
+                    mounted &&
                     _activationSession != null &&
                     identical(_database, activeDatabase),
               );
@@ -1365,14 +1416,10 @@ class _KallahAppState extends State<KallahApp>
       width: size,
       height: size,
       fit: BoxFit.contain,
-      errorBuilder: (_, _, _) => Icon(
-        Icons.currency_rupee,
-        size: size,
-        color: _theme.palette.primary,
-      ),
+      errorBuilder: (_, _, _) =>
+          Icon(Icons.currency_rupee, size: size, color: _theme.palette.primary),
     ),
   );
-
 
   // Menu visuals live under lib/menu; actions and enabled modules stay here.
   Widget _menu({
@@ -1411,9 +1458,8 @@ class _KallahAppState extends State<KallahApp>
       unawaited(_exitApp());
     },
     onClose: permanent
-        ? () => setState(
-              () => _desktopSidebarExpanded = !_desktopSidebarExpanded,
-            )
+        ? () =>
+              setState(() => _desktopSidebarExpanded = !_desktopSidebarExpanded)
         : () => _scaffoldKey.currentState?.closeDrawer(),
     onSecretTap: _recordSecretAccessTap,
   );
@@ -1544,11 +1590,7 @@ class _KallahAppState extends State<KallahApp>
         child: Column(
           children: [
             Expanded(
-              child: _menu(
-                topInset: 0,
-                compact: !expanded,
-                permanent: true,
-              ),
+              child: _menu(topInset: 0, compact: !expanded, permanent: true),
             ),
             Material(
               color: p.sidebar,
@@ -1565,7 +1607,11 @@ class _KallahAppState extends State<KallahApp>
                             padding: const EdgeInsets.symmetric(horizontal: 13),
                             child: Row(
                               children: [
-                                Icon(Icons.info_outline, size: 20, color: p.primary),
+                                Icon(
+                                  Icons.info_outline,
+                                  size: 20,
+                                  color: p.primary,
+                                ),
                                 const SizedBox(width: 10),
                                 Expanded(
                                   child: Text(
@@ -1579,7 +1625,11 @@ class _KallahAppState extends State<KallahApp>
                                     ),
                                   ),
                                 ),
-                                Icon(Icons.chevron_right, size: 18, color: p.muted),
+                                Icon(
+                                  Icons.chevron_right,
+                                  size: 18,
+                                  color: p.muted,
+                                ),
                               ],
                             ),
                           ),
@@ -1594,7 +1644,11 @@ class _KallahAppState extends State<KallahApp>
                           child: SizedBox(
                             height: 40,
                             width: double.infinity,
-                            child: Icon(Icons.info_outline, size: 20, color: p.primary),
+                            child: Icon(
+                              Icons.info_outline,
+                              size: 20,
+                              color: p.primary,
+                            ),
                           ),
                         ),
                       ),
@@ -1693,7 +1747,6 @@ class _KallahAppState extends State<KallahApp>
     );
   }
 
-
   // Stock module-only smoke test. No sales rows or customer details are used.
   Future<Uint8List> _stockDemoPdf() async {
     final document = pw.Document();
@@ -1703,9 +1756,10 @@ class _KallahAppState extends State<KallahApp>
         build: (_) => pw.Column(
           crossAxisAlignment: pw.CrossAxisAlignment.start,
           children: [
-            pw.Text('KALLAH POS', style: pw.TextStyle(
-              fontSize: 26, fontWeight: pw.FontWeight.bold,
-            )),
+            pw.Text(
+              'KALLAH POS',
+              style: pw.TextStyle(fontSize: 26, fontWeight: pw.FontWeight.bold),
+            ),
             pw.SizedBox(height: 8),
             pw.Text('DUMMY INVOICE - NOT A REAL SALE'),
             pw.Divider(),
@@ -1714,9 +1768,10 @@ class _KallahAppState extends State<KallahApp>
             pw.Text('Quantity: 2'),
             pw.Text('Unit price: INR 100.00'),
             pw.SizedBox(height: 12),
-            pw.Text('Total: INR 200.00', style: pw.TextStyle(
-              fontWeight: pw.FontWeight.bold,
-            )),
+            pw.Text(
+              'Total: INR 200.00',
+              style: pw.TextStyle(fontWeight: pw.FontWeight.bold),
+            ),
             pw.SizedBox(height: 24),
             pw.Text('KALLAH POS WhatsApp PDF sharing test only.'),
           ],
@@ -1737,7 +1792,10 @@ class _KallahAppState extends State<KallahApp>
         bytes = await _stockDemoPdf();
       } else {
         final image = await rootBundle.load(_logo);
-        bytes = image.buffer.asUint8List(image.offsetInBytes, image.lengthInBytes);
+        bytes = image.buffer.asUint8List(
+          image.offsetInBytes,
+          image.lengthInBytes,
+        );
       }
       if (!mounted) return;
       await WhatsAppShare.shareAttachment(
@@ -1770,7 +1828,8 @@ class _KallahAppState extends State<KallahApp>
       );
       if (!mounted) return;
 
-      const caption = 'KALLAH POS Instagram sharing test. '
+      const caption =
+          'KALLAH POS Instagram sharing test. '
           'This is a dummy image; no real sale or customer information.';
       if (story) {
         await InstagramShare.shareStory(
@@ -1799,117 +1858,160 @@ class _KallahAppState extends State<KallahApp>
   }
 
   Widget _stockShareTestPage() => Center(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(20),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(Icons.share_outlined, size: 42, color: Theme.of(context).colorScheme.primary),
-              const SizedBox(height: 12),
-              Text('WhatsApp Share Test', style: Theme.of(context).textTheme.titleLarge),
-              const SizedBox(height: 18),
-              SizedBox(
-                width: 280,
-                child: TextField(
-                  key: const ValueKey('stock-whatsapp-number'),
-                  controller: _stockWhatsappNumber,
-                  keyboardType: TextInputType.phone,
-                  textInputAction: TextInputAction.done,
-                  decoration: const InputDecoration(
-                    labelText: 'WhatsApp number (optional)',
-                    hintText: '98765 43210',
-                    helperText: 'For Indian numbers, +91 is added automatically',
-                    helperMaxLines: 2,
-                    prefixIcon: Icon(Icons.phone_outlined),
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 14),
-              SizedBox(
-                width: 260,
-                child: FilledButton.icon(
-                  key: const ValueKey('stock-whatsapp-image'),
-                  onPressed: _stockShareBusy ? null : () => _shareStockTest(pdf: false),
-                  icon: const Icon(Icons.image_outlined),
-                  label: const Text('1. Image + Caption'),
-                ),
-              ),
-              const SizedBox(height: 10),
-              SizedBox(
-                width: 260,
-                child: OutlinedButton.icon(
-                  key: const ValueKey('stock-whatsapp-pdf'),
-                  onPressed: _stockShareBusy ? null : () => _shareStockTest(pdf: true),
-                  icon: const Icon(Icons.picture_as_pdf_outlined),
-                  label: const Text('2. PDF + Caption'),
-                ),
-              ),
-              const SizedBox(height: 12),
-              const Text(
-                'Opens WhatsApp directly (Android). Image captions work as before. '
-                'For PDFs, WhatsApp may omit the caption: it is copied so you '
-                'can Paste it into WhatsApp before pressing Send.',
-                textAlign: TextAlign.center,
-              ),
-              const SizedBox(height: 26),
-              Text(
-                'Instagram Share Test',
-                style: Theme.of(context).textTheme.titleLarge,
-              ),
-              const SizedBox(height: 12),
-              SizedBox(
-                width: 280,
-                child: TextField(
-                  key: const ValueKey('instagram-meta-app-id'),
-                  controller: _instagramMetaAppId,
-                  keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(
-                    labelText: 'Meta App ID (Stories)',
-                    helperText: 'Registered Meta App ID required for Story. '
-                        'Leave blank if configured at build time.',
-                    helperMaxLines: 3,
-                    prefixIcon: Icon(Icons.key_outlined),
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 14),
-              SizedBox(
-                width: 260,
-                child: FilledButton.icon(
-                  key: const ValueKey('instagram-share-post'),
-                  onPressed: _stockShareBusy
-                      ? null
-                      : () => _shareInstagramTest(story: false),
-                  icon: const Icon(Icons.grid_on_outlined),
-                  label: const Text('3. Instagram Image Post'),
-                ),
-              ),
-              const SizedBox(height: 10),
-              SizedBox(
-                width: 260,
-                child: OutlinedButton.icon(
-                  key: const ValueKey('instagram-share-story'),
-                  onPressed: _stockShareBusy
-                      ? null
-                      : () => _shareInstagramTest(story: true),
-                  icon: const Icon(Icons.auto_stories_outlined),
-                  label: const Text('4. Instagram Image Story'),
-                ),
-              ),
-              const SizedBox(height: 12),
-              const Text(
-                'Opens Instagram directly on Android. The image is prepared '
-                'for the Post or Story editor; you choose whether to publish '
-                'or save a draft in Instagram. Caption is copied for pasting. '
-                'Instagram and a valid Meta App ID (for Stories) are required.',
-                textAlign: TextAlign.center,
-              ),
-            ],
+    child: SingleChildScrollView(
+      padding: const EdgeInsets.all(20),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            Icons.share_outlined,
+            size: 42,
+            color: Theme.of(context).colorScheme.primary,
           ),
-        ),
-      );
+          const SizedBox(height: 12),
+          Text(
+            'WhatsApp Share Test',
+            style: Theme.of(context).textTheme.titleLarge,
+          ),
+          const SizedBox(height: 18),
+          SizedBox(
+            width: 280,
+            child: TextField(
+              key: const ValueKey('stock-whatsapp-number'),
+              controller: _stockWhatsappNumber,
+              keyboardType: TextInputType.phone,
+              textInputAction: TextInputAction.done,
+              decoration: const InputDecoration(
+                labelText: 'WhatsApp number (optional)',
+                hintText: '98765 43210',
+                helperText: 'For Indian numbers, +91 is added automatically',
+                helperMaxLines: 2,
+                prefixIcon: Icon(Icons.phone_outlined),
+                border: OutlineInputBorder(),
+              ),
+            ),
+          ),
+          const SizedBox(height: 14),
+          SizedBox(
+            width: 260,
+            child: FilledButton.icon(
+              key: const ValueKey('stock-whatsapp-image'),
+              onPressed: _stockShareBusy
+                  ? null
+                  : () => _shareStockTest(pdf: false),
+              icon: const Icon(Icons.image_outlined),
+              label: const Text('1. Image + Caption'),
+            ),
+          ),
+          const SizedBox(height: 10),
+          SizedBox(
+            width: 260,
+            child: OutlinedButton.icon(
+              key: const ValueKey('stock-whatsapp-pdf'),
+              onPressed: _stockShareBusy
+                  ? null
+                  : () => _shareStockTest(pdf: true),
+              icon: const Icon(Icons.picture_as_pdf_outlined),
+              label: const Text('2. PDF + Caption'),
+            ),
+          ),
+          const SizedBox(height: 12),
+          const Text(
+            'Opens WhatsApp directly (Android). Image captions work as before. '
+            'For PDFs, WhatsApp may omit the caption: it is copied so you '
+            'can Paste it into WhatsApp before pressing Send.',
+            textAlign: TextAlign.center,
+          ),
+          const SizedBox(height: 26),
+          Text(
+            'Instagram Share Test',
+            style: Theme.of(context).textTheme.titleLarge,
+          ),
+          const SizedBox(height: 12),
+          SizedBox(
+            width: 280,
+            child: TextField(
+              key: const ValueKey('instagram-meta-app-id'),
+              controller: _instagramMetaAppId,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(
+                labelText: 'Meta App ID (Stories)',
+                helperText:
+                    'Registered Meta App ID required for Story. '
+                    'Leave blank if configured at build time.',
+                helperMaxLines: 3,
+                prefixIcon: Icon(Icons.key_outlined),
+                border: OutlineInputBorder(),
+              ),
+            ),
+          ),
+          const SizedBox(height: 14),
+          SizedBox(
+            width: 260,
+            child: FilledButton.icon(
+              key: const ValueKey('instagram-share-post'),
+              onPressed: _stockShareBusy
+                  ? null
+                  : () => _shareInstagramTest(story: false),
+              icon: const Icon(Icons.grid_on_outlined),
+              label: const Text('3. Instagram Image Post'),
+            ),
+          ),
+          const SizedBox(height: 10),
+          SizedBox(
+            width: 260,
+            child: OutlinedButton.icon(
+              key: const ValueKey('instagram-share-story'),
+              onPressed: _stockShareBusy
+                  ? null
+                  : () => _shareInstagramTest(story: true),
+              icon: const Icon(Icons.auto_stories_outlined),
+              label: const Text('4. Instagram Image Story'),
+            ),
+          ),
+          const SizedBox(height: 12),
+          const Text(
+            'Opens Instagram directly on Android. The image is prepared '
+            'for the Post or Story editor; you choose whether to publish '
+            'or save a draft in Instagram. Caption is copied for pasting. '
+            'Instagram and a valid Meta App ID (for Stories) are required.',
+            textAlign: TextAlign.center,
+          ),
+        ],
+      ),
+    ),
+  );
+
+  void _onFeedbackRecorderChanged() {
+    final active = _feedbackRecorder.isRecording || _feedbackRecorder.isUploading;
+    if (active != _feedbackWasActive) {
+      _feedbackWasActive = active;
+      if (mounted) setState(() {});
+    }
+  }
+
+  Future<void> _toggleFeedbackRecording() async {
+    if (_feedbackRecorder.isRecording) {
+      await _feedbackRecorder.stop();
+      return;
+    }
+    await _feedbackRecorder.start(
+      captureKey: _feedbackCaptureKey,
+      screen: _selectedId,
+      appVersion: _appVersion,
+      sessionProvider: _activationSession == null
+          ? null
+          : _activationService.sessionForSync,
+      refreshSession: _activationService.refreshSessionAfterRejection,
+      notificationEngine: _notifications,
+      onCompleted: (result) {
+        if (!mounted) return;
+        _scaffoldMessengerKey.currentState?.showSnackBar(
+          SnackBar(content: Text(result.message)),
+        );
+      },
+    );
+  }
 
   Future<void> _runManualSync() async {
     final worker = _controller;
@@ -1936,7 +2038,9 @@ class _KallahAppState extends State<KallahApp>
   }
 
   Future<void> _clearAllNotifications() async {
-    try { await _notifications?.clearAll(); } catch (_) {}
+    try {
+      await _notifications?.clearAll();
+    } catch (_) {}
     final worker = _controller;
     if (worker == null) {
       if (mounted) setState(() => _systemNotices = []);
@@ -2033,11 +2137,7 @@ class _KallahAppState extends State<KallahApp>
                 const SizedBox(height: 6),
                 Text(
                   notice.message,
-                  style: TextStyle(
-                    color: p.muted,
-                    fontSize: 11.5,
-                    height: 1.4,
-                  ),
+                  style: TextStyle(color: p.muted, fontSize: 11.5, height: 1.4),
                 ),
               ],
             ),
@@ -2055,10 +2155,16 @@ class _KallahAppState extends State<KallahApp>
       NotificationPriority.critical => Icons.error_outline,
     };
     return ListTile(
-      key: ValueKey(entry.uid), tileColor: p.card ?? p.sidebar,
+      key: ValueKey(entry.uid),
+      tileColor: p.card ?? p.sidebar,
       leading: Icon(icon, color: p.primary),
-      title: Text(entry.title, style: TextStyle(color: p.ink,
-        fontWeight: entry.read ? FontWeight.normal : FontWeight.bold)),
+      title: Text(
+        entry.title,
+        style: TextStyle(
+          color: p.ink,
+          fontWeight: entry.read ? FontWeight.normal : FontWeight.bold,
+        ),
+      ),
       subtitle: Text(entry.message, style: TextStyle(color: p.muted)),
       onTap: () async {
         final engine = _notifications;
@@ -2066,10 +2172,15 @@ class _KallahAppState extends State<KallahApp>
         await engine.markAsRead(entry.uid);
         if (entry.actionKey != null) await engine.executeAction(entry.uid);
       },
-      trailing: entry.dismissible ? IconButton(
-        tooltip: 'Clear', icon: Icon(Icons.close, color: p.muted),
-        onPressed: () async { await _notifications?.clear(entry.uid); },
-      ) : null,
+      trailing: entry.dismissible
+          ? IconButton(
+              tooltip: 'Clear',
+              icon: Icon(Icons.close, color: p.muted),
+              onPressed: () async {
+                await _notifications?.clear(entry.uid);
+              },
+            )
+          : null,
     );
   }
 
@@ -2081,9 +2192,7 @@ class _KallahAppState extends State<KallahApp>
     final hasMandatory = notices.any((notice) => notice.isForceUpdate);
     return Drawer(
       key: const ValueKey('notifications-drawer'),
-      width: width < 600
-          ? (width - 24).clamp(260.0, 300.0).toDouble()
-          : 360,
+      width: width < 600 ? (width - 24).clamp(260.0, 300.0).toDouble() : 360,
       backgroundColor: p.sidebar,
       elevation: 16,
       shadowColor: p.primary.withValues(alpha: 0.22),
@@ -2206,12 +2315,17 @@ class _KallahAppState extends State<KallahApp>
                       itemCount: total,
                       separatorBuilder: (_, _) => const SizedBox(height: 10),
                       itemBuilder: (context, index) {
-                        if (index >= notices.length) return _localNotificationTile(local[index - notices.length], p);
+                        if (index >= notices.length)
+                          return _localNotificationTile(
+                            local[index - notices.length],
+                            p,
+                          );
                         final notice = notices[index];
                         return GestureDetector(
                           onTap: () async {
                             for (final entry in _notificationEntries) {
-                              if (entry.isSystemNotice && entry.eventKey == notice.id) {
+                              if (entry.isSystemNotice &&
+                                  entry.eventKey == notice.id) {
                                 await _notifications?.markAsRead(entry.uid);
                                 break;
                               }
@@ -2223,31 +2337,29 @@ class _KallahAppState extends State<KallahApp>
                     ),
             ),
             if (_notificationUnread > 0 && _notifications != null)
-              TextButton(onPressed: () async { await _notifications?.markAllAsRead(); },
-                child: const Text('Mark All as Read')),
+              TextButton(
+                onPressed: () async {
+                  await _notifications?.markAllAsRead();
+                },
+                child: const Text('Mark All as Read'),
+              ),
             if (hasMandatory)
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
                 child: Text(
                   'Required updates cannot be cleared until installed.',
-                  style: TextStyle(
-                    color: p.muted,
-                    fontSize: 10,
-                    height: 1.3,
-                  ),
+                  style: TextStyle(color: p.muted, fontSize: 10, height: 1.3),
                 ),
               ),
-            Divider(
-              height: 1,
-              color: p.primary.withValues(alpha: 0.12),
-            ),
+            Divider(height: 1, color: p.primary.withValues(alpha: 0.12)),
             Padding(
               padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
               child: SizedBox(
                 width: double.infinity,
                 child: OutlinedButton.icon(
                   key: const ValueKey('notifications-clear-all'),
-                  onPressed: !local.any((n) => n.dismissible) &&
+                  onPressed:
+                      !local.any((n) => n.dismissible) &&
                           notices.every((notice) => notice.isForceUpdate)
                       ? null
                       : _clearAllNotifications,
@@ -2255,9 +2367,7 @@ class _KallahAppState extends State<KallahApp>
                   label: const Text('Clear All'),
                   style: OutlinedButton.styleFrom(
                     foregroundColor: p.primary,
-                    side: BorderSide(
-                      color: p.primary.withValues(alpha: 0.35),
-                    ),
+                    side: BorderSide(color: p.primary.withValues(alpha: 0.35)),
                     minimumSize: const Size.fromHeight(46),
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(13),
@@ -2316,8 +2426,12 @@ class _KallahAppState extends State<KallahApp>
 
   Widget _workspace() {
     final current = _module(_selectedId);
-    final title = _selectedId == 'people' ? 'People' : current?.title ?? 'KALLAH';
-    final icon = _selectedId == 'people' ? Icons.groups_outlined : current?.icon ?? Icons.apps;
+    final title = _selectedId == 'people'
+        ? 'People'
+        : current?.title ?? 'KALLAH';
+    final icon = _selectedId == 'people'
+        ? Icons.groups_outlined
+        : current?.icon ?? Icons.apps;
     final p = _theme.palette;
     return PopScope<void>(
       canPop: false,
@@ -2326,353 +2440,419 @@ class _KallahAppState extends State<KallahApp>
       },
       child: LayoutBuilder(
         builder: (context, layout) {
-        // Tablet-width screens and all Windows window sizes keep a sidebar.
-        final mobile =
-            layout.maxWidth < 600 &&
-            (kIsWeb || defaultTargetPlatform != TargetPlatform.windows);
-        return Listener(
-          onPointerDown: (_) => _recordDashboardActivity(),
-          onPointerMove: (_) => _recordDashboardActivity(),
-          child: Scaffold(
-          key: _scaffoldKey,
-          drawerScrimColor: Colors.black.withValues(alpha: 0.58),
-          drawer: !_workspaceFullscreen && mobile
-              ? Drawer(
-                  key: const ValueKey('menu-drawer'),
-                  width: 300,
-                  backgroundColor: p.sidebar,
-                  elevation: 16,
-                  shadowColor: p.primary.withValues(alpha: 0.22),
-                  clipBehavior: Clip.antiAlias,
-                  shape: const RoundedRectangleBorder(
-                    borderRadius: BorderRadius.only(
-                      topRight: Radius.circular(26),
-                      bottomRight: Radius.circular(26),
-                    ),
-                  ),
-                  child: Column(
-                    children: [
-                      Expanded(
-                        child: _menu(
-                          topInset: MediaQuery.paddingOf(context).top,
+          // Tablet-width screens and all Windows window sizes keep a sidebar.
+          final mobile =
+              layout.maxWidth < 600 &&
+              (kIsWeb || defaultTargetPlatform != TargetPlatform.windows);
+          return Listener(
+            onPointerDown: (_) => _recordDashboardActivity(),
+            onPointerMove: (_) => _recordDashboardActivity(),
+            child: Scaffold(
+              key: _scaffoldKey,
+              drawerScrimColor: Colors.black.withValues(alpha: 0.58),
+              drawer: !_workspaceFullscreen && mobile
+                  ? Drawer(
+                      key: const ValueKey('menu-drawer'),
+                      width: 300,
+                      backgroundColor: p.sidebar,
+                      elevation: 16,
+                      shadowColor: p.primary.withValues(alpha: 0.22),
+                      clipBehavior: Clip.antiAlias,
+                      shape: const RoundedRectangleBorder(
+                        borderRadius: BorderRadius.only(
+                          topRight: Radius.circular(26),
+                          bottomRight: Radius.circular(26),
                         ),
                       ),
-                      Material(
-                        color: p.sidebar,
-                        child: SafeArea(
-                          top: false,
-                          child: InkWell(
-                            key: const ValueKey('menu-about'),
-                            onTap: () {
-                              _scaffoldKey.currentState?.closeDrawer();
-                              _showAbout();
-                            },
-                            onLongPress: () {
-                              _scaffoldKey.currentState?.closeDrawer();
-                              unawaited(_openTest());
-                            },
-                            child: SizedBox(
-                              height: 40,
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(horizontal: 13),
-                                child: Row(
-                                  children: [
-                                    Icon(Icons.info_outline, size: 20, color: p.primary),
-                                    const SizedBox(width: 10),
-                                    Expanded(
-                                      child: Text(
-                                        'About KALLAH POS',
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(
-                                          fontSize: 13,
-                                          color: p.ink,
-                                          fontWeight: FontWeight.w700,
-                                        ),
-                                      ),
+                      child: Column(
+                        children: [
+                          Expanded(
+                            child: _menu(
+                              topInset: MediaQuery.paddingOf(context).top,
+                            ),
+                          ),
+                          Material(
+                            color: p.sidebar,
+                            child: SafeArea(
+                              top: false,
+                              child: InkWell(
+                                key: const ValueKey('menu-about'),
+                                onTap: () {
+                                  _scaffoldKey.currentState?.closeDrawer();
+                                  _showAbout();
+                                },
+                                onLongPress: () {
+                                  _scaffoldKey.currentState?.closeDrawer();
+                                  unawaited(_openTest());
+                                },
+                                child: SizedBox(
+                                  height: 40,
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 13,
                                     ),
-                                    Icon(Icons.chevron_right, size: 18, color: p.muted),
-                                  ],
+                                    child: Row(
+                                      children: [
+                                        Icon(
+                                          Icons.info_outline,
+                                          size: 20,
+                                          color: p.primary,
+                                        ),
+                                        const SizedBox(width: 10),
+                                        Expanded(
+                                          child: Text(
+                                            'About KALLAH POS',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              fontSize: 13,
+                                              color: p.ink,
+                                              fontWeight: FontWeight.w700,
+                                            ),
+                                          ),
+                                        ),
+                                        Icon(
+                                          Icons.chevron_right,
+                                          size: 18,
+                                          color: p.muted,
+                                        ),
+                                      ],
+                                    ),
+                                  ),
                                 ),
                               ),
                             ),
                           ),
+                        ],
+                      ),
+                    )
+                  : null,
+              endDrawer: _workspaceFullscreen ? null : _notificationsDrawer(p),
+              appBar: _workspaceFullscreen
+                  ? null
+                  : AppBar(
+                      // The AppBar paints behind its top system/status-bar inset.
+                      // Use the same palette gradient as the Overall Sales hero.
+                      backgroundColor: p.primary,
+                      foregroundColor: p.onPrimary,
+                      surfaceTintColor: Colors.transparent,
+                      scrolledUnderElevation: 0,
+                      systemOverlayStyle: const SystemUiOverlayStyle(
+                        statusBarColor: Colors.transparent,
+                        statusBarIconBrightness: Brightness.light,
+                        statusBarBrightness: Brightness.dark,
+                      ),
+                      flexibleSpace: DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topLeft,
+                            end: Alignment.bottomRight,
+                            colors: [
+                              p.primary,
+                              Color.lerp(p.primary, p.secondary, 0.65)!,
+                            ],
+                          ),
                         ),
                       ),
-                    ],
-                  ),
-                )
-              : null,
-          endDrawer: _workspaceFullscreen ? null : _notificationsDrawer(p),
-          appBar: _workspaceFullscreen
-              ? null
-              : AppBar(
-            // The AppBar paints behind its top system/status-bar inset.
-            // Use the same palette gradient as the Overall Sales hero.
-            backgroundColor: p.primary,
-            foregroundColor: p.onPrimary,
-            surfaceTintColor: Colors.transparent,
-            scrolledUnderElevation: 0,
-            systemOverlayStyle: const SystemUiOverlayStyle(
-              statusBarColor: Colors.transparent,
-              statusBarIconBrightness: Brightness.light,
-              statusBarBrightness: Brightness.dark,
-            ),
-            flexibleSpace: DecoratedBox(
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                  colors: [
-                    p.primary,
-                    Color.lerp(p.primary, p.secondary, 0.65)!,
-                  ],
-                ),
-              ),
-            ),
-            toolbarHeight: mobile ? 72 : 68,
-            automaticallyImplyLeading: false,
-            leading: mobile
-                ? IconButton(
-                    key: const ValueKey('open-drawer'),
-                    tooltip: 'Open menu',
-                    icon: const Icon(Icons.menu),
-                    onPressed: () => _scaffoldKey.currentState?.openDrawer(),
-                  )
-                : null,
-            titleSpacing: mobile ? 0 : 18,
-            title: Row(
-              children: [
-                Container(
-                  key: const ValueKey('kallah-header-logo'),
-                  width: 42,
-                  height: 42,
-                  padding: const EdgeInsets.all(4),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: _brand(size: 34),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: p.onPrimary),
+                      toolbarHeight: mobile ? 72 : 68,
+                      automaticallyImplyLeading: false,
+                      leading: mobile
+                          ? IconButton(
+                              key: const ValueKey('open-drawer'),
+                              tooltip: 'Open menu',
+                              icon: const Icon(Icons.menu),
+                              onPressed: () =>
+                                  _scaffoldKey.currentState?.openDrawer(),
+                            )
+                          : null,
+                      titleSpacing: mobile ? 0 : 18,
+                      title: Row(
+                        children: [
+                          Container(
+                            key: const ValueKey('kallah-header-logo'),
+                            width: 42,
+                            height: 42,
+                            padding: const EdgeInsets.all(4),
+                            decoration: BoxDecoration(
+                              color: Colors.white,
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: _brand(size: 34),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  title,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 17,
+                                    fontWeight: FontWeight.w800,
+                                    color: p.onPrimary,
+                                  ),
+                                ),
+                                Text(
+                                  'KALLAH · $_businessName',
+                                  key: const ValueKey('kallah-header-subtitle'),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w500,
+                                    color: p.onPrimary.withValues(alpha: 0.92),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
                       ),
-                      Text(
-                        'KALLAH · $_businessName',
-                        key: const ValueKey('kallah-header-subtitle'),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w500,
-                          color: p.onPrimary.withValues(alpha: 0.92),
+                      actions: [
+                        IconButton(
+                          key: const ValueKey('feedback-record-button'),
+                          tooltip: _feedbackRecorder.isRecording
+                              ? 'Stop feedback recording'
+                              : 'Record issue & voice feedback (1 min max)',
+                          icon: Icon(
+                            _feedbackRecorder.isRecording
+                                ? Icons.stop_circle_outlined
+                                : Icons.support_agent_outlined,
+                            color: p.onPrimary,
+                          ),
+                          onPressed: _feedbackRecorder.isUploading
+                              ? null
+                              : () => unawaited(_toggleFeedbackRecording()),
                         ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-            actions: [
-              if (_controller != null)
-                IconButton(
-                  key: const ValueKey('sync-button'),
-                  tooltip: 'Sync',
-                  icon: RotationTransition(
-                    turns: _syncRotationController,
-                    child: Icon(Icons.sync, color: p.onPrimary),
-                  ),
-                  onPressed: _manualSyncInProgress ? null : _runManualSync,
-                ),
-              IconButton(
-                key: const ValueKey('notifications-button'),
-                tooltip: 'Notifications',
-                icon: Badge(
-                  isLabelVisible: _notificationUnread > 0,
-                  label: Text(_notificationUnread > 99 ? '99+' : '$_notificationUnread'),
-                  child: Icon(Icons.notifications_none_rounded, color: p.onPrimary),
-                ),
-                onPressed: () =>
-                    _scaffoldKey.currentState?.openEndDrawer(),
-              ),
-            ],
-          ),
-          // Dashboard மட்டும் JSON-ல் உள்ள KPI/chart data-வை render செய்யும்.
-          // மற்ற 14 modules தொடர்ந்து placeholder-ஆகவே இருக்கும்.
-          body: SafeArea(
-            top: _workspaceFullscreen,
-            bottom: _workspaceFullscreen,
-            child: Row(
-            children: [
-              if (!mobile && !_workspaceFullscreen) _desktopSidebar(),
-              Expanded(
-                child: Column(
+                        if (_controller != null)
+                          IconButton(
+                            key: const ValueKey('sync-button'),
+                            tooltip: 'Sync',
+                            icon: RotationTransition(
+                              turns: _syncRotationController,
+                              child: Icon(Icons.sync, color: p.onPrimary),
+                            ),
+                            onPressed: _manualSyncInProgress
+                                ? null
+                                : _runManualSync,
+                          ),
+                        IconButton(
+                          key: const ValueKey('notifications-button'),
+                          tooltip: 'Notifications',
+                          icon: Badge(
+                            isLabelVisible: _notificationUnread > 0,
+                            label: Text(
+                              _notificationUnread > 99
+                                  ? '99+'
+                                  : '$_notificationUnread',
+                            ),
+                            child: Icon(
+                              Icons.notifications_none_rounded,
+                              color: p.onPrimary,
+                            ),
+                          ),
+                          onPressed: () =>
+                              _scaffoldKey.currentState?.openEndDrawer(),
+                        ),
+                      ],
+                    ),
+              // Dashboard மட்டும் JSON-ல் உள்ள KPI/chart data-வை render செய்யும்.
+              // மற்ற 14 modules தொடர்ந்து placeholder-ஆகவே இருக்கும்.
+              body: SafeArea(
+                top: _workspaceFullscreen,
+                bottom: _workspaceFullscreen,
+                child: Row(
                   children: [
-                    SystemSyncLoadingLine(active: _systemSyncLoading),
-              if (_systemNotices.isNotEmpty)
-                SystemNoticeBar(
-                  notices: _systemNotices,
-                  updating: _controller?.updating ?? false,
-                  updateProgress: _controller?.updateProgress,
-                  updateStatus: _controller?.updateStatus,
-                  onUpdate: (notice) => unawaited(_triggerAppUpdate(notice)),
-                  onDismiss: (notice) {
-                    final worker = _controller;
-                    if (worker != null) unawaited(worker.dismiss(notice));
-                  },
-                ),
-              Expanded(
-                child: _selectedId == 'dashboard'
-                    ? (widget._skipActivation && _database == null
-                        ? DashboardPage.testing(
-                            privacyUnlocked: _dashboardPrivacyUnlocked,
-                            privacyAuthenticating:
-                                _dashboardPrivacyAuthenticating,
-                            onPrivacyRequest:
-                                _requestDashboardPrivacyUnlock,
-                            onPrivacyLock: _lockDashboardPrivacy,
-                            onQuickAction: _handleDashboardQuickAction,
-                          )
-                        : DashboardPage(
-                            database: _database,
-                            controller: _controller,
-                            privacyUnlocked: _dashboardPrivacyUnlocked,
-                            privacyAuthenticating:
-                                _dashboardPrivacyAuthenticating,
-                            onPrivacyRequest:
-                                _requestDashboardPrivacyUnlock,
-                            onPrivacyLock: _lockDashboardPrivacy,
-                            onQuickAction: _handleDashboardQuickAction,
-                          ))
-              : _selectedId == 'administration' && _database != null
-                  ? AdministrationPage(
-                      database: _database!,
-                      api: _activationService,
-                      controller: _controller,
-                      notices: _systemNotices,
-                      appVersion: _appVersion,
-                      onRequestRecovery: _requestSecretAccess,
-                      onInstallUpdate: _triggerAppUpdate,
-                    )
-              : _selectedId == 'inventory' && _database != null
-                  ? InventoryPage(
-                      database: _database!,
-                      controller: _controller,
-                    )
-              : _selectedId == 'sales' && _database != null
-                  ? SalesPage(
-                      database: _database!,
-                      controller: _controller,
-                      isFullscreen: _workspaceFullscreen,
-                      onFullscreenChanged: (fs) {
-                        if (_workspaceFullscreen != fs && mounted) {
-                          setState(() => _workspaceFullscreen = fs);
-                        }
-                      },
-                    )
-              : _selectedId == 'orders' && _database != null
-                  ? OrdersPage(
-                      database: _database!,
-                      controller: _controller,
-                    )
-              : (_selectedId == 'customers' || _selectedId == 'people') &&
-                      _database != null
-                  ? CustomersPage(
-                      database: _database!,
-                      controller: _controller,
-                    )
-              : _selectedId == 'suppliers' && _database != null
-                  ? SuppliersPage(
-                      database: _database!,
-                      controller: _controller,
-                    )
-              : _selectedId == 'purchase' && _database != null
-                  ? PurchasePage(
-                      database: _database!,
-                      controller: _controller,
-                    )
-              : _selectedId == 'returns' && _database != null
-                  ? ReturnsPage(
-                      database: _database!,
-                      controller: _controller,
-                    )
-              : _selectedId == 'cash' && _database != null
-                  ? CashPage(
-                      database: _database!,
-                      controller: _controller,
-                      initialAction: _pendingCashAction,
-                      onInitialActionHandled: () {
-                        if (mounted && _pendingCashAction != null) {
-                          setState(() => _pendingCashAction = null);
-                        }
-                      },
-                    )
-              : (_selectedId == 'credit_dues' || _selectedId == 'credit') &&
-                      _database != null
-                  ? CreditDuesPage(
-                      database: _database!,
-                      controller: _controller,
-                    )
-              : _selectedId == 'expenses' && _database != null
-                  ? ExpensesPage(
-                      database: _database!,
-                      controller: _controller,
-                    )
-              : _selectedId == 'employees' && _database != null
-                  ? EmployeesPage(
-                      database: _database!,
-                      controller: _controller,
-                    )
-              : _selectedId == 'branches' && _database != null
-                  ? BranchesPage(
-                      database: _database!,
-                      controller: _controller,
-                    )
-              : _selectedId == 'assets' && _database != null
-                  ? AssetsPage(
-                      database: _database!,
-                      controller: _controller,
-                    )
-              : _selectedId == 'reports' && _database != null
-                  ? ReportsPage(
-                      database: _database!,
-                      controller: _controller,
-                    )
-              : Center(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(icon, color: p.primary, size: 42),
-                      const SizedBox(height: 12),
-                      Text(title, style: Theme.of(context).textTheme.titleLarge),
-                      const SizedBox(height: 5),
-                      Text(
-                        'Module screen placeholder · functionality later',
-                        style: TextStyle(color: p.muted, fontSize: 12),
-                        textAlign: TextAlign.center,
+                    if (!mobile && !_workspaceFullscreen) _desktopSidebar(),
+                    Expanded(
+                      child: Column(
+                        children: [
+                          SystemSyncLoadingLine(active: _systemSyncLoading),
+                          if (_systemNotices.isNotEmpty)
+                            SystemNoticeBar(
+                              notices: _systemNotices,
+                              updating: _controller?.updating ?? false,
+                              updateProgress: _controller?.updateProgress,
+                              updateStatus: _controller?.updateStatus,
+                              onUpdate: (notice) =>
+                                  unawaited(_triggerAppUpdate(notice)),
+                              onDismiss: (notice) {
+                                final worker = _controller;
+                                if (worker != null)
+                                  unawaited(worker.dismiss(notice));
+                              },
+                            ),
+                          Expanded(
+                            child: _selectedId == 'dashboard'
+                                ? (widget._skipActivation && _database == null
+                                      ? DashboardPage.testing(
+                                          privacyUnlocked:
+                                              _dashboardPrivacyUnlocked,
+                                          privacyAuthenticating:
+                                              _dashboardPrivacyAuthenticating,
+                                          onPrivacyRequest:
+                                              _requestDashboardPrivacyUnlock,
+                                          onPrivacyLock: _lockDashboardPrivacy,
+                                          onQuickAction:
+                                              _handleDashboardQuickAction,
+                                        )
+                                      : DashboardPage(
+                                          database: _database,
+                                          controller: _controller,
+                                          privacyUnlocked:
+                                              _dashboardPrivacyUnlocked,
+                                          privacyAuthenticating:
+                                              _dashboardPrivacyAuthenticating,
+                                          onPrivacyRequest:
+                                              _requestDashboardPrivacyUnlock,
+                                          onPrivacyLock: _lockDashboardPrivacy,
+                                          onQuickAction:
+                                              _handleDashboardQuickAction,
+                                        ))
+                                : _selectedId == 'administration' &&
+                                      _database != null
+                                ? AdministrationPage(
+                                    database: _database!,
+                                    api: _activationService,
+                                    controller: _controller,
+                                    notices: _systemNotices,
+                                    appVersion: _appVersion,
+                                    onRequestRecovery: _requestSecretAccess,
+                                    onInstallUpdate: _triggerAppUpdate,
+                                  )
+                                : _selectedId == 'inventory' &&
+                                      _database != null
+                                ? InventoryPage(
+                                    database: _database!,
+                                    controller: _controller,
+                                  )
+                                : _selectedId == 'sales' && _database != null
+                                ? SalesPage(
+                                    database: _database!,
+                                    controller: _controller,
+                                    isFullscreen: _workspaceFullscreen,
+                                    onFullscreenChanged: (fs) {
+                                      if (_workspaceFullscreen != fs &&
+                                          mounted) {
+                                        setState(
+                                          () => _workspaceFullscreen = fs,
+                                        );
+                                      }
+                                    },
+                                  )
+                                : _selectedId == 'orders' && _database != null
+                                ? OrdersPage(
+                                    database: _database!,
+                                    controller: _controller,
+                                  )
+                                : (_selectedId == 'customers' ||
+                                          _selectedId == 'people') &&
+                                      _database != null
+                                ? CustomersPage(
+                                    database: _database!,
+                                    controller: _controller,
+                                  )
+                                : _selectedId == 'suppliers' &&
+                                      _database != null
+                                ? SuppliersPage(
+                                    database: _database!,
+                                    controller: _controller,
+                                  )
+                                : _selectedId == 'purchase' && _database != null
+                                ? PurchasePage(
+                                    database: _database!,
+                                    controller: _controller,
+                                  )
+                                : _selectedId == 'returns' && _database != null
+                                ? ReturnsPage(
+                                    database: _database!,
+                                    controller: _controller,
+                                  )
+                                : _selectedId == 'cash' && _database != null
+                                ? CashPage(
+                                    database: _database!,
+                                    controller: _controller,
+                                    initialAction: _pendingCashAction,
+                                    onInitialActionHandled: () {
+                                      if (mounted &&
+                                          _pendingCashAction != null) {
+                                        setState(
+                                          () => _pendingCashAction = null,
+                                        );
+                                      }
+                                    },
+                                  )
+                                : (_selectedId == 'credit_dues' ||
+                                          _selectedId == 'credit') &&
+                                      _database != null
+                                ? CreditDuesPage(
+                                    database: _database!,
+                                    controller: _controller,
+                                  )
+                                : _selectedId == 'expenses' && _database != null
+                                ? ExpensesPage(
+                                    database: _database!,
+                                    controller: _controller,
+                                  )
+                                : _selectedId == 'employees' &&
+                                      _database != null
+                                ? EmployeesPage(
+                                    database: _database!,
+                                    controller: _controller,
+                                  )
+                                : _selectedId == 'branches' && _database != null
+                                ? BranchesPage(
+                                    database: _database!,
+                                    controller: _controller,
+                                  )
+                                : _selectedId == 'assets' && _database != null
+                                ? AssetsPage(
+                                    database: _database!,
+                                    controller: _controller,
+                                  )
+                                : _selectedId == 'reports' && _database != null
+                                ? ReportsPage(
+                                    database: _database!,
+                                    controller: _controller,
+                                  )
+                                : Center(
+                                    child: Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Icon(icon, color: p.primary, size: 42),
+                                        const SizedBox(height: 12),
+                                        Text(
+                                          title,
+                                          style: Theme.of(context)
+                                              .textTheme
+                                              .titleLarge,
+                                        ),
+                                        const SizedBox(height: 5),
+                                        Text(
+                                          'Module screen placeholder · functionality later',
+                                          style: TextStyle(
+                                            color: p.muted,
+                                            fontSize: 12,
+                                          ),
+                                          textAlign: TextAlign.center,
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                          ),
+                        ],
                       ),
-                    ],
-                  ),
-                ),
-              ),
+                    ),
                   ],
                 ),
               ),
-            ],
+              bottomNavigationBar: !_workspaceFullscreen && mobile
+                  ? _bottomNavigation()
+                  : null,
             ),
-          ),
-          bottomNavigationBar:
-              !_workspaceFullscreen && mobile ? _bottomNavigation() : null,
-          ),
-        );
+          );
         },
       ),
     );
@@ -2722,39 +2902,46 @@ class _KallahAppState extends State<KallahApp>
     scaffoldMessengerKey: _scaffoldMessengerKey,
     debugShowCheckedModeBanner: false,
     theme: _buildTheme(_theme),
+    builder: (context, child) => FeedbackRecordingOverlay(
+      captureKey: _feedbackCaptureKey,
+      controller: _feedbackRecorder,
+      child: child ?? const SizedBox.shrink(),
+    ),
     home: widget._skipActivation
         ? (_loading
-            ? _startupSplash()
-            : _error != null
-                ? Scaffold(
-                    body: Center(
-                      child: Padding(
-                        padding: const EdgeInsets.all(20),
-                        child: SelectableText('KALLAH modules load ஆகவில்லை: $_error'),
+              ? _startupSplash()
+              : _error != null
+              ? Scaffold(
+                  body: Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(20),
+                      child: SelectableText(
+                        'KALLAH modules load ஆகவில்லை: $_error',
                       ),
                     ),
-                  )
-                : _workspace())
+                  ),
+                )
+              : _workspace())
         : _checkingActivation
-            ? _startupSplash()
-            : _activationSession == null
-                ? ActivationPage(
-                    service: _activationService,
-                    initialError: _activationError,
-                    onActivated: _completeActivation,
-                  )
-                : _loading
-                    ? _startupSplash()
-                    : _error != null
-                        ? Scaffold(
-                            body: Center(
-                              child: Padding(
-                                padding: const EdgeInsets.all(20),
-                                child: SelectableText('KALLAH modules load ஆகவில்லை: $_error'),
-                              ),
-                            ),
-                          )
-                        : _workspace(),
+        ? _startupSplash()
+        : _activationSession == null
+        ? ActivationPage(
+            service: _activationService,
+            initialError: _activationError,
+            onActivated: _completeActivation,
+          )
+        : _loading
+        ? _startupSplash()
+        : _error != null
+        ? Scaffold(
+            body: Center(
+              child: Padding(
+                padding: const EdgeInsets.all(20),
+                child: SelectableText('KALLAH modules load ஆகவில்லை: $_error'),
+              ),
+            ),
+          )
+        : _workspace(),
   );
 }
 
@@ -2850,7 +3037,10 @@ class _LayoutPageState extends State<_LayoutPage> {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          Text('Choose your theme', style: Theme.of(context).textTheme.titleLarge),
+          Text(
+            'Choose your theme',
+            style: Theme.of(context).textTheme.titleLarge,
+          ),
           const SizedBox(height: 7),
           const Text('Tap a theme to apply and save it on this device.'),
           const SizedBox(height: 15),
@@ -2886,7 +3076,9 @@ class _LayoutPageState extends State<_LayoutPage> {
           const SizedBox(height: 10),
           Text('Menu style', style: Theme.of(context).textTheme.titleLarge),
           const SizedBox(height: 7),
-          const Text('Choose the navigation menu design independently of app colours.'),
+          const Text(
+            'Choose the navigation menu design independently of app colours.',
+          ),
           const SizedBox(height: 15),
           LayoutBuilder(
             builder: (context, size) {
@@ -2924,14 +3116,19 @@ class _LayoutPageState extends State<_LayoutPage> {
           const SizedBox(height: 25),
           const Divider(),
           const SizedBox(height: 10),
-          Text('Bottom navigation', style: Theme.of(context).textTheme.titleLarge),
+          Text(
+            'Bottom navigation',
+            style: Theme.of(context).textTheme.titleLarge,
+          ),
           const SizedBox(height: 9),
           Card(
             child: ListTile(
               key: const ValueKey('layout-icon-rearrange'),
               leading: Icon(Icons.drag_indicator, color: p.primary),
               title: const Text('Icon rearrange'),
-              subtitle: const Text('Add, remove or drag shortcuts · 3–6 icons · More fixed'),
+              subtitle: const Text(
+                'Add, remove or drag shortcuts · 3–6 icons · More fixed',
+              ),
               trailing: const Icon(Icons.chevron_right),
               onTap: widget.onRearrange,
             ),
@@ -3012,13 +3209,15 @@ class _ThemePreview extends StatelessWidget {
               const SizedBox(height: 10),
               Row(
                 children: [
-                  for (final color in <Color>[p.background, p.ink, p.primary, p.secondary])
+                  for (final color in <Color>[
+                    p.background,
+                    p.ink,
+                    p.primary,
+                    p.secondary,
+                  ])
                     Padding(
                       padding: const EdgeInsets.only(right: 5),
-                      child: CircleAvatar(
-                        radius: 8,
-                        backgroundColor: color,
-                      ),
+                      child: CircleAvatar(radius: 8, backgroundColor: color),
                     ),
                 ],
               ),
@@ -3079,7 +3278,9 @@ class _IconArrangePageState extends State<_IconArrangePage> {
       Navigator.of(context).pop();
     } else {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Save ஆகவில்லை. 2–5 enabled shortcuts தேவை.')),
+        const SnackBar(
+          content: Text('Save ஆகவில்லை. 2–5 enabled shortcuts தேவை.'),
+        ),
       );
     }
   }
@@ -3106,7 +3307,9 @@ class _IconArrangePageState extends State<_IconArrangePage> {
         children: [
           Text('Your shortcuts', style: Theme.of(context).textTheme.titleLarge),
           const SizedBox(height: 5),
-          Text('${_selected.length + 1} icons including More · long-press drag to reorder'),
+          Text(
+            '${_selected.length + 1} icons including More · long-press drag to reorder',
+          ),
           const SizedBox(height: 14),
           ReorderableListView.builder(
             shrinkWrap: true,
@@ -3127,7 +3330,8 @@ class _IconArrangePageState extends State<_IconArrangePage> {
                       if (_selected.length > 2)
                         IconButton(
                           tooltip: 'Remove $id',
-                          onPressed: () => setState(() => _selected.removeAt(index)),
+                          onPressed: () =>
+                              setState(() => _selected.removeAt(index)),
                           icon: const Icon(Icons.remove_circle_outline),
                         ),
                       ReorderableDragStartListener(
@@ -3149,7 +3353,10 @@ class _IconArrangePageState extends State<_IconArrangePage> {
             ),
           ),
           const SizedBox(height: 18),
-          Text('Add another shortcut', style: Theme.of(context).textTheme.titleLarge),
+          Text(
+            'Add another shortcut',
+            style: Theme.of(context).textTheme.titleLarge,
+          ),
           const SizedBox(height: 8),
           for (final id in available)
             Card(
@@ -3180,10 +3387,10 @@ class _IconArrangePageState extends State<_IconArrangePage> {
                 onPressed: _saving
                     ? null
                     : () => setState(() {
-                          _selected = _defaultShortcuts
-                              .where(widget.options.contains)
-                              .toList();
-                        }),
+                        _selected = _defaultShortcuts
+                            .where(widget.options.contains)
+                            .toList();
+                      }),
                 child: const Text('Reset'),
               ),
               const SizedBox(width: 10),

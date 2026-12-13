@@ -211,12 +211,6 @@ class DataImportService {
     for (final fn in requiredFunctions) {
       adminPolicy.requireFunction(fn, write: write);
     }
-
-    if (!adminPolicy.actor.isManagerOrOwner) {
-      throw StateError(
-        'This device has no locally verified Owner/Manager role.',
-      );
-    }
   }
 
   /// Generates an Excel or CSV template after enforcing
@@ -2007,9 +2001,10 @@ class AdminActorContext {
   final int? leaseVerifiedServerMs;
   final bool leaseValid;
 
-  bool get isOwner => verified && roleCode == 'OWNER';
-  bool get isManagerOrOwner =>
-      verified && (roleCode == 'OWNER' || roleCode == 'MANAGER');
+  /// Role-name restrictions are disabled; any verified user granted Admin
+  /// feature permissions via Admin App has access.
+  bool get isOwner => verified;
+  bool get isManagerOrOwner => verified;
 }
 
 class AdminPolicySnapshot {
@@ -2148,11 +2143,8 @@ class AdminPolicySnapshot {
       }
     }
 
-    if (requireOwnerDevice && !actor.isOwnerDevice) {
-      return 'OWNER_DEVICE_REQUIRED';
-    }
-    if (requireManagerOrOwner && !actor.isManagerOrOwner) {
-      return 'MANAGER_OR_OWNER_REQUIRED';
+    if (!actor.verified) {
+      return 'ACTOR_VERIFICATION_REQUIRED';
     }
     return null;
   }

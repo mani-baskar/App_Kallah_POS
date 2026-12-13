@@ -480,6 +480,9 @@ class _CustomersPageState extends State<CustomersPage> {
               if (widget.controller != null && c['branch_id'] == p.branchId)
                 RecordSyncButton(
                   sync: () => _service.syncCustomer(uid),
+                  previewRepair: _service.controller?.canPreviewRecordRepair == true
+                      ? () => _service.previewCustomerRepair(uid)
+                      : null,
                   onSendError: (msg) => _service.reportCustomerSyncIssue(
                     uid,
                     label: '${c['party_name'] ?? ''}',
@@ -901,6 +904,9 @@ class _CustomersPageState extends State<CustomersPage> {
                               RecordSyncButton(
                                 compact: true,
                                 sync: () => _service.syncCustomer(uid),
+                                previewRepair: _service.controller?.canPreviewRecordRepair == true
+                                    ? () => _service.previewCustomerRepair(uid)
+                                    : null,
                                 onSendError: (msg) =>
                                     _service.reportCustomerSyncIssue(
                                       uid,

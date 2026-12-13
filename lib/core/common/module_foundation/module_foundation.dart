@@ -16,11 +16,25 @@ class PartyBillingDetails {
 
   factory PartyBillingDetails.fromParty(Map<String, Object?> party) {
     final profile = profileFields(party['address_json']);
-    final name = party['party_name']?.toString().trim();
-    final contact = profile['contact_name']?.toString().trim();
+    final rawName = party['party_name']?.toString().trim();
+    final name = (rawName != null && rawName.isNotEmpty) ? rawName : null;
+    final rawContact = profile['contact_name']?.toString().trim();
+    final contact = (rawContact != null && rawContact.isNotEmpty)
+        ? rawContact
+        : null;
+    final rawExplicitBiz = profile['business_name']?.toString().trim();
+    final explicitBiz = (rawExplicitBiz != null && rawExplicitBiz.isNotEmpty)
+        ? rawExplicitBiz
+        : null;
+    final resolvedName = contact ?? name;
+    final resolvedBusiness = contact != null && name != null && contact != name
+        ? name
+        : (explicitBiz != null && explicitBiz != resolvedName
+              ? explicitBiz
+              : null);
     return PartyBillingDetails(
-      name: contact ?? name,
-      businessName: contact != null && contact != name ? name : null,
+      name: resolvedName,
+      businessName: resolvedBusiness,
       address: profile['address_line']?.toString(),
     );
   }
@@ -28,6 +42,14 @@ class PartyBillingDetails {
   final String? name;
   final String? businessName;
   final String? address;
+
+  String get displayLabel {
+    final n = (name ?? '').trim();
+    final b = (businessName ?? '').trim();
+    if (n.isNotEmpty && b.isNotEmpty && n != b) return '$n · $b';
+    if (b.isNotEmpty) return b;
+    return n;
+  }
 
   List<String> get details => [
     if (businessName case final business?) 'Business: $business',
@@ -42,10 +64,14 @@ class PartyBillingDetails {
       if (data is Map<String, dynamic>) {
         final address = data['address_line'] ?? data['text'] ??
             data['line1'] ?? data['address'];
+        final business = data['business_name'] ?? data['company_name'] ??
+            data['shop_name'];
         return {
           for (final key in ['customer_code', 'supplier_code', 'contact_name', 'email'])
             if (data[key] is String && (data[key] as String).trim().isNotEmpty)
               key: (data[key] as String).trim(),
+          if (business is String && business.trim().isNotEmpty)
+            'business_name': business.trim(),
           if (address is String && address.trim().isNotEmpty)
             'address_line': address.trim(),
         };
@@ -119,10 +145,9 @@ class ModulePolicySnapshot {
   final bool hasCanonicalKeysSeeded;
   final String? accessError;
 
-  bool get isSupervisor {
-    final r = actorRoleCode.toUpperCase();
-    return r == 'OWNER' || r == 'ADMIN' || r == 'MANAGER' || r == 'SUPERVISOR';
-  }
+  /// Role-name restrictions are disabled; access is governed strictly by
+  /// Admin-granted module and feature permissions (`can(canonicalKey)`).
+  bool get isSupervisor => true;
 
   /// Strict fail-closed feature check — **even Primary Owner is blocked** if
   /// [canonicalKey] is explicitly disabled (`is_enabled = 0`) in local SQLite!

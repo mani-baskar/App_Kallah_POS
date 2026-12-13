@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/common/app_data_provider.dart';
 import '../../core/common/document_share/document_share_engine.dart';
+import '../../core/common/module_foundation/module_foundation.dart';
 import '../../core/common/print/bill_printer_config.dart';
 import '../../core/common/print/print_engine.dart';
 import '../../ui_kit/ui_kit.dart';
@@ -17,11 +18,13 @@ class SalesHistoryPage extends StatefulWidget {
     required this.service,
     required this.snapshot,
     this.onChanged,
+    this.onRepeatSale,
   });
 
   final SalesService service;
   final SalesSnapshot snapshot;
   final VoidCallback? onChanged;
+  final ValueChanged<int>? onRepeatSale;
 
   @override
   State<SalesHistoryPage> createState() => _SalesHistoryPageState();
@@ -245,7 +248,14 @@ class _SalesHistoryPageState extends State<SalesHistoryPage> {
     final policy = widget.snapshot.policy;
     final shortCode = SalesService.shortBillCode(sale);
     final uid = sale['sale_uid'] as String?;
-    final customer = (sale['customer_name']?.toString() ?? '').trim();
+    final billing = PartyBillingDetails.fromParty({
+      'party_name': sale['customer_name'],
+      'address_json': sale['customer_address_json'],
+    });
+    final customer = billing.displayLabel;
+    final subPaise = SalesService.integer(sale['sub_total_paise']);
+    final discPaise = SalesService.integer(sale['discount_paise']);
+    final taxPaise = SalesService.integer(sale['tax_paise']);
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -337,11 +347,90 @@ class _SalesHistoryPageState extends State<SalesHistoryPage> {
                     },
                   ),
                 ),
+                const SizedBox(height: 6),
+                if (discPaise > 0 || taxPaise > 0)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 6),
+                    child: Text(
+                      'Subtotal ${SalesService.money(subPaise)}'
+                      '${discPaise > 0 ? ' · Discount -${SalesService.money(discPaise)}' : ''}'
+                      '${taxPaise > 0 ? ' · Tax ${SalesService.money(taxPaise)}' : ''}',
+                      style: Theme.of(sheet).textTheme.bodySmall?.copyWith(
+                        fontWeight: FontWeight.w700,
+                        color: discPaise > 0
+                            ? Colors.deepOrange.shade800
+                            : Theme.of(sheet).colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
                 const Divider(),
                 Wrap(
                   spacing: 8,
                   runSpacing: 8,
                   children: [
+                    if (policy.can(SalesFunctionKeys.billingDiscount))
+                      OutlinedButton.icon(
+                        key: ValueKey('preview-edit-discount-$shortCode'),
+                        icon: const Icon(Icons.discount_outlined, size: 16),
+                        label: Text(
+                          discPaise > 0 ? 'Edit Discount' : 'Add Discount',
+                        ),
+                        onPressed: () async {
+                          final saleId = SalesService.integer(sale['sale_id']);
+                          final lines = await widget.service.billLines(saleId);
+                          final itemDisc = lines.fold<int>(
+                            0,
+                            (s, l) => s + SalesService.integer(l['discount_paise']),
+                          );
+                          final currentBillDisc = (discPaise - itemDisc).clamp(
+                            0,
+                            subPaise - itemDisc,
+                          );
+                          if (!mounted) return;
+                          final picked = await showOverallBillDiscountDialog(
+                            context,
+                            title: 'Overall Discount · $shortCode',
+                            subtotalPaise: subPaise - itemDisc,
+                            currentDiscountPaise: currentBillDisc,
+                            taxPaise: taxPaise,
+                          );
+                          if (picked == null || !mounted) return;
+                          final navigator = Navigator.of(sheet);
+                          final messenger = ScaffoldMessenger.of(context);
+                          try {
+                            await widget.service.updatePostedBillDiscount(
+                              saleId,
+                              billDiscountPaise: picked,
+                            );
+                            if (navigator.canPop()) navigator.pop();
+                            widget.onChanged?.call();
+                            messenger.showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                  'Discount updated on $shortCode (New Total: ${SalesService.money(subPaise - itemDisc - picked + taxPaise)}).',
+                                ),
+                              ),
+                            );
+                          } catch (e) {
+                            messenger.showSnackBar(
+                              SnackBar(content: Text('Discount update failed: $e')),
+                            );
+                          }
+                        },
+                      ),
+                    if (widget.onRepeatSale != null &&
+                        policy.can(SalesFunctionKeys.billingOpen))
+                      FilledButton.tonalIcon(
+                        key: ValueKey('preview-repeat-$shortCode'),
+                        icon: const Icon(Icons.replay_outlined, size: 16),
+                        label: const Text('Repeat Sale'),
+                        onPressed: () {
+                          Navigator.pop(sheet);
+                          widget.onRepeatSale!(
+                            SalesService.integer(sale['sale_id']),
+                          );
+                        },
+                      ),
                     if (policy.can(SalesFunctionKeys.historyOpenReturns))
                       OutlinedButton.icon(
                         icon: const Icon(Icons.assignment_return_outlined, size: 16),
@@ -372,6 +461,9 @@ class _SalesHistoryPageState extends State<SalesHistoryPage> {
                     if (uid != null && widget.service.controller != null)
                       RecordSyncButton(
                         sync: () => widget.service.syncBill(uid),
+                        previewRepair: widget.service.controller?.canPreviewRecordRepair == true
+                            ? () => widget.service.previewBillRepair(uid)
+                            : null,
                         onSendError: (msg) => widget.service.reportBillSyncIssue(
                           uid,
                           label: shortCode,
@@ -574,8 +666,11 @@ class _SalesHistoryPageState extends State<SalesHistoryPage> {
                     final total = SalesService.integer(bill['total_paise']);
                     final paid = SalesService.integer(bill['paid_paise']);
                     final pending = SalesService.integer(bill['pending_paise']);
-                    final customer = (bill['customer_name']?.toString() ?? '')
-                        .trim();
+                    final billing = PartyBillingDetails.fromParty({
+                      'party_name': bill['customer_name'],
+                      'address_json': bill['customer_address_json'],
+                    });
+                    final customer = billing.displayLabel;
                     final when = _formatTime(
                       SalesService.integer(
                         bill['posted_at_ms'] ?? bill['created_at_ms'],
@@ -683,6 +778,25 @@ class _SalesHistoryPageState extends State<SalesHistoryPage> {
                               ],
                             ),
                             const SizedBox(width: 4),
+                            if (widget.onRepeatSale != null &&
+                                widget.snapshot.policy.can(
+                                  SalesFunctionKeys.billingOpen,
+                                ))
+                              IconButton(
+                                key: ValueKey('history-repeat-$shortCode'),
+                                tooltip: 'Repeat this sale as new bill',
+                                visualDensity: VisualDensity.compact,
+                                icon: Icon(
+                                  Icons.replay_outlined,
+                                  size: 20,
+                                  color: colors.primary,
+                                ),
+                                onPressed: _busy
+                                    ? null
+                                    : () => widget.onRepeatSale!(
+                                        SalesService.integer(bill['sale_id']),
+                                      ),
+                              ),
                             IconButton(
                               key: ValueKey('history-delete-$shortCode'),
                               tooltip: 'Delete bill',
@@ -703,6 +817,9 @@ class _SalesHistoryPageState extends State<SalesHistoryPage> {
                                 sync: () => widget.service.syncBill(
                                   bill['sale_uid'] as String,
                                 ),
+                                previewRepair: widget.service.controller?.canPreviewRecordRepair == true
+                                    ? () => widget.service.previewBillRepair(bill['sale_uid'] as String)
+                                    : null,
                                 onSendError: (msg) =>
                                     widget.service.reportBillSyncIssue(
                                       bill['sale_uid'] as String,

@@ -19,6 +19,7 @@ import '../../core/database/app_database.dart';
 import '../administration/data_import_service.dart';
 import '../customers/customers_service.dart';
 import '../inventory/inventory_service.dart';
+import '../../ui_kit/ui_kit.dart';
 import 'sales_service.dart';
 
 /// Distinct payment button colors carried over from KALLAH Live v01.
@@ -249,6 +250,7 @@ class SalesNewBillPage extends StatefulWidget {
     required this.snapshot,
     required this.onSaved,
     this.draftSaleId,
+    this.repeatSaleId,
     this.initialQuotation,
     this.isFullscreen = false,
     this.onToggleFullscreen,
@@ -258,6 +260,7 @@ class SalesNewBillPage extends StatefulWidget {
   final SalesService service;
   final SalesSnapshot snapshot;
   final int? draftSaleId;
+  final int? repeatSaleId;
   final Map<String, Object?>? initialQuotation;
   final VoidCallback onSaved;
   final bool isFullscreen;
@@ -298,6 +301,7 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
   int _customerPricingRequest = 0;
   bool _busy = false;
   bool _restoring = false;
+  int _billDiscountPaise = 0;
   bool _listeningSpeech = false;
   String? _error;
   String? _statusBanner;
@@ -350,6 +354,8 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
         }
       }
       _restoreDraft();
+    } else if (widget.repeatSaleId != null) {
+      _loadRepeatSale();
     } else if (widget.initialQuotation != null) {
       _loadInitialQuotation(widget.initialQuotation!);
     }
@@ -420,6 +426,10 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
     if (oldWidget.draftSaleId != widget.draftSaleId &&
         widget.draftSaleId != null) {
       _restoreDraft();
+    }
+    if (oldWidget.repeatSaleId != widget.repeatSaleId &&
+        widget.repeatSaleId != null) {
+      _loadRepeatSale();
     }
   }
 
@@ -618,6 +628,10 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
             );
           }
         }
+        final billDisc =
+            SalesService.integer(draft?['discount_paise']) -
+            _lines.fold<int>(0, (s, l) => s + l.discountPaise);
+        _billDiscountPaise = billDisc > 0 ? billDisc : 0;
       });
     } catch (error) {
       if (mounted && widget.draftSaleId == draftId) {
@@ -629,6 +643,80 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
     } finally {
       if (mounted && widget.draftSaleId == draftId)
         setState(() => _restoring = false);
+    }
+  }
+
+  Future<void> _loadRepeatSale() async {
+    final sourceId = widget.repeatSaleId;
+    if (sourceId == null) return;
+    setState(() {
+      _restoring = true;
+      _error = null;
+    });
+    try {
+      final sourceSale = widget.snapshot.bills
+          .where((s) => s['sale_id'] == sourceId)
+          .firstOrNull;
+      final shortCode = sourceSale != null
+          ? SalesService.shortBillCode(sourceSale)
+          : '#$sourceId';
+      final customerId = sourceSale?['customer_id'] as int?;
+      final savedLines = await widget.service.billLines(sourceId);
+      final prices = customerId == null
+          ? <int, ({int pricePaise, int version})>{}
+          : await widget.service.customerPrices(customerId);
+      if (!mounted || widget.repeatSaleId != sourceId) return;
+      var skipped = 0;
+      setState(() {
+        _customerId = customerId;
+        _customerName = customerId == null
+            ? null
+            : (_customers[customerId] ??
+                  sourceSale?['customer_name']?.toString().trim());
+        _customerPrices = prices;
+        _quickNewCustomer = false;
+        _customerPricingError = null;
+        for (final line in _lines) {
+          line.dispose();
+        }
+        _lines.clear();
+        for (final row in savedLines) {
+          final id = SalesService.integer(row['item_id']);
+          final qty = SalesService.integer(row['qty_milli']);
+          final disc = SalesService.integer(row['discount_paise']);
+          if (id <= 0 || qty <= 0) continue;
+          if (!_byId.containsKey(id)) {
+            skipped++;
+            continue;
+          }
+          final existing = _findLine(id);
+          if (existing != null) {
+            existing.setQtyMilli(existing.qtyMilli + qty);
+            existing.discountPaise += disc;
+          } else {
+            _lines.add(
+              _CartLine(
+                itemId: id,
+                qtyMilli: qty,
+                discountPaise: disc,
+              ),
+            );
+          }
+        }
+        _statusBanner = skipped > 0
+            ? 'Repeating $shortCode as a new sale ($skipped inactive item(s) skipped).'
+            : 'Repeating $shortCode as a new sale — choose Cash, UPI, or Credit to create a new bill.';
+      });
+    } catch (error) {
+      if (mounted && widget.repeatSaleId == sourceId) {
+        setState(() {
+          _error = 'Unable to repeat sale: $error';
+        });
+      }
+    } finally {
+      if (mounted && widget.repeatSaleId == sourceId) {
+        setState(() => _restoring = false);
+      }
     }
   }
 
@@ -805,7 +893,7 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
     unawaited(_saveCatalogPreferences());
   }
 
-  int get _totalPaise {
+  int get _lineSubtotalPaise {
     var sum = 0;
     for (final line in _lines) {
       if (line.invalidInput) continue;
@@ -815,6 +903,11 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
     }
     return sum;
   }
+
+  int get _effectiveBillDiscountPaise =>
+      _billDiscountPaise.clamp(0, _lineSubtotalPaise);
+
+  int get _totalPaise => _lineSubtotalPaise - _effectiveBillDiscountPaise;
 
   String get _totalFormatted {
     final rupees = (_totalPaise / 100).toStringAsFixed(2);
@@ -990,9 +1083,8 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
       _notice('Select an existing saved customer to edit their unit price.');
       return;
     }
-    if (!widget.snapshot.policy.isSupervisor ||
-        !widget.snapshot.policy.can(SalesFunctionKeys.billingSelectCustomer)) {
-      _notice('Only an Owner or Manager can change customer prices.');
+    if (!widget.snapshot.policy.can(SalesFunctionKeys.billingSelectCustomer)) {
+      _notice('Customer pricing is not enabled for your account.');
       return;
     }
     if (_customerPricingLoading || _customerPricingError != null) return;
@@ -1063,6 +1155,24 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
     _quickNewCustomer = false;
     _customerPricingError = null;
     _customerPricingLoading = false;
+    _billDiscountPaise = 0;
+  }
+
+  Future<void> _editOverallBillDiscount() async {
+    if (_busy || _restoring || _lines.isEmpty) return;
+    if (!widget.snapshot.policy.can(SalesFunctionKeys.billingDiscount)) {
+      _notice('Bill discount is not enabled for your account.');
+      return;
+    }
+    final sub = _lineSubtotalPaise;
+    if (sub <= 0) return;
+    final picked = await showOverallBillDiscountDialog(
+      context,
+      subtotalPaise: sub,
+      currentDiscountPaise: _effectiveBillDiscountPaise,
+    );
+    if (!mounted || picked == null) return;
+    setState(() => _billDiscountPaise = picked.clamp(0, sub));
   }
 
   Future<void> _loadPrinterSettings() async {
@@ -1194,6 +1304,8 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
       _error = null;
     });
     try {
+      final billDiscountPaise = _effectiveBillDiscountPaise;
+      discountPaise += billDiscountPaise;
       final saleId = await widget.service.saveBill(
         lines: [
           for (final l in _lines)
@@ -1213,6 +1325,7 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
         payments: payments,
         draftSaleId: widget.draftSaleId,
         customerId: effectiveCustomerId,
+        billDiscountPaise: billDiscountPaise,
       );
       // Mark source Quotation / Proforma CONVERTED only after bill is actually posted!
       if (post && widget.initialQuotation != null) {
@@ -1335,8 +1448,8 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
             (effectiveCustomerName ?? _customers[effectiveCustomerId] ?? '')
                 .trim();
 
+        final customer = await widget.service.billCustomer(saleId);
         if (_printerSettings.autoPrintOnSave) {
-          final customer = await widget.service.billCustomer(saleId);
           printOutcome = await BillPrinterConfig.printBill(
             database: widget.service.database,
             fallbackBranchName: widget.snapshot.policy.branchName,
@@ -1364,7 +1477,9 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
           paymentModeLabel: modeLabel,
           timestampMs: savedTimestampMs,
           items: slipItems,
-          customerName: customerName.isEmpty ? null : customerName,
+          customerName: customer.displayLabel.isNotEmpty
+              ? customer.displayLabel
+              : (customerName.isEmpty ? null : customerName),
           fallbackBranchName: widget.snapshot.policy.branchName,
           fallbackBranchCode: widget.snapshot.policy.branchCode,
           authorize: () async {},
@@ -1633,26 +1748,78 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
                 ),
               ),
             const SizedBox(width: 4),
-            Container(
-              padding: const EdgeInsets.symmetric(
-                horizontal: 10,
-                vertical: 5,
-              ),
-              decoration: BoxDecoration(
-                color: totalBg,
+            Tooltip(
+              message:
+                  widget.snapshot.policy.can(
+                        SalesFunctionKeys.billingDiscount,
+                      ) &&
+                      _lines.isNotEmpty
+                  ? 'Tap to set overall bill discount'
+                  : 'Bill total',
+              child: InkWell(
+                key: const ValueKey('bill-overall-discount-btn'),
                 borderRadius: BorderRadius.circular(8),
-                border: Border.all(
-                  color: totalColor.withValues(alpha: 0.35),
-                ),
-              ),
-              child: Text(
-                _totalFormatted,
-                key: const ValueKey('bill-summary-total'),
-                style: TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.w800,
-                  color: totalColor,
-                  height: 1.1,
+                onTap:
+                    !_busy &&
+                        _lines.isNotEmpty &&
+                        widget.snapshot.policy.can(
+                          SalesFunctionKeys.billingDiscount,
+                        )
+                    ? _editOverallBillDiscount
+                    : null,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 5,
+                  ),
+                  decoration: BoxDecoration(
+                    color: totalBg,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(
+                      color: _effectiveBillDiscountPaise > 0
+                          ? Colors.deepOrange.shade400
+                          : totalColor.withValues(alpha: 0.35),
+                    ),
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      Text(
+                        _totalFormatted,
+                        key: const ValueKey('bill-summary-total'),
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w800,
+                          color: totalColor,
+                          height: 1.1,
+                        ),
+                      ),
+                      if (_effectiveBillDiscountPaise > 0)
+                        Text(
+                          '-₹${(_effectiveBillDiscountPaise / 100).toStringAsFixed(_effectiveBillDiscountPaise % 100 == 0 ? 0 : 2)} disc',
+                          style: TextStyle(
+                            fontSize: 9.5,
+                            fontWeight: FontWeight.w700,
+                            color: Colors.deepOrange.shade800,
+                            height: 1.1,
+                          ),
+                        )
+                      else if (_lines.isNotEmpty &&
+                          widget.snapshot.policy.can(
+                            SalesFunctionKeys.billingDiscount,
+                          ))
+                        Text(
+                          'Tap for disc',
+                          style: TextStyle(
+                            fontSize: 9,
+                            fontWeight: FontWeight.w600,
+                            color: totalColor.withValues(alpha: 0.72),
+                            height: 1.1,
+                          ),
+                        ),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -2587,6 +2754,7 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
     final tile = _PosBillProductTile(
       key: ValueKey('picker-tile-${product.id}'),
       product: product,
+      customPricePaise: _customerPrices[product.id]?.pricePaise,
       quantity: inQuickSelect ? null : quantities[product.id],
       compact: compact,
       denseCard: denseCard,
@@ -3655,6 +3823,7 @@ class _PosBillProductTile extends StatelessWidget {
     required this.product,
     required this.onAdd,
     required this.onDecrease,
+    this.customPricePaise,
     this.quantity,
     this.compact = false,
     this.denseCard = false,
@@ -3664,6 +3833,7 @@ class _PosBillProductTile extends StatelessWidget {
   final _CatalogProduct product;
   final VoidCallback? onAdd;
   final VoidCallback? onDecrease;
+  final int? customPricePaise;
   final String? quantity;
   final bool compact;
   final bool denseCard;
@@ -3683,7 +3853,10 @@ class _PosBillProductTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final priceText = (product.pricePaise / 100).toStringAsFixed(2);
+    final effectivePricePaise = customPricePaise ?? product.pricePaise;
+    final isCustomerPrice =
+        customPricePaise != null && customPricePaise != product.pricePaise;
+    final priceText = (effectivePricePaise / 100).toStringAsFixed(2);
     final active = quantity != null || selectedForQuickAccess == true;
 
     final decreaseBtn = quantity == null
@@ -3717,15 +3890,17 @@ class _PosBillProductTile extends StatelessWidget {
     );
 
     final priceWidget = Text(
-      priceText,
+      isCustomerPrice ? '$priceText ★' : priceText,
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
       style: TextStyle(
         fontWeight: FontWeight.bold,
         fontSize: denseCard ? 12 : 14,
-        color: Theme.of(context).brightness == Brightness.dark
-            ? Colors.green.shade300
-            : Colors.green.shade800,
+        color: isCustomerPrice
+            ? colors.primary
+            : Theme.of(context).brightness == Brightness.dark
+                ? Colors.green.shade300
+                : Colors.green.shade800,
       ),
     );
 

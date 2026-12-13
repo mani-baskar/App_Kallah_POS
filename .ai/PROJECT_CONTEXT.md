@@ -3366,3 +3366,19 @@ Owner requested customer and supplier business name/address promotion to TST fir
 15 runtime/test paths match DEV ignoring line endings. Changes add optional business name/address to customer and supplier forms, include them on sales receipts/PDF/share and purchase invoices, and preserve synced profile metadata through the existing party model. Reprints read the saved linked profile at print time. No database migration or dependency change.
 
 45 targeted POS tests passed on TST and 38 isolated API sync tests passed on TST. Existing TST devtools_options.yaml is an unrelated untracked file. Hosting deployment, customer/supplier peer sync, physical prints and owner acceptance remain WAITING_OUTPUT. Verify add and edit for both party types, view the same details on a second TST device, and print a sales/purchase invoice before PRD promotion.
+
+
+## 2026-12-13 - TST Promotion (`Tst_v01`): v1 Final Update + Sync Fixes (`Dev_v01@ef40985`)
+
+Promoted all DEV feature/fix changes (`8614959`..`ef40985`, 29 files in `lib/`, `android/`, `test/`) onto `Tst_v01`, preserving `lib/core/config/release_channel.dart` = `'tst'` and local `pubspec.yaml` (`1.4.1+17`) / `devtools_options.yaml`:
+- Customer-specific price sync + immediate catalog tile highlight (`★`).
+- Customer name + business name on all bill prints (including pre-update bills).
+- Repeat Sale in Bill History rows & preview sheet (always creates a new sale).
+- Thermal 58mm/80mm centering (`ESC a 1`), reliable Function B auto-cut (`GS V 66 0`), paced TCP/BT/USB writes, and 500 ms counter-slip gap.
+- Strictly in-app 15 fps / 60 s RGB-framed feedback recorder (with `path`/`rgba` channel arg fix + 0-based PTS muxing fix) uploading MP4 to `kallah-tst`.
+- Overall bill discount (New Billing + Bill History edit + sync + print).
+- Permission-first access (removed hardcoded `OWNER`/`MANAGER`/`isSupervisor` role blocks).
+- Record repair UI + self-healing `Installation sequence reused` 409 `local_seq` retry + surfaced 409 messages.
+- Background Android pending-bill sync jobs & APK download reuse after installer cancel.
+- **Companion API:** `Test_v01@4fb5b6c` (zero SQL migrations required).
+- **Verification:** `v1_final_features_test.dart` + `sqlite_system_sync_test.dart` + `cash_module_test.dart` passed (awaiting TST hosting deploy & physical TST device/printer acceptance before PRD).

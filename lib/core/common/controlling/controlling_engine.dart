@@ -5,6 +5,7 @@ import 'dart:developer' as developer;
 import 'dart:io';
 
 import 'package:sqflite_common/sqlite_api.dart';
+import 'package:flutter/services.dart';
 
 import 'package:http/http.dart' as http;
 
@@ -39,6 +40,7 @@ class ControllingEngine {
     http.Client? client,
     Future<void> Function()? syncMedia,
     this.notifications,
+    this.androidBackgroundJobs = true,
   }) : _onSessionRejected = onSessionRejected,
        _system = SystemSyncEngine(
          database: database,
@@ -100,9 +102,82 @@ class ControllingEngine {
            }) {
     MediaSyncService.instance.attachSessionProvider(sessionProvider);
     _subscription = database.outboxCommitted.listen(
-      (_) => request({SyncChannel.outbox}),
+      (_) {
+        _scheduleAndroidSync();
+        request({SyncChannel.outbox});
+      },
     );
+    if (Platform.isAndroid && androidBackgroundJobs) {
+      _backgroundChannel.setMethodCallHandler((call) async {
+        if (call.method == 'run') return syncPendingInBackground();
+        if (call.method == 'stop') { cancelBackgroundSync(); return null; }
+        throw MissingPluginException();
+      });
+      _scheduleAndroidSync();
+    }
   }
+  final bool androidBackgroundJobs;
+  static const _backgroundChannel = MethodChannel('kallah/pending_sync');
+  Future<bool>? _backgroundRun;
+  int _backgroundGeneration = 0;
+
+  void _scheduleAndroidSync() {
+    if (!Platform.isAndroid || !androidBackgroundJobs || _disposed) return;
+    unawaited(_backgroundChannel.invokeMethod<void>('schedule').catchError((Object _) {}));
+  }
+
+  void cancelBackgroundSync() { _backgroundGeneration++; }
+
+  /// A bounded push pass independent of UI visibility; durable receipts remain
+  /// the only acknowledgement. The native job owns network/battery constraints.
+  Future<bool> syncPendingInBackground() {
+    if (_disposed || _recordSyncInProgress) return Future.value(false);
+    final running = _backgroundRun;
+    if (running != null) return running;
+    final done = Completer<bool>();
+    _backgroundRun = done.future;
+    final generation = _backgroundGeneration;
+    final until = DateTime.now().add(const Duration(seconds: 75));
+    bool active() => !_disposed && generation == _backgroundGeneration && DateTime.now().isBefore(until);
+    unawaited(() async {
+      try {
+        // Existing foreground uploads/token refresh finish first; new cycles
+        // are gated by _backgroundRun until this pass completes.
+        await _cycle;
+        if (!active()) return false;
+        await infrastructure.refreshCounts();
+        if (infrastructure.pendingCommands == 0 && infrastructure.pendingLegacyRows == 0) return true;
+        await infrastructure.checkCompatibility(negotiation: true);
+        final replica = _business.replica;
+        final epoch = infrastructure.serverEpoch;
+        if (infrastructure.capabilityStatus == 'compatible' && epoch != null && replica is HttpBusinessReplica) {
+          replica.adoptEpoch(epoch);
+        }
+        if (!active() || !infrastructure.businessWrites || replica == null ||
+            replica.installation != infrastructure.serverInstallation ||
+            replica.epoch != epoch || replica.filterVersion != infrastructure.serverFilter) return false;
+        await _business.enqueueLegacyInventory(infrastructure.serverDomains);
+        while (active() && await _business.run(active: active, push: true,
+            enabledDomains: infrastructure.serverDomains)) {}
+        if (!active()) return false;
+        await infrastructure.refreshCounts();
+        return infrastructure.pendingCommands == 0 && infrastructure.pendingLegacyRows == 0;
+      } catch (_) {
+        // Network, permission, schema and receipt conflicts retain the queue.
+        return false;
+      }
+    }().then((result) {
+      _backgroundRun = null;
+      _startDrain();
+      done.complete(result);
+    }, onError: (Object _, StackTrace __) {
+      _backgroundRun = null;
+      _startDrain();
+      done.complete(false);
+    }));
+    return done.future;
+  }
+
   final Future<ActivationSession> Function() _sessionProvider;
   final http.Client _connectivityClient;
   final bool _ownsConnectivityClient;
@@ -337,6 +412,7 @@ class ControllingEngine {
     if (!_active ||
         _disposed ||
         _recordSyncInProgress ||
+        _backgroundRun != null ||
         _cycle != null ||
         _retry?.isActive == true ||
         _pending.isEmpty) {
@@ -348,11 +424,67 @@ class ControllingEngine {
     });
   }
 
+  bool get canPreviewRecordRepair => _business.replica is HttpBusinessReplica;
+
+  Future<T> _withRecordRepair<T>(Future<T> Function() work) async {
+    await _backgroundRun;
+    if (!_active || _disposed || _recordSyncInProgress || !canPreviewRecordRepair) {
+      throw StateError('Record repair is unavailable');
+    }
+    _recordSyncInProgress = true;
+    final generation = _generation;
+    try {
+      await _cycle;
+      if (!_active || _disposed || generation != _generation) {
+        throw StateError('Record repair is paused');
+      }
+      return await work();
+    } finally {
+      _recordSyncInProgress = false;
+      _startDrain();
+    }
+  }
+
+  Future<({Object? hosting, Object device, Future<String> Function() apply})>
+      previewRecordRepair(
+    String domain,
+    String uid,
+    Future<Object> Function(Transaction) capture,
+  ) => _withRecordRepair(() async {
+    await infrastructure.checkCompatibility(negotiation: true);
+    final replica = _business.replica;
+    final epoch = infrastructure.serverEpoch;
+    if (replica is! HttpBusinessReplica || epoch == null ||
+        !infrastructure.businessWrites ||
+        infrastructure.serverInstallation != replica.installation ||
+        infrastructure.serverFilter != replica.filterVersion ||
+        !infrastructure.serverDomains.contains(domain)) {
+      throw StateError('Hosting repair is unavailable for this record');
+    }
+    replica.adoptEpoch(epoch);
+    return _business.previewRecordRepair(
+      domain: domain,
+      uid: uid,
+      capture: capture,
+      runApply: (apply) async {
+        try {
+          return await _withRecordRepair(apply);
+        } on BackendHttpError catch (error) {
+          if (error.status == 409 || error.status == 403) {
+            return error.message ?? 'Hosting declined the repair. Open a fresh preview.';
+          }
+          rethrow;
+        }
+      },
+    );
+  });
+
   Future<String> syncRecord(
     String domain,
     String uid,
     Future<Object> Function(Transaction) capture,
   ) async {
+    await _backgroundRun;
     if (!_active || _disposed) return 'Sync is paused. Open the app and retry.';
     if (_recordSyncInProgress)
       return 'Another record is being checked. Try again shortly.';
@@ -405,7 +537,9 @@ class ControllingEngine {
     } on BackendHttpError catch (error) {
       final msg = switch (error.status) {
         404 => 'Hosting record check is unavailable. Your data is saved.',
-        409 => 'Hosting could not apply this record. Your data is saved and needs review.',
+        409 => error.message != null && error.message!.isNotEmpty
+            ? 'Hosting could not apply this record: ${error.message}'
+            : 'Hosting could not apply this record. Your data is saved and needs review.',
         _ =>
           'Hosting sync is unavailable (${error.status}). Your data is saved.',
       };
@@ -413,8 +547,14 @@ class ControllingEngine {
         'aggregate_kind': domain,
         'aggregate_uid': uid,
         'status': 'http_${error.status}',
-        'reason': 'http_${error.status}',
-        'message': '$msg ($error)',
+        'reason': error.code ?? 'http_${error.status}',
+        'message': msg,
+        'diff': {
+          'http_status': error.status,
+          if (error.code != null) 'server_code': error.code,
+          if (error.message != null) 'server_message': error.message,
+          if (error.requestId != null) 'request_id': error.requestId,
+        },
       };
       return msg;
     } on TimeoutException {
@@ -529,7 +669,9 @@ class ControllingEngine {
                 ? 'authentication_required'
                 : 'session_refresh_unavailable'
           : error is BackendHttpError
-          ? 'http_' + error.status.toString()
+          ? (error.message != null && error.message!.isNotEmpty
+                ? 'http_${error.status}: ${error.message}'
+                : 'http_${error.status}')
           : error is SocketException ||
                 error is http.ClientException ||
                 error is HttpException ||
@@ -816,6 +958,7 @@ class ControllingEngine {
   }
 
   void pause() {
+    _scheduleAndroidSync();
     _active = false;
     notifications?.pause();
     _generation++;
@@ -832,6 +975,11 @@ class ControllingEngine {
     _disposed = true;
     MediaSyncService.instance.detachSessionProvider(_sessionProvider);
     pause();
+    cancelBackgroundSync();
+    await _backgroundRun;
+    if (Platform.isAndroid && androidBackgroundJobs) {
+      _backgroundChannel.setMethodCallHandler(null);
+    }
     _system.dispose();
     infrastructure.dispose();
     await _subscription.cancel();

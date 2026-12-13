@@ -135,7 +135,7 @@ class BackendTransport {
       received.addAll(chunk);
     }
     if (response.statusCode < 200 || response.statusCode >= 300) {
-      throw BackendHttpError(response.statusCode);
+      throw BackendHttpError.fromResponse(response.statusCode, received);
     }
     final envelope = jsonDecode(utf8.decode(received));
     if (envelope is! Map ||
@@ -151,8 +151,47 @@ class BackendTransport {
   }
 }
 class BackendHttpError implements Exception {
-  const BackendHttpError(this.status);
+  const BackendHttpError(
+    this.status, {
+    this.code,
+    this.message,
+    this.requestId,
+  });
   final int status;
+  final String? code;
+  final String? message;
+  final String? requestId;
+
+  factory BackendHttpError.fromResponse(int status, List<int> bytes) {
+    // Keep only the API's structured safe error, never raw HTML or response data.
+    try {
+      final body = jsonDecode(utf8.decode(bytes));
+      if (body is Map && body['success'] == false && body['error'] is Map) {
+        final error = body['error'] as Map;
+        final code = error['code'];
+        if (code is String &&
+            RegExp(r'^[A-Z][A-Z0-9_]{0,79}$').hasMatch(code)) {
+          final message = error['message'];
+          final requestId = body['request_id'];
+          return BackendHttpError(
+            status,
+            code: code,
+            message: message is String && message.length <= 500
+                ? message
+                : null,
+            requestId:
+                requestId is String &&
+                    RegExp(r'^[a-zA-Z0-9_-]{1,128}$').hasMatch(requestId)
+                ? requestId
+                : null,
+          );
+        }
+      }
+    } on FormatException {
+      // Provider/WAF replies can be non-JSON; retain the HTTP status in that case.
+    }
+    return BackendHttpError(status);
+  }
 }
 
 enum ApiReadiness { unknown, ready, unavailable }

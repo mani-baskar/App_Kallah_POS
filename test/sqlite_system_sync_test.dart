@@ -24,6 +24,7 @@ import 'package:app_kallah_pos/features/administration/license_devices_page.dart
 import 'package:app_kallah_pos/ui_kit/ui_kit.dart';
 import 'package:cryptography/cryptography.dart' show Sha256, Ed25519;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show PlatformException;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -404,6 +405,8 @@ void main() {
                 context: context,
                 builder: (_) => RecordSyncButton(
                   sync: () async => 'Verified with hosting',
+                  onSendError: (_) async => throw StateError('Should not report'),
+                  previewRepair: () async => throw StateError('Should not preview'),
                 ),
               ),
               child: const Text('Open bill'),
@@ -417,9 +420,122 @@ void main() {
     await tester.tap(find.text('Sync this record'));
     await tester.pumpAndSettle();
     expect(find.widgetWithText(AlertDialog, 'Verified with hosting'), findsOneWidget);
+    expect(find.text('Insert this row'), findsNothing);
+    expect(find.text('Send Error'), findsNothing);
     await tester.tap(find.text('Close'));
     await tester.pumpAndSettle();
     expect(find.text('Sync this record'), findsOneWidget);
+  });
+
+  testWidgets('Record sync issues offer preview and require Force Insert', (tester) async {
+    var applied = 0;
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: RecordSyncButton(
+      sync: () async => 'Saved bill needs review',
+      onSendError: (_) async => 'Error report sent',
+      previewRepair: () async => (
+        hosting: {'Status': 'Draft'}, device: {'Status': 'Posted'},
+        apply: () async {
+          applied++;
+          return 'Verified with hosting';
+        },
+      ),
+    ))));
+    await tester.tap(find.text('Sync this record'));
+    await tester.pumpAndSettle();
+    expect(find.text('Send Error'), findsOneWidget);
+    expect(tester.getTopLeft(find.text('Insert this row')).dx,
+        lessThan(tester.getTopLeft(find.text('Send Error')).dx));
+    await tester.tap(find.text('Insert this row'));
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(find.text('Hosting')).dy,
+        lessThan(tester.getTopLeft(find.text('This device')).dy));
+    expect(find.text('Status  Draft'), findsOneWidget);
+    expect(find.text('Status  Posted'), findsOneWidget);
+    expect(applied, 0);
+    await tester.tap(find.text('Force Insert'));
+    await tester.pumpAndSettle();
+    expect(applied, 1);
+    expect(find.text('Verified with hosting'), findsOneWidget);
+    expect(find.text('Insert this row'), findsNothing);
+    expect(find.text('Send Error'), findsNothing);
+    expect(find.text('Close'), findsOneWidget);
+  });
+
+  test('Background pending bills survive offline lock and retry with one matching receipt', () async {
+    SharedPreferencesAsyncPlatform.instance = InMemorySharedPreferencesAsync.empty();
+    final folder = Directory.systemTemp.createTempSync('kallah_background_bills_');
+    final database = await _createDatabase(folder);
+    final db = await database.open();
+    final branch = (await db.query('org_branches')).single['branch_id'] as int;
+    Future<void> queue(int seq, {String installation = 'installation'}) async {
+      await db.insert('syn_replica_commands', {
+        'branch_id': branch, 'record_uid': 'background-$seq',
+        'installation_uid': installation, 'local_seq': seq,
+        'aggregate_kind': 'sales_document', 'aggregate_uid': 'bill-$seq',
+        'base_revision': 0, 'actor_uid': '101', 'policy_revision': 'policy',
+        'function_key': 'sales.billing.post_bill', 'command_body': '{}',
+        'request_hash': KallahCrypto.sha256Hex(utf8.encode('{}')),
+        'state': 'PENDING', 'modified_at_ms': seq,
+      });
+    }
+    await queue(1);
+    final session = ActivationSession(username: 'fixture', licenseKey: 'fixture',
+      deviceKey: 'fixture', databaseKey: 'fixture', tenantUid: 'test-tenant',
+      branchUid: 'test-branch', deviceUid: '42', accessToken: 'fixture',
+      expiresAt: DateTime.now().add(const Duration(days: 1)));
+    final replica = _SalesReceiptReplica()..lostReceipt = false;
+    var online = false;
+    final client = MockClient((_) async {
+      if (!online) throw const SocketException('offline fixture');
+      return http.Response(jsonEncode({'success': true, 'data': {
+        'contract_version': 2, 'schema_min': 7, 'schema_max': DatabaseTables.version,
+        'tenant_id': 'test-tenant', 'branch_id': 'test-branch', 'device_id': '42',
+        'installation_uid': 'installation', 'epoch': 'epoch-1', 'filter_version': 1,
+        'domains': ['sales_document'], 'business_writes': true,
+      }}), 200);
+    });
+    final controller = ControllingEngine(database: database, initialSession: session,
+      sessionProvider: () async => session, provider: AppDataProvider()..bindDatabase(database),
+      onState: (_, __) {}, onCatalogChanged: () async {}, onSessionRejected: () => fail('No reactivation'),
+      replica: replica, client: client, androidBackgroundJobs: false);
+    addTearDown(() async { await controller.dispose(); client.close(); await database.close(); folder.deleteSync(recursive: true); });
+    controller.pause();
+    expect(await controller.syncPendingInBackground(), isFalse);
+    expect((await db.query('syn_replica_commands')).single['state'], 'PENDING');
+    expect(replica.sent, isEmpty);
+
+    online = true;
+    final receipt = Completer<void>();
+    replica.beforeReceipt = () => receipt.future;
+    final first = controller.syncPendingInBackground();
+    final overlapping = controller.syncPendingInBackground();
+    expect(identical(first, overlapping), isTrue);
+    for (var i = 0; i < 100 && replica.sent.isEmpty; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+    controller.pause(); // A screen lock is not cancellation of the Android job.
+    receipt.complete();
+    expect(await first, isTrue);
+    expect(await overlapping, isTrue);
+    expect(replica.sent, ['background-1']);
+    expect((await db.query('syn_replica_commands')).single['state'], 'APPLIED');
+    expect(replica.pulls, isEmpty); // No page/media polling during a background pass.
+
+    // OS cancellation after server commit retains the original command for replay.
+    await queue(2);
+    replica.beforeReceipt = () async { controller.cancelBackgroundSync(); };
+    expect(await controller.syncPendingInBackground(), isFalse);
+    expect((await db.query('syn_replica_commands', where: 'record_uid=?', whereArgs: ['background-2'])).single['state'], 'PENDING');
+    replica.beforeReceipt = null;
+    expect(await controller.syncPendingInBackground(), isTrue);
+    expect(replica.sent.where((id) => id == 'background-2'), hasLength(2));
+    expect((await db.query('syn_replica_commands', where: 'record_uid=?', whereArgs: ['background-2'])).single['state'], 'APPLIED');
+
+    // Another installation's queue is never pushed or falsely marked complete.
+    await queue(3, installation: 'another-installation');
+    expect(await controller.syncPendingInBackground(), isFalse);
+    expect(replica.sent, isNot(contains('background-3')));
+    expect((await db.query('syn_replica_commands', where: 'record_uid=?', whereArgs: ['background-3'])).single['state'], 'PENDING');
   });
 
   test('Targeted outbox push leaves other records queued', () async {
@@ -1672,6 +1788,67 @@ void main() {
   );
 
   test(
+    'Backend conflict diagnostics retain safe API fields without raw replies',
+    () async {
+      final session = ActivationSession(
+        username: 'fixture',
+        licenseKey: 'fixture',
+        deviceKey: 'fixture',
+        databaseKey: 'fixture',
+        tenantUid: 'tenant',
+        branchUid: 'branch',
+        deviceUid: '42',
+        accessToken: 'fixture',
+        expiresAt: DateTime.now().add(const Duration(days: 1)),
+      );
+      final transport = BackendTransport(
+        client: MockClient(
+          (_) async => http.Response(
+            jsonEncode({
+              'success': false,
+              'error': {
+                'code': 'SYNC_V2_CANONICAL_PROJECTION_REQUIRED',
+                'message': 'Missing product identity',
+                'details': {'private': 'omit'},
+              },
+              'request_id': 'req-123',
+              'data': {'private': 'omit'},
+            }),
+            409,
+          ),
+        ),
+      );
+      addTearDown(transport.close);
+      await expectLater(
+        transport.exchange(session, 'POST', '/api/v1/sync/v2/commands'),
+        throwsA(
+          isA<BackendHttpError>()
+              .having((e) => e.status, 'status', 409)
+              .having(
+                (e) => e.code,
+                'code',
+                'SYNC_V2_CANONICAL_PROJECTION_REQUIRED',
+              )
+              .having((e) => e.message, 'message', 'Missing product identity')
+              .having((e) => e.requestId, 'request ID', 'req-123'),
+        ),
+      );
+      for (final body in [
+        '<html>provider error</html>',
+        '{}',
+        '{"success":false,"error":{"code":"invalid code","message":"omit"}}',
+        '{"success":true,"error":{"code":"BAD","message":"omit"}}',
+      ]) {
+        final error = BackendHttpError.fromResponse(409, utf8.encode(body));
+        expect(error.status, 409);
+        expect(error.code, isNull);
+        expect(error.message, isNull);
+        expect(error.requestId, isNull);
+      }
+    },
+  );
+
+  test(
     'Backend transport stops repeated auth rejection and rejects changed scope',
     () async {
       final session = ActivationSession(
@@ -2900,7 +3077,12 @@ void main() {
     final folder = await Directory.systemTemp.createTemp('kallah_r2_update_');
     final db = await _createDatabase(folder);
     const fakeApkBytes = <int>[0x50, 0x4B, 0x03, 0x04, 0xAA, 0xBB, 0xCC, 0xDD];
-    final fakeSha256 = 'a' * 64;
+    final digest = await Sha256().hash(fakeApkBytes);
+    final fakeSha256 = digest.bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+    var downloadCount = 0, installCount = 0;
+    var downloadedBytes = fakeApkBytes;
+    var reportedHash = fakeSha256;
+    var failInstaller = false;
     String? installedApkPath;
     String? installedSha256;
 
@@ -2917,7 +3099,7 @@ void main() {
               'version_code': 3,
               'force_update': false,
               'release_notes': 'KALLAH POS 1.0 (build 3) bug fixes',
-              'sha256': fakeSha256,
+              'sha256': reportedHash,
               'file_size_bytes': fakeApkBytes.length,
               'download_url':
                   'https://r2.example.invalid/kallah-pos-v1.0.0-b3.apk',
@@ -2929,8 +3111,9 @@ void main() {
         );
       }
       if (request.url.host == 'r2.example.invalid') {
+        downloadCount++;
         return http.Response.bytes(
-          fakeApkBytes,
+          downloadedBytes,
           200,
           headers: {'content-length': '${fakeApkBytes.length}'},
         );
@@ -2971,7 +3154,7 @@ void main() {
       accessToken: 'test-token',
     );
     List<SystemNotice> currentNotices = const [];
-    final worker = SystemSyncEngine(
+    SystemSyncEngine makeWorker({int installedBuild = 2}) => SystemSyncEngine(
       database: db,
       initialSession: session,
       sessionProvider: () async => session,
@@ -2981,15 +3164,19 @@ void main() {
       onSessionRejected: () {},
       client: mockClient,
       tempDirectoryProvider: () async => folder,
+      updateDirectoryProvider: () async => folder,
       installedVersionOverride: '1.0.0',
-      installedBuildNumberOverride: 2,
+      installedBuildNumberOverride: installedBuild,
       platformOverride: TargetPlatform.android,
       apkInstaller: (apkPath, expectedSha256) async {
+        installCount++;
+        if (failInstaller) throw PlatformException(code: 'INSTALLER_OPEN_FAILED');
         installedApkPath = apkPath;
         installedSha256 = expectedSha256;
       },
     );
 
+    final worker = makeWorker();
     try {
       worker.activate();
       await worker.syncNow();
@@ -3006,6 +3193,60 @@ void main() {
       expect(installedSha256, fakeSha256);
       expect(installedApkPath, isNotNull);
       expect(File(installedApkPath!).readAsBytesSync(), fakeApkBytes);
+
+      expect(downloadCount, 1);
+      // Cancelling/backing out of Android installer keeps the verified APK.
+      expect(await worker.installUpdate(notice), isTrue);
+      expect(downloadCount, 1);
+      expect(installCount, 2);
+      failInstaller = true;
+      expect(await worker.installUpdate(notice), isFalse);
+      expect(downloadCount, 1);
+      failInstaller = false;
+
+      // A fresh engine/process uses the same verified private download.
+      final restarted = makeWorker();
+      try {
+        expect(await restarted.installUpdate(notice), isTrue);
+        expect(downloadCount, 1);
+      } finally { restarted.dispose(); }
+
+      // Corrupt local files are replaced; bad/partial downloads never get installed.
+      await File(installedApkPath!).writeAsBytes([1, 2]);
+      expect(await worker.installUpdate(notice), isTrue);
+      expect(downloadCount, 2);
+      final beforeBadInstall = installCount;
+      reportedHash = 'f' * 64;
+      expect(await worker.installUpdate(notice), isFalse);
+      expect(worker.updateError, contains('checksum mismatch'));
+      expect(installCount, beforeBadInstall);
+      reportedHash = fakeSha256;
+      await File(installedApkPath!).delete();
+      downloadedBytes = [1, 2];
+      expect(await worker.installUpdate(notice), isFalse);
+      expect(installCount, beforeBadInstall);
+      expect(await File('${installedApkPath!}.part').exists(), isFalse);
+      downloadedBytes = fakeApkBytes;
+      expect(await worker.installUpdate(notice), isTrue);
+
+      // Only installed/older owned APKs are removed after the installed build is read.
+      final retained = File(installedApkPath!);
+      final future = File(path.join(retained.parent.path, 'kallah-pos-update-b9-$fakeSha256.apk'));
+      await future.writeAsBytes(fakeApkBytes);
+      final share = Directory(path.join(folder.path, 'share_plus'));
+      await share.create();
+      final sharedApk = await retained.copy(path.join(share.path, path.basename(retained.path)));
+      final unrelated = File(path.join(share.path, 'receipt.pdf'));
+      await unrelated.writeAsString('keep');
+      final updated = makeWorker(installedBuild: 3);
+      try {
+        updated.activate();
+        await updated.checkAppUpdateNow();
+        expect(await retained.exists(), isFalse);
+        expect(await sharedApk.exists(), isFalse);
+        expect(await future.exists(), isTrue);
+        expect(await unrelated.exists(), isTrue);
+      } finally { updated.dispose(); }
 
       await worker.dismissAll();
       expect(currentNotices, isEmpty);
@@ -3719,7 +3960,7 @@ void main() {
       expect(kallahTemp.existsSync(), isFalse);
       expect(unrelated.existsSync(), isTrue);
 
-      // 7. Non-owner / secondary device (device #43, MANAGER #102) MUST be blocked from Owner device actions
+      // 7. Secondary device with granted admin permissions is allowed (no hardcoded role block)
       final managerDb = AppDatabase(
         databaseFactory: databaseFactoryFfiNoIsolate,
         databasePath: database.databasePath,
@@ -3733,18 +3974,15 @@ void main() {
         final mgrService = AdministrationService(managerDb);
         final mgrPolicy = await mgrService.loadPolicy();
         expect(mgrPolicy.actor.roleCode, 'MANAGER');
-        expect(mgrPolicy.actor.isOwnerDevice, isFalse);
-        await expectLater(
-          () => mgrService.requestPrepareStaffDevice(
-            deviceLabel: 'Unauthorized Device',
-            platform: 'android',
-            staffUserId: 102,
-            roleCode: 'EMPLOYEE',
-            allowedModules: const ['sales'],
-            reason: 'Manager cannot prepare devices',
-          ),
-          throwsA(isA<AdminAccessDeniedException>()),
+        final mgrEnrollUid = await mgrService.requestPrepareStaffDevice(
+          deviceLabel: 'Permitted Device',
+          platform: 'android',
+          staffUserId: 102,
+          roleCode: 'EMPLOYEE',
+          allowedModules: const ['sales'],
+          reason: 'Admin-granted manager can prepare devices',
         );
+        expect(mgrEnrollUid, startsWith('devenroll:'));
       } finally {
         await managerDb.close();
       }
