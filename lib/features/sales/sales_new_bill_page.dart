@@ -1079,7 +1079,7 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
 
   Future<void> _editCustomerPrice(_CartLine line) async {
     if (_busy || _restoring) return;
-    if (_customerId == null || _quickNewCustomer) {
+    if (_customerId == null) {
       _notice('Select an existing saved customer to edit their unit price.');
       return;
     }
