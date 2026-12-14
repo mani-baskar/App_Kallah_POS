@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:developer' as developer;
 
 import 'package:sqflite_common/sqlite_api.dart';
 
@@ -2237,8 +2238,18 @@ class BusinessTransactionEngine {
             } on ReplicaHold catch (error) {
               held[change.domain] = error.reason;
               deferred.add(change);
-            } on StateError {
-              held[change.domain] = 'dependency_or_fact_conflict';
+            } on StateError catch (error) {
+              final detail = error.message.trim();
+              developer.log(
+                'Snapshot hold [${change.domain} ${change.aggregateUid}]: $detail',
+                name: 'Kallah.SyncEngine',
+              );
+              final shortDetail = detail.length > 80
+                  ? detail.substring(0, 80)
+                  : detail;
+              held[change.domain] = shortDetail.isEmpty
+                  ? 'dependency_or_fact_conflict'
+                  : 'dependency_or_fact_conflict($shortDetail)';
               deferred.add(change);
             }
           }
@@ -5071,8 +5082,20 @@ abstract final class ModuleDomainAdapter {
               (row['record_version'] as int) - 1,
             ],
           );
-    if (evidence.isEmpty)
+    if (evidence.isEmpty) {
+      // If the source sale was subsequently voided, skip re-applying its old
+      // customer price override during snapshot recovery instead of failing
+      // the whole sales_document snapshot.
+      final voidedSource = await txn.query(
+        'pos_sales',
+        columns: ['sale_uid'],
+        where: "branch_id=? AND sale_uid=? AND status='VOID'",
+        whereArgs: [branch, row['source_sale_uid']],
+        limit: 1,
+      );
+      if (voidedSource.isNotEmpty) return;
       throw StateError('Customer price has no matching posted customer sale.');
+    }
     if (existing.isNotEmpty) {
       final prior = existing.single;
       if ((prior['record_version'] as int) > (row['record_version'] as int))
@@ -5888,6 +5911,16 @@ abstract final class ModuleDomainAdapter {
       }
     }
 
+    // A sales_document graph only embeds fin_cash_sessions as a parent FK
+    // context for fin_payments; cash_register owns drawer lifecycle updates.
+    // Never overwrite or reject an already-existing (especially CLOSED) local
+    // cash session when replaying a sales_document snapshot/change.
+    if (change.domain == 'sales_document' &&
+        table == 'fin_cash_sessions' &&
+        existing.isNotEmpty) {
+      return;
+    }
+
     // Immutability & tombstone protection for posted / ledger / confirmed facts.
     final isAppendOnlyLedger =
         table == 'fin_cash_entries' ||
@@ -5951,26 +5984,42 @@ abstract final class ModuleDomainAdapter {
       // synced inside a sales_document graph.
       final allowedMutableKeys =
           change.domain == 'sales_document' && table == 'pos_sales'
-          ? const {'discount_paise', 'total_paise', 'status'}
+          ? const {'discount_paise', 'total_paise', 'status', 'notes'}
           : change.domain == 'sales_document' && table == 'fin_payments'
-          ? const {'amount_paise', 'payment_status'}
+          ? const {'amount_paise', 'payment_status', 'reference_code'}
           : const <String>{};
+      bool sameFactValue(String key, Object? incoming, Object? current) {
+        if (incoming == current) return true;
+        // MySQL DATETIME truncates sub-second milliseconds to .000 when
+        // projecting historical timestamps back in snapshots.
+        if (key.endsWith('_at_ms') && incoming is int && current is int) {
+          return (incoming ~/ 1000) == (current ~/ 1000);
+        }
+        if ((key == 'reference_code' || key == 'notes') &&
+            (incoming == null || '$incoming'.trim().isEmpty) &&
+            (current == null || '$current'.trim().isEmpty)) {
+          return true;
+        }
+        return false;
+      }
+
       var hasAllowedAdjustment = false;
       for (final e in row.entries) {
-        if (metaKeys.contains(e.key) || e.value == existing.single[e.key]) {
+        if (metaKeys.contains(e.key) ||
+            sameFactValue(e.key, e.value, existing.single[e.key])) {
           continue;
         }
         if (allowedMutableKeys.contains(e.key)) {
           if (table == 'pos_sales' && e.key == 'status' && e.value != 'VOID') {
             throw StateError(
-              'Posted/ledger $table facts require a compensating event.',
+              'Posted/ledger $table facts require a compensating event (${e.key}).',
             );
           }
           hasAllowedAdjustment = true;
           continue;
         }
         throw StateError(
-          'Posted/ledger $table facts require a compensating event.',
+          'Posted/ledger $table facts require a compensating event (${e.key}).',
         );
       }
       if (!hasAllowedAdjustment) {

@@ -539,4 +539,113 @@ void main() {
       expect(nextRev, 3);
     },
   );
+
+  test(
+    'sales_document snapshot does not fail on locally CLOSED fin_cash_sessions or sub-second timestamp truncation',
+    () async {
+      final (db, branchId, _, dir) = await _openTestDb();
+      addTearDown(() async {
+        await db.close();
+        if (dir.existsSync()) dir.deleteSync(recursive: true);
+      });
+      final raw = await db.open();
+      final userId = (await raw.query('org_users', limit: 1)).single['user_id']
+          as int;
+      final baseSecMs = 1765712345000;
+      final localMs = baseSecMs + 678;
+
+      // Local CLOSED cash session + POSTED cash sale with non-zero milliseconds.
+      await raw.insert('fin_cash_sessions', {
+        'cash_session_uid': 'sess-closed-1',
+        'branch_id': branchId,
+        'drawer_code': 'SA0001',
+        'opened_by_user_id': userId,
+        'closed_by_user_id': userId,
+        'opening_paise': 200000,
+        'closing_paise': 250000,
+        'status': 'CLOSED',
+        'opened_at_ms': localMs - 60000,
+        'closed_at_ms': localMs,
+        'last_updated': localMs,
+        'sync_status': 'SYNCED',
+      });
+      await raw.insert('pos_sales', {
+        'sale_uid': 'sale-closed-drawer-1',
+        'branch_id': branchId,
+        'sale_no': 'BA0099',
+        'status': 'POSTED',
+        'sub_total_paise': 5000,
+        'discount_paise': 0,
+        'tax_paise': 0,
+        'total_paise': 5000,
+        'created_at_ms': localMs,
+        'last_updated': localMs,
+        'sync_status': 'SYNCED',
+      });
+      await raw.delete('syn_queue');
+
+      // Hosting snapshot replays the historical sales_document with OPEN drawer
+      // context and MySQL-truncated (.000) timestamps.
+      await raw.transaction((txn) async {
+        await ModuleDomainAdapter.apply(txn, branchId, (
+          domain: 'sales_document',
+          aggregateUid: 'sale-closed-drawer-1',
+          revision: 1,
+          baseRevision: 0,
+          sequence: 50,
+          branchUid: '11',
+          tenantUid: '7',
+          aggregate: {
+            'canonical_graph': {
+              'version': 1,
+              'rows': [
+                {
+                  'table': 'fin_cash_sessions',
+                  'uid_col': 'cash_session_uid',
+                  'uid_val': 'sess-closed-1',
+                  'deleted': false,
+                  'row': {
+                    'cash_session_uid': 'sess-closed-1',
+                    'drawer_code': 'SA0001',
+                    'opened_by_user_uid': 'system:user:7:$userId',
+                    'closed_by_user_uid': null,
+                    'opening_paise': 200000,
+                    'closing_paise': null,
+                    'status': 'OPEN',
+                    'opened_at_ms': baseSecMs - 60000,
+                    'closed_at_ms': null,
+                  },
+                },
+                {
+                  'table': 'pos_sales',
+                  'uid_col': 'sale_uid',
+                  'uid_val': 'sale-closed-drawer-1',
+                  'deleted': false,
+                  'row': {
+                    'sale_uid': 'sale-closed-drawer-1',
+                    'sale_no': 'BA0099',
+                    'status': 'POSTED',
+                    'sub_total_paise': 5000,
+                    'discount_paise': 0,
+                    'tax_paise': 0,
+                    'total_paise': 5000,
+                    'created_at_ms': baseSecMs,
+                  },
+                },
+              ],
+            },
+          },
+        ));
+      });
+
+      // Local CLOSED cash session must remain CLOSED and intact.
+      final sessionAfter = (await raw.query(
+        'fin_cash_sessions',
+        where: 'cash_session_uid=?',
+        whereArgs: ['sess-closed-1'],
+      )).single;
+      expect(sessionAfter['status'], 'CLOSED');
+      expect(sessionAfter['closing_paise'], 250000);
+    },
+  );
 }
