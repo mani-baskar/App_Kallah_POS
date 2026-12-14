@@ -2509,9 +2509,12 @@ class AdministrationService {
     await database.transaction((txn) async {
       final branchId = await _activeBranchId(txn);
       final bUid = database.branchUid!;
-      final aggUid = 'setting:$bUid:$settingCode';
+      final aggUid = 'bset:$bUid:$settingCode';
+      final legacyAggUid = 'setting:$bUid:$settingCode';
       final installation =
-          engine.infrastructure.serverInstallation ?? 'offline-settings';
+          engine.replicaInstallationUid ??
+          engine.infrastructure.serverInstallation;
+      if (installation == null || installation.isEmpty) return;
       final actor = database.userId?.toString() ?? 'owner';
       final lease = await txn.query(
         'sys_policy_leases',
@@ -2524,6 +2527,12 @@ class AdministrationService {
       final policyRev = lease.isEmpty
           ? 'offline-settings'
           : (lease.single['policy_revision']?.toString() ?? 'offline-settings');
+      await _seedCanonicalBranchSettingRevision(
+        txn,
+        branchId: branchId,
+        canonicalUid: aggUid,
+        legacyUid: legacyAggUid,
+      );
       final baseRev = await BusinessTransactionEngine.nextCommandRevision(
         txn,
         branch: branchId,
@@ -4709,7 +4718,8 @@ class AdministrationService {
           'Branch sync is not ready. Your design has not been saved.',
         );
       }
-      final aggregate = 'setting:$branch:$_receiptTemplateKey';
+      final aggregate = 'bset:$branch:$_receiptTemplateKey';
+      final legacyAggregate = 'setting:$branch:$_receiptTemplateKey';
       final leases = await txn.query(
         'sys_policy_leases',
         columns: ['policy_revision'],
@@ -4717,6 +4727,12 @@ class AdministrationService {
         whereArgs: [branchId, installation, '${database.userId}'],
         orderBy: 'issued_ms DESC',
         limit: 1,
+      );
+      await _seedCanonicalBranchSettingRevision(
+        txn,
+        branchId: branchId,
+        canonicalUid: aggregate,
+        legacyUid: legacyAggregate,
       );
       final revision = await BusinessTransactionEngine.nextCommandRevision(
         txn,
@@ -4747,13 +4763,43 @@ class AdministrationService {
             (await loadPolicy(target)).requireFunction(
               function,
               write: true,
-              requireManagerOrOwner: true,
+              requireManagerOrOwner: false,
             );
           },
           onWrite: (target, _) => write(target),
         ),
       );
     });
+  }
+
+  /// Ensures `syn_replica_identity` carries the highest known server revision
+  /// under the canonical `bset:<branchUid>:<settingCode>` UID if a prior build
+  /// recorded the revision under the legacy `setting:<branchUid>:<settingCode>` UID.
+  Future<void> _seedCanonicalBranchSettingRevision(
+    Transaction txn, {
+    required int branchId,
+    required String canonicalUid,
+    required String legacyUid,
+  }) async {
+    final legacy = await txn.query(
+      'syn_replica_identity',
+      columns: ['server_revision'],
+      where: "branch_id=? AND entity_kind='branch_settings' AND entity_uid=?",
+      whereArgs: [branchId, legacyUid],
+      limit: 1,
+    );
+    final legacyRev = legacy.firstOrNull?['server_revision'] as int? ?? 0;
+    if (legacyRev <= 0) return;
+    final now = DateTime.now().toUtc().millisecondsSinceEpoch;
+    await txn.rawInsert(
+      'INSERT INTO syn_replica_identity '
+      '(branch_id,record_uid,entity_kind,entity_uid,server_revision,modified_at_ms) '
+      "VALUES (?,lower(hex(randomblob(16))),'branch_settings',?,?,?) "
+      'ON CONFLICT(branch_id,entity_kind,entity_uid) '
+      'DO UPDATE SET server_revision=max(server_revision,excluded.server_revision), '
+      'modified_at_ms=excluded.modified_at_ms',
+      [branchId, canonicalUid, legacyRev, now],
+    );
   }
 
   Future<void> saveBusinessSettings(
@@ -4782,7 +4828,7 @@ class AdministrationService {
       policy.requireFunction(
         functionKey,
         write: true,
-        requireManagerOrOwner: !isDeviceLocal,
+        requireManagerOrOwner: false,
       );
       final branchId = await _activeBranchId(txn);
       final bUid = database.branchUid!;
@@ -4983,7 +5029,7 @@ class AdministrationService {
       policy.requireFunction(
         AdminFunctionKeys.businessSettingsValidation,
         write: true,
-        requireManagerOrOwner: true,
+        requireManagerOrOwner: false,
       );
       final branchId = await _activeBranchId(txn);
       final bUid = database.branchUid!;

@@ -495,6 +495,48 @@ void main() {
       )).single;
       final forcedBody = jsonDecode('${forcedRow['command_body']}') as Map;
       expect(forcedBody['force_overwrite'], isTrue);
+      expect(
+        forcedRow['aggregate_uid'],
+        'bset:11:admin.business.tax_defaults',
+      );
+    },
+  );
+
+  test(
+    'BranchSettingsDomainAdapter mirrors canonical bset identity for legacy aggregate UIDs',
+    () async {
+      final (db, branchId, _, dir) = await _openTestDb();
+      addTearDown(() async {
+        await db.close();
+        if (dir.existsSync()) dir.deleteSync(recursive: true);
+      });
+      final raw = await db.open();
+      await raw.transaction((txn) async {
+        await BranchSettingsDomainAdapter.applyChange(txn, branchId, (
+          domain: 'branch_settings',
+          aggregateUid: 'legacy-uuid-receipt-1',
+          revision: 3,
+          baseRevision: 2,
+          sequence: 10,
+          branchUid: '11',
+          tenantUid: '7',
+          aggregate: const {
+            'setting_code': 'admin.business.receipt_template',
+            'owner_scope': 'BRANCH',
+            'config_version': 3,
+            'value': {'header_note': 'KPS'},
+            'deleted': false,
+          },
+        ));
+      });
+      final nextRev = await BusinessTransactionEngine.nextCommandRevision(
+        raw,
+        branch: branchId,
+        installation: 'inst-a',
+        domain: 'branch_settings',
+        aggregate: 'bset:11:admin.business.receipt_template',
+      );
+      expect(nextRev, 3);
     },
   );
 }
