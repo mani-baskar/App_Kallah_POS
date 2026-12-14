@@ -406,4 +406,95 @@ void main() {
       expect(pulled.single['sale_no'], 'BB0001');
     },
   );
+
+  test(
+    'Conflict resolution: Use Hosting discards conflicted setting & Force Sync Mine requeues with force_overwrite',
+    () async {
+      final (db, branchId, session, dir) = await _openTestDb();
+      addTearDown(() async {
+        await db.close();
+        if (dir.existsSync()) dir.deleteSync(recursive: true);
+      });
+      final raw = await db.open();
+      final now = DateTime.now().toUtc().millisecondsSinceEpoch;
+      final body1 = jsonEncode({
+        'action': 'upsert',
+        'setting_code': 'admin.business.receipt_template',
+        'value': {'header': 'Moto'},
+      });
+      final body2 = jsonEncode({
+        'action': 'upsert',
+        'setting_code': 'admin.business.tax_defaults',
+        'value': {'gst': true},
+      });
+      await raw.insert('syn_replica_commands', {
+        'branch_id': branchId,
+        'record_uid': 'op-conf-1',
+        'installation_uid': 'inst-test-1',
+        'local_seq': 1,
+        'aggregate_kind': 'branch_settings',
+        'aggregate_uid': 'bset:11:admin.business.receipt_template',
+        'base_revision': 0,
+        'actor_uid': '31',
+        'policy_revision': 'pol-1',
+        'function_key': 'admin.manage',
+        'command_body': body1,
+        'request_hash': sha256.convert(utf8.encode(body1)).toString(),
+        'state': 'CONFLICT',
+        'record_version': 1,
+        'modified_at_ms': now,
+      });
+      await raw.insert('syn_replica_commands', {
+        'branch_id': branchId,
+        'record_uid': 'op-conf-2',
+        'installation_uid': 'inst-test-1',
+        'local_seq': 2,
+        'aggregate_kind': 'branch_settings',
+        'aggregate_uid': 'bset:11:admin.business.tax_defaults',
+        'base_revision': 0,
+        'actor_uid': '31',
+        'policy_revision': 'pol-1',
+        'function_key': 'admin.manage',
+        'command_body': body2,
+        'request_hash': sha256.convert(utf8.encode(body2)).toString(),
+        'state': 'CONFLICT',
+        'record_version': 1,
+        'modified_at_ms': now,
+      });
+
+      final engine = BusinessTransactionEngine(
+        db,
+        () async => session,
+        replica: _StubReplica(
+          (cmd) async => (
+            operation: '${cmd['record_uid']}',
+            hash: '${cmd['request_hash']}',
+            status: 'APPLIED',
+          ),
+        ),
+      );
+
+      final items = await engine.inspectOutboxItems();
+      expect(items.length, 2);
+      expect(items.every((i) => i.canForceSync && i.canUseHosting), isTrue);
+
+      // 1. Use Hosting discards op-conf-1 cleanly (soft-delete).
+      expect(await engine.resolveConflictUseHosting('op-conf-1'), isTrue);
+      // 2. Force Sync Mine soft-deletes op-conf-2 and creates a fresh PENDING force_overwrite command.
+      expect(await engine.resolveConflictForceSyncMine('op-conf-2'), isTrue);
+
+      final remaining = await engine.inspectOutboxItems();
+      expect(remaining.length, 1);
+      expect(remaining.single.state, 'PENDING');
+      expect(remaining.single.recordUid.startsWith('force-'), isTrue);
+
+      final forcedRow = (await raw.query(
+        'syn_replica_commands',
+        where: 'record_uid=?',
+        whereArgs: [remaining.single.recordUid],
+      )).single;
+      final forcedBody = jsonDecode('${forcedRow['command_body']}') as Map;
+      expect(forcedBody['force_overwrite'], isTrue);
+    },
+  );
 }

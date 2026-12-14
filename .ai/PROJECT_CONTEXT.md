@@ -3393,3 +3393,4 @@ Promoted all DEV feature/fix changes (`8614959`..`ef40985`, 29 files in `lib/`, 
   - Companion API promoted to `Test_v01` (zero SQL migrations required).
   - Eliminates Moto `BA0004`/`BA0005` open-drawer Cash sale 409, eliminates head-of-line outbox blocking & shared cash-session pull blocking, and adds OneDrive-style live Sync Badge, Sync Center sheet, and Notification Drawer alerts.
   - Pending: owner TST API deploy (`bash Scripts/hosting/deploy.sh --tst`), TST Android Combined R2 publish / device install, and live Moto ↔ Emulator bidirectional sync verification.
+  - **Follow-up (2026-12-14):** Promoted Sync Center one-tap conflict resolution (**`Force Sync Mine`** + **`Use Hosting`** + exact conflict reasons) from `Dev_v01` (`resilient_sync_engine_test.dart` **4/4 passed** on `Tst_v01`).
