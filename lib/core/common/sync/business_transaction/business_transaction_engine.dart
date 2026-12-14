@@ -5987,6 +5987,8 @@ abstract final class ModuleDomainAdapter {
           ? const {'discount_paise', 'total_paise', 'status', 'notes'}
           : change.domain == 'sales_document' && table == 'fin_payments'
           ? const {'amount_paise', 'payment_status', 'reference_code'}
+          : change.domain == 'sales_document' && table == 'inv_stock_movements'
+          ? const {'notes'}
           : const <String>{};
       bool sameFactValue(String key, Object? incoming, Object? current) {
         if (incoming == current) return true;
