@@ -91,12 +91,15 @@ flutter {
 // when switching between 3-ABI (apk) and 1-ABI (flutter run) SQLCipher native assets.
 // Keep this intermediate folder in the OS temp directory (NTFS) on Windows.
 if (System.getProperty("os.name").lowercase().contains("windows")) {
-    val tempJniRoot = File(System.getProperty("java.io.tmpdir"), "app_kallah_pos_jni")
+    val tempJniRoot = File(System.getProperty("java.io.tmpdir"), "app_kallah_pos_jni_$releaseChannel")
     afterEvaluate {
         tasks.withType<com.android.build.gradle.tasks.MergeSourceSetFolders>().configureEach {
             if (name.endsWith("JniLibFolders")) {
                 outputDir.set(File(tempJniRoot, name))
             }
+        }
+        tasks.matching { it.name.startsWith("merge") && it.name.endsWith("NativeLibs") }.configureEach {
+            outputs.upToDateWhen { false }
         }
     }
 }
