@@ -646,6 +646,107 @@ void main() {
       )).single;
       expect(sessionAfter['status'], 'CLOSED');
       expect(sessionAfter['closing_paise'], 250000);
+
+      // Descriptive notes difference on inv_stock_movements must not block
+      // sales_document snapshot replay when qty/item/reason match.
+      final existingUnit = await raw.query('mst_units', limit: 1);
+      final unitId = existingUnit.isNotEmpty
+          ? existingUnit.single['unit_id'] as int
+          : await raw.insert('mst_units', {
+              'unit_uid': 'unit-pcs-1',
+              'unit_code': 'PCS',
+              'unit_name': 'Pieces',
+              'last_updated': localMs,
+              'sync_status': 'SYNCED',
+            });
+      final itemId = await raw.insert('mst_items', {
+        'tenant_uid': '7',
+        'item_uid': 'host:item:1',
+        'item_code': 'ITM1',
+        'item_name': 'Item 1',
+        'item_type': 'PRODUCT',
+        'unit_id': unitId,
+        'last_updated': localMs,
+        'sync_status': 'SYNCED',
+      });
+      await raw.insert('mst_branch_items', {
+        'branch_item_uid': 'bi-1',
+        'branch_id': branchId,
+        'item_id': itemId,
+        'last_updated': localMs,
+        'sync_status': 'SYNCED',
+      });
+      final saleId = (await raw.query(
+        'pos_sales',
+        columns: ['sale_id'],
+        where: 'sale_uid=?',
+        whereArgs: ['sale-closed-drawer-1'],
+      )).single['sale_id'] as int;
+      final saleLineId = await raw.insert('pos_sale_lines', {
+        'sale_line_uid': 'line-note-1',
+        'sale_id': saleId,
+        'line_no': 1,
+        'item_id': itemId,
+        'item_name_snapshot': 'Item 1',
+        'unit_code_snapshot': 'PCS',
+        'qty_milli': 1000,
+        'unit_price_paise': 5000,
+        'line_total_paise': 5000,
+        'last_updated': localMs,
+        'sync_status': 'SYNCED',
+      });
+      await raw.insert('inv_stock_movements', {
+        'movement_uid': 'mov-note-1',
+        'branch_id': branchId,
+        'item_id': itemId,
+        'sale_line_id': saleLineId,
+        'reason': 'SALE',
+        'qty_delta_milli': -1000,
+        'notes': null,
+        'movement_at_ms': localMs,
+        'last_updated': localMs,
+        'sync_status': 'SYNCED',
+      });
+      await raw.delete('syn_queue');
+      await raw.transaction((txn) async {
+        await ModuleDomainAdapter.apply(txn, branchId, (
+          domain: 'sales_document',
+          aggregateUid: 'sale-closed-drawer-1',
+          revision: 2,
+          baseRevision: 1,
+          sequence: 51,
+          branchUid: '11',
+          tenantUid: '7',
+          aggregate: {
+            'canonical_graph': {
+              'version': 1,
+              'rows': [
+                {
+                  'table': 'inv_stock_movements',
+                  'uid_col': 'movement_uid',
+                  'uid_val': 'mov-note-1',
+                  'deleted': false,
+                  'row': {
+                    'movement_uid': 'mov-note-1',
+                    'item_uid': 'host:item:1',
+                    'sale_line_uid': 'line-note-1',
+                    'reason': 'SALE',
+                    'qty_delta_milli': -1000,
+                    'notes': 'Sale BA0099',
+                    'movement_at_ms': baseSecMs,
+                  },
+                },
+              ],
+            },
+          },
+        ));
+      });
+      final movAfter = (await raw.query(
+        'inv_stock_movements',
+        where: 'movement_uid=?',
+        whereArgs: ['mov-note-1'],
+      )).single;
+      expect(movAfter['notes'], 'Sale BA0099');
     },
   );
 }
