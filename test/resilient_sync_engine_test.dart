@@ -695,14 +695,17 @@ void main() {
         'last_updated': localMs,
         'sync_status': 'SYNCED',
       });
+      // Unlinked '[SALE]' ADJUSTMENT placeholder created by InventoryDomainAdapter
+      // when inv_stock_movement arrives before its sales_document must be
+      // promoted cleanly to the real linked SALE movement once sales_document arrives.
       await raw.insert('inv_stock_movements', {
         'movement_uid': 'mov-note-1',
         'branch_id': branchId,
         'item_id': itemId,
-        'sale_line_id': saleLineId,
-        'reason': 'SALE',
+        'sale_line_id': null,
+        'reason': 'ADJUSTMENT',
         'qty_delta_milli': -1000,
-        'notes': null,
+        'notes': '[SALE]',
         'movement_at_ms': localMs,
         'last_updated': localMs,
         'sync_status': 'SYNCED',
@@ -732,7 +735,7 @@ void main() {
                     'sale_line_uid': 'line-note-1',
                     'reason': 'SALE',
                     'qty_delta_milli': -1000,
-                    'notes': 'Sale BA0099',
+                    'notes': null,
                     'movement_at_ms': baseSecMs,
                   },
                 },
@@ -746,7 +749,9 @@ void main() {
         where: 'movement_uid=?',
         whereArgs: ['mov-note-1'],
       )).single;
-      expect(movAfter['notes'], 'Sale BA0099');
+      expect(movAfter['reason'], 'SALE');
+      expect(movAfter['sale_line_id'], saleLineId);
+      expect(movAfter['notes'], isNull);
     },
   );
 }
