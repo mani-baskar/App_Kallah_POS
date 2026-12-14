@@ -339,6 +339,22 @@ class RegionalNameService {
         where: 'branch_id=? AND record_uid=?',
         whereArgs: [policy.branchId, name.uid],
       );
+      if (rows.isNotEmpty &&
+          rows.single['sync_status'] == 'SYNCED' &&
+          (rows.single['record_version'] as int? ?? 0) > 0) {
+        // Ensure syn_replica_identity reflects an already-synced local row's
+        // server revision so nextCommandRevision never regresses to 0.
+        final syncedRev = rows.single['record_version'] as int;
+        await txn.rawInsert(
+          'INSERT INTO syn_replica_identity '
+          '(branch_id,record_uid,entity_kind,entity_uid,server_revision,modified_at_ms) '
+          'VALUES (?,lower(hex(randomblob(16))),?,?,?,?) '
+          'ON CONFLICT(branch_id,entity_kind,entity_uid) '
+          'DO UPDATE SET server_revision=max(server_revision,excluded.server_revision), '
+          'modified_at_ms=excluded.modified_at_ms',
+          [policy.branchId, name.entity.domain, name.uid, syncedRev, now],
+        );
+      }
       final value = <String, Object?>{
         ...name.toJson(),
         'tenant_uid': policy.tenantUid,
@@ -368,6 +384,31 @@ class RegionalNameService {
       }
     }
 
+    Future<void> seedSyncedRevision(DatabaseExecutor exec, int branchId) async {
+      final rows = await exec.query(
+        'mst_regional_names',
+        columns: ['record_version', 'sync_status'],
+        where: 'branch_id=? AND record_uid=?',
+        whereArgs: [branchId, name.uid],
+        limit: 1,
+      );
+      if (rows.isNotEmpty &&
+          rows.single['sync_status'] == 'SYNCED' &&
+          (rows.single['record_version'] as int? ?? 0) > 0) {
+        final syncedRev = rows.single['record_version'] as int;
+        final now = DateTime.now().toUtc().millisecondsSinceEpoch;
+        await exec.rawInsert(
+          'INSERT INTO syn_replica_identity '
+          '(branch_id,record_uid,entity_kind,entity_uid,server_revision,modified_at_ms) '
+          'VALUES (?,lower(hex(randomblob(16))),?,?,?,?) '
+          'ON CONFLICT(branch_id,entity_kind,entity_uid) '
+          'DO UPDATE SET server_revision=max(server_revision,excluded.server_revision), '
+          'modified_at_ms=excluded.modified_at_ms',
+          [branchId, name.entity.domain, name.uid, syncedRev, now],
+        );
+      }
+    }
+
     final action = name.deleted
         ? 'ARCHIVE_REGIONAL_NAME'
         : 'SAVE_REGIONAL_NAME';
@@ -376,6 +417,17 @@ class RegionalNameService {
       'fields': name.toJson(),
     };
     if (transaction == null) {
+      final db = await database.open();
+      final br = await db.query(
+        'org_branches',
+        columns: ['branch_id'],
+        where: 'tenant_uid=? AND branch_uid=? AND is_active=1',
+        whereArgs: [database.tenantUid, database.branchUid],
+        limit: 1,
+      );
+      if (br.isNotEmpty) {
+        await seedSyncedRevision(db, br.single['branch_id'] as int);
+      }
       await foundation.commitEnvelope<void>(
         canonicalKey: name.entity.function,
         domain: name.entity.domain,
@@ -387,6 +439,7 @@ class RegionalNameService {
       return;
     }
     final policy = await foundation.loadPolicyInTransaction(transaction);
+    await seedSyncedRevision(transaction, policy.branchId);
     if (!policy.can(name.entity.function) ||
         !policy.hasWriteLease ||
         policy.writeLeaseExpired ||
@@ -507,11 +560,56 @@ class RegionalNameService {
       throw const FormatException('Invalid regional name metadata.');
     }
     if (old.isNotEmpty && old.single['sync_status'] == 'NOT_SYNCED') {
-      throw const ReplicaHold('regional_name_local_edit_pending');
+      final activeCmd = await txn.query(
+        'syn_replica_commands',
+        columns: ['record_uid'],
+        where:
+            "branch_id=? AND aggregate_kind=? AND aggregate_uid=? AND state!='APPLIED' AND deleted_at_ms IS NULL",
+        whereArgs: [branch, change.domain, name.uid],
+        limit: 1,
+      );
+      if (activeCmd.isNotEmpty) {
+        throw const ReplicaHold('regional_name_local_edit_pending');
+      }
     }
     if (old.isNotEmpty &&
         (old.single['record_version'] as int) > change.revision)
       return;
+    // Remove any stale alias row for the exact same entity+language when
+    // Hosting delivers the canonical record_uid and no active command owns it.
+    final aliasRows = await txn.query(
+      'mst_regional_names',
+      columns: ['record_uid'],
+      where:
+          'tenant_uid=? AND branch_id=? AND entity_type=? AND entity_uid=? AND name_field=? AND regional_language=? AND record_uid<>?',
+      whereArgs: [
+        change.tenantUid,
+        branch,
+        name.entity.code,
+        name.entityUid,
+        'name',
+        name.language.code,
+        name.uid,
+      ],
+    );
+    for (final alias in aliasRows) {
+      final aliasUid = alias['record_uid'] as String;
+      final aliasCmd = await txn.query(
+        'syn_replica_commands',
+        columns: ['record_uid'],
+        where:
+            "branch_id=? AND aggregate_kind=? AND aggregate_uid=? AND state!='APPLIED' AND deleted_at_ms IS NULL",
+        whereArgs: [branch, change.domain, aliasUid],
+        limit: 1,
+      );
+      if (aliasCmd.isEmpty) {
+        await txn.delete(
+          'mst_regional_names',
+          where: 'branch_id=? AND record_uid=?',
+          whereArgs: [branch, aliasUid],
+        );
+      }
+    }
     if (old.isEmpty) {
       await txn.insert('mst_regional_names', value);
     } else {

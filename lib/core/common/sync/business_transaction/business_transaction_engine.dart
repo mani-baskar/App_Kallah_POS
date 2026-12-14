@@ -1198,13 +1198,17 @@ class BusinessTransactionEngine {
         where: 'branch_id=? AND installation_uid=? AND record_uid=?',
         whereArgs: [branch, adapter.installation, recordUid],
       );
+      var nextAggUid = '${old['aggregate_uid']}';
+      if (kind == 'branch_settings' && nextAggUid.startsWith('setting:')) {
+        nextAggUid = 'bset:${nextAggUid.substring('setting:'.length)}';
+      }
       await txn.insert('syn_replica_commands', {
         'branch_id': branch,
         'record_uid': newOpUid,
         'installation_uid': adapter.installation,
         'local_seq': nextSeq,
         'aggregate_kind': old['aggregate_kind'],
-        'aggregate_uid': old['aggregate_uid'],
+        'aggregate_uid': nextAggUid,
         'base_revision': old['base_revision'],
         'actor_uid': old['actor_uid'],
         'policy_revision': old['policy_revision'],
@@ -2724,12 +2728,30 @@ abstract final class BranchSettingsDomainAdapter {
     Transaction txn,
     int branch,
     ReplicaChange change,
-  ) => applyAggregate(
-    txn,
-    branchUid: change.branchUid,
-    deviceUid: '0',
-    aggregate: change.aggregate,
-  );
+  ) async {
+    await applyAggregate(
+      txn,
+      branchUid: change.branchUid,
+      deviceUid: '0',
+      aggregate: change.aggregate,
+    );
+    final code = change.aggregate['setting_code']?.toString().trim() ?? '';
+    if (code.isNotEmpty) {
+      final canonicalUid = 'bset:${change.branchUid}:$code';
+      if (canonicalUid != change.aggregateUid) {
+        final now = DateTime.now().toUtc().millisecondsSinceEpoch;
+        await txn.rawInsert(
+          'INSERT INTO syn_replica_identity '
+          '(branch_id,record_uid,entity_kind,entity_uid,server_revision,modified_at_ms) '
+          "VALUES (?,lower(hex(randomblob(16))),'branch_settings',?,?,?) "
+          'ON CONFLICT(branch_id,entity_kind,entity_uid) '
+          'DO UPDATE SET server_revision=max(server_revision,excluded.server_revision), '
+          'modified_at_ms=excluded.modified_at_ms',
+          [branch, canonicalUid, change.revision, now],
+        );
+      }
+    }
+  }
 
   static Future<void> applyAggregate(
     Transaction txn, {
