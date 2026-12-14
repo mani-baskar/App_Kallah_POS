@@ -1076,9 +1076,9 @@ class BusinessTransactionEngine {
         final diag = diagnostics[uid];
         final diagMsg = diag?['message']?.toString();
         final fallbackMsg = state == 'CONFLICT'
-            ? 'Version conflict with hosting — verify or repair this record.'
+            ? 'Another device updated this record on hosting first. Choose "Use Hosting" to keep hosting\'s version or "Force Sync Mine" to push your change.'
             : state == 'REJECTED'
-            ? 'Rejected by hosting permission or validation policy.'
+            ? 'Hosting rejected this update (validation or permission rule). Choose "Use Hosting" to clear it or send an error report.'
             : null;
         return SyncQueueItem(
           recordUid: uid,
@@ -1103,6 +1103,126 @@ class BusinessTransactionEngine {
     } catch (_) {
       return const [];
     }
+  }
+
+  /// Resolves a conflicted/rejected non-financial command by discarding this
+  /// device's superseded local edit (`deleted_at_ms = now`) so Hosting's
+  /// authoritative state can sync cleanly.
+  Future<bool> resolveConflictUseHosting(String recordUid) async {
+    final adapter = replica;
+    if (adapter == null) return false;
+    final db = await database.open();
+    final branch = await _branch(db);
+    final now = DateTime.now().toUtc().millisecondsSinceEpoch;
+    final cleared = await db.transaction<bool>((txn) async {
+      final rows = await txn.query(
+        'syn_replica_commands',
+        columns: ['aggregate_kind', 'aggregate_uid', 'state'],
+        where:
+            "branch_id=? AND installation_uid=? AND record_uid=? AND state!='APPLIED' AND deleted_at_ms IS NULL",
+        whereArgs: [branch, adapter.installation, recordUid],
+        limit: 1,
+      );
+      if (rows.isEmpty) return false;
+      final kind = '${rows.single['aggregate_kind']}';
+      final aggUid = '${rows.single['aggregate_uid']}';
+      if (!SyncQueueItem.editableConflictDomains.contains(kind)) {
+        return false;
+      }
+      await txn.update(
+        'syn_replica_commands',
+        {'deleted_at_ms': now, 'modified_at_ms': now},
+        where:
+            'branch_id=? AND installation_uid=? AND record_uid=? AND deleted_at_ms IS NULL',
+        whereArgs: [branch, adapter.installation, recordUid],
+      );
+      if (kind.startsWith('regional_name_')) {
+        await txn.update(
+          'mst_regional_names',
+          {'sync_status': 'SYNCED'},
+          where: 'branch_id=? AND record_uid=?',
+          whereArgs: [branch, aggUid],
+        );
+      }
+      return true;
+    });
+    if (cleared) {
+      await _clearCommandDiagnostics(db, [recordUid]);
+      onDataApplied?.call();
+    }
+    return cleared;
+  }
+
+  /// Resolves a conflicted non-financial command by soft-deleting the stale
+  /// conflicted row and enqueuing a fresh `force_overwrite: true` command with
+  /// a new operation UID & sequence so Hosting cleanly applies this device's
+  /// version and broadcasts it to all peer devices.
+  Future<bool> resolveConflictForceSyncMine(String recordUid) async {
+    final adapter = replica;
+    if (adapter == null) return false;
+    final db = await database.open();
+    final branch = await _branch(db);
+    final now = DateTime.now().toUtc().millisecondsSinceEpoch;
+    final requeued = await db.transaction<bool>((txn) async {
+      final rows = await txn.query(
+        'syn_replica_commands',
+        where:
+            "branch_id=? AND installation_uid=? AND record_uid=? AND state IN ('CONFLICT','REJECTED') AND deleted_at_ms IS NULL",
+        whereArgs: [branch, adapter.installation, recordUid],
+        limit: 1,
+      );
+      if (rows.isEmpty) return false;
+      final old = rows.single;
+      final kind = '${old['aggregate_kind']}';
+      if (!SyncQueueItem.editableConflictDomains.contains(kind)) {
+        return false;
+      }
+      final rawBody = '${old['command_body']}';
+      final decoded = jsonDecode(rawBody);
+      if (decoded is! Map) return false;
+      final nextBodyMap = Map<String, Object?>.from(decoded);
+      nextBodyMap['force_overwrite'] = true;
+      final nextBody = jsonEncode(nextBodyMap);
+      final nextHash = KallahCrypto.sha256Hex(utf8.encode(nextBody));
+      final maxRow = (await txn.rawQuery(
+        'SELECT COALESCE(MAX(local_seq),0)+1 AS seq FROM syn_replica_commands '
+        'WHERE branch_id=? AND installation_uid=?',
+        [branch, adapter.installation],
+      )).single;
+      final nextSeq = maxRow['seq'] as int;
+      final newOpUid =
+          'force-${(await txn.rawQuery('SELECT lower(hex(randomblob(16))) AS uid')).single['uid']}';
+      await txn.update(
+        'syn_replica_commands',
+        {'deleted_at_ms': now, 'modified_at_ms': now},
+        where: 'branch_id=? AND installation_uid=? AND record_uid=?',
+        whereArgs: [branch, adapter.installation, recordUid],
+      );
+      await txn.insert('syn_replica_commands', {
+        'branch_id': branch,
+        'record_uid': newOpUid,
+        'installation_uid': adapter.installation,
+        'local_seq': nextSeq,
+        'aggregate_kind': old['aggregate_kind'],
+        'aggregate_uid': old['aggregate_uid'],
+        'base_revision': old['base_revision'],
+        'actor_uid': old['actor_uid'],
+        'policy_revision': old['policy_revision'],
+        'function_key': old['function_key'],
+        'command_body': nextBody,
+        'request_hash': nextHash,
+        'state': 'PENDING',
+        'next_attempt_ms': null,
+        'record_version': 1,
+        'modified_at_ms': now,
+        'deleted_at_ms': null,
+      });
+      return true;
+    });
+    if (requeued) {
+      await _clearCommandDiagnostics(db, [recordUid]);
+    }
+    return requeued;
   }
 
   Future<Set<String>> pendingUnavailableDomains(Set<String> enabled) async {
@@ -1760,6 +1880,7 @@ class BusinessTransactionEngine {
         String hash,
         String status, {
         int? serverRevision,
+        String? errorMessage,
       }) async {
         if (operation != row['record_uid'] ||
             hash != row['request_hash'] ||
@@ -1820,9 +1941,11 @@ class BusinessTransactionEngine {
             db,
             recordUid: operation,
             code: status,
-            message: status == 'CONFLICT'
-                ? 'Conflict with newer hosting revision — tap Verify/Repair.'
-                : 'Rejected by hosting permission or validation policy.',
+            message: (errorMessage != null && errorMessage.trim().isNotEmpty)
+                ? errorMessage.trim()
+                : (status == 'CONFLICT'
+                      ? 'Another device updated this record on hosting first. Choose "Use Hosting" or "Force Sync Mine".'
+                      : 'Hosting rejected this update (validation or permission rule). Choose "Use Hosting" to clear it or send an error report.'),
           );
         }
       }
@@ -1945,6 +2068,7 @@ class BusinessTransactionEngine {
               rec.hash,
               rec.status,
               serverRevision: rec.serverRevision,
+              errorMessage: rec.errorMessage,
             );
           }
         } on BackendHttpError catch (error) {

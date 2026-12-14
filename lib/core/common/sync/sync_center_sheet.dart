@@ -80,6 +80,38 @@ class _SyncCenterSheetState extends State<_SyncCenterSheet> {
     }
   }
 
+  Future<void> _useHosting(SyncQueueItem item) async {
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _statusBanner = null;
+    });
+    try {
+      final msg = await widget.controller.resolveConflictUseHosting(
+        item.recordUid,
+      );
+      if (mounted) setState(() => _statusBanner = msg);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _forceSyncMine(SyncQueueItem item) async {
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _statusBanner = null;
+    });
+    try {
+      final msg = await widget.controller.resolveConflictForceSyncMine(
+        item.recordUid,
+      );
+      if (mounted) setState(() => _statusBanner = msg);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Future<void> _reportItem(SyncQueueItem item) async {
     if (_reporting.contains(item.recordUid)) return;
     setState(() => _reporting.add(item.recordUid));
@@ -321,8 +353,36 @@ class _SyncCenterSheetState extends State<_SyncCenterSheet> {
                                 const SizedBox(height: 8),
                                 Wrap(
                                   spacing: 8,
-                                  runSpacing: 4,
+                                  runSpacing: 6,
                                   children: [
+                                    if (item.canForceSync)
+                                      FilledButton.tonalIcon(
+                                        key: ValueKey(
+                                          'sync-force-${item.recordUid}',
+                                        ),
+                                        onPressed: _busy
+                                            ? null
+                                            : () => _forceSyncMine(item),
+                                        icon: const Icon(
+                                          Icons.cloud_upload_outlined,
+                                          size: 16,
+                                        ),
+                                        label: const Text('Force Sync Mine'),
+                                      ),
+                                    if (item.canUseHosting)
+                                      OutlinedButton.icon(
+                                        key: ValueKey(
+                                          'sync-hosting-${item.recordUid}',
+                                        ),
+                                        onPressed: _busy
+                                            ? null
+                                            : () => _useHosting(item),
+                                        icon: const Icon(
+                                          Icons.cloud_download_outlined,
+                                          size: 16,
+                                        ),
+                                        label: const Text('Use Hosting'),
+                                      ),
                                     if (!item.isTerminalIssue)
                                       OutlinedButton.icon(
                                         onPressed: _busy

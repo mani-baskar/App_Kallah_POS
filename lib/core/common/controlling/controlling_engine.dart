@@ -348,6 +348,35 @@ class ControllingEngine {
     return refreshAll();
   }
 
+  /// Discards a conflicted/rejected non-financial local command and pulls
+  /// Hosting's authoritative state immediately.
+  Future<String> resolveConflictUseHosting(String recordUid) async {
+    if (!_active || _disposed) return 'Sync is paused. Open the app and retry.';
+    final ok = await _business.resolveConflictUseHosting(recordUid);
+    if (!ok) {
+      return 'This record cannot be discarded automatically. Verify it from its screen or send an error report.';
+    }
+    await refreshAll();
+    await refreshSyncHealth(syncing: false);
+    return 'Cleared local conflict and refreshed from hosting.';
+  }
+
+  /// Re-queues a conflicted non-financial local edit with `force_overwrite`
+  /// and pushes it immediately so this device's version updates Hosting and
+  /// all peer devices.
+  Future<String> resolveConflictForceSyncMine(String recordUid) async {
+    if (!_active || _disposed) return 'Sync is paused. Open the app and retry.';
+    final ok = await _business.resolveConflictForceSyncMine(recordUid);
+    if (!ok) {
+      return 'Force sync is only available for settings, names, customers, and catalog items.';
+    }
+    final synced = await refreshAll();
+    await refreshSyncHealth(syncing: false);
+    return synced
+        ? 'Your version was synced to hosting and other devices.'
+        : syncStatusMessage;
+  }
+
   Future<void> commit(LocalBusinessCommand command) async {
     if (_disposed || !_active) throw StateError('Inactive business session');
     await _business.commit(command);

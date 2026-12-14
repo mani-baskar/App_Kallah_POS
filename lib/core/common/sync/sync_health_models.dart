@@ -30,7 +30,25 @@ class SyncQueueItem {
   final String? errorMessage;
   final int? nextAttemptMs;
 
+  static const editableConflictDomains = <String>{
+    'branch_settings',
+    'customer',
+    'supplier',
+    'inv_unit',
+    'inv_category',
+    'inv_product',
+    'inv_branch_item',
+    'regional_name_product',
+    'regional_name_category',
+    'regional_name_customer',
+    'regional_name_supplier',
+  };
+
   bool get isTerminalIssue => state == 'CONFLICT' || state == 'REJECTED';
+  bool get canForceSync =>
+      isTerminalIssue && editableConflictDomains.contains(domain);
+  bool get canUseHosting =>
+      isTerminalIssue && editableConflictDomains.contains(domain);
   bool get isHeld =>
       isTerminalIssue ||
       (errorMessage != null && errorMessage!.trim().isNotEmpty);
@@ -51,6 +69,10 @@ class SyncQueueItem {
     'inv_branch_item' => 'Branch Price',
     'inv_stock_movement' => 'Stock Move',
     'branch_settings' => 'Branch Setting',
+    'regional_name_product' => 'Product Regional Name',
+    'regional_name_category' => 'Category Regional Name',
+    'regional_name_customer' => 'Customer Regional Name',
+    'regional_name_supplier' => 'Supplier Regional Name',
     'expense_entry' => 'Expense',
     'purchase_document' => 'Purchase',
     'return_document' => 'Return',
