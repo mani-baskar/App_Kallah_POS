@@ -53,7 +53,7 @@ try {
     $buildTarget = if (-not [string]::IsNullOrWhiteSpace($Target)) {
         $Target
     } elseif ($PublishToR2) {
-        'Phone'
+        if ($releaseEnvironment -in @('dev', 'tst')) { 'Combined' } else { 'Phone' }
     } else {
         $null
     }
@@ -86,12 +86,15 @@ try {
         Write-Host 'Build cancelled. No files were generated.' -ForegroundColor Yellow
         return
     }
-    if ($InstallOnPhone -and $buildTarget -ne 'Phone') {
-        throw '-InstallOnPhone is supported only with menu option 1 (Physical Android Mobile).'
+    if ($InstallOnPhone -and $buildTarget -notin @('Phone', 'Combined')) {
+        throw '-InstallOnPhone is supported only with Phone or Combined APK builds.'
     }
     if ($PublishToR2) {
-        if ($buildTarget -ne 'Phone') {
-            throw '-PublishToR2 is supported only with Phone (ARM64 APK) builds.'
+        if ($buildTarget -notin @('Phone', 'Combined')) {
+            throw '-PublishToR2 is supported only with Phone (ARM64) or Combined (ARM64 + x86_64) APK builds.'
+        }
+        if ($buildTarget -eq 'Phone' -and $releaseEnvironment -in @('dev', 'tst')) {
+            Write-Warning "Publishing an ARM64-only (-Target Phone) APK to $releaseEnvironment R2 will crash x86_64 emulators on in-app update. Use Combined (default) for DEV/TST."
         }
         $r2BucketRoot = "R:\$r2Bucket"
         if (-not $hasRclone) {
@@ -356,25 +359,26 @@ try {
         throw 'Build artifact is empty.'
     }
 
-    # Preserve the R2 updater contract only for physical-phone release builds.
-    switch ($buildTarget) {
-        'Phone' {
-            $fileName = "kallah-pos-v$versionName-b$buildNumber.apk"
-            $r2ObjectKey = "app-updates/kallah-pos/android/releases/$fileName"
-            $outputRoot = Join-Path $repoRoot "build\R2_Upload\$r2Bucket\app-updates\kallah-pos\android"
-            $outputDir = Join-Path $outputRoot 'releases'
-        }
-        'Emulator' {
-            $fileName = "kallah-pos-v$versionName-b$buildNumber-x86_64.apk"
-            $outputDir = Join-Path $repoRoot 'build\Device_Builds\Emulator'
-        }
-        'Combined' {
-            $fileName = "kallah-pos-v$versionName-b$buildNumber-arm64-x86_64.apk"
-            $outputDir = Join-Path $repoRoot 'build\Device_Builds\Combined'
-        }
-        'PlayStore' {
-            $fileName = "kallah-pos-v$versionName-b$buildNumber.aab"
-            $outputDir = Join-Path $repoRoot 'build\PlayStore'
+    # Preserve the R2 updater contract for Phone builds and any -PublishToR2 release (Combined on DEV/TST, Phone on PRD).
+    if ($PublishToR2 -or $buildTarget -eq 'Phone') {
+        $fileName = "kallah-pos-v$versionName-b$buildNumber.apk"
+        $r2ObjectKey = "app-updates/kallah-pos/android/releases/$fileName"
+        $outputRoot = Join-Path $repoRoot "build\R2_Upload\$r2Bucket\app-updates\kallah-pos\android"
+        $outputDir = Join-Path $outputRoot 'releases'
+    } else {
+        switch ($buildTarget) {
+            'Emulator' {
+                $fileName = "kallah-pos-v$versionName-b$buildNumber-x86_64.apk"
+                $outputDir = Join-Path $repoRoot 'build\Device_Builds\Emulator'
+            }
+            'Combined' {
+                $fileName = "kallah-pos-v$versionName-b$buildNumber-arm64-x86_64.apk"
+                $outputDir = Join-Path $repoRoot 'build\Device_Builds\Combined'
+            }
+            'PlayStore' {
+                $fileName = "kallah-pos-v$versionName-b$buildNumber.aab"
+                $outputDir = Join-Path $repoRoot 'build\PlayStore'
+            }
         }
     }
 
@@ -426,7 +430,7 @@ try {
         }
     }
 
-    if ($buildTarget -eq 'Phone') {
+    if ($PublishToR2 -or $buildTarget -eq 'Phone') {
         # These keys match the existing Cloudflare R2 app-update API manifest contract.
         $manifest = [ordered]@{
             environment   = $releaseEnvironment

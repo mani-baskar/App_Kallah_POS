@@ -22,7 +22,9 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".ai\Scripts\Build_Andro
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".ai\Scripts\Build_Windows_R2.ps1"
 ~~~
 
-The Android script also supports Emulator, Combined and PRD Play Store targets. Use `-InstallOnPhone` with the Phone target to install over USB. A PRD Android upgrade requires the same signing certificate as the installed app.
+The Android script also supports Emulator, Combined and PRD Play Store targets. `.\.ai\Scripts\android-publish.bat` automatically builds & publishes **Combined** (`android-arm64,android-x64`) on `Dev_v01` and `Tst_v01`, and **Phone** (`android-arm64`) on `Prd_v01`. Use `-InstallOnPhone` with Phone or Combined to install over USB. A PRD Android upgrade requires the same signing certificate as the installed app.
+
+> **Mandatory ABI rule for DEV/TST R2 updates:** `DEV` (`kallah-dev`) and `TST` (`kallah-tst`) R2 Android releases MUST be `Combined` (`arm64-v8a` + `x86_64`) because both physical ARM64 phones and x86_64 Android Studio emulators receive the in-app R2 update notification. Publishing an ARM64-only (`-Target Phone`) APK to `kallah-dev` or `kallah-tst` causes an immediate `UnsatisfiedLinkError` (`libflutter.so` `EM_AARCH64 instead of EM_X86_64`) crash on x86_64 emulators after updating.
 
 ## Activation and local data
 

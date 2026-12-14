@@ -3382,3 +3382,8 @@ Promoted all DEV feature/fix changes (`8614959`..`ef40985`, 29 files in `lib/`, 
 - Background Android pending-bill sync jobs & APK download reuse after installer cancel.
 - **Companion API:** `Test_v01@4fb5b6c` (zero SQL migrations required).
 - **Verification:** `v1_final_features_test.dart` + `sqlite_system_sync_test.dart` + `cash_module_test.dart` passed (awaiting TST hosting deploy & physical TST device/printer acceptance before PRD).
+
+- **2026-12-14 - Fix Post-Update Emulator Crash (`EM_AARCH64 instead of EM_X86_64`) in Android R2 Publish Scripts:**
+  - **Root cause:** `.ai/Scripts/android-publish.bat` hardcoded `-Target Phone` (`--target-platform android-arm64`), and `Build_Android_R2.ps1` rejected `-PublishToR2` for `Combined` builds. Updating the x86_64 Android emulators (`emulator-5554`, `emulator-5556`) via the TST R2 notification installed an ARM64-only v1.4.2+18 APK over the x86_64 app, causing `java.lang.UnsatisfiedLinkError: dlopen failed: ".../libflutter.so" is for EM_AARCH64 (183) instead of EM_X86_64 (62)`.
+  - **Fix:** Synced `.ai/Scripts/android-publish.bat` and `.ai/Scripts/Build_Android_R2.ps1` from `Dev_v01` so `-PublishToR2` allows `Combined` (`android-arm64,android-x64`) and defaults to `Combined` on `dev`/`tst` (and `Phone` on `prd`).
+  - **Documentation:** Recorded the mandatory `Combined` ABI rule for DEV/TST R2 releases in `.ai/Scripts/README.md` and `Deployment Tracker.md`.
