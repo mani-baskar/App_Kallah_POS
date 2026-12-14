@@ -4,8 +4,9 @@ import 'dart:convert';
 import 'dart:developer' as developer;
 import 'dart:io';
 
-import 'package:sqflite_common/sqlite_api.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:sqflite_common/sqlite_api.dart';
 
 import 'package:http/http.dart' as http;
 
@@ -23,6 +24,8 @@ import '../sync/infrastructure/infrastructure_engine.dart';
 import '../sync/system_sync/system_sync_engine.dart';
 import '../sync/sync_policy.dart';
 
+export '../sync/sync_health_models.dart';
+
 enum SyncChannel { system, outbox, page, recovery, commands, health }
 
 class ControllingEngine {
@@ -37,6 +40,7 @@ class ControllingEngine {
     BusinessReplica? replica,
     WriteLeaseAuthority? writeLeases,
     DeviceCommandChannel? commandChannel,
+    BackendTransport? infrastructureTransport,
     http.Client? client,
     Future<void> Function()? syncMedia,
     this.notifications,
@@ -85,8 +89,9 @@ class ControllingEngine {
        infrastructure = InfrastructureEngine(
          database,
          sessionProvider,
-         transport: BackendTransport(client: client),
+         transport: infrastructureTransport ?? BackendTransport(client: client),
        ),
+       _ownsInfrastructureTransport = infrastructureTransport == null,
        _requests = DeviceDataRequestEngine(
          database,
          sessionProvider,
@@ -181,33 +186,45 @@ class ControllingEngine {
   final Future<ActivationSession> Function() _sessionProvider;
   final http.Client _connectivityClient;
   final bool _ownsConnectivityClient;
+  final bool _ownsInfrastructureTransport;
   final Future<void> Function() _syncMedia;
   final AppDataProvider _provider;
   final NotificationEngine? notifications;
   final SystemSyncEngine _system;
   final BusinessTransactionEngine _business;
   final InfrastructureEngine infrastructure;
+  final ValueNotifier<SyncHealthSnapshot> syncHealth =
+      ValueNotifier<SyncHealthSnapshot>(const SyncHealthSnapshot());
   final void Function() _onSessionRejected;
   final DeviceDataRequestEngine _requests;
   late final StreamSubscription<void> _subscription;
   final _pending = <SyncChannel>{};
   final _businessHolds = <String, String>{};
-  Timer? _hourly, _pagePoll, _retry, _network;
+  Timer? _hourly, _pagePoll, _retry, _outboxWake, _network;
   bool _active = false, _disposed = false, _checkingNetwork = false;
   int _generation = 0;
   Future<void>? _cycle;
   bool _recordSyncInProgress = false;
   Future<void>? _mediaCycle;
   DateTime? _lastMediaSync;
+  DateTime? _lastCompatCheckAt;
+  String? _lastSyncAlertSignature;
+  String? _lastSyncAlertUid;
   String? _interfaces, _page;
   static const _interfaceInterval = Duration(seconds: 5);
   static const pagePollInterval = Duration(seconds: 2);
   static const _mediaInterval = Duration(minutes: 1);
+  static const _compatRetryCooldown = Duration(seconds: 5);
 
   bool get canCommitBusiness => !_disposed && _active && _business.compatible;
   String? get replicaInstallationUid => _business.replica?.installation;
 
   String get syncStatusMessage {
+    final snap = syncHealth.value;
+    final heldItem = snap.items.where((i) => i.isHeld).firstOrNull;
+    if (heldItem != null && (heldItem.errorMessage?.isNotEmpty ?? false)) {
+      return '${heldItem.label}: ${heldItem.errorMessage}';
+    }
     if (_businessHolds.containsKey('server_domains')) {
       return 'Some saved changes are waiting for server support or current access permission.';
     }
@@ -216,7 +233,119 @@ class ControllingEngine {
             infrastructure.pendingLegacyRows) {
       return 'Some changes need review. Saved data has been retained.';
     }
+    if (infrastructure.lastHold != null &&
+        infrastructure.lastHold!.isNotEmpty) {
+      return 'Sync paused: ${infrastructure.lastHold}. Your data is saved.';
+    }
     return 'Sync is pending. Saved changes will retry automatically when the connection and server are ready.';
+  }
+
+  /// Refreshes the OneDrive-style [syncHealth] snapshot, schedules automatic
+  /// backoff wakeup for held outbox items, and keeps the Notification Drawer
+  /// synchronized so sync failures are never silent.
+  Future<void> refreshSyncHealth({bool? syncing}) async {
+    if (_disposed) return;
+    try {
+      await infrastructure.refreshCounts();
+      final items = await _business.inspectOutboxItems();
+      if (_disposed) return;
+      final heldItems = items.where((i) => i.isHeld).toList(growable: false);
+      final isOnline =
+          infrastructure.readiness != ApiReadiness.unavailable &&
+          !_businessHolds.values.any(
+            (v) => v == 'network_unavailable' || v == 'network_timeout',
+          );
+      final lastSynced =
+          infrastructure.lastPageSync ??
+          infrastructure.lastGeneralRecovery ??
+          infrastructure.lastHeartbeat ??
+          syncHealth.value.lastSyncedAt;
+      syncHealth.value = SyncHealthSnapshot(
+        isSyncing: syncing ?? (_cycle != null),
+        isOnline: isOnline,
+        pendingCount: infrastructure.pendingCommands,
+        heldCount: heldItems.length,
+        legacyPendingCount: infrastructure.unresolvedLegacyRows,
+        lastSyncedAt: lastSynced,
+        lastHoldMessage: infrastructure.lastHold,
+        items: items,
+      );
+      await _scheduleNextOutboxWake();
+      _syncAttentionNotification(heldItems);
+    } catch (_) {
+      // Never break sync loop on UI health refresh error.
+    }
+  }
+
+  Future<void> _scheduleNextOutboxWake() async {
+    _outboxWake?.cancel();
+    _outboxWake = null;
+    if (!_active || _disposed) return;
+    final nextMs = await _business.nextScheduledOutboxAttemptMs();
+    if (nextMs == null || !_active || _disposed) return;
+    final delayMs = (nextMs - DateTime.now().millisecondsSinceEpoch).clamp(
+      1000,
+      900000,
+    );
+    _outboxWake = Timer(Duration(milliseconds: delayMs), () {
+      _outboxWake = null;
+      if (_active && !_disposed) {
+        request({SyncChannel.outbox});
+      }
+    });
+  }
+
+  void _syncAttentionNotification(List<SyncQueueItem> heldItems) {
+    final engine = notifications;
+    if (engine == null || _disposed) return;
+    if (heldItems.isEmpty) {
+      if (_lastSyncAlertUid != null) {
+        final uid = _lastSyncAlertUid!;
+        _lastSyncAlertUid = null;
+        _lastSyncAlertSignature = null;
+        unawaited(engine.cancel(uid).catchError((Object _) {}));
+      }
+      return;
+    }
+    final first = heldItems.first;
+    final reason = (first.errorMessage ?? 'Needs review').trim();
+    final sig = '${heldItems.length}|${first.recordUid}|$reason';
+    if (sig == _lastSyncAlertSignature) return;
+    _lastSyncAlertSignature = sig;
+    final title = heldItems.length == 1
+        ? 'Sync needs attention: ${first.label}'
+        : 'Sync needs attention (${heldItems.length} items)';
+    final message = heldItems.length == 1
+        ? '$reason (Saved locally — tap to open Sync Center)'
+        : '${first.label}: $reason — tap to open Sync Center';
+    final oldUid = _lastSyncAlertUid;
+    unawaited(() async {
+      try {
+        if (oldUid != null) {
+          await engine.cancel(oldUid);
+        }
+        final uid = await engine.publish(
+          source: 'sync.business',
+          eventKey: 'sync_attention_${sig.hashCode}',
+          title: title,
+          message: message,
+          priority: NotificationPriority.warning,
+          actionKey: 'sync.open_center',
+          payload: {'aggregate_uid': first.aggregateUid, 'domain': first.domain},
+        );
+        _lastSyncAlertUid = uid;
+      } catch (_) {
+        // Notification projection is best-effort; Sync Center badge always reflects state.
+      }
+    }());
+  }
+
+  /// Clears backoff timers on all (or one) held PENDING commands and triggers
+  /// an immediate sync cycle.
+  Future<bool> retryAllFailedNow({String? recordUid}) async {
+    if (!_active || _disposed) return false;
+    await _business.clearBackoffForRetry(recordUid: recordUid);
+    return refreshAll();
   }
 
   Future<void> commit(LocalBusinessCommand command) async {
@@ -420,6 +549,9 @@ class ControllingEngine {
     }
     _cycle = _drain().whenComplete(() {
       _cycle = null;
+      if (!_disposed) {
+        unawaited(refreshSyncHealth(syncing: false));
+      }
       _startDrain();
     });
   }
@@ -750,9 +882,17 @@ class ControllingEngine {
           }
         }
         if (!active()) return;
+        if (!_disposed) {
+          syncHealth.value = syncHealth.value.copyWith(isSyncing: true);
+        }
         if (active() &&
             (work.contains(SyncChannel.health) ||
-                infrastructure.readiness != ApiReadiness.ready)) {
+                infrastructure.readiness != ApiReadiness.ready ||
+                (!infrastructure.businessWrites &&
+                    (_lastCompatCheckAt == null ||
+                        DateTime.now().difference(_lastCompatCheckAt!) >=
+                            _compatRetryCooldown)))) {
+          _lastCompatCheckAt = DateTime.now();
           await infrastructure.checkCompatibility(
             negotiation: _business.compatible || _requests.channel != null,
           );
@@ -887,6 +1027,7 @@ class ControllingEngine {
                   .map((e) => '${e.key}: ${e.value}')
                   .join('; ');
         if (_retry?.isActive != true) infrastructure.recovered();
+        await refreshSyncHealth(syncing: _pending.isNotEmpty);
       } catch (error) {
         if (error is ActivationException && error.requiresActivation) {
           infrastructure.lastHold = 'authentication_required';
@@ -967,6 +1108,8 @@ class ControllingEngine {
     _pagePoll?.cancel();
     _pagePoll = null;
     _retry?.cancel();
+    _outboxWake?.cancel();
+    _outboxWake = null;
     _network?.cancel();
     if (!_disposed) _system.pause();
   }
@@ -981,7 +1124,10 @@ class ControllingEngine {
       _backgroundChannel.setMethodCallHandler(null);
     }
     _system.dispose();
-    infrastructure.dispose();
+    if (_ownsInfrastructureTransport) {
+      infrastructure.dispose();
+    }
+    syncHealth.dispose();
     await _subscription.cancel();
     await _cycle;
     await _mediaCycle;

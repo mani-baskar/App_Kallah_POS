@@ -85,6 +85,7 @@ Future<void> kallahPendingBillsMain() async {
         sessionProvider: activation.sessionForSync, provider: provider,
         onState: (_, __) {}, onCatalogChanged: () async {}, onSessionRejected: () {},
         androidBackgroundJobs: false,
+        infrastructureTransport: transport,
         replica: HttpBusinessReplica.customerPilot(transport: transport,
           installation: installation, verifier: verifier),
         writeLeases: WriteLeaseAuthority.pinned(installation: installation, verifier: verifier));

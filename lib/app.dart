@@ -30,6 +30,7 @@ import 'core/common/controlling/controlling_engine.dart';
 import 'core/common/device_data_access/device_data_request_engine.dart';
 import 'core/common/sync/business_transaction/business_transaction_engine.dart';
 import 'core/common/sync/infrastructure/infrastructure_engine.dart';
+import 'core/common/sync/sync_center_sheet.dart';
 import 'core/common/sync/sync_policy.dart';
 import 'core/common/sync/system_sync/system_sync_engine.dart';
 import 'core/database/app_database.dart';
@@ -752,6 +753,21 @@ class _KallahAppState extends State<KallahApp>
         );
         return true;
       });
+      engine.registerAction('sync.open_center', (_) async {
+        final ctrl = _controller;
+        if (!mounted || ctrl == null) return false;
+        if (_scaffoldKey.currentState?.isEndDrawerOpen == true) {
+          Navigator.of(context).pop();
+        }
+        unawaited(
+          showSyncCenterSheet(
+            context,
+            controller: ctrl,
+            triggerSyncOnOpen: false,
+          ),
+        );
+        return true;
+      });
       _notificationSubscription = engine.watchNotifications().listen((entries) {
         if (mounted && identical(_notifications, engine)) {
           setState(() => _notificationEntries = entries);
@@ -796,6 +812,7 @@ class _KallahAppState extends State<KallahApp>
       replica: replica,
       writeLeases: writeLeases,
       commandChannel: commandChannel,
+      infrastructureTransport: transport,
     );
     _controller = worker;
     worker.selectPage(_selectedId);
@@ -2020,7 +2037,7 @@ class _KallahAppState extends State<KallahApp>
     _syncRotationController.repeat();
     var completed = false;
     try {
-      completed = await worker.refreshAll();
+      completed = await worker.retryAllFailedNow();
     } catch (_) {
       completed = false;
     } finally {
@@ -2032,7 +2049,17 @@ class _KallahAppState extends State<KallahApp>
     }
     if (!completed && mounted) {
       _scaffoldMessengerKey.currentState?.showSnackBar(
-        SnackBar(content: Text(worker.syncStatusMessage)),
+        SnackBar(
+          content: Text(worker.syncStatusMessage),
+          action: SnackBarAction(
+            label: 'Details',
+            onPressed: () => showSyncCenterSheet(
+              context,
+              controller: worker,
+              triggerSyncOnOpen: false,
+            ),
+          ),
+        ),
       );
     }
   }
@@ -2627,16 +2654,62 @@ class _KallahAppState extends State<KallahApp>
                               : () => unawaited(_toggleFeedbackRecording()),
                         ),
                         if (_controller != null)
-                          IconButton(
-                            key: const ValueKey('sync-button'),
-                            tooltip: 'Sync',
-                            icon: RotationTransition(
-                              turns: _syncRotationController,
-                              child: Icon(Icons.sync, color: p.onPrimary),
-                            ),
-                            onPressed: _manualSyncInProgress
-                                ? null
-                                : _runManualSync,
+                          ValueListenableBuilder<SyncHealthSnapshot>(
+                            valueListenable: _controller!.syncHealth,
+                            builder: (context, snap, _) {
+                              final showBadge =
+                                  snap.hasAttention || snap.totalUnsynced > 0;
+                              final badgeColor = snap.hasAttention
+                                  ? Colors.red.shade700
+                                  : Colors.amber.shade700;
+                              final badgeText = snap.hasAttention
+                                  ? (snap.heldCount > 9
+                                        ? '!'
+                                        : '${snap.heldCount}')
+                                  : (snap.totalUnsynced > 99
+                                        ? '99+'
+                                        : '${snap.totalUnsynced}');
+                              final iconData = snap.hasAttention
+                                  ? Icons.sync_problem_rounded
+                                  : (!snap.isOnline && snap.totalUnsynced > 0)
+                                  ? Icons.cloud_off_outlined
+                                  : Icons.sync;
+                              return GestureDetector(
+                                onLongPress: () => showSyncCenterSheet(
+                                  context,
+                                  controller: _controller!,
+                                  triggerSyncOnOpen: false,
+                                ),
+                                child: IconButton(
+                                  key: const ValueKey('sync-button'),
+                                  tooltip: snap.headline,
+                                  icon: Badge(
+                                    isLabelVisible: showBadge,
+                                    backgroundColor: badgeColor,
+                                    textColor: Colors.white,
+                                    label: Text(badgeText),
+                                    child: RotationTransition(
+                                      turns: _syncRotationController,
+                                      child: Icon(iconData, color: p.onPrimary),
+                                    ),
+                                  ),
+                                  onPressed: _manualSyncInProgress
+                                      ? null
+                                      : () {
+                                          if (snap.hasAttention ||
+                                              snap.totalUnsynced > 0) {
+                                            showSyncCenterSheet(
+                                              context,
+                                              controller: _controller!,
+                                              triggerSyncOnOpen: true,
+                                            );
+                                          } else {
+                                            _runManualSync();
+                                          }
+                                        },
+                                ),
+                              );
+                            },
                           ),
                         IconButton(
                           key: const ValueKey('notifications-button'),

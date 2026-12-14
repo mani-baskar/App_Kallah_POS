@@ -2365,7 +2365,7 @@ class SalesService {
       return (saleUid: '${sale['sale_uid']}', saleNo: '${sale['sale_no']}');
     });
     await foundation.commitEnvelope<void>(
-      canonicalKey: SalesFunctionKeys.historyList,
+      canonicalKey: SalesFunctionKeys.billingCreate,
       domain: 'sales_document',
       aggregateUid: meta.saleUid,
       auditAction: 'VOID_BILL',
@@ -2374,7 +2374,7 @@ class SalesService {
         'sale_uid': meta.saleUid,
         'sale_no': meta.saleNo,
         if (cleanReason.isNotEmpty) 'reason': cleanReason,
-        'deleted_at_ms': now,
+        'voided_at_ms': now,
       },
       captureLocal: (txn, p) => _captureSaleGraph(
         txn,
@@ -2387,11 +2387,13 @@ class SalesService {
         if (sale['status'] != 'POSTED') {
           throw StateError('Bill is no longer active.');
         }
+        // Preserve immutable financial audit rows (no deleted_at_ms) while
+        // marking the bill VOID and cancelling linked payments/receivables so
+        // it syncs cleanly to Hosting and all peer devices.
         await txn.update(
           'pos_sales',
           {
             'status': 'VOID',
-            'deleted_at_ms': now,
             'last_updated': now,
             'row_version': integer(sale['row_version']) + 1,
           },
@@ -2400,26 +2402,16 @@ class SalesService {
         );
         await txn.update(
           'fin_payments',
-          {'deleted_at_ms': now, 'last_updated': now},
+          {'payment_status': 'CANCELLED', 'last_updated': now},
           where: 'sale_id=? AND branch_id=? AND deleted_at_ms IS NULL',
           whereArgs: [saleId, p.branchId],
         );
-        await txn.rawUpdate(
-          'UPDATE inv_stock_movements SET deleted_at_ms=?, last_updated=? '
-          'WHERE branch_id=? AND deleted_at_ms IS NULL '
-          'AND sale_line_id IN (SELECT sale_line_id FROM pos_sale_lines WHERE sale_id=?)',
-          [now, now, p.branchId, saleId],
-        );
-        await txn.rawUpdate(
-          'UPDATE crd_allocations SET deleted_at_ms=?, modified_at_ms=? '
-          'WHERE branch_id=? AND deleted_at_ms IS NULL '
-          'AND obligation_uid IN (SELECT record_uid FROM crd_obligations '
-          "WHERE branch_id=? AND source_kind='SALE' AND source_uid=?)",
-          [now, now, p.branchId, p.branchId, meta.saleUid],
-        );
         await txn.update(
           'crd_obligations',
-          {'deleted_at_ms': now, 'modified_at_ms': now},
+          {
+            'state': 'VOID',
+            'modified_at_ms': now,
+          },
           where:
               "branch_id=? AND source_kind='SALE' AND source_uid=? AND deleted_at_ms IS NULL",
           whereArgs: [p.branchId, meta.saleUid],

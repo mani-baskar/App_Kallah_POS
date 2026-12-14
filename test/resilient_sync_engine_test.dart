@@ -1,0 +1,409 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:crypto/crypto.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+
+import 'package:app_kallah_pos/activation/secure_device_store.dart';
+import 'package:app_kallah_pos/core/common/sync/business_transaction/business_transaction_engine.dart';
+import 'package:app_kallah_pos/core/common/sync/infrastructure/infrastructure_engine.dart';
+import 'package:app_kallah_pos/core/database/app_database.dart';
+import 'package:app_kallah_pos/core/database/database_tables.dart';
+
+class _StubReplica implements BusinessReplica {
+  _StubReplica(this.onPush);
+  final Future<CommandReceipt> Function(Map<String, Object?> cmd) onPush;
+  final List<String> pushedOps = [];
+
+  @override
+  String get installation => 'inst-test-1';
+  @override
+  String get epoch => 'epoch-1';
+  @override
+  int get filterVersion => 1;
+  @override
+  Set<String> get domains => const {'sales_document', 'branch_settings'};
+  @override
+  Set<String> domainsForPage(String page) => domains;
+
+  @override
+  Future<CommandReceipt> push(
+    ActivationSession session,
+    Map<String, Object?> command,
+  ) async {
+    pushedOps.add('${command['record_uid']}');
+    return onPush(command);
+  }
+
+  @override
+  Future<ChangePage> pull(
+    ActivationSession session,
+    String stream,
+    int after,
+  ) async => (
+    epoch: epoch,
+    stream: stream,
+    after: after,
+    changes: const <ReplicaChange>[],
+    more: false,
+  );
+
+  @override
+  Future<void> apply(Transaction txn, int branch, ReplicaChange change) async {}
+
+  @override
+  Future<void> acknowledge(
+    ActivationSession session,
+    String stream,
+    int sequence,
+  ) async {}
+}
+
+Future<(AppDatabase, int, ActivationSession, Directory)> _openTestDb() async {
+  sqfliteFfiInit();
+  final dir = await Directory.systemTemp.createTemp('kallah_resilient_sync_');
+  final dbPath = '${dir.path}${Platform.pathSeparator}test.db';
+  final key = base64UrlEncode(List<int>.generate(32, (i) => i + 1));
+  final db = AppDatabase(
+    databaseFactory: databaseFactoryFfiNoIsolate,
+    databasePath: dbPath,
+    databaseKey: key,
+    tenantUid: '7',
+    branchUid: '11',
+    deviceId: 21,
+    userId: 31,
+  );
+  final raw = await db.open();
+  await db.upsertHostedBranch(
+    hostedTenantUid: '7',
+    hostedBranchUid: '11',
+    hostedTenantName: 'KPS Bakery',
+    hostedBranchCode: 'B11',
+    hostedBranchName: 'Main',
+    hostedBusinessType: 'bakery',
+  );
+  await db.applySystemRoster(
+    devices: const [
+      {
+        'device_id': 21,
+        'status': 'active',
+        'label': 'Moto',
+        'platform': 'android',
+        'assigned_user_id': 31,
+      },
+    ],
+    users: const [
+      {
+        'user_id': 31,
+        'display_name': 'Owner',
+        'role_code': 'owner',
+        'status': 'active',
+      },
+    ],
+  );
+  final branchId = (await raw.query('org_branches', limit: 1)).single['branch_id']
+      as int;
+  final session = ActivationSession(
+    username: 'owner',
+    licenseKey: 'LD-TEST-0001',
+    deviceKey: 'DA-TEST-0001',
+    tenantUid: '7',
+    branchUid: '11',
+    deviceUid: '21',
+    userId: 31,
+    accessToken: 'tok-valid',
+    refreshToken: 'ref-valid',
+    expiresAt: DateTime.now().add(const Duration(hours: 2)),
+    databaseKey: key,
+    environment: 'dev',
+  );
+  return (db, branchId, session, dir);
+}
+
+void main() {
+  test(
+    'OneDrive-style non-blocking outbox: 409 on BA0004 quarantines BA0004 while BA0005 syncs immediately',
+    () async {
+      final (db, branchId, session, dir) = await _openTestDb();
+      addTearDown(() async {
+        await db.close();
+        if (dir.existsSync()) dir.deleteSync(recursive: true);
+      });
+
+      final raw = await db.open();
+      final now = DateTime.now().toUtc().millisecondsSinceEpoch;
+      final body1 = jsonEncode({
+        'canonical_graph': {
+          'version': 1,
+          'rows': [
+            {
+              'table': 'pos_sales',
+              'uid_col': 'sale_uid',
+              'uid_val': 'sale-ba0004',
+              'deleted': false,
+              'row': {'sale_uid': 'sale-ba0004', 'sale_no': 'BA0004'},
+            },
+          ],
+        },
+      });
+      final body2 = jsonEncode({
+        'canonical_graph': {
+          'version': 1,
+          'rows': [
+            {
+              'table': 'pos_sales',
+              'uid_col': 'sale_uid',
+              'uid_val': 'sale-ba0005',
+              'deleted': false,
+              'row': {'sale_uid': 'sale-ba0005', 'sale_no': 'BA0005'},
+            },
+          ],
+        },
+      });
+      final hash1 = sha256.convert(utf8.encode(body1)).toString();
+      final hash2 = sha256.convert(utf8.encode(body2)).toString();
+
+      await raw.insert('syn_replica_commands', {
+        'branch_id': branchId,
+        'record_uid': 'op-ba0004',
+        'installation_uid': 'inst-test-1',
+        'local_seq': 1,
+        'aggregate_kind': 'sales_document',
+        'aggregate_uid': 'sale-ba0004',
+        'base_revision': 0,
+        'actor_uid': '31',
+        'policy_revision': 'pol-1',
+        'function_key': 'sales.billing.post_bill',
+        'command_body': body1,
+        'request_hash': hash1,
+        'state': 'PENDING',
+        'next_attempt_ms': null,
+        'record_version': 1,
+        'modified_at_ms': now,
+      });
+      await raw.insert('syn_replica_commands', {
+        'branch_id': branchId,
+        'record_uid': 'op-ba0005',
+        'installation_uid': 'inst-test-1',
+        'local_seq': 2,
+        'aggregate_kind': 'sales_document',
+        'aggregate_uid': 'sale-ba0005',
+        'base_revision': 0,
+        'actor_uid': '31',
+        'policy_revision': 'pol-1',
+        'function_key': 'sales.billing.post_bill',
+        'command_body': body2,
+        'request_hash': hash2,
+        'state': 'PENDING',
+        'next_attempt_ms': null,
+        'record_version': 1,
+        'modified_at_ms': now,
+      });
+
+      var failFirst = true;
+      final replica = _StubReplica((cmd) async {
+        final op = '${cmd['record_uid']}';
+        if (op == 'op-ba0004' && failFirst) {
+          throw const BackendHttpError(
+            409,
+            code: 'SYNC_V2_CANONICAL_PROJECTION_REQUIRED',
+            message: 'Simulated 409 on BA0004',
+          );
+        }
+        return (
+          operation: op,
+          hash: '${cmd['request_hash']}',
+          status: 'APPLIED',
+        );
+      });
+
+      final engine = BusinessTransactionEngine(
+        db,
+        () async => session,
+        replica: replica,
+      );
+
+      // Push pass 1: BA0004 hits 409 -> quarantined with backoff; BA0005 MUST still push & apply!
+      final pushed = await engine.run(
+        active: () => true,
+        push: true,
+        enabledDomains: const {'sales_document'},
+      );
+      expect(pushed, isTrue);
+      expect(replica.pushedOps, ['op-ba0004', 'op-ba0005']);
+
+      final itemsAfterPass1 = await engine.inspectOutboxItems();
+      expect(itemsAfterPass1.length, 1);
+      expect(itemsAfterPass1.single.recordUid, 'op-ba0004');
+      expect(itemsAfterPass1.single.label, 'Bill BA0004');
+      expect(itemsAfterPass1.single.isHeld, isTrue);
+      expect(itemsAfterPass1.single.errorMessage, 'Simulated 409 on BA0004');
+      expect(itemsAfterPass1.single.isBackedOff, isTrue);
+
+      // Server bug is fixed -> user taps Retry Now -> clearBackoffForRetry unlocks BA0004!
+      failFirst = false;
+      final cleared = await engine.clearBackoffForRetry();
+      expect(cleared, 1);
+      final pushed2 = await engine.run(
+        active: () => true,
+        push: true,
+        enabledDomains: const {'sales_document'},
+      );
+      expect(pushed2, isTrue);
+      final itemsAfterPass2 = await engine.inspectOutboxItems();
+      expect(itemsAfterPass2, isEmpty);
+    },
+  );
+
+  test(
+    'BranchSettingsDomainAdapter accepts print categories & feature config keys',
+    () {
+      expect(
+        BranchSettingsDomainAdapter.allowedKeys,
+        containsAll([
+          'inventory.print_categories',
+          'inventory.product_print_rules',
+          'ext.feature_config',
+        ]),
+      );
+    },
+  );
+
+  test(
+    'Shared open fin_cash_sessions context in pending sale does not block pulling peer cash sale',
+    () async {
+      final (db, branchId, session, dir) = await _openTestDb();
+      addTearDown(() async {
+        await db.close();
+        if (dir.existsSync()) dir.deleteSync(recursive: true);
+      });
+      final raw = await db.open();
+      final now = DateTime.now().toUtc().millisecondsSinceEpoch;
+      final userId = (await raw.query('org_users', limit: 1)).single['user_id']
+          as int;
+
+      // Insert open cash session locally.
+      await raw.insert('fin_cash_sessions', {
+        'cash_session_uid': 'sess-shared-1',
+        'branch_id': branchId,
+        'drawer_code': 'SA0001',
+        'opened_by_user_id': userId,
+        'opening_paise': 200000,
+        'status': 'OPEN',
+        'opened_at_ms': now - 60000,
+        'last_updated': now,
+        'sync_status': 'SYNCED',
+      });
+
+      // Local pending cash sale BA0004 referencing sess-shared-1.
+      final pendingBody = jsonEncode({
+        'canonical_graph': {
+          'version': 1,
+          'rows': [
+            {
+              'table': 'fin_cash_sessions',
+              'uid_col': 'cash_session_uid',
+              'uid_val': 'sess-shared-1',
+              'deleted': false,
+              'row': {
+                'cash_session_uid': 'sess-shared-1',
+                'drawer_code': 'SA0001',
+                'opened_by_user_uid': 'system:user:7:31',
+                'opening_paise': 200000,
+                'status': 'OPEN',
+                'opened_at_ms': now - 60000,
+              },
+            },
+            {
+              'table': 'pos_sales',
+              'uid_col': 'sale_uid',
+              'uid_val': 'sale-local-ba4',
+              'deleted': false,
+              'row': {'sale_uid': 'sale-local-ba4', 'sale_no': 'BA0004'},
+            },
+          ],
+        },
+      });
+      await raw.insert('syn_replica_commands', {
+        'branch_id': branchId,
+        'record_uid': 'op-local-ba4',
+        'installation_uid': 'inst-test-1',
+        'local_seq': 1,
+        'aggregate_kind': 'sales_document',
+        'aggregate_uid': 'sale-local-ba4',
+        'base_revision': 0,
+        'actor_uid': '31',
+        'policy_revision': 'pol-1',
+        'function_key': 'sales.billing.post_bill',
+        'command_body': pendingBody,
+        'request_hash': sha256.convert(utf8.encode(pendingBody)).toString(),
+        'state': 'PENDING',
+        'record_version': 1,
+        'modified_at_ms': now,
+      });
+
+      // Incoming peer cash sale BB0001 from another device referencing the SAME sess-shared-1!
+      final peerChange = (
+        sequence: 5,
+        domain: 'sales_document',
+        tenantUid: '7',
+        branchUid: '11',
+        aggregateUid: 'sale-peer-bb1',
+        baseRevision: 0,
+        revision: 1,
+        aggregate: <String, Object?>{
+          'canonical_graph': {
+            'version': 1,
+            'rows': [
+              {
+                'table': 'fin_cash_sessions',
+                'uid_col': 'cash_session_uid',
+                'uid_val': 'sess-shared-1',
+                'deleted': false,
+                'row': {
+                  'cash_session_uid': 'sess-shared-1',
+                  'drawer_code': 'SA0001',
+                  'opened_by_user_uid': 'system:user:7:31',
+                  'opening_paise': 200000,
+                  'status': 'OPEN',
+                  'opened_at_ms': now - 60000,
+                },
+              },
+              {
+                'table': 'pos_sales',
+                'uid_col': 'sale_uid',
+                'uid_val': 'sale-peer-bb1',
+                'deleted': false,
+                'row': {
+                  'sale_uid': 'sale-peer-bb1',
+                  'sale_no': 'BB0001',
+                  'status': 'POSTED',
+                  'sub_total_paise': 2500,
+                  'discount_paise': 0,
+                  'tax_paise': 0,
+                  'total_paise': 2500,
+                  'created_at_ms': now,
+                  'posted_at_ms': now,
+                },
+              },
+            ],
+          },
+        },
+      );
+
+      // Must apply cleanly WITHOUT throwing ReplicaHold('graph_blocked_by_local_work')!
+      await raw.transaction((txn) async {
+        await ModuleDomainAdapter.apply(txn, branchId, peerChange);
+      });
+
+      final pulled = await raw.query(
+        'pos_sales',
+        where: 'sale_uid=?',
+        whereArgs: ['sale-peer-bb1'],
+      );
+      expect(pulled.length, 1);
+      expect(pulled.single['sale_no'], 'BB0001');
+    },
+  );
+}
