@@ -3387,3 +3387,9 @@ Promoted all DEV feature/fix changes (`8614959`..`ef40985`, 29 files in `lib/`, 
   - **Root cause:** `.ai/Scripts/android-publish.bat` hardcoded `-Target Phone` (`--target-platform android-arm64`), and `Build_Android_R2.ps1` rejected `-PublishToR2` for `Combined` builds. Updating the x86_64 Android emulators (`emulator-5554`, `emulator-5556`) via the TST R2 notification installed an ARM64-only v1.4.2+18 APK over the x86_64 app, causing `java.lang.UnsatisfiedLinkError: dlopen failed: ".../libflutter.so" is for EM_AARCH64 (183) instead of EM_X86_64 (62)`.
   - **Fix:** Synced `.ai/Scripts/android-publish.bat` and `.ai/Scripts/Build_Android_R2.ps1` from `Dev_v01` so `-PublishToR2` allows `Combined` (`android-arm64,android-x64`) and defaults to `Combined` on `dev`/`tst` (and `Phone` on `prd`).
   - **Documentation:** Recorded the mandatory `Combined` ABI rule for DEV/TST R2 releases in `.ai/Scripts/README.md` and `Deployment Tracker.md`.
+
+- **2026-12-14 - OneDrive / Google Drive Style Resilient Sync Architecture (`Tst_v01`):**
+  - Promoted all 11 POS sync files from `Dev_v01` (`sync_health_models.dart`, `sync_center_sheet.dart`, `business_transaction_engine.dart`, `controlling_engine.dart`, `feature_json_store.dart`, `app_database.dart`, `sales_service.dart`, `app.dart`, `main.dart`, `MainActivity.kt`, `resilient_sync_engine_test.dart`), preserving `release_channel.dart` = `'tst'`, `pubspec.yaml`, and `devtools_options.yaml`.
+  - Companion API promoted to `Test_v01` (zero SQL migrations required).
+  - Eliminates Moto `BA0004`/`BA0005` open-drawer Cash sale 409, eliminates head-of-line outbox blocking & shared cash-session pull blocking, and adds OneDrive-style live Sync Badge, Sync Center sheet, and Notification Drawer alerts.
+  - Pending: owner TST API deploy (`bash Scripts/hosting/deploy.sh --tst`), TST Android Combined R2 publish / device install, and live Moto ↔ Emulator bidirectional sync verification.

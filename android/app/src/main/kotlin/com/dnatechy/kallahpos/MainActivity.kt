@@ -63,7 +63,18 @@ class MainActivity : FlutterFragmentActivity() {
 
     private var pendingSyncChannel: MethodChannel? = null
 
+    override fun onResume() {
+        super.onResume()
+        PendingBillJobs.foregroundResumed = true
+    }
+
+    override fun onPause() {
+        PendingBillJobs.foregroundResumed = false
+        super.onPause()
+    }
+
     override fun onDestroy() {
+        PendingBillJobs.foregroundResumed = false
         PendingBillJobs.detachUi(pendingSyncChannel)
         feedbackExecutor.execute { feedbackRecorder.cancel() }
         feedbackExecutor.shutdown()
@@ -988,6 +999,7 @@ internal object PendingBillJobs {
     private const val JOB_ID = 93542
     private const val SAFETY_JOB_ID = 93543
     var jobActive = false
+    var foregroundResumed = false
     private const val PREFS = "kallah_pending_sync"
     var uiChannel: MethodChannel? = null
         private set
@@ -1068,6 +1080,13 @@ class PendingBillSyncJobService : JobService() {
         generation = PendingBillJobs.generation(this)
         val ui = PendingBillJobs.uiChannel
         if (ui != null) {
+            if (PendingBillJobs.foregroundResumed) {
+                // Active foreground ControllingEngine owns immediate push + 2s peer pull.
+                // Do not hold _backgroundRun and stall foreground UI polls.
+                android.util.Log.i("KallahPendingSync", "deferred mode=foreground-active")
+                finish(false)
+                return true
+            }
             PendingBillJobs.uiDetached = { finish(true) }
             android.util.Log.i("KallahPendingSync", "started mode=existing-engine")
             channel = ui
