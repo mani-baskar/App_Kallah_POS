@@ -5973,59 +5973,83 @@ abstract final class ModuleDomainAdapter {
       );
     }
     if ((isAppendOnlyLedger || isPostedImmutable) && existing.isNotEmpty) {
-      const metaKeys = {
-        'record_version',
-        'modified_at_ms',
-        'row_version',
-        'last_updated',
-        'sync_status',
-      };
-      // Allow overall bill discount adjustment or posted-bill VOID transition
-      // synced inside a sales_document graph.
-      final allowedMutableKeys =
-          change.domain == 'sales_document' && table == 'pos_sales'
-          ? const {'discount_paise', 'total_paise', 'status', 'notes'}
-          : change.domain == 'sales_document' && table == 'fin_payments'
-          ? const {'amount_paise', 'payment_status', 'reference_code'}
-          : change.domain == 'sales_document' && table == 'inv_stock_movements'
-          ? const {'notes'}
-          : const <String>{};
-      bool sameFactValue(String key, Object? incoming, Object? current) {
-        if (incoming == current) return true;
-        // MySQL DATETIME truncates sub-second milliseconds to .000 when
-        // projecting historical timestamps back in snapshots.
-        if (key.endsWith('_at_ms') && incoming is int && current is int) {
-          return (incoming ~/ 1000) == (current ~/ 1000);
-        }
-        if ((key == 'reference_code' || key == 'notes') &&
-            (incoming == null || '$incoming'.trim().isEmpty) &&
-            (current == null || '$current'.trim().isEmpty)) {
-          return true;
-        }
-        return false;
-      }
-
-      var hasAllowedAdjustment = false;
-      for (final e in row.entries) {
-        if (metaKeys.contains(e.key) ||
-            sameFactValue(e.key, e.value, existing.single[e.key])) {
-          continue;
-        }
-        if (allowedMutableKeys.contains(e.key)) {
-          if (table == 'pos_sales' && e.key == 'status' && e.value != 'VOID') {
-            throw StateError(
-              'Posted/ledger $table facts require a compensating event (${e.key}).',
-            );
+      // When InventoryDomainAdapter receives an inv_stock_movement before its
+      // parent sales/purchase/return document arrives, it stores an unlinked
+      // ADJUSTMENT placeholder tagged with '[SALE]'/'[PURCHASE]'/'[*_RETURN]'.
+      // Once the owning document graph arrives with the resolved line FK and
+      // identical item + qty_delta_milli, promote that placeholder to its real
+      // linked movement row instead of rejecting it as a ledger mutation.
+      final isPromotingStockPlaceholder =
+          table == 'inv_stock_movements' &&
+          existing.single['reason'] == 'ADJUSTMENT' &&
+          existing.single['sale_line_id'] == null &&
+          existing.single['purchase_line_id'] == null &&
+          existing.single['return_line_id'] == null &&
+          existing.single['item_id'] == row['item_id'] &&
+          existing.single['qty_delta_milli'] == row['qty_delta_milli'] &&
+          const {
+            'SALE',
+            'PURCHASE',
+            'SALE_RETURN',
+            'PURCHASE_RETURN',
+          }.contains(row['reason']) &&
+          (row['sale_line_id'] != null ||
+              row['purchase_line_id'] != null ||
+              row['return_line_id'] != null) &&
+          '${existing.single['notes'] ?? ''}'.startsWith('[${row['reason']}]');
+      if (!isPromotingStockPlaceholder) {
+        const metaKeys = {
+          'record_version',
+          'modified_at_ms',
+          'row_version',
+          'last_updated',
+          'sync_status',
+        };
+        // Allow overall bill discount adjustment or posted-bill VOID transition
+        // synced inside a sales_document graph.
+        final allowedMutableKeys =
+            change.domain == 'sales_document' && table == 'pos_sales'
+            ? const {'discount_paise', 'total_paise', 'status', 'notes'}
+            : change.domain == 'sales_document' && table == 'fin_payments'
+            ? const {'amount_paise', 'payment_status', 'reference_code'}
+            : const <String>{};
+        bool sameFactValue(String key, Object? incoming, Object? current) {
+          if (incoming == current) return true;
+          // MySQL DATETIME truncates sub-second milliseconds to .000 when
+          // projecting historical timestamps back in snapshots.
+          if (key.endsWith('_at_ms') && incoming is int && current is int) {
+            return (incoming ~/ 1000) == (current ~/ 1000);
           }
-          hasAllowedAdjustment = true;
-          continue;
+          if ((key == 'reference_code' || key == 'notes') &&
+              (incoming == null || '$incoming'.trim().isEmpty) &&
+              (current == null || '$current'.trim().isEmpty)) {
+            return true;
+          }
+          return false;
         }
-        throw StateError(
-          'Posted/ledger $table facts require a compensating event (${e.key}).',
-        );
-      }
-      if (!hasAllowedAdjustment) {
-        return;
+
+        var hasAllowedAdjustment = false;
+        for (final e in row.entries) {
+          if (metaKeys.contains(e.key) ||
+              sameFactValue(e.key, e.value, existing.single[e.key])) {
+            continue;
+          }
+          if (allowedMutableKeys.contains(e.key)) {
+            if (table == 'pos_sales' && e.key == 'status' && e.value != 'VOID') {
+              throw StateError(
+                'Posted/ledger $table facts require a compensating event (${e.key}).',
+              );
+            }
+            hasAllowedAdjustment = true;
+            continue;
+          }
+          throw StateError(
+            'Posted/ledger $table facts require a compensating event (${e.key}).',
+          );
+        }
+        if (!hasAllowedAdjustment) {
+          return;
+        }
       }
     }
 
