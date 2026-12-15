@@ -5542,6 +5542,36 @@ class AdministrationService {
     controller?.pause();
     try {
       final opened = await database.open();
+      final isCrossDeviceRestore =
+          database.deviceId != null && candidate.deviceId != database.deviceId;
+      final preservedLeases = isCrossDeviceRestore
+          ? await opened.query('sys_policy_leases', where: 'deleted_at_ms IS NULL')
+          : const <Map<String, Object?>>[];
+      final preservedIdentities = isCrossDeviceRestore
+          ? await opened.query('syn_replica_identity', where: 'deleted_at_ms IS NULL')
+          : const <Map<String, Object?>>[];
+      final preservedDevices = (isCrossDeviceRestore && database.deviceId != null)
+          ? await opened.query(
+              'org_devices',
+              where: 'device_id = ?',
+              whereArgs: [database.deviceId],
+            )
+          : const <Map<String, Object?>>[];
+      final preservedUsers = (isCrossDeviceRestore && database.userId != null)
+          ? await opened.query(
+              'org_users',
+              where: 'user_id = ?',
+              whereArgs: [database.userId],
+            )
+          : const <Map<String, Object?>>[];
+      final preservedUserBranches =
+          (isCrossDeviceRestore && database.userId != null)
+          ? await opened.query(
+              'org_user_branches',
+              where: 'user_id = ?',
+              whereArgs: [database.userId],
+            )
+          : const <Map<String, Object?>>[];
       await opened.rawQuery('PRAGMA wal_checkpoint(TRUNCATE)');
       await database.close();
 
@@ -5569,6 +5599,55 @@ class AdministrationService {
 
       await database.transaction((txn) async {
         final branchId = await _activeBranchId(txn);
+        if (isCrossDeviceRestore) {
+          // Preserve this device's own identity, roster row, and signed write
+          // leases when restoring another device's portable backup so billing
+          // and sync continue working immediately on this device.
+          for (final row in preservedUsers) {
+            await txn.insert(
+              'org_users',
+              Map<String, Object?>.of(row),
+              conflictAlgorithm: ConflictAlgorithm.ignore,
+            );
+          }
+          for (final row in preservedUserBranches) {
+            final copy = Map<String, Object?>.of(row)
+              ..remove('user_branch_id')
+              ..['branch_id'] = branchId;
+            await txn.insert(
+              'org_user_branches',
+              copy,
+              conflictAlgorithm: ConflictAlgorithm.ignore,
+            );
+          }
+          for (final row in preservedDevices) {
+            final copy = Map<String, Object?>.of(row)
+              ..['branch_id'] = branchId;
+            await txn.insert(
+              'org_devices',
+              copy,
+              conflictAlgorithm: ConflictAlgorithm.ignore,
+            );
+          }
+          for (final row in preservedIdentities) {
+            final copy = Map<String, Object?>.of(row)
+              ..['branch_id'] = branchId;
+            await txn.insert(
+              'syn_replica_identity',
+              copy,
+              conflictAlgorithm: ConflictAlgorithm.replace,
+            );
+          }
+          for (final row in preservedLeases) {
+            final copy = Map<String, Object?>.of(row)
+              ..['branch_id'] = branchId;
+            await txn.insert(
+              'sys_policy_leases',
+              copy,
+              conflictAlgorithm: ConflictAlgorithm.replace,
+            );
+          }
+        }
         await _insertAudit(
           txn,
           branchId: branchId,
