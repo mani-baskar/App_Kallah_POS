@@ -3407,3 +3407,12 @@ Promoted all DEV feature/fix changes (`8614959`..`ef40985`, 29 files in `lib/`, 
 ## 2026-12-15 — Targeted Per-Device Remote SQLite Repair (`device.sqlite_repair`)
 - **Changes**: Promoted `device.sqlite_repair` signed per-device atomic SQLite repair engine (`device_data_access_policy.dart`, `app_database.dart`, `device_data_request_engine.dart`, `controlling_engine.dart`, `device_data_request_engine_test.dart`) from `Dev_v01`. Preserved `release_channel.dart` (`tst`).
 - **Verification**: `flutter test test/device_data_request_engine_test.dart test/release_channel_test.dart` PASS.
+
+
+## 2026-12-15 — Silent R2 DB & Backup Pull + Cross-Device Restore Lease Fix (`Tst_v01`)
+- **Changes**: Promoted from `Dev_v01`:
+  - Silent `device.upload_db_snapshot` exporting both device-encrypted `.db` (`exportDeviceEncryptedCopy`) and portable `.kallahbackup` (`portable_stage/<dbFileName>`) to presigned R2 URLs with zero device notifications.
+  - `DataImportService.importBackupBundle()` manifest filename normalization + `restoreEncryptedBackup()` preserving target device `sys_policy_leases`, `syn_replica_identity`, `org_devices`, `org_users`, and `org_user_branches` across cross-device restores.
+  - Guarded `sys_policy_leases` lookup in `BusinessTransactionEngine.commit()` against bare `.single` `No element` errors.
+  - Preserved `release_channel.dart` (`tst`).
+- **Verification**: `flutter test test/device_data_request_engine_test.dart test/release_channel_test.dart test/resilient_sync_engine_test.dart` PASS.

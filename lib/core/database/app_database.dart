@@ -75,6 +75,33 @@ class AppDatabase {
         .toString();
   }
 
+  /// Exports a fully SQLCipher-encrypted copy of the live database using this
+  /// device's own SQLCipher key (no plaintext on disk) so it can be opened
+  /// offline with the device's encryption key.
+  Future<void> exportDeviceEncryptedCopy(String destPath) async {
+    final deviceKeyHex = _keyAsHex();
+    final db = await open();
+    await db.rawQuery('PRAGMA wal_checkpoint(TRUNCATE)');
+    final uvRows = await db.rawQuery('PRAGMA user_version');
+    final userVersion = uvRows.isNotEmpty
+        ? (uvRows.first.values.first as int? ?? DatabaseTables.version)
+        : DatabaseTables.version;
+    for (final suffix in const ['', '-wal', '-shm', '-journal']) {
+      final f = File('$destPath$suffix');
+      if (await f.exists()) await f.delete();
+    }
+    final escaped = destPath.replaceAll("'", "''");
+    await db.execute(
+      "ATTACH DATABASE '$escaped' AS device_copy KEY \"x'$deviceKeyHex'\"",
+    );
+    try {
+      await db.rawQuery("SELECT sqlcipher_export('device_copy')");
+      await db.execute('PRAGMA device_copy.user_version = $userVersion');
+    } finally {
+      await db.execute('DETACH DATABASE device_copy');
+    }
+  }
+
   /// Exports a fully SQLCipher-encrypted copy of the live database re-keyed with
   /// [branchPortableBackupKeyHex] using `sqlcipher_export` (no plaintext on disk).
   Future<void> exportBranchPortableCopy(String destPath) async {

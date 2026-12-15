@@ -34,6 +34,7 @@ abstract final class DeviceDataAccessPolicy {
   static const replicaStatusQuery = 'device.replica_status';
   static const auditSummaryQuery = 'device.audit_summary';
   static const sqliteRepairQuery = 'device.sqlite_repair';
+  static const dbSnapshotQuery = 'device.upload_db_snapshot';
 
   static const version = 1;
   static const permission = 'device.diagnostics.queue.read';
@@ -46,6 +47,7 @@ abstract final class DeviceDataAccessPolicy {
   static const repairMaxLifetime = Duration(hours: 24);
   static const timeout = Duration(seconds: 3);
   static const repairTimeout = Duration(seconds: 15);
+  static const snapshotTimeout = Duration(seconds: 90);
   static const repairMaxStatements = 25;
   static const repairMaxSqlLength = 4000;
   static const repairMaxArgsPerStatement = 100;
@@ -116,6 +118,30 @@ abstract final class DeviceDataAccessPolicy {
       },
       maxLifetime: repairMaxLifetime,
       isMutation: true,
+    ),
+    dbSnapshotQuery: DeviceQuerySpec(
+      id: dbSnapshotQuery,
+      version: 1,
+      permission: 'platform.device.db_snapshot.upload',
+      purpose: 'platform_db_snapshot',
+      table: 'syn_replica_checkpoints',
+      fields: [
+        'ok',
+        'bucket',
+        'folder_prefix',
+        'db_r2_key',
+        'db_size_bytes',
+        'db_sha256',
+        'backup_r2_key',
+        'backup_size_bytes',
+        'backup_sha256',
+        'uploaded_ms',
+        'error',
+      ],
+      maxRows: 1,
+      maxBytes: 8192,
+      allowedParameters: {'include_raw_db', 'include_backup', 'reason'},
+      maxLifetime: repairMaxLifetime,
     ),
   };
 
