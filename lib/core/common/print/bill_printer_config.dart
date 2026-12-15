@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'dart:io';
 import 'dart:ui' as ui;
 
+import 'package:pdf/pdf.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../database/app_database.dart';
@@ -453,10 +454,40 @@ abstract final class BillPrinterConfig {
         '${pad2(dt.hour)}:${pad2(dt.minute)}';
   }
 
+  static PdfPageFormat? thermalPageFormat(
+    PrinterLayout layout,
+    ThermalMarginConfig? margins,
+  ) {
+    if (layout == PrinterLayout.thermal102) return layout.format;
+    if (margins == null) return null;
+    if (layout == PrinterLayout.thermal58) {
+      return PdfPageFormat(
+        58 * PdfPageFormat.mm,
+        double.infinity,
+        marginLeft: margins.leftMm58 * PdfPageFormat.mm,
+        marginRight: margins.rightMm58 * PdfPageFormat.mm,
+        marginTop: 2 * PdfPageFormat.mm,
+        marginBottom: 2 * PdfPageFormat.mm,
+      );
+    }
+    if (layout == PrinterLayout.thermal80) {
+      return PdfPageFormat(
+        80 * PdfPageFormat.mm,
+        double.infinity,
+        marginLeft: margins.leftMm80 * PdfPageFormat.mm,
+        marginRight: margins.rightMm80 * PdfPageFormat.mm,
+        marginTop: 2.5 * PdfPageFormat.mm,
+        marginBottom: 2.5 * PdfPageFormat.mm,
+      );
+    }
+    return null;
+  }
+
   static Future<Uint8List> buildBillPdf({
     required PrinterLayout layout,
     required BillBusinessHeader header,
     required BillPrintRequest request,
+    ThermalMarginConfig? thermalMargins,
   }) {
     final sym = header.currencySymbol;
     final dateText = _formatTimestamp(request.timestampMs);
@@ -486,7 +517,7 @@ abstract final class BillPrinterConfig {
         grandTotalText: grandTotalText,
         footerNote: header.footerNote,
         preset: layout.legacyPreset ?? PrintPaperPreset.thermal80,
-        customFormat: layout == PrinterLayout.thermal102 ? layout.format : null,
+        customFormat: thermalPageFormat(layout, thermalMargins),
       );
     }
 
@@ -535,10 +566,14 @@ abstract final class BillPrinterConfig {
         fallbackBranchName: fallbackBranchName,
         fallbackBranchCode: fallbackBranchCode,
       );
+      final thermalMargins = layout.isThermal
+          ? await ThermalMarginStore.load(database)
+          : null;
       final bytes = await buildBillPdf(
         layout: layout,
         header: header,
         request: request,
+        thermalMargins: thermalMargins,
       );
       final safeBiz = header.businessName
           .replaceAll(RegExp(r'[^A-Za-z0-9]+'), '_')
@@ -609,6 +644,7 @@ abstract final class BillPrinterConfig {
       fallbackBranchName: fallbackBranchName,
       fallbackBranchCode: fallbackBranchCode,
     );
+    final thermalMargins = await ThermalMarginStore.load(database);
     final sym = header.currencySymbol;
     final dateText = _formatTimestamp(timestampMs);
     final printedNames = <String>[];
@@ -644,9 +680,7 @@ abstract final class BillPrinterConfig {
           grandTotalText: _formatMoney(catTotalPaise, sym),
           footerNote: 'Counter Slip · $catName',
           preset: layout.legacyPreset ?? PrintPaperPreset.thermal80,
-          customFormat: layout == PrinterLayout.thermal102
-              ? layout.format
-              : null,
+          customFormat: thermalPageFormat(layout, thermalMargins),
         );
         final ok = await PrinterService.submit(
           layout: layout,

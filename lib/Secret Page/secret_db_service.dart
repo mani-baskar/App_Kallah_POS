@@ -3,16 +3,22 @@ import 'dart:math';
 
 import 'package:sqflite_common/sqlite_api.dart';
 
+import '../core/common/controlling/controlling_engine.dart';
 import '../core/database/app_database.dart';
 import '../core/database/database_tables.dart';
 
 /// Inspect and safely mutate the already-open, SQLCipher-backed POS database.
 /// Never opens an independent connection, reads an encryption key, or changes schema.
 class SecretDbService {
-  SecretDbService(this.database, {required this.isActive});
+  SecretDbService(
+    this.database, {
+    required this.isActive,
+    this.controller,
+  });
 
   final AppDatabase database;
   final bool Function() isActive;
+  final ControllingEngine? controller;
 
   static const editableTables = <String>{
     'mst_categories', 'mst_units', 'mst_items', 'mst_branch_items',
