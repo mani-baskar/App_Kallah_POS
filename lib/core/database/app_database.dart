@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:sqflite_common/sqlite_api.dart';
@@ -1706,6 +1707,114 @@ class AppDatabase {
     );
   }
 
+  /// Executes a Platform-Admin-signed atomic SQLite repair transaction on this
+  /// device only. If any statement fails, the entire transaction rolls back
+  /// and returns a structured error report so the admin sees the exact cause.
+  Future<List<Map<String, Object?>>> executeRemoteRepair({
+    required List<({String sql, List<Object?> args})> statements,
+    bool resetCheckpoints = false,
+    int maxSelectRows = 50,
+  }) async {
+    final db = await open();
+    final results = <Map<String, Object?>>[];
+    try {
+      await db.transaction((txn) async {
+        for (var i = 0; i < statements.length; i++) {
+          final stmt = statements[i];
+          final trimmed = stmt.sql.trim();
+          final kind = trimmed.split(RegExp(r'\s+')).first.toUpperCase();
+          try {
+            if (kind == 'SELECT') {
+              final rawRows = await txn.rawQuery(trimmed, stmt.args);
+              final truncated = rawRows.length > maxSelectRows;
+              final safeRows = rawRows
+                  .take(maxSelectRows)
+                  .map(
+                    (row) => row.map(
+                      (k, v) => MapEntry(
+                        k,
+                        v is Uint8List ? '<blob:${v.length}B>' : v,
+                      ),
+                    ),
+                  )
+                  .toList(growable: false);
+              results.add({
+                'index': i,
+                'kind': kind,
+                'ok': true,
+                'row_count': rawRows.length,
+                'truncated': truncated,
+                'rows': safeRows,
+              });
+            } else if (kind == 'INSERT') {
+              final id = await txn.rawInsert(trimmed, stmt.args);
+              results.add({
+                'index': i,
+                'kind': kind,
+                'ok': true,
+                'last_insert_id': id,
+              });
+            } else if (kind == 'UPDATE') {
+              final count = await txn.rawUpdate(trimmed, stmt.args);
+              results.add({
+                'index': i,
+                'kind': kind,
+                'ok': true,
+                'affected_rows': count,
+              });
+            } else if (kind == 'DELETE') {
+              final count = await txn.rawDelete(trimmed, stmt.args);
+              results.add({
+                'index': i,
+                'kind': kind,
+                'ok': true,
+                'affected_rows': count,
+              });
+            } else {
+              throw StateError('Unsupported SQL statement kind: $kind');
+            }
+          } catch (error) {
+            throw _RemoteRepairStatementFailure(i, kind, error.toString());
+          }
+        }
+        if (resetCheckpoints) {
+          final cleared = await txn.rawDelete(
+            'DELETE FROM syn_replica_checkpoints WHERE branch_id IN '
+            '(SELECT branch_id FROM org_branches WHERE tenant_uid=? AND branch_uid=?)',
+            [tenantUid, branchUid],
+          );
+          results.add({
+            'index': statements.length,
+            'kind': 'RESET_CHECKPOINTS',
+            'ok': true,
+            'affected_rows': cleared,
+          });
+        }
+      });
+      return results;
+    } on _RemoteRepairStatementFailure catch (failure) {
+      return [
+        {
+          'index': failure.index,
+          'kind': failure.kind,
+          'ok': false,
+          'rolled_back': true,
+          'error': failure.message,
+        },
+      ];
+    } catch (error) {
+      return [
+        {
+          'index': -1,
+          'kind': 'TRANSACTION',
+          'ok': false,
+          'rolled_back': true,
+          'error': error.toString(),
+        },
+      ];
+    }
+  }
+
   Future<bool> hasActiveDeviceAssignment() async {
     final db = await open();
     return (await db.rawQuery(
@@ -2027,4 +2136,11 @@ class AppDatabase {
     _db = null;
     if (current != null && current.isOpen) await current.close();
   }
+}
+
+class _RemoteRepairStatementFailure implements Exception {
+  const _RemoteRepairStatementFailure(this.index, this.kind, this.message);
+  final int index;
+  final String kind;
+  final String message;
 }

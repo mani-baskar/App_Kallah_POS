@@ -115,10 +115,16 @@ class HttpDeviceCommandChannel implements DeviceCommandChannel {
 }
 
 class DeviceDataRequestEngine {
-  DeviceDataRequestEngine(this.database, this.sessionProvider, {this.channel});
+  DeviceDataRequestEngine(
+    this.database,
+    this.sessionProvider, {
+    this.channel,
+    this.onRepairCommitted,
+  });
   final AppDatabase database;
   final Future<ActivationSession> Function() sessionProvider;
   final DeviceCommandChannel? channel;
+  final Future<void> Function()? onRepairCommitted;
 
   // Persist only replay identifiers until expiry. A crash after claiming a
   // request therefore fails closed; personal or diagnostic rows are never cached.
@@ -187,6 +193,7 @@ class DeviceDataRequestEngine {
     final now = DateTime.now().millisecondsSinceEpoch;
     final spec = DeviceDataAccessPolicy.specFor(claim['query_id']);
     final rawParams = claim['parameters'];
+    List<({String sql, List<Object?> args})>? parsedRepairStatements;
     bool validParams() {
       if (spec == null || rawParams is! Map) return false;
       for (final entry in rawParams.entries) {
@@ -195,6 +202,52 @@ class DeviceDataRequestEngine {
             (entry.value is! int || (entry.value as int) < 0)) {
           return false;
         }
+      }
+      if (spec.id == DeviceDataAccessPolicy.sqliteRepairQuery) {
+        final rawStatements = rawParams['statements'];
+        if (rawStatements is! List ||
+            rawStatements.isEmpty ||
+            rawStatements.length > DeviceDataAccessPolicy.repairMaxStatements) {
+          return false;
+        }
+        final triggerSync = rawParams['trigger_sync'];
+        if (triggerSync != null && triggerSync is! bool) return false;
+        final resetCheckpoints = rawParams['reset_checkpoints'];
+        if (resetCheckpoints != null && resetCheckpoints is! bool) return false;
+        final reason = rawParams['reason'];
+        if (reason != null && (reason is! String || reason.length > 200)) {
+          return false;
+        }
+        final parsed = <({String sql, List<Object?> args})>[];
+        for (final item in rawStatements) {
+          Object? rawSql;
+          Object? rawArgs;
+          if (item is String) {
+            rawSql = item;
+            rawArgs = const <Object?>[];
+          } else if (item is Map) {
+            rawSql = item['sql'];
+            rawArgs = item['args'] ?? const <Object?>[];
+          } else {
+            return false;
+          }
+          final sql = DeviceDataAccessPolicy.validateRepairSql(rawSql);
+          if (sql == null ||
+              rawArgs is! List ||
+              rawArgs.length >
+                  DeviceDataAccessPolicy.repairMaxArgsPerStatement) {
+            return false;
+          }
+          final args = <Object?>[];
+          for (final a in rawArgs) {
+            if (a != null && a is! bool && a is! int && a is! double && a is! String) {
+              return false;
+            }
+            args.add(a);
+          }
+          parsed.add((sql: sql, args: args));
+        }
+        parsedRepairStatements = parsed;
       }
       return true;
     }
@@ -231,7 +284,7 @@ class DeviceDataRequestEngine {
         expires is int &&
         created <= now &&
         expires > now &&
-        expires - created <= DeviceDataAccessPolicy.maxLifetime.inMilliseconds;
+        expires - created <= spec.maxLifetime.inMilliseconds;
     Future<void> reject() => transport.submit(session, {
       ...envelope,
       'status': 'REJECTED',
@@ -282,6 +335,22 @@ class DeviceDataRequestEngine {
             .timeout(DeviceDataAccessPolicy.timeout);
         truncated = raw.length > spec.maxRows;
         rows = raw.take(spec.maxRows).toList();
+      case DeviceDataAccessPolicy.sqliteRepairQuery:
+        final repairStatements = parsedRepairStatements;
+        if (repairStatements == null || repairStatements.isEmpty) {
+          await reject();
+          return;
+        }
+        final resetCheckpoints = params['reset_checkpoints'] == true;
+        final raw = await database
+            .executeRemoteRepair(
+              statements: repairStatements,
+              resetCheckpoints: resetCheckpoints,
+              maxSelectRows: DeviceDataAccessPolicy.repairMaxSelectRows,
+            )
+            .timeout(DeviceDataAccessPolicy.repairTimeout);
+        truncated = raw.length > spec.maxRows;
+        rows = raw.take(spec.maxRows).toList();
       default:
         await reject();
         return;
@@ -306,5 +375,11 @@ class DeviceDataRequestEngine {
       'truncated': truncated,
       'rows': rows,
     });
+    if (spec.id == DeviceDataAccessPolicy.sqliteRepairQuery &&
+        params['trigger_sync'] != false &&
+        rows.isNotEmpty &&
+        rows.every((r) => r['ok'] == true)) {
+      await onRepairCommitted?.call();
+    }
   }
 }
