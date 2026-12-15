@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:sqflite_common/sqlite_api.dart';
 
 import '../common/migration_manager/migration_manager.dart';
@@ -55,6 +57,96 @@ class AppDatabase {
     return bytes
         .map((value) => value.toRadixString(16).padLeft(2, '0'))
         .join();
+  }
+
+  /// Deterministic 256-bit SQLCipher key scoped strictly to `(tenantUid, branchUid)`
+  /// so encrypted `.kallahbackup` files can be restored on another device or
+  /// emulator belonging to the exact same tenant and branch, while remaining
+  /// unreadable to other tenants/branches and never writing plaintext to disk.
+  String branchPortableBackupKeyHex() {
+    final t = tenantUid?.trim() ?? '';
+    final b = branchUid?.trim() ?? '';
+    if (t.isEmpty || b.isEmpty) {
+      throw StateError('Active tenant and branch scope required for portable backup.');
+    }
+    return sha256
+        .convert(utf8.encode('kallah-branch-backup-v1|$t|$b'))
+        .toString();
+  }
+
+  /// Exports a fully SQLCipher-encrypted copy of the live database re-keyed with
+  /// [branchPortableBackupKeyHex] using `sqlcipher_export` (no plaintext on disk).
+  Future<void> exportBranchPortableCopy(String destPath) async {
+    final branchKeyHex = branchPortableBackupKeyHex();
+    final db = await open();
+    await db.rawQuery('PRAGMA wal_checkpoint(TRUNCATE)');
+    final uvRows = await db.rawQuery('PRAGMA user_version');
+    final userVersion = uvRows.isNotEmpty
+        ? (uvRows.first.values.first as int? ?? DatabaseTables.version)
+        : DatabaseTables.version;
+    for (final suffix in const ['', '-wal', '-shm', '-journal']) {
+      final f = File('$destPath$suffix');
+      if (await f.exists()) await f.delete();
+    }
+    final escaped = destPath.replaceAll("'", "''");
+    await db.execute(
+      "ATTACH DATABASE '$escaped' AS portable_backup KEY \"x'$branchKeyHex'\"",
+    );
+    try {
+      await db.rawQuery("SELECT sqlcipher_export('portable_backup')");
+      await db.execute('PRAGMA portable_backup.user_version = $userVersion');
+    } finally {
+      await db.execute('DETACH DATABASE portable_backup');
+    }
+  }
+
+  /// Re-encrypts a portable branch-scoped SQLCipher backup at [sourcePath] into
+  /// [destPath] using this device's own Keystore SQLCipher key (no plaintext on disk).
+  /// Caller must close this [AppDatabase] before invoking and reopen afterward.
+  Future<void> importBranchPortableCopy(
+    String sourcePath,
+    String destPath,
+  ) async {
+    final branchKeyHex = branchPortableBackupKeyHex();
+    final localKeyHex = _keyAsHex();
+    for (final suffix in const ['', '-wal', '-shm', '-journal']) {
+      final f = File('$destPath$suffix');
+      if (await f.exists()) await f.delete();
+    }
+    final srcDb = await _factory.openDatabase(
+      sourcePath,
+      options: OpenDatabaseOptions(
+        onConfigure: (db) async {
+          await db.execute("PRAGMA key = \"x'$branchKeyHex'\"");
+          final cipher = await db.rawQuery('PRAGMA cipher_version');
+          if (cipher.isEmpty || cipher.first.values.first is! String) {
+            throw UnsupportedError('SQLCipher native library is not loaded');
+          }
+        },
+      ),
+    );
+    try {
+      final uvRows = await srcDb.rawQuery('PRAGMA user_version');
+      final userVersion = uvRows.isNotEmpty
+          ? (uvRows.first.values.first as int? ?? DatabaseTables.version)
+          : DatabaseTables.version;
+      final escapedDest = destPath.replaceAll("'", "''");
+      await srcDb.execute(
+        "ATTACH DATABASE '$escapedDest' AS local_target KEY \"x'$localKeyHex'\"",
+      );
+      try {
+        await srcDb.rawQuery("SELECT sqlcipher_export('local_target')");
+        await srcDb.execute('PRAGMA local_target.user_version = $userVersion');
+      } finally {
+        await srcDb.execute('DETACH DATABASE local_target');
+      }
+    } finally {
+      await srcDb.close();
+    }
+    for (final suffix in const ['-wal', '-shm', '-journal']) {
+      final f = File('$destPath$suffix');
+      if (await f.exists()) await f.delete();
+    }
   }
 
   Database? _db;

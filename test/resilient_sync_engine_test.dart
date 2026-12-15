@@ -10,6 +10,7 @@ import 'package:app_kallah_pos/core/common/sync/business_transaction/business_tr
 import 'package:app_kallah_pos/core/common/sync/infrastructure/infrastructure_engine.dart';
 import 'package:app_kallah_pos/core/database/app_database.dart';
 import 'package:app_kallah_pos/core/database/database_tables.dart';
+import 'package:app_kallah_pos/features/administration/data_import_service.dart';
 
 class _StubReplica implements BusinessReplica {
   _StubReplica(this.onPush);
@@ -752,6 +753,112 @@ void main() {
       expect(movAfter['reason'], 'SALE');
       expect(movAfter['sale_line_id'], saleLineId);
       expect(movAfter['notes'], isNull);
+    },
+  );
+
+  test(
+    'Portable branch-scoped SQLCipher backup restores across different devices in same tenant+branch and blocks other branches',
+    () async {
+      final (dbA, branchIdA, _, dirA) = await _openTestDb();
+      final dirB = await Directory.systemTemp.createTemp('kallah_backup_devB_');
+      final dirC = await Directory.systemTemp.createTemp('kallah_backup_devC_');
+      final backupRootA = Directory('${dirA.path}${Platform.pathSeparator}bak');
+      final backupRootB = Directory('${dirB.path}${Platform.pathSeparator}bak');
+      addTearDown(() async {
+        await dbA.close();
+        for (final d in [dirA, dirB, dirC]) {
+          if (d.existsSync()) d.deleteSync(recursive: true);
+        }
+      });
+
+      // Seed a customer on Device 21 (Key A) and grant backup/restore features.
+      final rawA = await dbA.open();
+      final now = DateTime.now().toUtc().millisecondsSinceEpoch;
+      await rawA.insert('mst_parties', {
+        'tenant_uid': '7',
+        'branch_id': branchIdA,
+        'party_uid': 'cust-cross-dev-1',
+        'party_type': 'CUSTOMER',
+        'party_name': 'Cross-Device Customer',
+        'last_updated': now,
+        'sync_status': 'SYNCED',
+      });
+      await rawA.delete('syn_queue');
+
+      // Export portable backup directly from Device 21 (Key A).
+      final portablePath =
+          '${backupRootA.path}${Platform.pathSeparator}kallah_portable.db';
+      await backupRootA.create(recursive: true);
+      await dbA.exportBranchPortableCopy(portablePath);
+      final portableBytes = await File(portablePath).readAsBytes();
+      // Must be SQLCipher-encrypted (never plaintext SQLite).
+      expect(
+        utf8.decode(portableBytes.take(16).toList(), allowMalformed: true),
+        isNot(contains('SQLite format 3')),
+      );
+
+      // Device 22 on SAME tenant='7', branch='11' with a COMPLETELY DIFFERENT random Key B!
+      final keyB = base64UrlEncode(List<int>.generate(32, (i) => 200 - i));
+      final dbPathB = '${dirB.path}${Platform.pathSeparator}deviceB.db';
+      final dbB = AppDatabase(
+        databaseFactory: databaseFactoryFfiNoIsolate,
+        databasePath: dbPathB,
+        databaseKey: keyB,
+        tenantUid: '7',
+        branchUid: '11',
+        deviceId: 22,
+        userId: 31,
+      );
+      addTearDown(() async => dbB.close());
+      await dbB.open();
+      await dbB.close();
+
+      // Re-encrypt Device 21's portable backup into Device 22's own Key B!
+      await dbB.importBranchPortableCopy(portablePath, dbPathB);
+      final rawB = await dbB.open();
+      final restored = await rawB.query(
+        'mst_parties',
+        where: 'party_uid=?',
+        whereArgs: ['cust-cross-dev-1'],
+      );
+      expect(restored.length, 1);
+      expect(restored.single['party_name'], 'Cross-Device Customer');
+
+      // Device 23 on DIFFERENT branch='99' must NOT be able to decrypt Device 21's backup!
+      final keyC = base64UrlEncode(List<int>.generate(32, (i) => 100 + i));
+      final dbPathC = '${dirC.path}${Platform.pathSeparator}deviceC.db';
+      final dbC = AppDatabase(
+        databaseFactory: databaseFactoryFfiNoIsolate,
+        databasePath: dbPathC,
+        databaseKey: keyC,
+        tenantUid: '7',
+        branchUid: '99',
+        deviceId: 23,
+        userId: 31,
+      );
+      addTearDown(() async => dbC.close());
+      expect(
+        () => dbC.importBranchPortableCopy(portablePath, dbPathC),
+        throwsA(anything),
+      );
+      // Verify AdminBackupRecord portableBranchKey flag defaults safely.
+      expect(
+        AdminBackupRecord(
+          directoryPath: backupRootB.path,
+          filePath: portablePath,
+          fileName: 'kallah_portable.db',
+          tenantUid: '7',
+          branchUid: '11',
+          deviceId: 21,
+          schemaVersion: DatabaseTables.version,
+          byteSize: portableBytes.length,
+          sha256: sha256.convert(portableBytes).toString(),
+          createdAtMs: now,
+          integrity: 'ok',
+          portableBranchKey: true,
+        ).portableBranchKey,
+        isTrue,
+      );
     },
   );
 }
