@@ -3492,3 +3492,13 @@ Sales receipts, invoice printing, and saved or shared invoices show the linked c
     - Wired `BillPrinterConfig.thermalPageFormat` into `buildBillPdf`, `printBill`, and `printCategorySlips` (`lib/core/common/print/bill_printer_config.dart`) and updated `isNarrow` detection in `lib/core/common/print/print_engine.dart` so custom-margin 58mm formats keep narrow 58mm typography.
     - Added `SecretPrintLayoutTab` (`lib/Secret Page/secret_print_layout_tab.dart`) as the 5th tab (**Print Layout**) in `SecretDbConsole` (`secret_db_dashboard_tab.dart`, `secret_db_service.dart`, `app.dart`) with interactive draggable left/right margin handles on a live 58mm/80mm receipt preview, 0.5mm precision sliders/nudges, **Print Test**, and **Save & Sync** (pushes immediately to all devices in the branch).
     - **Verification:** `dart analyze` 0 errors across all 6 modified/new files; `resilient_sync_engine_test.dart` **8/8 passed**.
+
+
+## 2026-12-15 — Targeted Per-Device Remote SQLite Repair (`device.sqlite_repair`)
+- **Changes**:
+  - `lib/core/common/device_data_access/device_data_access_policy.dart`: Registered `device.sqlite_repair` spec (24h max TTL, `platform.device.sqlite.repair` permission, `SELECT`/`INSERT`/`UPDATE`/`DELETE` SQL allowlist validator).
+  - `lib/core/database/app_database.dart`: Added `executeRemoteRepair()` executing up to 25 statements (+ optional `resetCheckpoints`) inside one atomic SQLite transaction with full rollback & error reporting on failure.
+  - `lib/core/common/device_data_access/device_data_request_engine.dart`: Validated and executed signed `device.sqlite_repair` envelopes once-only (`_consume`), submitting per-statement results back to `/api/v1/devices/commands/<uid>/result` and invoking `onRepairCommitted`.
+  - `lib/core/common/controlling/controlling_engine.dart`: Added 60s periodic command polling while active and wired `onRepairCommitted` to refresh UI + queue `outbox`/`recovery`/`page` sync.
+  - `test/device_data_request_engine_test.dart`: Verified atomic execution, rollback on runtime SQL error, unsafe SQL rejection, checkpoint reset, and replay protection.
+- **Verification**: `flutter test test/device_data_request_engine_test.dart test/release_channel_test.dart test/resilient_sync_engine_test.dart` -> 13/13 PASS.
