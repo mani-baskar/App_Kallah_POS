@@ -1322,12 +1322,18 @@ class BusinessTransactionEngine {
     if (authority == null || authority.installation != command.installation) {
       throw StateError('Verified write lease required');
     }
-    final stored = (await txn.query(
+    final storedRows = await txn.query(
       'sys_policy_leases',
       columns: ['signed_envelope'],
       where: "branch_id=? AND installation_uid=? AND actor_uid=? AND purpose='business_write' AND deleted_at_ms IS NULL",
       whereArgs: [branch, command.installation, command.actor],
-    )).single;
+    );
+    if (storedRows.isEmpty) {
+      throw StateError(
+        'Device write lease is not loaded yet. Tap Sync once to refresh device access.',
+      );
+    }
+    final stored = storedRows.first;
     final lease = await authority.validate(
       stored['signed_envelope'] as String,
       database.tenantUid!,
