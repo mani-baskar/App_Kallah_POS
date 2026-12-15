@@ -6,6 +6,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import 'package:app_kallah_pos/activation/secure_device_store.dart';
+import 'package:app_kallah_pos/core/common/feature_json_store.dart';
+import 'package:app_kallah_pos/core/common/print/bill_printer_config.dart';
+import 'package:app_kallah_pos/core/common/print/printer_models.dart';
 import 'package:app_kallah_pos/core/common/sync/business_transaction/business_transaction_engine.dart';
 import 'package:app_kallah_pos/core/common/sync/infrastructure/infrastructure_engine.dart';
 import 'package:app_kallah_pos/core/database/app_database.dart';
@@ -859,6 +862,76 @@ void main() {
         ).portableBranchKey,
         isTrue,
       );
+    },
+  );
+
+  test(
+    'ThermalMarginStore persists and replicates left/right thermal margins via branch_settings',
+    () async {
+      final (db, branchId, _, dir) = await _openTestDb();
+      addTearDown(() async {
+        await db.close();
+        if (dir.existsSync()) dir.deleteSync(recursive: true);
+      });
+
+      // Default margins before calibration
+      final initial = await ThermalMarginStore.load(db);
+      expect(initial.leftMm58, 2.0);
+      expect(initial.rightMm58, 2.0);
+
+      // Save calibrated margins on Device A
+      const calibrated = ThermalMarginConfig(
+        leftMm58: 6.5,
+        rightMm58: 1.5,
+        leftMm80: 4.0,
+        rightMm80: 3.0,
+      );
+      await ThermalMarginStore.save(db, calibrated);
+      final loaded = await ThermalMarginStore.load(db);
+      expect(loaded.leftMm58, 6.5);
+      expect(loaded.rightMm58, 1.5);
+      expect(loaded.leftMm80, 4.0);
+      expect(loaded.rightMm80, 3.0);
+
+      final fmt58 = BillPrinterConfig.thermalPageFormat(
+        PrinterLayout.thermal58,
+        loaded,
+      )!;
+      expect(fmt58.marginLeft, closeTo(6.5 * 72 / 25.4, 0.01));
+      expect(fmt58.marginRight, closeTo(1.5 * 72 / 25.4, 0.01));
+
+      // Peer device receives ext.feature_config via branch_settings v2 sync
+      final raw = await db.open();
+      await raw.transaction((txn) async {
+        await BranchSettingsDomainAdapter.applyChange(txn, branchId, (
+          domain: 'branch_settings',
+          aggregateUid: 'bset:11:ext.feature_config',
+          revision: 2,
+          baseRevision: 1,
+          sequence: 99,
+          branchUid: '11',
+          tenantUid: '7',
+          aggregate: {
+            'setting_code': 'ext.feature_config',
+            'owner_scope': 'BRANCH',
+            'config_version': 2,
+            'value': {
+              'thermal_layout_margins': {
+                'left_mm_58': 5.0,
+                'right_mm_58': 2.0,
+                'left_mm_80': 3.5,
+                'right_mm_80': 2.5,
+              },
+            },
+            'deleted': false,
+          },
+        ));
+      });
+      final synced = await ThermalMarginStore.load(db);
+      expect(synced.leftMm58, 5.0);
+      expect(synced.rightMm58, 2.0);
+      expect(synced.leftMm80, 3.5);
+      expect(synced.rightMm80, 2.5);
     },
   );
 }

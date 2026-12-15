@@ -26,10 +26,17 @@ abstract final class PrinterEscPosAdapter {
       : Uint8List.fromList(const [0x0a, 0x0a, 0x0a, 0x0a]);
 
   /// Header emitted at the start of every ESC/POS thermal job:
-  /// `ESC @` initializes printer state, `ESC a 1` sets center justification
-  /// so narrower rasters (e.g. 58mm / 384 dots on 80mm / 576-dot heads) print
-  /// centered on the roll instead of flush left.
-  static const List<int> headerCommands = <int>[0x1b, 0x40, 0x1b, 0x61, 0x01];
+  /// - `ESC @` initializes printer state.
+  /// - `ESC a 0` anchors raster graphics cleanly at dot 0 (left origin) so a
+  ///   58mm (384-dot) raster never gets shifted +12mm right and clipped on the
+  ///   right edge by 80mm (576-dot) firmware heads.
+  /// - `GS L 0 0` clears any residual hardware left margin.
+  /// Horizontal centering is handled symmetrically inside the PDF/raster width.
+  static const List<int> headerCommands = <int>[
+    0x1b, 0x40,
+    0x1b, 0x61, 0x00,
+    0x1d, 0x4c, 0x00, 0x00,
+  ];
 
   /// Computes the exact raster DPI so standard POS thermal PDF widths
   /// (58mm / 80mm / 102mm) rasterize 1:1 onto the printer's native dot grid

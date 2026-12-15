@@ -646,7 +646,9 @@ abstract final class PrintEngine {
             ? preset.pageFormat
             : PrintPaperPreset.thermal80.pageFormat);
     final width = math.max(100.0, format.availableWidth);
-    final isNarrow = customFormat == null && preset == PrintPaperPreset.thermal58;
+    final isNarrow =
+        preset == PrintPaperPreset.thermal58 ||
+        (customFormat != null && customFormat.width <= 60 * PdfPageFormat.mm);
     final titleSize = isNarrow ? 13.5 : 15.0;
     final bodySize = isNarrow ? 9.5 : 10.5;
     final totalSize = isNarrow ? 12.5 : 14.0;

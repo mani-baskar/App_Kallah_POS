@@ -131,8 +131,11 @@ Future<({AppDatabase db, int branchId, int itemId, int customerId, Directory dir
 }
 
 void main() {
-  test('Thermal ESC/POS header centers output and trailer uses reliable Function B auto-cut', () {
-    expect(PrinterEscPosAdapter.headerCommands, [0x1b, 0x40, 0x1b, 0x61, 0x01]);
+  test('Thermal ESC/POS header resets left margin cleanly and trailer uses reliable Function B auto-cut', () {
+    expect(
+      PrinterEscPosAdapter.headerCommands,
+      [0x1b, 0x40, 0x1b, 0x61, 0x00, 0x1d, 0x4c, 0x00, 0x00],
+    );
     expect(
       PrinterEscPosAdapter.trailerCommands(autoCut: true),
       [0x0a, 0x1b, 0x64, 0x05, 0x1d, 0x56, 0x42, 0x00],
