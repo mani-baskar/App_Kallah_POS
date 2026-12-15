@@ -2370,6 +2370,7 @@ class AdminBackupRecord {
     required this.sha256,
     required this.createdAtMs,
     required this.integrity,
+    this.portableBranchKey = false,
   });
 
   final String directoryPath;
@@ -2383,6 +2384,7 @@ class AdminBackupRecord {
   final String sha256;
   final int createdAtMs;
   final String integrity;
+  final bool portableBranchKey;
 }
 
 class AdminRestorePreviewResult {
@@ -5194,6 +5196,7 @@ class AdministrationService {
             sha256: decoded['sha256']?.toString() ?? '',
             createdAtMs: (decoded['created_at_ms'] as int?) ?? 0,
             integrity: decoded['integrity']?.toString() ?? 'unknown',
+            portableBranchKey: decoded['portable_branch_key'] == true,
           ),
         );
       } catch (_) {}
@@ -5240,7 +5243,7 @@ class AdministrationService {
     policy.requireFunction(
       AdminFunctionKeys.backupSyncCreateEncryptedBackup,
       write: true,
-      requireManagerOrOwner: true,
+      requireManagerOrOwner: false,
     );
     final dbPath = database.databasePath;
     if (dbPath == inMemoryDatabasePath) {
@@ -5267,7 +5270,9 @@ class AdministrationService {
 
     try {
       final fileName = path.basename(dbPath);
-      final destFile = await sourceFile.copy(path.join(snapDir.path, fileName));
+      final destPath = path.join(snapDir.path, fileName);
+      await database.exportBranchPortableCopy(destPath);
+      final destFile = File(destPath);
       final bytes = await destFile.readAsBytes();
       final digest = KallahCrypto.sha256Hex(bytes);
       final record = AdminBackupRecord(
@@ -5282,6 +5287,7 @@ class AdministrationService {
         sha256: digest,
         createdAtMs: now,
         integrity: 'ok',
+        portableBranchKey: true,
       );
       var mediaFilesCount = 0;
       try {
@@ -5306,6 +5312,7 @@ class AdministrationService {
           'created_at_ms': record.createdAtMs,
           'integrity': record.integrity,
           'encrypted': true,
+          'portable_branch_key': true,
           'media_files_count': mediaFilesCount,
         }),
         flush: true,
@@ -5425,13 +5432,26 @@ class AdministrationService {
       }
     }
 
-    final bindingMatched = candidate.tenantUid == database.tenantUid &&
-        candidate.branchUid == database.branchUid &&
-        candidate.deviceId == database.deviceId;
-    if (!bindingMatched) {
+    final sameTenantBranch = candidate.tenantUid == database.tenantUid &&
+        candidate.branchUid == database.branchUid;
+    final sameDevice = candidate.deviceId == database.deviceId;
+    final bindingMatched =
+        sameTenantBranch && (sameDevice || candidate.portableBranchKey);
+    if (!sameTenantBranch) {
       issues.add(
-        'Scope mismatch: backup belongs to another tenant, branch, or device '
+        'Scope mismatch: backup belongs to another tenant or branch '
         'and cannot be restored here.',
+      );
+    } else if (!sameDevice && !candidate.portableBranchKey) {
+      issues.add(
+        'This older backup is encrypted with Device #${candidate.deviceId}\'s '
+        'private keystore key and cannot be decrypted here. Update the source '
+        'device and export a fresh backup to restore across devices.',
+      );
+    } else if (!sameDevice && candidate.portableBranchKey) {
+      warnings.add(
+        'Cross-device restore: backup was created on Device #${candidate.deviceId} '
+        '(same tenant & branch). It will be re-encrypted for this device on restore.',
       );
     }
 
@@ -5492,7 +5512,7 @@ class AdministrationService {
     policy.requireFunction(
       AdminFunctionKeys.backupSyncRestorePreview,
       write: true,
-      requireManagerOrOwner: true,
+      requireManagerOrOwner: false,
     );
     final dbPath = database.databasePath;
     if (dbPath == inMemoryDatabasePath) {
@@ -5533,7 +5553,11 @@ class AdministrationService {
         if (await sidecar.exists()) await sidecar.delete();
       }
 
-      await File(candidate.filePath).copy(dbPath);
+      if (candidate.portableBranchKey) {
+        await database.importBranchPortableCopy(candidate.filePath, dbPath);
+      } else {
+        await File(candidate.filePath).copy(dbPath);
+      }
 
       final check = await runDatabaseIntegrityCheck();
       if (!check.ok) {
