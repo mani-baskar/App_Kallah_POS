@@ -5681,6 +5681,16 @@ class AdministrationService {
           'Backup bundle is missing database or manifest.',
         );
       }
+      // Ensure manifest file_name matches the actual unpacked DB file name.
+      try {
+        final manifestMap = Map<String, Object?>.from(
+          jsonDecode(await manifestFile.readAsString()) as Map,
+        );
+        if (manifestMap['file_name'] != result.dbFileName) {
+          manifestMap['file_name'] = result.dbFileName;
+          await manifestFile.writeAsString(jsonEncode(manifestMap), flush: true);
+        }
+      } catch (_) {}
       var packedMedia = 0;
       if (result.mediaFilesRestored > 0 && await tempMedia.exists()) {
         packedMedia = await MediaBackupBundle.packMediaOnly(

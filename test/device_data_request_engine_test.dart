@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:app_kallah_pos/activation/secure_device_store.dart';
 import 'package:app_kallah_pos/core/common/device_data_access/device_data_access_policy.dart';
 import 'package:app_kallah_pos/core/common/device_data_access/device_data_request_engine.dart';
+import 'package:app_kallah_pos/core/common/image_process/media_backup_bundle.dart';
 import 'package:app_kallah_pos/core/common/sync/business_transaction/business_transaction_engine.dart';
 import 'package:app_kallah_pos/core/common/sync/infrastructure/infrastructure_engine.dart';
 import 'package:app_kallah_pos/core/common/sync/sync_policy.dart';
@@ -569,5 +570,18 @@ void main() {
     expect((snapRow['backup_size_bytes'] as int) > 0, isTrue);
     expect(inbox.uploadedBlobs.containsKey('https://r2.test/put/db'), isTrue);
     expect(inbox.uploadedBlobs.containsKey('https://r2.test/put/backup'), isTrue);
+    // Verify the packed .kallahbackup has matching db/<file_name> and manifest.json!
+    final unpackDir = await Directory.systemTemp.createTemp('kallah_unpack_verify_');
+    addTearDown(() => unpackDir.delete(recursive: true));
+    final unpackedManifest = File('${unpackDir.path}/manifest.json');
+    final unpacked = await MediaBackupBundle.unpack(
+      bundleBytes: Uint8List.fromList(inbox.uploadedBlobs['https://r2.test/put/backup']!),
+      mediaRoot: Directory('${unpackDir.path}/media'),
+      extractDbDir: unpackDir,
+      extractManifestTo: unpackedManifest,
+    );
+    final manifestJson = jsonDecode(await unpackedManifest.readAsString()) as Map;
+    expect(unpacked.dbFileName, manifestJson['file_name']);
+    expect(await File('${unpackDir.path}/${manifestJson['file_name']}').exists(), isTrue);
   });
 }

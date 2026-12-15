@@ -479,7 +479,9 @@ class DeviceDataRequestEngine {
 
       if (includeBackup) {
         final dbFileName = p.basename(database.databasePath);
-        final portableDbPath = p.join(tempDir.path, 'portable_$dbFileName');
+        final portableStage = Directory(p.join(tempDir.path, 'portable_stage'));
+        await portableStage.create(recursive: true);
+        final portableDbPath = p.join(portableStage.path, dbFileName);
         await database
             .exportBranchPortableCopy(portableDbPath)
             .timeout(DeviceDataAccessPolicy.snapshotTimeout);
