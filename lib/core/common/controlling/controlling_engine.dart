@@ -92,11 +92,6 @@ class ControllingEngine {
          transport: infrastructureTransport ?? BackendTransport(client: client),
        ),
        _ownsInfrastructureTransport = infrastructureTransport == null,
-       _requests = DeviceDataRequestEngine(
-         database,
-         sessionProvider,
-         channel: commandChannel,
-       ),
        _sessionProvider = sessionProvider,
        _connectivityClient = client ?? http.Client(),
        _ownsConnectivityClient = client == null,
@@ -105,6 +100,19 @@ class ControllingEngine {
            (() async {
              await MediaSyncService.instance.syncNow();
            }) {
+    _requests = DeviceDataRequestEngine(
+      database,
+      sessionProvider,
+      channel: commandChannel,
+      onRepairCommitted: () async {
+        _provider.notifyCatalogChanged();
+        request({
+          SyncChannel.outbox,
+          SyncChannel.recovery,
+          SyncChannel.page,
+        });
+      },
+    );
     MediaSyncService.instance.attachSessionProvider(sessionProvider);
     _subscription = database.outboxCommitted.listen(
       (_) {
@@ -196,7 +204,7 @@ class ControllingEngine {
   final ValueNotifier<SyncHealthSnapshot> syncHealth =
       ValueNotifier<SyncHealthSnapshot>(const SyncHealthSnapshot());
   final void Function() _onSessionRejected;
-  final DeviceDataRequestEngine _requests;
+  late final DeviceDataRequestEngine _requests;
   late final StreamSubscription<void> _subscription;
   final _pending = <SyncChannel>{};
   final _businessHolds = <String, String>{};
@@ -208,12 +216,14 @@ class ControllingEngine {
   Future<void>? _mediaCycle;
   DateTime? _lastMediaSync;
   DateTime? _lastCompatCheckAt;
+  DateTime? _lastCommandsCheckAt;
   String? _lastSyncAlertSignature;
   String? _lastSyncAlertUid;
   String? _interfaces, _page;
   static const _interfaceInterval = Duration(seconds: 5);
   static const pagePollInterval = Duration(seconds: 2);
   static const _mediaInterval = Duration(minutes: 1);
+  static const _commandsInterval = Duration(seconds: 60);
   static const _compatRetryCooldown = Duration(seconds: 5);
 
   bool get canCommitBusiness => !_disposed && _active && _business.compatible;
@@ -1014,11 +1024,17 @@ class ControllingEngine {
         } else {
           _businessHolds.remove('compatibility');
         }
+        final commandsDue =
+            work.contains(SyncChannel.commands) ||
+            _lastCommandsCheckAt == null ||
+            DateTime.now().difference(_lastCommandsCheckAt!) >=
+                _commandsInterval;
         if (active() &&
             infrastructure.deviceCommands &&
             _requests.channel?.installation ==
                 infrastructure.serverInstallation &&
-            work.contains(SyncChannel.commands)) {
+            commandsDue) {
+          _lastCommandsCheckAt = DateTime.now();
           await _requests.check(active);
         }
         // Best-effort offline-first media sync (original files only in R2;

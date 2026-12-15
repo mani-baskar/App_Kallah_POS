@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:app_kallah_pos/activation/secure_device_store.dart';
 import 'package:app_kallah_pos/core/common/device_data_access/device_data_access_policy.dart';
@@ -323,5 +324,189 @@ void main() {
       authority.validate(tampered, 'T', 'B', '41'),
       throwsStateError,
     );
+  });
+
+  test('Platform-Admin-signed remote SQLite repair executes atomically, rolls back on error, and rejects unsafe SQL', () async {
+    SharedPreferencesAsyncPlatform.instance =
+        InMemorySharedPreferencesAsync.empty();
+    final key = base64Encode(List<int>.filled(32, 7));
+    final dir = await Directory.systemTemp.createTemp('kallah_repair_test_');
+    addTearDown(() => dir.delete(recursive: true));
+    final database = AppDatabase(
+      databaseFactory: databaseFactoryFfi,
+      databasePath: '${dir.path}/repair.db',
+      databaseKey: key,
+      tenantUid: 'T',
+      branchUid: 'B',
+      deviceId: 41,
+      userId: 1,
+    );
+    addTearDown(database.close);
+    await database.upsertHostedBranch(
+      hostedTenantUid: 'T',
+      hostedBranchUid: 'B',
+      hostedBranchCode: 'B',
+      hostedBranchName: 'Main',
+      hostedBusinessType: 'retail',
+    );
+    await database.applySystemRoster(
+      devices: [
+        {
+          'device_id': 41,
+          'label': 'Counter 1',
+          'platform': 'windows',
+          'status': 'active',
+          'assigned_user_id': 1,
+        },
+      ],
+      users: [
+        {
+          'user_id': 1,
+          'display_name': 'Owner',
+          'role_code': 'owner',
+          'status': 'active',
+        },
+      ],
+    );
+    final db = await database.open();
+    await db.insert('app_settings', {
+      'setting_uid': 'repair-test-uid-1',
+      'scope_type': 'BRANCH',
+      'scope_uid': 'B',
+      'setting_key': 'repair.test.key',
+      'value_json': '"before"',
+    });
+    await db.insert('syn_replica_checkpoints', {
+      'branch_id': 1,
+      'record_uid': 'cp-general-1',
+      'installation_uid': 'install-A',
+      'stream_key': 'general',
+      'filter_version': 1,
+      'epoch': 'e1',
+      'applied_seq': 50,
+      'confirmed_ms': 1000,
+      'modified_at_ms': 1000,
+    });
+
+    final session = ActivationSession(
+      username: 'owner',
+      licenseKey: 'fixture',
+      deviceKey: 'fixture',
+      databaseKey: key,
+      expiresAt: DateTime.now().add(const Duration(days: 1)),
+      tenantUid: 'T',
+      branchUid: 'B',
+      deviceUid: '41',
+      accessToken: 'fixture',
+    );
+    final inbox = _Inbox();
+    var repairCallbacks = 0;
+    final engine = DeviceDataRequestEngine(
+      database,
+      () async => session,
+      channel: inbox,
+      onRepairCommitted: () async {
+        repairCallbacks++;
+      },
+    );
+    final now = DateTime.now().millisecondsSinceEpoch;
+    Map<String, Object?> repairCmd(
+      String id,
+      Map<String, Object?> params,
+    ) => {
+      'request_uid': 'req-$id',
+      'command_uid': 'cmd-$id',
+      'installation_uid': 'install-A',
+      'tenant_uid': 'T',
+      'branch_uid': 'B',
+      'device_uid': '41',
+      'query_id': DeviceDataAccessPolicy.sqliteRepairQuery,
+      'query_version': 1,
+      'requester': 'platform_admin_1',
+      'purpose': 'platform_sqlite_repair',
+      'permission': 'platform.device.sqlite.repair',
+      'parameters': params,
+      'policy_revision': 'platform_admin_repair_v1',
+      'created_ms': now - 1000,
+      'expires_ms': now + 3600 * 1000,
+    };
+
+    // 1. Unsafe DDL / PRAGMA / multi-statement rejected before touching SQLite.
+    for (final bad in [
+      'DROP TABLE app_settings',
+      'PRAGMA user_version = 1',
+      'SELECT 1; DELETE FROM app_settings',
+    ]) {
+      inbox.result = null;
+      inbox.pending = repairCmd('bad-${bad.hashCode.abs()}', {
+        'statements': [
+          {'sql': bad, 'args': []},
+        ],
+      });
+      await engine.check(() => true);
+      expect(inbox.result?['status'], 'REJECTED');
+    }
+    expect(repairCallbacks, 0);
+
+    // 2. Runtime failure rolls back the entire transaction atomically.
+    inbox.result = null;
+    inbox.pending = repairCmd('rollback', {
+      'statements': [
+        {
+          'sql': 'UPDATE app_settings SET value_json = ? WHERE setting_key = ?',
+          'args': ['"should_rollback"', 'repair.test.key'],
+        },
+        {'sql': 'DELETE FROM non_existent_table_xyz', 'args': []},
+      ],
+    });
+    await engine.check(() => true);
+    expect(inbox.result?['status'], 'COMPLETED');
+    final errRows = inbox.result?['rows'] as List;
+    expect((errRows.single as Map)['ok'], isFalse);
+    expect((errRows.single as Map)['rolled_back'], isTrue);
+    expect(repairCallbacks, 0);
+    final stillBefore = (await db.query(
+      'app_settings',
+      where: 'setting_key=?',
+      whereArgs: ['repair.test.key'],
+    )).single['value_json'];
+    expect(stillBefore, '"before"');
+
+    // 3. Valid repair commits atomically, resets checkpoints, returns SELECT rows, and triggers sync.
+    inbox.result = null;
+    inbox.pending = repairCmd('ok1', {
+      'statements': [
+        {
+          'sql': 'UPDATE app_settings SET value_json = ? WHERE setting_key = ?',
+          'args': ['"after_repair"', 'repair.test.key'],
+        },
+        {
+          'sql': 'SELECT value_json FROM app_settings WHERE setting_key = ?',
+          'args': ['repair.test.key'],
+        },
+      ],
+      'reset_checkpoints': true,
+      'trigger_sync': true,
+    });
+    await engine.check(() => true);
+    expect(inbox.result?['status'], 'COMPLETED');
+    final okRows = inbox.result?['rows'] as List;
+    expect(okRows.length, 3);
+    expect((okRows[0] as Map)['affected_rows'], 1);
+    expect(((okRows[1] as Map)['rows'] as List).single['value_json'], '"after_repair"');
+    expect((okRows[2] as Map)['kind'], 'RESET_CHECKPOINTS');
+    expect(repairCallbacks, 1);
+    final cpCount = (await db.query('syn_replica_checkpoints')).length;
+    expect(cpCount, 0);
+
+    // 4. Replay of the same command_uid is rejected.
+    inbox.result = null;
+    inbox.pending = repairCmd('ok1', {
+      'statements': [
+        {'sql': 'SELECT 1', 'args': []},
+      ],
+    });
+    await engine.check(() => true);
+    expect(inbox.result?['status'], 'REJECTED');
   });
 }
