@@ -565,10 +565,10 @@ void main() {
     expect(bytes[8], 0x80);
   });
 
-  test('ESC/POS autoCut appends LF + feed + GS V 66 0 cut and header centers', () {
+  test('ESC/POS autoCut appends LF + feed + GS V 66 0 cut and header resets left margin', () {
     expect(
       PrinterEscPosAdapter.headerCommands,
-      [0x1b, 0x40, 0x1b, 0x61, 0x01],
+      [0x1b, 0x40, 0x1b, 0x61, 0x00, 0x1d, 0x4c, 0x00, 0x00],
     );
     expect(
       PrinterEscPosAdapter.trailerCommands(autoCut: true),
