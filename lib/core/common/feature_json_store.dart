@@ -274,3 +274,92 @@ abstract final class PrintCategoryStore {
     );
   }
 }
+
+/// Branch-synced horizontal margin calibration for thermal receipt printers
+/// (58mm & 80mm). Stored inside `ext.feature_config` under
+/// `thermal_layout_margins` so every device in the branch receives the exact
+/// calibrated left/right spacing via `branch_settings` v2 sync.
+class ThermalMarginConfig {
+  const ThermalMarginConfig({
+    this.leftMm58 = 2.0,
+    this.rightMm58 = 2.0,
+    this.leftMm80 = 2.5,
+    this.rightMm80 = 2.5,
+  });
+
+  static const double minMarginMm = 0.0;
+  static const double maxMarginMm58 = 18.0;
+  static const double maxMarginMm80 = 22.0;
+
+  final double leftMm58;
+  final double rightMm58;
+  final double leftMm80;
+  final double rightMm80;
+
+  static double _clamp58(num? v, double fallback) =>
+      v == null || !v.isFinite ? fallback : v.toDouble().clamp(minMarginMm, maxMarginMm58);
+
+  static double _clamp80(num? v, double fallback) =>
+      v == null || !v.isFinite ? fallback : v.toDouble().clamp(minMarginMm, maxMarginMm80);
+
+  factory ThermalMarginConfig.fromJson(Object? raw) {
+    if (raw is! Map) return const ThermalMarginConfig();
+    return ThermalMarginConfig(
+      leftMm58: _clamp58(raw['left_mm_58'] as num?, 2.0),
+      rightMm58: _clamp58(raw['right_mm_58'] as num?, 2.0),
+      leftMm80: _clamp80(raw['left_mm_80'] as num?, 2.5),
+      rightMm80: _clamp80(raw['right_mm_80'] as num?, 2.5),
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'left_mm_58': double.parse(leftMm58.toStringAsFixed(1)),
+        'right_mm_58': double.parse(rightMm58.toStringAsFixed(1)),
+        'left_mm_80': double.parse(leftMm80.toStringAsFixed(1)),
+        'right_mm_80': double.parse(rightMm80.toStringAsFixed(1)),
+      };
+
+  ThermalMarginConfig copyWith({
+    double? leftMm58,
+    double? rightMm58,
+    double? leftMm80,
+    double? rightMm80,
+  }) =>
+      ThermalMarginConfig(
+        leftMm58: _clamp58(leftMm58, this.leftMm58),
+        rightMm58: _clamp58(rightMm58, this.rightMm58),
+        leftMm80: _clamp80(leftMm80, this.leftMm80),
+        rightMm80: _clamp80(rightMm80, this.rightMm80),
+      );
+}
+
+abstract final class ThermalMarginStore {
+  static const String _subKey = 'thermal_layout_margins';
+
+  static Future<ThermalMarginConfig> load(AppDatabase database) async {
+    final root = await FeatureJsonStore.readBranchJson(
+      database,
+      FeatureJsonStore.extFeatureConfigKey,
+    );
+    return ThermalMarginConfig.fromJson(root[_subKey]);
+  }
+
+  static Future<void> save(
+    AppDatabase database,
+    ThermalMarginConfig config, {
+    ControllingEngine? controller,
+  }) async {
+    final existing = await FeatureJsonStore.readBranchJson(
+      database,
+      FeatureJsonStore.extFeatureConfigKey,
+    );
+    final merged = Map<String, dynamic>.from(existing)
+      ..[_subKey] = config.toJson();
+    await FeatureJsonStore.writeBranchJson(
+      database,
+      FeatureJsonStore.extFeatureConfigKey,
+      merged,
+      controller: controller,
+    );
+  }
+}

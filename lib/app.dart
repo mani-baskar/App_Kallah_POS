@@ -1329,6 +1329,7 @@ class _KallahAppState extends State<KallahApp>
               consoleActive = true;
               return SecretDbService(
                 activeDatabase,
+                controller: _controller,
                 isActive: () =>
                     consoleActive &&
                     mounted &&
