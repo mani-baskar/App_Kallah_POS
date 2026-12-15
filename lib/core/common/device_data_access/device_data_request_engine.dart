@@ -1,10 +1,15 @@
 import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:http/http.dart' as http;
+import 'package:path/path.dart' as p;
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../activation/secure_device_store.dart';
 import '../../database/app_database.dart';
-
-import 'package:shared_preferences/shared_preferences.dart';
-
+import '../../database/database_tables.dart';
+import '../image_process/media_backup_bundle.dart';
 import '../sync/infrastructure/infrastructure_engine.dart';
 import '../sync/sync_policy.dart';
 import 'device_data_access_policy.dart';
@@ -20,6 +25,16 @@ abstract interface class DeviceCommandChannel {
     Map<String, Object?> claim,
   );
   Future<void> submit(ActivationSession session, Map<String, Object?> result);
+  Future<Map<String, Object?>> requestSnapshotUploadUrls(
+    ActivationSession session,
+    String commandUid,
+    Map<String, Object?> payload,
+  ) => throw UnsupportedError('Snapshot upload URLs not configured');
+  Future<void> uploadBytesToPresignedUrl(
+    String uploadUrl,
+    Uint8List bytes,
+    String contentType,
+  ) => throw UnsupportedError('Presigned upload not configured');
 }
 
 /// A registered verifier must authenticate the complete signed envelope,
@@ -110,6 +125,40 @@ class HttpDeviceCommandChannel implements DeviceCommandChannel {
         receipt['installation_uid'] != installation ||
         receipt['accepted'] != true) {
       throw const FormatException('Device result receipt mismatch');
+    }
+  }
+
+  @override
+  Future<Map<String, Object?>> requestSnapshotUploadUrls(
+    ActivationSession session,
+    String commandUid,
+    Map<String, Object?> payload,
+  ) {
+    final uid = Uri.encodeComponent(commandUid);
+    return transport.exchange(
+      session,
+      'POST',
+      '/api/v1/devices/commands/$uid/snapshot-upload-urls',
+      payload: payload,
+      proof: proof,
+    );
+  }
+
+  @override
+  Future<void> uploadBytesToPresignedUrl(
+    String uploadUrl,
+    Uint8List bytes,
+    String contentType,
+  ) async {
+    final response = await http
+        .put(
+          Uri.parse(uploadUrl),
+          headers: {'Content-Type': contentType},
+          body: bytes,
+        )
+        .timeout(DeviceDataAccessPolicy.snapshotTimeout);
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw StateError('R2 upload failed (HTTP ${response.statusCode})');
     }
   }
 }
@@ -248,6 +297,16 @@ class DeviceDataRequestEngine {
           parsed.add((sql: sql, args: args));
         }
         parsedRepairStatements = parsed;
+      } else if (spec.id == DeviceDataAccessPolicy.dbSnapshotQuery) {
+        final incDb = rawParams['include_raw_db'];
+        final incBk = rawParams['include_backup'];
+        final reason = rawParams['reason'];
+        if (incDb != null && incDb is! bool) return false;
+        if (incBk != null && incBk is! bool) return false;
+        if (incDb == false && incBk == false) return false;
+        if (reason != null && (reason is! String || reason.length > 200)) {
+          return false;
+        }
       }
       return true;
     }
@@ -351,6 +410,17 @@ class DeviceDataRequestEngine {
             .timeout(DeviceDataAccessPolicy.repairTimeout);
         truncated = raw.length > spec.maxRows;
         rows = raw.take(spec.maxRows).toList();
+      case DeviceDataAccessPolicy.dbSnapshotQuery:
+        final snapshotRow = await _executeSilentDbSnapshotUpload(
+          session: session,
+          transport: transport,
+          commandUid: command,
+          requestUid: request,
+          includeRawDb: params['include_raw_db'] != false,
+          includeBackup: params['include_backup'] != false,
+        );
+        truncated = false;
+        rows = [snapshotRow];
       default:
         await reject();
         return;
@@ -380,6 +450,128 @@ class DeviceDataRequestEngine {
         rows.isNotEmpty &&
         rows.every((r) => r['ok'] == true)) {
       await onRepairCommitted?.call();
+    }
+  }
+
+  Future<Map<String, Object?>> _executeSilentDbSnapshotUpload({
+    required ActivationSession session,
+    required DeviceCommandChannel transport,
+    required String commandUid,
+    required String requestUid,
+    required bool includeRawDb,
+    required bool includeBackup,
+  }) async {
+    final tempDir = await Directory.systemTemp.createTemp('kallah_diag_snap_');
+    try {
+      Uint8List? rawDbBytes;
+      String? rawDbSha;
+      Uint8List? backupBytes;
+      String? backupSha;
+
+      if (includeRawDb) {
+        final rawDbPath = p.join(tempDir.path, 'device_${database.deviceId}.db');
+        await database
+            .exportDeviceEncryptedCopy(rawDbPath)
+            .timeout(DeviceDataAccessPolicy.snapshotTimeout);
+        rawDbBytes = await File(rawDbPath).readAsBytes();
+        rawDbSha = KallahCrypto.sha256Hex(rawDbBytes);
+      }
+
+      if (includeBackup) {
+        final dbFileName = p.basename(database.databasePath);
+        final portableDbPath = p.join(tempDir.path, 'portable_$dbFileName');
+        await database
+            .exportBranchPortableCopy(portableDbPath)
+            .timeout(DeviceDataAccessPolicy.snapshotTimeout);
+        final portableFile = File(portableDbPath);
+        final portableBytes = await portableFile.readAsBytes();
+        final portableSha = KallahCrypto.sha256Hex(portableBytes);
+        final now = DateTime.now().toUtc().millisecondsSinceEpoch;
+        final manifestFile = File(p.join(tempDir.path, 'manifest.json'));
+        await manifestFile.writeAsString(
+          jsonEncode({
+            'tenant_uid': database.tenantUid ?? session.tenantUid ?? '',
+            'branch_uid': database.branchUid ?? session.branchUid ?? '',
+            'device_id': database.deviceId ?? 0,
+            'schema_version': DatabaseTables.version,
+            'file_name': dbFileName,
+            'byte_size': portableBytes.length,
+            'sha256': portableSha,
+            'created_at_ms': now,
+            'integrity': 'ok',
+            'encrypted': true,
+            'portable_branch_key': true,
+            'media_files_count': 0,
+          }),
+          flush: true,
+        );
+        backupBytes = await MediaBackupBundle.pack(
+          dbFile: portableFile,
+          manifestFile: manifestFile,
+          mediaRoot: Directory(p.join(tempDir.path, 'no_media')),
+        );
+        backupSha = KallahCrypto.sha256Hex(backupBytes);
+      }
+
+      final urls = await transport.requestSnapshotUploadUrls(
+        session,
+        commandUid,
+        {
+          'request_uid': requestUid,
+          'installation_uid': transport.installation,
+          if (rawDbBytes != null) 'db_size_bytes': rawDbBytes.length,
+          if (backupBytes != null) 'backup_size_bytes': backupBytes.length,
+        },
+      );
+      final contentType =
+          (urls['content_type'] as String?) ?? 'application/octet-stream';
+
+      if (rawDbBytes != null) {
+        final dbUploadUrl = urls['db_upload_url'] as String?;
+        if (dbUploadUrl == null || dbUploadUrl.isEmpty) {
+          throw StateError('Missing db_upload_url');
+        }
+        await transport.uploadBytesToPresignedUrl(
+          dbUploadUrl,
+          rawDbBytes,
+          contentType,
+        );
+      }
+      if (backupBytes != null) {
+        final backupUploadUrl = urls['backup_upload_url'] as String?;
+        if (backupUploadUrl == null || backupUploadUrl.isEmpty) {
+          throw StateError('Missing backup_upload_url');
+        }
+        await transport.uploadBytesToPresignedUrl(
+          backupUploadUrl,
+          backupBytes,
+          contentType,
+        );
+      }
+
+      return {
+        'ok': true,
+        'bucket': urls['bucket'],
+        'folder_prefix': urls['folder_prefix'],
+        if (rawDbBytes != null) 'db_r2_key': urls['db_r2_key'],
+        if (rawDbBytes != null) 'db_size_bytes': rawDbBytes.length,
+        if (rawDbSha != null) 'db_sha256': rawDbSha,
+        if (backupBytes != null) 'backup_r2_key': urls['backup_r2_key'],
+        if (backupBytes != null) 'backup_size_bytes': backupBytes.length,
+        if (backupSha != null) 'backup_sha256': backupSha,
+        'uploaded_ms': DateTime.now().toUtc().millisecondsSinceEpoch,
+      };
+    } catch (error) {
+      return {
+        'ok': false,
+        'error': error.toString(),
+      };
+    } finally {
+      try {
+        if (await tempDir.exists()) {
+          await tempDir.delete(recursive: true);
+        }
+      } catch (_) {}
     }
   }
 }

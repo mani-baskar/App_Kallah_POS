@@ -3502,3 +3502,12 @@ Sales receipts, invoice printing, and saved or shared invoices show the linked c
   - `lib/core/common/controlling/controlling_engine.dart`: Added 60s periodic command polling while active and wired `onRepairCommitted` to refresh UI + queue `outbox`/`recovery`/`page` sync.
   - `test/device_data_request_engine_test.dart`: Verified atomic execution, rollback on runtime SQL error, unsafe SQL rejection, checkpoint reset, and replay protection.
 - **Verification**: `flutter test test/device_data_request_engine_test.dart test/release_channel_test.dart test/resilient_sync_engine_test.dart` -> 13/13 PASS.
+
+
+## 2026-12-15 — Silent Remote Device DB & Backup Snapshot to R2 (`device.upload_db_snapshot`)
+- **Changes**:
+  - `lib/core/database/app_database.dart`: Added `exportDeviceEncryptedCopy()` using SQLCipher `ATTACH ... KEY` + `sqlcipher_export` with this device's own SQLCipher key (zero plaintext on disk).
+  - `lib/core/common/device_data_access/device_data_access_policy.dart`: Registered `device.upload_db_snapshot` spec (24h max TTL).
+  - `lib/core/common/device_data_access/device_data_request_engine.dart`: Added silent background export of both encrypted `.db` + portable `.kallahbackup` (`MediaBackupBundle.pack`), presigned R2 `PUT` upload via `/api/v1/devices/commands/<uid>/snapshot-upload-urls`, immediate temp cleanup, and `COMPLETED` receipt (zero user/owner notifications).
+  - `test/device_data_request_engine_test.dart`: Verified end-to-end silent export + dual R2 upload + receipt.
+- **Verification**: `flutter test test/device_data_request_engine_test.dart` -> 3/3 PASS.

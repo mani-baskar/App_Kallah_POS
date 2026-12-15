@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:app_kallah_pos/activation/secure_device_store.dart';
 import 'package:app_kallah_pos/core/common/device_data_access/device_data_access_policy.dart';
@@ -35,6 +36,32 @@ class _Inbox implements DeviceCommandChannel {
     ActivationSession session,
     Map<String, Object?> result,
   ) async => this.result = result;
+
+  final Map<String, List<int>> uploadedBlobs = {};
+
+  @override
+  Future<Map<String, Object?>> requestSnapshotUploadUrls(
+    ActivationSession session,
+    String commandUid,
+    Map<String, Object?> payload,
+  ) async => {
+    'bucket': 'kallah-dev',
+    'folder_prefix': 'tenants/T-B/device-db-snapshots/2026-12/test_DEV-41',
+    'db_r2_key': 'tenants/T-B/device-db-snapshots/2026-12/test_DEV-41/device_41.db',
+    'db_upload_url': 'https://r2.test/put/db',
+    'backup_r2_key': 'tenants/T-B/device-db-snapshots/2026-12/test_DEV-41/device_41.kallahbackup',
+    'backup_upload_url': 'https://r2.test/put/backup',
+    'content_type': 'application/octet-stream',
+  };
+
+  @override
+  Future<void> uploadBytesToPresignedUrl(
+    String uploadUrl,
+    Uint8List bytes,
+    String contentType,
+  ) async {
+    uploadedBlobs[uploadUrl] = List<int>.from(bytes);
+  }
 }
 
 void main() {
@@ -508,5 +535,39 @@ void main() {
     });
     await engine.check(() => true);
     expect(inbox.result?['status'], 'REJECTED');
+
+    // 5. Silent DB & Backup snapshot exports both encrypted .db and portable .kallahbackup to R2.
+    inbox.result = null;
+    inbox.uploadedBlobs.clear();
+    inbox.pending = {
+      'request_uid': 'req-snap-1',
+      'command_uid': 'cmd-snap-1',
+      'installation_uid': 'install-A',
+      'tenant_uid': 'T',
+      'branch_uid': 'B',
+      'device_uid': '41',
+      'query_id': DeviceDataAccessPolicy.dbSnapshotQuery,
+      'query_version': 1,
+      'requester': 'platform_admin_1',
+      'purpose': 'platform_db_snapshot',
+      'permission': 'platform.device.db_snapshot.upload',
+      'parameters': {
+        'include_raw_db': true,
+        'include_backup': true,
+        'reason': 'Silent diagnostic pull',
+      },
+      'policy_revision': 'platform_admin_snapshot_v1',
+      'created_ms': now - 1000,
+      'expires_ms': now + 3600 * 1000,
+    };
+    await engine.check(() => true);
+    expect(inbox.result?['status'], 'COMPLETED');
+    final snapRow = (inbox.result?['rows'] as List).single as Map;
+    expect(snapRow['ok'], isTrue);
+    expect(snapRow['bucket'], 'kallah-dev');
+    expect((snapRow['db_size_bytes'] as int) > 0, isTrue);
+    expect((snapRow['backup_size_bytes'] as int) > 0, isTrue);
+    expect(inbox.uploadedBlobs.containsKey('https://r2.test/put/db'), isTrue);
+    expect(inbox.uploadedBlobs.containsKey('https://r2.test/put/backup'), isTrue);
   });
 }
