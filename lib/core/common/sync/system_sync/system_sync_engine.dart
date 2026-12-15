@@ -80,6 +80,7 @@ class SystemSyncEngine {
     http.Client? client,
     SharedPreferencesAsync? preferences,
     Future<Directory> Function()? tempDirectoryProvider,
+    Future<Directory> Function()? updateDirectoryProvider,
     Future<void> Function(String apkPath, String expectedSha256)? apkInstaller,
     this.windowsInstaller,
     this.installedVersionOverride,
@@ -90,6 +91,7 @@ class SystemSyncEngine {
        _ownsClient = client == null,
        _prefs = preferences ?? SharedPreferencesAsync(),
        _tempDirProvider = tempDirectoryProvider ?? getTemporaryDirectory,
+       _updateDirProvider = updateDirectoryProvider ?? getApplicationSupportDirectory,
        _apkInstaller = apkInstaller ?? _defaultInstallApk;
 
   final WriteLeaseAuthority? writeLeases;
@@ -112,6 +114,7 @@ class SystemSyncEngine {
   final bool _ownsClient;
   final SharedPreferencesAsync _prefs;
   final Future<Directory> Function() _tempDirProvider;
+  final Future<Directory> Function() _updateDirProvider;
   final Future<void> Function(String apkPath, String expectedSha256)
       _apkInstaller;
   final Future<void> Function(String exePath, String expectedSha256)?
@@ -434,6 +437,7 @@ class SystemSyncEngine {
               (int.tryParse(info.buildNumber) ?? 0);
         }
       } catch (_) {}
+      await _cleanupInstalledApks();
       if (!_active || _disposed || _inFlight || _updating) return;
       final session = await _checkedSession();
       final before = _cached
@@ -453,6 +457,43 @@ class SystemSyncEngine {
         _emit(_inFlight);
       }
     } catch (_) {}
+  }
+
+  Future<bool> _verifiedInstaller(File file, String expectedHash, Object? expectedSize) async {
+    if (!await file.exists()) return false;
+    final size = await file.length();
+    if (size <= 0 || (expectedSize is int && expectedSize > 0 && size != expectedSize)) {
+      return false;
+    }
+    final sink = Sha256().newHashSink();
+    await for (final bytes in file.openRead()) {
+      sink.add(bytes);
+    }
+    sink.close();
+    final digest = await sink.hash();
+    return digest.bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join() == expectedHash;
+  }
+
+  Future<void> _cleanupInstalledApks() async {
+    if (_r2PlatformName() != 'android' || _installedBuildNumber <= 0 || _updating) return;
+    try {
+      final root = await _updateDirProvider();
+      final temporary = await _tempDirProvider();
+      // Only our versioned update files, never unrelated app/share data.
+      final pattern = RegExp(r'^kallah-pos-update-b([0-9]+)-[0-9a-f]{64}\.apk(?:\.part)?$');
+      for (final directory in [Directory(p.join(root.path, 'kallah_update')),
+          Directory(p.join(temporary.path, 'share_plus'))]) {
+        if (!await directory.exists()) continue;
+        await for (final entry in directory.list(followLinks: false)) {
+          final match = pattern.firstMatch(p.basename(entry.path));
+          if (entry is File && match != null && int.parse(match[1]!) <= _installedBuildNumber) {
+            await entry.delete();
+          }
+        }
+      }
+    } catch (_) {
+      // A locked installer file or unavailable directory must not stop business sync.
+    }
   }
 
   Future<bool> installUpdate(SystemNotice notice) async {
@@ -488,88 +529,71 @@ class SystemSyncEngine {
       if (!_matchesRelease(session, platformName, data) ||
           data['release_available'] != true ||
           !downloadUrl.startsWith('https://') ||
-          sha256.length != 64 ||
+          !RegExp(r'^[0-9a-f]{64}$').hasMatch(sha256) ||
           versionCode is! int ||
           versionCode <= 0) {
         throw const FormatException('Release installer is unavailable');
       }
 
-      _updateStatus = 'Downloading 0%';
-      _updateProgress = 0;
-      _emit(_inFlight);
-
-      final tempRoot = await _tempDirProvider();
       final isWindows = platformName == 'windows';
-      final stageDir = Directory(
-        p.join(tempRoot.path, isWindows ? 'kallah_update' : 'share_plus'),
-      );
-      if (!await stageDir.exists()) {
-        await stageDir.create(recursive: true);
-      }
-      final installerFile = File(
-        p.join(
-          stageDir.path,
-          isWindows
-              ? 'kallah-pos-setup-b$versionCode.exe'
-              : 'kallah-pos-update-b$versionCode.apk',
-        ),
-      );
-      if (await installerFile.exists()) {
-        await installerFile.delete();
-      }
-
-      final request = http.Request('GET', Uri.parse(downloadUrl));
-      final streamed =
-          await _client.send(request).timeout(_downloadTimeout);
-      if (streamed.statusCode < 200 || streamed.statusCode >= 300) {
-        throw StateError('Installer download HTTP ${streamed.statusCode}');
-      }
-      final totalBytes = (expectedSize is int && expectedSize > 0)
-          ? expectedSize
-          : (streamed.contentLength ?? 0);
-      var receivedBytes = 0;
-      var lastPercent = -1;
-      final hashSink = Sha256().newHashSink();
-      final sink = installerFile.openWrite();
-      try {
-        await for (final chunk in streamed.stream.timeout(_downloadTimeout)) {
-          sink.add(chunk);
-          hashSink.add(chunk);
-          receivedBytes += chunk.length;
-          if (totalBytes > 0) {
-            final ratio = (receivedBytes / totalBytes).clamp(0.0, 1.0);
-            final percent = (ratio * 100).floor();
-            if (percent != lastPercent) {
-              lastPercent = percent;
-              _updateProgress = ratio;
-              _updateStatus = 'Downloading $percent%';
-              _emit(_inFlight);
-            }
-          }
-        }
-        await sink.flush();
-      } finally {
-        hashSink.close();
-        await sink.close();
-      }
-
-      if (receivedBytes <= 0 ||
-          (expectedSize is int &&
-              expectedSize > 0 &&
-              receivedBytes != expectedSize)) {
+      final root = await (isWindows ? _tempDirProvider() : _updateDirProvider());
+      final stageDir = Directory(p.join(root.path, 'kallah_update'));
+      await stageDir.create(recursive: true);
+      final installerFile = File(p.join(
+        stageDir.path,
+        isWindows ? 'kallah-pos-setup-b$versionCode.exe'
+            : 'kallah-pos-update-b$versionCode-$sha256.apk',
+      ));
+      _updateStatus = 'Checking downloaded update...';
+      _emit(_inFlight);
+      final reusable = !isWindows &&
+          await _verifiedInstaller(installerFile, sha256, expectedSize);
+      if (!reusable) {
         if (await installerFile.exists()) await installerFile.delete();
-        throw const FormatException('Incomplete installer download');
-      }
-
-      if (isWindows) {
-        final digest = await hashSink.hash();
-        final actualSha256 = digest.bytes
-            .map((b) => b.toRadixString(16).padLeft(2, '0'))
-            .join()
-            .toLowerCase();
-        if (actualSha256 != sha256) {
-          if (await installerFile.exists()) await installerFile.delete();
-          throw const FormatException('Installer SHA-256 mismatch');
+        // A killed/interrupted download never becomes a reusable installer.
+        final partial = File('${installerFile.path}.part');
+        try {
+          _updateStatus = 'Downloading 0%';
+          _updateProgress = 0;
+          _emit(_inFlight);
+          final request = http.Request('GET', Uri.parse(downloadUrl));
+          final streamed = await _client.send(request).timeout(_downloadTimeout);
+          if (streamed.statusCode < 200 || streamed.statusCode >= 300) {
+            throw StateError('Installer download HTTP ${streamed.statusCode}');
+          }
+          final totalBytes = (expectedSize is int && expectedSize > 0)
+              ? expectedSize : (streamed.contentLength ?? 0);
+          var receivedBytes = 0;
+          var lastPercent = -1;
+          final sink = partial.openWrite();
+          try {
+            await for (final chunk in streamed.stream.timeout(_downloadTimeout)) {
+              sink.add(chunk);
+              receivedBytes += chunk.length;
+              if (totalBytes > 0) {
+                final ratio = (receivedBytes / totalBytes).clamp(0.0, 1.0);
+                final percent = (ratio * 100).floor();
+                if (percent != lastPercent) {
+                  lastPercent = percent;
+                  _updateProgress = ratio;
+                  _updateStatus = 'Downloading $percent%';
+                  _emit(_inFlight);
+                }
+              }
+            }
+            await sink.flush();
+          } finally {
+            await sink.close();
+          }
+          if (receivedBytes <= 0 || (totalBytes > 0 && receivedBytes != totalBytes)) {
+            throw const FormatException('Incomplete installer download');
+          }
+          if (!await _verifiedInstaller(partial, sha256, expectedSize)) {
+            throw const FormatException('Installer SHA-256 mismatch');
+          }
+          await partial.rename(installerFile.path);
+        } finally {
+          if (await partial.exists()) await partial.delete();
         }
       }
 
@@ -633,6 +657,7 @@ class SystemSyncEngine {
       } catch (_) {
         // Version plugin failure must not block license/module checks.
       }
+      await _cleanupInstalledApks();
       _emit(true);
       if (!active()) return false;
       final session = await _checkedSession();

@@ -42,6 +42,7 @@ class _SalesPageState extends State<SalesPage> {
   SalesSnapshot? _lastData;
   String _selected = 'overview';
   int? _resumeId;
+  int? _repeatSaleId;
   Map<String, Object?>? _pendingQuotation;
   int _billRevision = 0;
   bool _billingFullscreen = false;
@@ -190,8 +191,9 @@ class _SalesPageState extends State<SalesPage> {
   }
 
   void _billSaved() => setState(() {
-    if (_resumeId != null || _pendingQuotation != null) {
+    if (_resumeId != null || _repeatSaleId != null || _pendingQuotation != null) {
       _resumeId = null;
+      _repeatSaleId = null;
       _pendingQuotation = null;
       _billRevision++;
     }
@@ -200,6 +202,15 @@ class _SalesPageState extends State<SalesPage> {
 
   void _resume(int id) => setState(() {
     _resumeId = id;
+    _repeatSaleId = null;
+    _pendingQuotation = null;
+    _billRevision++;
+    _selected = 'billing';
+  });
+
+  void _repeatSale(int id) => setState(() {
+    _repeatSaleId = id;
+    _resumeId = null;
     _pendingQuotation = null;
     _billRevision++;
     _selected = 'billing';
@@ -208,6 +219,7 @@ class _SalesPageState extends State<SalesPage> {
   void _convertQuotation(Map<String, Object?> doc) => setState(() {
     _pendingQuotation = doc;
     _resumeId = null;
+    _repeatSaleId = null;
     _billRevision++;
     _selected = 'billing';
   });
@@ -223,14 +235,19 @@ class _SalesPageState extends State<SalesPage> {
       service: _service,
       snapshot: data,
       draftSaleId: _resumeId,
+      repeatSaleId: _repeatSaleId,
       initialQuotation: _pendingQuotation,
       onSaved: _billSaved,
       isFullscreen: _effectiveFullscreen,
       onToggleFullscreen: () => _setFullscreen(!_effectiveFullscreen),
-      onResetDraft: _resumeId == null && _pendingQuotation == null
+      onResetDraft:
+          _resumeId == null &&
+              _repeatSaleId == null &&
+              _pendingQuotation == null
           ? null
           : () => setState(() {
               _resumeId = null;
+              _repeatSaleId = null;
               _pendingQuotation = null;
               _billRevision++;
             }),
@@ -251,6 +268,7 @@ class _SalesPageState extends State<SalesPage> {
       service: _service,
       snapshot: data,
       onChanged: _refresh,
+      onRepeatSale: _repeatSale,
     ),
     'payments' => SalesPaymentsPage(
       service: _service,

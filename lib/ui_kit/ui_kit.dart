@@ -12,17 +12,22 @@ export 'scrolling/vertical_scroll.dart';
 export 'sub_module_navigation.dart';
 export 'vertical_gallery.dart';
 
+typedef RecordRepairPreview =
+    ({Object? hosting, Object device, Future<String> Function() apply});
+
 /// A cloud action confirms only the record that the user selected.
 class RecordSyncButton extends StatefulWidget {
   const RecordSyncButton({
     super.key,
     required this.sync,
     this.onSendError,
+    this.previewRepair,
     this.compact = false,
   });
 
   final Future<String> Function() sync;
   final Future<String> Function(String message)? onSendError;
+  final Future<RecordRepairPreview> Function()? previewRepair;
   final bool compact;
 
   @override
@@ -48,6 +53,7 @@ class _RecordSyncButtonState extends State<RecordSyncButton> {
       builder: (dialog) => _RecordSyncResultDialog(
         message: message,
         onSendError: canReport ? () => widget.onSendError!(message) : null,
+        previewRepair: canReport ? widget.previewRepair : null,
       ),
     );
   }
@@ -81,10 +87,12 @@ class _RecordSyncResultDialog extends StatefulWidget {
   const _RecordSyncResultDialog({
     required this.message,
     this.onSendError,
+    this.previewRepair,
   });
 
   final String message;
   final Future<String> Function()? onSendError;
+  final Future<RecordRepairPreview> Function()? previewRepair;
 
   @override
   State<_RecordSyncResultDialog> createState() =>
@@ -94,6 +102,8 @@ class _RecordSyncResultDialog extends StatefulWidget {
 class _RecordSyncResultDialogState extends State<_RecordSyncResultDialog> {
   bool _sending = false;
   bool _sent = false;
+  bool _loadingPreview = false;
+  bool _verified = false;
   String? _reportStatus;
 
   Future<void> _send() async {
@@ -117,6 +127,32 @@ class _RecordSyncResultDialogState extends State<_RecordSyncResultDialog> {
     }
   }
 
+  Future<void> _openPreview() async {
+    setState(() => _loadingPreview = true);
+    try {
+      final preview = await widget.previewRepair!();
+      if (!mounted) return;
+      final status = await showDialog<String>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => _RecordRepairDialog(preview: preview),
+      );
+      if (mounted && status != null) {
+        setState(() {
+          _verified = status == 'Verified with hosting';
+          _reportStatus = _verified ? null : status;
+          if (_verified) _sent = true;
+        });
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() => _reportStatus = 'Could not load the repair preview. Try again when hosting is available.');
+      }
+    } finally {
+      if (mounted) setState(() => _loadingPreview = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
@@ -125,7 +161,7 @@ class _RecordSyncResultDialogState extends State<_RecordSyncResultDialog> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(widget.message),
+          Text(_verified ? 'Verified with hosting' : widget.message),
           if (_reportStatus != null) ...[
             const SizedBox(height: 12),
             Text(
@@ -140,10 +176,17 @@ class _RecordSyncResultDialogState extends State<_RecordSyncResultDialog> {
           ],
         ],
       ),
+      actionsAlignment: !_verified && widget.previewRepair != null
+          ? MainAxisAlignment.spaceBetween : MainAxisAlignment.end,
       actions: [
+        if (!_verified && widget.previewRepair != null)
+          TextButton(
+            onPressed: _loadingPreview || _sending ? null : _openPreview,
+            child: Text(_loadingPreview ? 'Loading…' : 'Insert this row'),
+          ),
         if (widget.onSendError != null && !_sent)
           TextButton.icon(
-            onPressed: _sending ? null : _send,
+            onPressed: _sending || _loadingPreview ? null : _send,
             icon: _sending
                 ? const SizedBox.square(
                     dimension: 14,
@@ -159,6 +202,336 @@ class _RecordSyncResultDialogState extends State<_RecordSyncResultDialog> {
       ],
     );
   }
+}
+
+/// Shows an overall bill discount dialog supporting either direct discount entry
+/// or target final amount (e.g., ₹512 -> ₹500 sets ₹12 discount), plus smart
+/// round-down suggestion chips. Returns the chosen discount in paise, or null
+/// when cancelled.
+Future<int?> showOverallBillDiscountDialog(
+  BuildContext context, {
+  required int subtotalPaise,
+  required int currentDiscountPaise,
+  int taxPaise = 0,
+  String title = 'Overall Bill Discount',
+}) => showDialog<int>(
+  context: context,
+  builder: (_) => _OverallBillDiscountDialog(
+    title: title,
+    subtotalPaise: subtotalPaise,
+    currentDiscountPaise: currentDiscountPaise,
+    taxPaise: taxPaise,
+  ),
+);
+
+class _OverallBillDiscountDialog extends StatefulWidget {
+  const _OverallBillDiscountDialog({
+    required this.title,
+    required this.subtotalPaise,
+    required this.currentDiscountPaise,
+    required this.taxPaise,
+  });
+
+  final String title;
+  final int subtotalPaise;
+  final int currentDiscountPaise;
+  final int taxPaise;
+
+  @override
+  State<_OverallBillDiscountDialog> createState() =>
+      _OverallBillDiscountDialogState();
+}
+
+class _OverallBillDiscountDialogState
+    extends State<_OverallBillDiscountDialog> {
+  late final TextEditingController _discCtrl;
+  late final TextEditingController _finalCtrl;
+  bool _syncing = false;
+  String? _error;
+
+  int get _grossPaise => widget.subtotalPaise + widget.taxPaise;
+
+  @override
+  void initState() {
+    super.initState();
+    final clamped = widget.currentDiscountPaise.clamp(0, widget.subtotalPaise);
+    _discCtrl = TextEditingController(
+      text: clamped > 0 ? (clamped / 100).toStringAsFixed(2) : '',
+    );
+    _finalCtrl = TextEditingController(
+      text: ((_grossPaise - clamped) / 100).toStringAsFixed(2),
+    );
+  }
+
+  @override
+  void dispose() {
+    _discCtrl.dispose();
+    _finalCtrl.dispose();
+    super.dispose();
+  }
+
+  int? _parsePaise(String raw) {
+    final cleaned = raw.trim();
+    if (cleaned.isEmpty) return 0;
+    final parsed = double.tryParse(cleaned);
+    if (parsed == null || !parsed.isFinite || parsed < 0) return null;
+    return (parsed * 100).round();
+  }
+
+  void _onDiscountChanged(String value) {
+    if (_syncing) return;
+    _syncing = true;
+    try {
+      final paise = _parsePaise(value);
+      if (paise == null || paise > widget.subtotalPaise) {
+        setState(
+          () => _error =
+              'Discount must be between ₹0.00 and ₹${(widget.subtotalPaise / 100).toStringAsFixed(2)}.',
+        );
+      } else {
+        _finalCtrl.text = ((_grossPaise - paise) / 100).toStringAsFixed(2);
+        setState(() => _error = null);
+      }
+    } finally {
+      _syncing = false;
+    }
+  }
+
+  void _onFinalChanged(String value) {
+    if (_syncing) return;
+    _syncing = true;
+    try {
+      final target = _parsePaise(value);
+      if (target == null || target > _grossPaise || target < widget.taxPaise) {
+        setState(
+          () => _error =
+              'Final total must be between ₹${(widget.taxPaise / 100).toStringAsFixed(2)} and ₹${(_grossPaise / 100).toStringAsFixed(2)}.',
+        );
+      } else {
+        final disc = _grossPaise - target;
+        _discCtrl.text = disc > 0 ? (disc / 100).toStringAsFixed(2) : '0.00';
+        setState(() => _error = null);
+      }
+    } finally {
+      _syncing = false;
+    }
+  }
+
+  void _applyDiscountPaise(int discPaise) {
+    final clamped = discPaise.clamp(0, widget.subtotalPaise);
+    _syncing = true;
+    _discCtrl.text = clamped > 0 ? (clamped / 100).toStringAsFixed(2) : '';
+    _finalCtrl.text = ((_grossPaise - clamped) / 100).toStringAsFixed(2);
+    _syncing = false;
+    setState(() => _error = null);
+  }
+
+  List<({String label, int discountPaise})> _quickSuggestions() {
+    final gross = _grossPaise;
+    final out = <({String label, int discountPaise})>[];
+    final seen = <int>{};
+    for (final step in const [500, 1000, 5000, 10000]) {
+      final rem = gross % step;
+      if (rem > 0 && rem <= widget.subtotalPaise && seen.add(rem)) {
+        final target = gross - rem;
+        out.add((
+          label:
+              '₹${(target / 100).toStringAsFixed(0)} (-₹${(rem / 100).toStringAsFixed(rem % 100 == 0 ? 0 : 2)})',
+          discountPaise: rem,
+        ));
+      }
+      if (out.length >= 3) break;
+    }
+    return out;
+  }
+
+  void _submit() {
+    final paise = _parsePaise(_discCtrl.text);
+    if (paise == null || paise < 0 || paise > widget.subtotalPaise) {
+      setState(
+        () => _error =
+            'Enter a valid discount up to ₹${(widget.subtotalPaise / 100).toStringAsFixed(2)}.',
+      );
+      return;
+    }
+    Navigator.pop(context, paise);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final suggestions = _quickSuggestions();
+    return AlertDialog(
+      title: Text(widget.title),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Subtotal: ₹${(widget.subtotalPaise / 100).toStringAsFixed(2)}'
+              '${widget.taxPaise > 0 ? ' · Tax: ₹${(widget.taxPaise / 100).toStringAsFixed(2)}' : ''}',
+              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+            ),
+            if (suggestions.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final s in suggestions)
+                    ActionChip(
+                      label: Text(s.label, style: const TextStyle(fontSize: 12)),
+                      onPressed: () => _applyDiscountPaise(s.discountPaise),
+                    ),
+                  ActionChip(
+                    label: const Text('Clear', style: TextStyle(fontSize: 12)),
+                    onPressed: () => _applyDiscountPaise(0),
+                  ),
+                ],
+              ),
+            ],
+            const SizedBox(height: 12),
+            TextField(
+              key: const ValueKey('overall-discount-input'),
+              controller: _discCtrl,
+              autofocus: true,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              onChanged: _onDiscountChanged,
+              onSubmitted: (_) => _submit(),
+              decoration: const InputDecoration(
+                labelText: 'Overall Discount (₹)',
+                hintText: 'e.g. 12',
+                prefixText: '₹ ',
+                border: OutlineInputBorder(),
+                isDense: true,
+              ),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              key: const ValueKey('overall-final-total-input'),
+              controller: _finalCtrl,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              onChanged: _onFinalChanged,
+              onSubmitted: (_) => _submit(),
+              decoration: const InputDecoration(
+                labelText: 'Final Bill Total (₹)',
+                hintText: 'e.g. 500',
+                prefixText: '₹ ',
+                border: OutlineInputBorder(),
+                isDense: true,
+              ),
+            ),
+            if (_error != null) ...[
+              const SizedBox(height: 8),
+              Text(
+                _error!,
+                style: TextStyle(
+                  color: Theme.of(context).colorScheme.error,
+                  fontSize: 12,
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          key: const ValueKey('overall-discount-apply-btn'),
+          onPressed: _submit,
+          child: const Text('Apply'),
+        ),
+      ],
+    );
+  }
+}
+
+class _RecordRepairDialog extends StatefulWidget {
+  const _RecordRepairDialog({required this.preview});
+  final RecordRepairPreview preview;
+
+  @override
+  State<_RecordRepairDialog> createState() => _RecordRepairDialogState();
+}
+
+class _RecordRepairDialogState extends State<_RecordRepairDialog> {
+  bool _applying = false;
+  String? _error;
+
+  Future<void> _apply() async {
+    setState(() {
+      _applying = true;
+      _error = null;
+    });
+    try {
+      final status = await widget.preview.apply();
+      if (mounted) Navigator.pop(context, status);
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _applying = false;
+          _error = 'Could not confirm the repair. Retry or open a fresh preview.';
+        });
+      }
+    }
+  }
+
+  Widget _values(Object? value) {
+    if (value is List) {
+      return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        for (final row in value) Padding(
+          padding: const EdgeInsets.only(bottom: 8), child: _values(row),
+        ),
+      ]);
+    }
+    if (value is Map) {
+      if (value['table'] is String && value['row'] is Map) {
+        return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(value['table'] as String, style: const TextStyle(fontWeight: FontWeight.bold)),
+          _values(value['row']),
+        ]);
+      }
+      return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        for (final entry in value.entries)
+          if (entry.value is Map || entry.value is List) ...[
+            Text(entry.key.toString(), style: const TextStyle(fontWeight: FontWeight.bold)),
+            _values(entry.value),
+          ] else if (!const {'sync_status', 'last_updated', 'modified_at_ms',
+              'row_version', 'record_version', 'customer_uid', 'deleted'}.contains(entry.key))
+            Text('${entry.key.toString().replaceAll('_', ' ')}  ${entry.value ?? '—'}'),
+      ]);
+    }
+    return Text(value?.toString() ?? 'Missing on hosting');
+  }
+
+  @override
+  Widget build(BuildContext context) => PopScope(
+    canPop: !_applying,
+    child: AlertDialog(
+      title: const Text('Insert this row'),
+      scrollable: true,
+      content: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text('Hosting', style: Theme.of(context).textTheme.titleMedium),
+        _values(widget.preview.hosting),
+        const Divider(),
+        Text('This device', style: Theme.of(context).textTheme.titleMedium),
+        _values(widget.preview.device),
+        if (_error != null)
+          Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+      ]),
+      actions: [
+        TextButton(onPressed: _applying ? null : () => Navigator.pop(context),
+            child: const Text('Cancel')),
+        FilledButton(onPressed: _applying ? null : _apply,
+            child: Text(_applying ? 'Applying…' : 'Force Insert')),
+      ],
+    ),
+  );
 }
 
 /// Compact overview metrics sized from their local viewport, not an aspect ratio.

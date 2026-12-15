@@ -98,6 +98,7 @@ class AppDatabase {
               }
             }
             await db.execute('PRAGMA foreign_keys = ON');
+            await db.execute('PRAGMA busy_timeout = 5000');
           },
           onCreate: MigrationManager.create,
           onUpgrade: MigrationManager.upgrade,

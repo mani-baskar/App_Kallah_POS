@@ -16,13 +16,20 @@ import 'printer_usb_android.dart';
 /// Appends feed + ESC/POS partial cut when [PrinterProfile.autoCut] is enabled
 /// (safely ignored by cutterless handheld printers). No drawer pulse or retry.
 abstract final class PrinterEscPosAdapter {
-  /// End-of-receipt feed and optional ESC/POS cut sequence.
-  /// `ESC d 5` advances paper past the cutter bar so text is never clipped;
-  /// `GS V 1` triggers partial/auto cut across Epson, TVS, Rugtek, Xprinter,
-  /// Shreyans, Everycom, and Posiflex thermal printers.
+  /// End-of-receipt line flush, feed, and optional ESC/POS cut sequence.
+  /// Leading `LF` flushes any active raster line buffer; `ESC d 5` advances
+  /// paper cleanly past the cutter bar; `GS V 66 0` (Function B feed-and-cut)
+  /// triggers reliable partial/auto cut across Shreyans KP-307, Epson, TVS,
+  /// Rugtek, Xprinter, Everycom, and Posiflex thermal printers.
   static Uint8List trailerCommands({bool autoCut = true}) => autoCut
-      ? Uint8List.fromList(const [0x1b, 0x64, 0x05, 0x1d, 0x56, 0x01])
+      ? Uint8List.fromList(const [0x0a, 0x1b, 0x64, 0x05, 0x1d, 0x56, 0x42, 0x00])
       : Uint8List.fromList(const [0x0a, 0x0a, 0x0a, 0x0a]);
+
+  /// Header emitted at the start of every ESC/POS thermal job:
+  /// `ESC @` initializes printer state, `ESC a 1` sets center justification
+  /// so narrower rasters (e.g. 58mm / 384 dots on 80mm / 576-dot heads) print
+  /// centered on the roll instead of flush left.
+  static const List<int> headerCommands = <int>[0x1b, 0x40, 0x1b, 0x61, 0x01];
 
   /// Computes the exact raster DPI so standard POS thermal PDF widths
   /// (58mm / 80mm / 102mm) rasterize 1:1 onto the printer's native dot grid
@@ -137,7 +144,7 @@ abstract final class PrinterEscPosAdapter {
     double? paperWidthMm,
   }) async {
     PrintEngine.validatePdf(pdf);
-    final output = BytesBuilder(copy: false)..add([0x1b, 0x40]);
+    final output = BytesBuilder(copy: false)..add(headerCommands);
     var pages = 0;
     final dpi = targetDpiForDots(dots, paperWidthMm: paperWidthMm);
     await for (final page in Printing.raster(pdf, dpi: dpi)
@@ -151,7 +158,9 @@ abstract final class PrinterEscPosAdapter {
       ));
       if (output.length > 4 * 1024 * 1024) throw ArgumentError('Receipt exceeds 4 MB');
     }
-    if (pages == 0 || output.length == 2) throw StateError('No printable content');
+    if (pages == 0 || output.length == headerCommands.length) {
+      throw StateError('No printable content');
+    }
     output.add(trailerCommands(autoCut: autoCut));
     return output.takeBytes();
   }
@@ -174,12 +183,25 @@ abstract final class PrinterEscPosAdapter {
       profile.port,
       timeout: const Duration(seconds: 5),
     );
+    var closedCleanly = false;
     try {
-      socket.add(bytes);
+      const chunkSize = 2048;
+      for (var offset = 0; offset < bytes.length; offset += chunkSize) {
+        final end = math.min(offset + chunkSize, bytes.length);
+        socket.add(Uint8List.sublistView(bytes, offset, end));
+        if (end < bytes.length) {
+          await Future<void>.delayed(const Duration(milliseconds: 12));
+        }
+      }
       await socket.flush().timeout(const Duration(seconds: 20));
+      // Allow printer Wi-Fi UART bridge to drain trailing cut bytes before FIN.
+      await Future<void>.delayed(const Duration(milliseconds: 500));
       await socket.close().timeout(const Duration(seconds: 5));
+      closedCleanly = true;
     } finally {
-      socket.destroy();
+      if (!closedCleanly) {
+        socket.destroy();
+      }
     }
   }
 

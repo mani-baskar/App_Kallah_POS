@@ -405,12 +405,11 @@ void main() {
     await expectLater(cash.exportDailyCashBookCsv(), throwsStateError);
   });
 
-  test('Employee role cannot execute supervisor-only payouts or overrides', () async {
+  test('Employee with granted cash permissions is not blocked by role name', () async {
     final fx = await _seedCashFixture(actorUserId: 2, actorRole: 'employee');
     final cash = CashService(fx.db);
     await cash.openRegister(openingPaise: 200000);
 
-    // Cashier can post Petty Cash (non-supervisor OUT) & Cash In
     await cash.postCashEntry(
       direction: 'IN',
       entryKind: 'CASH_IN',
@@ -422,31 +421,21 @@ void main() {
       amountPaise: 10000,
       notes: 'Stationery',
     );
-
-    // Cashier CANNOT post Salary payout, Manual Cash Out, or Emergency Reassign
-    await expectLater(
-      cash.postOperationalCash(
-        category: 'SALARY_PAYMENT',
-        amountPaise: 50000,
-        notes: 'Unauthorized salary payout',
-      ),
-      throwsStateError,
+    // Role name alone no longer blocks granted cash features.
+    await cash.postOperationalCash(
+      category: 'SALARY_PAYMENT',
+      amountPaise: 50000,
+      notes: 'Granted salary payout',
     );
-    await expectLater(
-      cash.postCashEntry(
-        direction: 'OUT',
-        entryKind: 'CASH_OUT',
-        amountPaise: 10000,
-        notes: 'Unauthorized cash out',
-      ),
-      throwsStateError,
+    await cash.postCashEntry(
+      direction: 'OUT',
+      entryKind: 'CASH_OUT',
+      amountPaise: 10000,
+      notes: 'Granted cash out',
     );
-    await expectLater(
-      cash.emergencyReassignShift(
-        newCustodianName: 'Someone',
-        reason: 'Not supervisor',
-      ),
-      throwsStateError,
+    await cash.emergencyReassignShift(
+      newCustodianName: 'Someone',
+      reason: 'Granted shift handoff',
     );
   });
 

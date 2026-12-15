@@ -51,7 +51,7 @@ abstract final class FeatureJsonStore {
     if (branchUid.isEmpty) return;
     final now = DateTime.now().toUtc().millisecondsSinceEpoch;
     final encoded = jsonEncode(payload);
-    final settingUid = 'branch:$branchUid:$settingKey';
+    final settingUid = 'bset:$branchUid:$settingKey';
 
     Future<void> upsertLocal(Transaction txn) async {
       final existing = await txn.query(
@@ -98,7 +98,7 @@ abstract final class FeatureJsonStore {
           controller: controller,
         );
         await foundation.commitEnvelope<void>(
-          canonicalKey: 'inventory.products.update',
+          canonicalKey: 'inventory.products.create_product',
           domain: 'branch_settings',
           aggregateUid: settingUid,
           auditAction: 'SAVE_FEATURE_JSON',

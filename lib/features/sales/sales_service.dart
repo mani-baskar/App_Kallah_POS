@@ -406,6 +406,7 @@ class SalesService {
         's.created_at_ms, s.posted_at_ms, s.total_paise, s.sub_total_paise, '
         's.discount_paise, s.tax_paise, '
         '(SELECT mp.party_name FROM mst_parties mp WHERE mp.party_id=s.customer_id) AS customer_name, '
+        '(SELECT mp.address_json FROM mst_parties mp WHERE mp.party_id=s.customer_id) AS customer_address_json, '
         '(SELECT COALESCE(SUM(p.amount_paise),0) FROM fin_payments p '
         "WHERE p.sale_id=s.sale_id AND p.payment_status='CONFIRMED' "
         "AND p.direction='IN' AND p.deleted_at_ms IS NULL) AS paid_paise, "
@@ -560,9 +561,8 @@ class SalesService {
     final rows = await txn.query(
       'mst_parties',
       columns: ['party_name', 'address_json'],
-      where: "party_id=? AND tenant_uid=? AND (branch_id=? OR branch_id IS NULL) "
-          "AND party_type IN ('CUSTOMER','BOTH')",
-      whereArgs: [customerId, policy.tenantUid, policy.branchId],
+      where: 'party_id=? AND tenant_uid=?',
+      whereArgs: [customerId, policy.tenantUid],
       limit: 1,
     );
     return PartyBillingDetails.fromParty(rows.firstOrNull ?? const {});
@@ -721,9 +721,13 @@ class SalesService {
     List<SalesPaymentInput> payments = const [],
     int? draftSaleId,
     int? customerId,
+    int billDiscountPaise = 0,
   }) async {
     if (lines.isEmpty || lines.length > 500) {
       throw StateError('A bill must contain 1–500 lines.');
+    }
+    if (billDiscountPaise < 0) {
+      throw StateError('Overall discount cannot be negative.');
     }
     if (!post && payments.isNotEmpty) {
       throw StateError('Hold bills cannot collect payment.');
@@ -878,15 +882,9 @@ class SalesService {
             final sameHeldPrice =
                 held != null && held['unit_price_paise'] == line.unitPricePaise;
             if (line.rememberCustomerPrice) {
-              final approvedHeld =
-                  sameHeldPrice &&
-                  held['customer_price_override'] == 1 &&
-                  held['customer_price_version'] == line.customerPriceVersion;
-              if (customerRow == null ||
-                  line.unitPricePaise! <= 0 ||
-                  (!policy.isSupervisor && !approvedHeld)) {
+              if (customerRow == null || line.unitPricePaise! <= 0) {
                 throw StateError(
-                  'Only an Owner or Manager can set a saved customer price.',
+                  'Select an existing customer and enter a valid unit price.',
                 );
               }
               if (line.customerPriceVersion != rateVersion) {
@@ -946,6 +944,15 @@ class SalesService {
             );
           }
         }
+        final maxBillDiscount = subtotal - discount;
+        if (billDiscountPaise > maxBillDiscount) {
+          throw StateError('Overall bill discount exceeds subtotal.');
+        }
+        if (billDiscountPaise > 0 &&
+            !policy.can(SalesFunctionKeys.billingDiscount)) {
+          throw StateError('Bill discount is not enabled for your account.');
+        }
+        discount += billDiscountPaise;
         final grandTotal = subtotal - discount + tax;
         var paymentTotal = 0;
         var confirmedPaid = 0;
@@ -1241,6 +1248,150 @@ class SalesService {
     );
     AppDataProvider.shared.notifyCatalogChanged();
     return savedSaleId;
+  }
+
+  /// Applies or updates an overall bill-level discount on an already posted sale
+  /// (e.g., rounding ₹512 down to ₹500 with a ₹12 overall discount), reconciling
+  /// any linked payment or credit obligation atomically and syncing via v2.
+  Future<void> updatePostedBillDiscount(
+    int saleId, {
+    required int billDiscountPaise,
+  }) async {
+    if (billDiscountPaise < 0) {
+      throw StateError('Overall discount cannot be negative.');
+    }
+    final now = DateTime.now().toUtc().millisecondsSinceEpoch;
+    final meta = await database.transaction((txn) async {
+      final policy = await foundation.loadPolicyInTransaction(txn);
+      final sale = await _sale(txn, saleId, policy.branchId);
+      return (
+        saleUid: '${sale['sale_uid']}',
+        saleNo: '${sale['sale_no']}',
+      );
+    });
+    await foundation.commitEnvelope<void>(
+      canonicalKey: SalesFunctionKeys.billingDiscount,
+      domain: 'sales_document',
+      aggregateUid: meta.saleUid,
+      auditAction: 'APPLY_BILL_DISCOUNT',
+      captureLocal: (txn, p) =>
+          _captureSaleGraph(txn, p, saleUid: meta.saleUid),
+      commandBody: {
+        'action': 'APPLY_BILL_DISCOUNT',
+        'sale_uid': meta.saleUid,
+        'sale_no': meta.saleNo,
+        'bill_discount_paise': billDiscountPaise,
+      },
+      writeLocal: (txn, policy) async {
+        final branchId = policy.branchId;
+        final sale = await _sale(txn, saleId, branchId);
+        if (sale['status'] != 'POSTED') {
+          throw StateError('Only posted bills can have their discount updated here.');
+        }
+        final subTotal = integer(sale['sub_total_paise']);
+        final tax = integer(sale['tax_paise']);
+        final itemDiscRow = await txn.rawQuery(
+          'SELECT COALESCE(SUM(discount_paise),0) AS n FROM pos_sale_lines '
+          'WHERE sale_id=? AND deleted_at_ms IS NULL',
+          [saleId],
+        );
+        final itemDiscount = integer(itemDiscRow.single['n']);
+        final maxBillDiscount = subTotal - itemDiscount;
+        if (billDiscountPaise > maxBillDiscount) {
+          throw StateError('Overall bill discount exceeds subtotal.');
+        }
+        final newTotalDiscount = itemDiscount + billDiscountPaise;
+        final newGrandTotal = subTotal - newTotalDiscount + tax;
+
+        // Reconcile credit obligation if present.
+        final obligations = await txn.query(
+          'crd_obligations',
+          where:
+              "branch_id=? AND source_kind='SALE' AND source_uid=? AND deleted_at_ms IS NULL",
+          whereArgs: [branchId, meta.saleUid],
+        );
+        for (final ob in obligations) {
+          final obUid = '${ob['record_uid']}';
+          final applied = integer(
+            (await txn.rawQuery(
+              "SELECT COALESCE(SUM(CASE direction WHEN 'APPLY' THEN amount_paise ELSE -amount_paise END),0) AS n "
+              'FROM crd_allocations WHERE branch_id=? AND obligation_uid=? AND deleted_at_ms IS NULL',
+              [branchId, obUid],
+            )).single['n'],
+          );
+          if (newGrandTotal < applied) {
+            throw StateError(
+              'Discounted total (${money(newGrandTotal)}) cannot be less than already collected credit (${money(applied)}).',
+            );
+          }
+          final nextState = newGrandTotal <= applied
+              ? 'SETTLED'
+              : applied > 0
+              ? 'PARTIAL'
+              : 'OPEN';
+          await txn.update(
+            'crd_obligations',
+            {
+              'principal_paise': newGrandTotal,
+              'state': nextState,
+              'record_version': integer(ob['record_version']) + 1,
+              'modified_at_ms': now,
+            },
+            where: 'branch_id=? AND record_uid=?',
+            whereArgs: [branchId, obUid],
+          );
+        }
+
+        // Reconcile active payments so SUM(payments) <= newGrandTotal.
+        final payments = await txn.query(
+          'fin_payments',
+          where:
+              "branch_id=? AND sale_id=? AND payment_status IN ('CONFIRMED','PENDING') AND deleted_at_ms IS NULL",
+          whereArgs: [branchId, saleId],
+          orderBy: 'payment_id DESC',
+        );
+        var paidSum = payments.fold<int>(
+          0,
+          (sum, p) => sum + integer(p['amount_paise']),
+        );
+        if (paidSum > newGrandTotal) {
+          var excess = paidSum - newGrandTotal;
+          for (final pay in payments) {
+            if (excess <= 0) break;
+            final amt = integer(pay['amount_paise']);
+            if (amt > excess) {
+              await txn.update(
+                'fin_payments',
+                {'amount_paise': amt - excess, 'last_updated': now},
+                where: 'payment_id=?',
+                whereArgs: [pay['payment_id']],
+              );
+              excess = 0;
+            } else {
+              await txn.update(
+                'fin_payments',
+                {'payment_status': 'CANCELLED', 'last_updated': now},
+                where: 'payment_id=?',
+                whereArgs: [pay['payment_id']],
+              );
+              excess -= amt;
+            }
+          }
+        }
+
+        await txn.update(
+          'pos_sales',
+          {
+            'discount_paise': newTotalDiscount,
+            'total_paise': newGrandTotal,
+            'last_updated': now,
+          },
+          where: 'sale_id=?',
+          whereArgs: [saleId],
+        );
+      },
+    );
+    AppDataProvider.shared.notifyCatalogChanged();
   }
 
   void _validatePayment(SalesPaymentInput payment) {
@@ -1830,10 +1981,17 @@ class SalesService {
   Future<String> syncBill(String uid) async {
     final engine = controller;
     if (engine == null) return 'Hosting sync is unavailable.';
-    return engine.syncRecord('sales_document', uid, (txn) async {
-      final policy = await foundation.loadPolicyInTransaction(txn);
-      return _captureSaleGraph(txn, policy, saleUid: uid, includeCreatedTerms: true);
-    });
+    return engine.syncRecord('sales_document', uid, (txn) => _captureSaleForSync(txn, uid));
+  }
+
+  Future<({Object? hosting, Object device, Future<String> Function() apply})>
+      previewBillRepair(String uid) =>
+      controller!.previewRecordRepair('sales_document', uid,
+          (txn) => _captureSaleForSync(txn, uid));
+
+  Future<Object> _captureSaleForSync(Transaction txn, String uid) async {
+    final policy = await foundation.loadPolicyInTransaction(txn);
+    return _captureSaleGraph(txn, policy, saleUid: uid, includeCreatedTerms: true);
   }
 
   Future<String> reportBillSyncIssue(
@@ -2207,7 +2365,7 @@ class SalesService {
       return (saleUid: '${sale['sale_uid']}', saleNo: '${sale['sale_no']}');
     });
     await foundation.commitEnvelope<void>(
-      canonicalKey: SalesFunctionKeys.historyList,
+      canonicalKey: SalesFunctionKeys.billingCreate,
       domain: 'sales_document',
       aggregateUid: meta.saleUid,
       auditAction: 'VOID_BILL',
@@ -2216,7 +2374,7 @@ class SalesService {
         'sale_uid': meta.saleUid,
         'sale_no': meta.saleNo,
         if (cleanReason.isNotEmpty) 'reason': cleanReason,
-        'deleted_at_ms': now,
+        'voided_at_ms': now,
       },
       captureLocal: (txn, p) => _captureSaleGraph(
         txn,
@@ -2229,11 +2387,13 @@ class SalesService {
         if (sale['status'] != 'POSTED') {
           throw StateError('Bill is no longer active.');
         }
+        // Preserve immutable financial audit rows (no deleted_at_ms) while
+        // marking the bill VOID and cancelling linked payments/receivables so
+        // it syncs cleanly to Hosting and all peer devices.
         await txn.update(
           'pos_sales',
           {
             'status': 'VOID',
-            'deleted_at_ms': now,
             'last_updated': now,
             'row_version': integer(sale['row_version']) + 1,
           },
@@ -2242,26 +2402,16 @@ class SalesService {
         );
         await txn.update(
           'fin_payments',
-          {'deleted_at_ms': now, 'last_updated': now},
+          {'payment_status': 'CANCELLED', 'last_updated': now},
           where: 'sale_id=? AND branch_id=? AND deleted_at_ms IS NULL',
           whereArgs: [saleId, p.branchId],
         );
-        await txn.rawUpdate(
-          'UPDATE inv_stock_movements SET deleted_at_ms=?, last_updated=? '
-          'WHERE branch_id=? AND deleted_at_ms IS NULL '
-          'AND sale_line_id IN (SELECT sale_line_id FROM pos_sale_lines WHERE sale_id=?)',
-          [now, now, p.branchId, saleId],
-        );
-        await txn.rawUpdate(
-          'UPDATE crd_allocations SET deleted_at_ms=?, modified_at_ms=? '
-          'WHERE branch_id=? AND deleted_at_ms IS NULL '
-          'AND obligation_uid IN (SELECT record_uid FROM crd_obligations '
-          "WHERE branch_id=? AND source_kind='SALE' AND source_uid=?)",
-          [now, now, p.branchId, p.branchId, meta.saleUid],
-        );
         await txn.update(
           'crd_obligations',
-          {'deleted_at_ms': now, 'modified_at_ms': now},
+          {
+            'state': 'VOID',
+            'modified_at_ms': now,
+          },
           where:
               "branch_id=? AND source_kind='SALE' AND source_uid=? AND deleted_at_ms IS NULL",
           whereArgs: [p.branchId, meta.saleUid],

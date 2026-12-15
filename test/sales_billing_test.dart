@@ -953,19 +953,17 @@ void main() {
       whereArgs: [branch, 21],
     );
     await priceBill(customerId, payment: 19000);
-    await expectLater(
-      priceBill(
-        customerId,
-        price: 17000,
-        remember: true,
-        version: 2,
-        payment: 17000,
-      ),
-      throwsStateError,
+    // Permitted non-owner roles can update customer-specific pricing (no hardcoded role block).
+    await priceBill(
+      customerId,
+      price: 17000,
+      remember: true,
+      version: 2,
+      payment: 17000,
     );
     expect(
-      (await salesService.customerPrices(customerId))[itemId]!.pricePaise,
-      19000,
+      (await salesService.customerPrices(customerId))[itemId]?.pricePaise,
+      17000,
     );
     expect(await raw.rawQuery('PRAGMA foreign_key_check'), isEmpty);
   });

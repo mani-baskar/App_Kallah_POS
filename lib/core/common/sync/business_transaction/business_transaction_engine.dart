@@ -1,13 +1,18 @@
 import 'dart:convert';
+import 'dart:developer' as developer;
 
 import 'package:sqflite_common/sqlite_api.dart';
 
 import '../../../../activation/secure_device_store.dart';
 import '../../../../features/inventory/inventory_service.dart';
 import '../../../database/app_database.dart';
+import '../../../config/app_environment.dart';
 import '../infrastructure/infrastructure_engine.dart';
+import '../sync_health_models.dart';
 import '../sync_policy.dart';
 import '../../regional_name_service.dart';
+
+export '../sync_health_models.dart';
 
 /// Implemented by a negotiated domain adapter. It owns installation proof,
 /// canonical hashes, field/parent validation, and domain-specific SQL. No
@@ -151,6 +156,7 @@ class HttpBusinessReplica implements BusinessReplica, SnapshotRecovery {
           'crm_group',
           'crm_engagement',
           'credit_obligation',
+          'sales_document',
         },
         'people': {'customer', 'supplier', 'staff_hr'},
         'suppliers': {
@@ -455,7 +461,16 @@ class HttpBusinessReplica implements BusinessReplica, SnapshotRecovery {
     String domain,
     String uid,
     Object local,
-  ) async {
+  ) => _exchangeRecord(session, domain, uid, local);
+
+  Future<Map<String, Object?>> _exchangeRecord(
+    ActivationSession session,
+    String domain,
+    String uid,
+    Object local, {
+    String? repair,
+    String? repairToken,
+  }) async {
     final data = await transport.exchange(
       session,
       'POST',
@@ -465,6 +480,8 @@ class HttpBusinessReplica implements BusinessReplica, SnapshotRecovery {
         'aggregate_kind': domain,
         'aggregate_uid': uid,
         'local': local,
+        if (repair != null) 'repair': repair,
+        if (repairToken != null) 'repair_token': repairToken,
       },
       proof: proof,
       maxBytes: byteLimit,
@@ -476,6 +493,12 @@ class HttpBusinessReplica implements BusinessReplica, SnapshotRecovery {
     return data;
   }
 
+  static const _financialGraphDomains = <String>{
+    'sales_document',
+    'cash_register',
+    'credit_obligation',
+  };
+
   @override
   Future<CommandReceipt> push(
     ActivationSession session,
@@ -486,7 +509,9 @@ class HttpBusinessReplica implements BusinessReplica, SnapshotRecovery {
       throw StateError('Unregistered outbound aggregate');
     }
     final body = jsonDecode(row['command_body'] as String);
-    if (body is Map && body.containsKey('canonical_graph')) {
+    if (body is Map &&
+        body.containsKey('canonical_graph') &&
+        _financialGraphDomains.contains(row['aggregate_kind'])) {
       // Older servers turn unknown shapes into terminal receipts. Retain the
       // immutable operation locally until explicit graph negotiation succeeds.
       await _requireGraphCapability(session);
@@ -525,6 +550,79 @@ class HttpBusinessReplica implements BusinessReplica, SnapshotRecovery {
       hash: result['request_hash'] as String,
       status: result['status'] as String,
     );
+  }
+
+  /// Sends a batch of commands in one HTTP round-trip with `partial_receipts`
+  /// enabled so one failing/held aggregate never aborts independent siblings.
+  Future<List<BatchCommandReceipt>> pushBatch(
+    ActivationSession session,
+    List<Map<String, Object?>> rows,
+  ) async {
+    var needsFinancialGraph = false;
+    for (final row in rows) {
+      if (!appliers.containsKey(row['aggregate_kind']) ||
+          row['installation_uid'] != installation) {
+        throw StateError('Unregistered outbound aggregate');
+      }
+      if (!needsFinancialGraph &&
+          _financialGraphDomains.contains(row['aggregate_kind'])) {
+        final body = jsonDecode(row['command_body'] as String);
+        if (body is Map && body.containsKey('canonical_graph')) {
+          needsFinancialGraph = true;
+        }
+      }
+    }
+    if (needsFinancialGraph) {
+      await _requireGraphCapability(session);
+    }
+    final data = await transport.exchange(
+      session,
+      'POST',
+      '/api/v1/sync/v2/commands',
+      payload: {
+        ..._scope(session),
+        'partial_receipts': true,
+        'commands': [
+          for (final row in rows)
+            {
+              'operation_uid': row['record_uid'],
+              'installation_sequence': row['local_seq'],
+              for (final key in [
+                'aggregate_kind',
+                'aggregate_uid',
+                'base_revision',
+                'actor_uid',
+                'function_key',
+                'policy_revision',
+                'command_body',
+                'request_hash',
+              ])
+                key: row[key],
+            },
+        ],
+      },
+      proof: proof,
+      maxBytes: byteLimit,
+    );
+    _verifyScope(session, data);
+    final rawList = data['receipts'];
+    if (rawList is! List) {
+      throw const FormatException('Missing batch command receipts');
+    }
+    return rawList.map<BatchCommandReceipt>((entry) {
+      final map = entry as Map;
+      final rev = map['server_revision'];
+      final httpStatus = map['http_status'];
+      return (
+        operation: map['operation_uid'] as String,
+        hash: map['request_hash'] as String,
+        status: map['status'] as String,
+        errorCode: map['error_code']?.toString(),
+        errorMessage: map['error_message']?.toString(),
+        httpStatus: httpStatus is int ? httpStatus : null,
+        serverRevision: rev is int ? rev : null,
+      );
+    }).toList(growable: false);
   }
 
   int? lastScannedThrough;
@@ -629,6 +727,15 @@ abstract interface class LocalBusinessCommand {
 }
 
 typedef CommandReceipt = ({String operation, String hash, String status});
+typedef BatchCommandReceipt = ({
+  String operation,
+  String hash,
+  String status,
+  String? errorCode,
+  String? errorMessage,
+  int? httpStatus,
+  int? serverRevision,
+});
 typedef ReplicaChange = ({
   int sequence,
   String domain,
@@ -664,6 +771,464 @@ class BusinessTransactionEngine {
   static const maxChanges = 50;
 
   bool get compatible => replica?.domains.isNotEmpty == true;
+
+  static const _diagScopeType = 'APP';
+  static const _diagScopeUid = 'local:sync';
+  static const _diagSettingKey = 'sync.command_diagnostics.v1';
+  static const _diagSettingUid = 'local:sync:command_diagnostics.v1';
+  static const _holdBackoffSeconds = <int>[15, 30, 60, 120, 300, 900];
+
+  Future<Map<String, Map<String, Object?>>> _loadCommandDiagnostics(
+    DatabaseExecutor db,
+  ) async {
+    try {
+      final rows = await db.query(
+        'app_settings',
+        columns: ['value_json'],
+        where:
+            'scope_type=? AND scope_uid=? AND setting_key=? AND deleted_at_ms IS NULL',
+        whereArgs: [_diagScopeType, _diagScopeUid, _diagSettingKey],
+        limit: 1,
+      );
+      if (rows.isEmpty) return <String, Map<String, Object?>>{};
+      final decoded = jsonDecode('${rows.single['value_json']}');
+      if (decoded is! Map) return <String, Map<String, Object?>>{};
+      final result = <String, Map<String, Object?>>{};
+      for (final entry in decoded.entries) {
+        if (entry.value is Map) {
+          result['${entry.key}'] = Map<String, Object?>.from(
+            entry.value as Map,
+          );
+        }
+      }
+      return result;
+    } catch (_) {
+      return <String, Map<String, Object?>>{};
+    }
+  }
+
+  Future<void> _saveCommandDiagnostics(
+    Database db,
+    Map<String, Map<String, Object?>> map,
+  ) async {
+    try {
+      final now = DateTime.now().toUtc().millisecondsSinceEpoch;
+      final encoded = jsonEncode(map);
+      await db.transaction((txn) async {
+        final marker =
+            (await txn.rawQuery('SELECT lower(hex(randomblob(16))) AS uid'))
+                .single['uid'] as String;
+        final branchUid = (database.branchUid ?? '').trim();
+        final suppress = branchUid.isNotEmpty;
+        if (suppress) {
+          await txn.insert('syn_queue', {
+            'event_uid': marker,
+            'direction': 'PULL',
+            'table_name': 'app_settings',
+            'record_uid': _diagSettingUid,
+            'changes_json': '{}',
+            'device_uid': (database.deviceId ?? 0).toString(),
+            'branch_uid': branchUid,
+            'created_at': now,
+            'status': 'APPLYING',
+          });
+        }
+        final existing = await txn.query(
+          'app_settings',
+          columns: ['setting_id'],
+          where: 'scope_type=? AND scope_uid=? AND setting_key=?',
+          whereArgs: [_diagScopeType, _diagScopeUid, _diagSettingKey],
+          limit: 1,
+        );
+        if (existing.isEmpty) {
+          await txn.insert('app_settings', {
+            'setting_uid': _diagSettingUid,
+            'scope_type': _diagScopeType,
+            'scope_uid': _diagScopeUid,
+            'setting_key': _diagSettingKey,
+            'value_json': encoded,
+            'row_version': 1,
+            'last_updated': now,
+            'deleted_at_ms': null,
+            'sync_status': 'SYNCED',
+          });
+        } else {
+          await txn.update(
+            'app_settings',
+            {
+              'value_json': encoded,
+              'last_updated': now,
+              'deleted_at_ms': null,
+              'sync_status': 'SYNCED',
+            },
+            where: 'setting_id=?',
+            whereArgs: [existing.single['setting_id']],
+          );
+        }
+        if (suppress) {
+          await txn.delete(
+            'syn_queue',
+            where: 'event_uid=?',
+            whereArgs: [marker],
+          );
+        }
+      });
+    } catch (_) {
+      // Diagnostic persistence must never break sync progress.
+    }
+  }
+
+  Future<void> _recordCommandDiagnostic(
+    Database db, {
+    required String recordUid,
+    required String code,
+    required String message,
+    int? branch,
+    String? installation,
+    bool scheduleBackoff = false,
+  }) async {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final map = await _loadCommandDiagnostics(db);
+    final prev = map[recordUid];
+    final prevAttempts = (prev?['attempts'] is int)
+        ? (prev!['attempts'] as int)
+        : 0;
+    final attempts = prevAttempts + 1;
+    final backoffIdx = (attempts - 1).clamp(0, _holdBackoffSeconds.length - 1);
+    final nextMs = scheduleBackoff
+        ? now + (_holdBackoffSeconds[backoffIdx] * 1000)
+        : null;
+    map[recordUid] = {
+      'code': code,
+      'message': message,
+      'attempts': attempts,
+      'updated_ms': now,
+    };
+    if (scheduleBackoff && branch != null && installation != null) {
+      await db.update(
+        'syn_replica_commands',
+        {'next_attempt_ms': nextMs},
+        where:
+            "branch_id=? AND installation_uid=? AND record_uid=? AND state='PENDING'",
+        whereArgs: [branch, installation, recordUid],
+      );
+    }
+    await _saveCommandDiagnostics(db, map);
+  }
+
+  Future<void> _clearCommandDiagnostics(
+    Database db,
+    Iterable<String> recordUids,
+  ) async {
+    final toRemove = recordUids.toSet();
+    if (toRemove.isEmpty) return;
+    final map = await _loadCommandDiagnostics(db);
+    var changed = false;
+    for (final uid in toRemove) {
+      if (map.remove(uid) != null) changed = true;
+    }
+    if (changed) {
+      await _saveCommandDiagnostics(db, map);
+    }
+  }
+
+  static String _friendlyCommandLabel(
+    String domain,
+    String aggregateUid,
+    String? bodyRaw,
+  ) {
+    try {
+      if (bodyRaw != null && bodyRaw.isNotEmpty) {
+        final decoded = jsonDecode(bodyRaw);
+        if (decoded is Map) {
+          final graph = decoded['canonical_graph'];
+          if (graph is Map && graph['rows'] is List) {
+            for (final entry in graph['rows'] as List) {
+              if (entry is! Map) continue;
+              final table = '${entry['table'] ?? ''}';
+              final row = entry['row'];
+              if (row is! Map) continue;
+              if (table == 'pos_sales') {
+                final saleNo = '${row['sale_no'] ?? ''}'.trim();
+                if (saleNo.isNotEmpty) return 'Bill $saleNo';
+              }
+              if (table == 'fin_cash_sessions' && domain == 'cash_register') {
+                final code = '${row['drawer_code'] ?? ''}'.trim();
+                if (code.isNotEmpty) return 'Cash Register $code';
+              }
+              if (table == 'pos_purchases') {
+                final no = '${row['purchase_no'] ?? ''}'.trim();
+                if (no.isNotEmpty) return 'Purchase $no';
+              }
+              if (table == 'pos_returns') {
+                final no = '${row['return_no'] ?? ''}'.trim();
+                if (no.isNotEmpty) return 'Return $no';
+              }
+              if (table == 'fin_expenses') {
+                final title = '${row['title'] ?? ''}'.trim();
+                if (title.isNotEmpty) return 'Expense: $title';
+              }
+            }
+          }
+          final saleNo = '${decoded['sale_no'] ?? ''}'.trim();
+          if (saleNo.isNotEmpty) return 'Bill $saleNo';
+          final fields = decoded['fields'];
+          if (fields is Map) {
+            for (final key in [
+              'customer_name',
+              'product_name',
+              'category_name',
+              'supplier_name',
+              'name',
+            ]) {
+              final v = '${fields[key] ?? ''}'.trim();
+              if (v.isNotEmpty) return v;
+            }
+          }
+          final settingCode = '${decoded['setting_code'] ?? ''}'.trim();
+          if (settingCode.isNotEmpty) return 'Setting: $settingCode';
+        }
+      }
+    } catch (_) {}
+    final shortUid = aggregateUid.length > 14
+        ? '${aggregateUid.substring(0, 14)}…'
+        : aggregateUid;
+    return '${domain.replaceAll('_', ' ')} ($shortUid)';
+  }
+
+  /// Earliest future `next_attempt_ms` for backed-off PENDING commands so
+  /// [ControllingEngine] can wake and self-heal automatically.
+  Future<int?> nextScheduledOutboxAttemptMs() async {
+    final adapter = replica;
+    if (adapter == null) return null;
+    try {
+      final db = await database.open();
+      final branch = await _branch(db);
+      final now = DateTime.now().millisecondsSinceEpoch;
+      final rows = await db.rawQuery(
+        'SELECT MIN(next_attempt_ms) AS next_ms FROM syn_replica_commands '
+        "WHERE branch_id=? AND installation_uid=? AND state='PENDING' "
+        'AND deleted_at_ms IS NULL AND next_attempt_ms IS NOT NULL AND next_attempt_ms>?',
+        [branch, adapter.installation, now],
+      );
+      final raw = rows.firstOrNull?['next_ms'];
+      return raw is int ? raw : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Clears backoff timestamps on PENDING commands so a manual Retry tries now.
+  Future<int> clearBackoffForRetry({String? recordUid}) async {
+    final adapter = replica;
+    if (adapter == null) return 0;
+    final db = await database.open();
+    final branch = await _branch(db);
+    if (recordUid != null && recordUid.isNotEmpty) {
+      return db.update(
+        'syn_replica_commands',
+        {'next_attempt_ms': null},
+        where:
+            "branch_id=? AND installation_uid=? AND record_uid=? AND state='PENDING' AND deleted_at_ms IS NULL",
+        whereArgs: [branch, adapter.installation, recordUid],
+      );
+    }
+    return db.update(
+      'syn_replica_commands',
+      {'next_attempt_ms': null},
+      where:
+          "branch_id=? AND installation_uid=? AND state='PENDING' AND deleted_at_ms IS NULL AND next_attempt_ms IS NOT NULL",
+      whereArgs: [branch, adapter.installation],
+    );
+  }
+
+  /// Returns all currently unsynced/held/conflicted local commands with friendly
+  /// labels and saved diagnostic errors for the Sync Center UI.
+  Future<List<SyncQueueItem>> inspectOutboxItems({int limit = 50}) async {
+    final adapter = replica;
+    try {
+      final db = await database.open();
+      final branch = await _branch(db);
+      final diagnostics = await _loadCommandDiagnostics(db);
+      final rows = await db.query(
+        'syn_replica_commands',
+        columns: [
+          'record_uid',
+          'aggregate_kind',
+          'aggregate_uid',
+          'command_body',
+          'state',
+          'local_seq',
+          'modified_at_ms',
+          'next_attempt_ms',
+        ],
+        where: adapter != null
+            ? "branch_id=? AND installation_uid=? AND state!='APPLIED' AND deleted_at_ms IS NULL"
+            : "branch_id=? AND state!='APPLIED' AND deleted_at_ms IS NULL",
+        whereArgs: adapter != null ? [branch, adapter.installation] : [branch],
+        orderBy: 'local_seq ASC',
+        limit: limit,
+      );
+      return rows.map((row) {
+        final uid = '${row['record_uid']}';
+        final domain = '${row['aggregate_kind']}';
+        final aggUid = '${row['aggregate_uid']}';
+        final state = '${row['state']}';
+        final diag = diagnostics[uid];
+        final diagMsg = diag?['message']?.toString();
+        final fallbackMsg = state == 'CONFLICT'
+            ? 'Another device updated this record on hosting first. Choose "Use Hosting" to keep hosting\'s version or "Force Sync Mine" to push your change.'
+            : state == 'REJECTED'
+            ? 'Hosting rejected this update (validation or permission rule). Choose "Use Hosting" to clear it or send an error report.'
+            : null;
+        return SyncQueueItem(
+          recordUid: uid,
+          domain: domain,
+          aggregateUid: aggUid,
+          label: _friendlyCommandLabel(
+            domain,
+            aggUid,
+            row['command_body'] as String?,
+          ),
+          state: state,
+          localSeq: (row['local_seq'] as int?) ?? 0,
+          modifiedAtMs: (row['modified_at_ms'] as int?) ?? 0,
+          attempts: (diag?['attempts'] as int?) ?? 0,
+          errorCode: diag?['code']?.toString(),
+          errorMessage: (diagMsg != null && diagMsg.isNotEmpty)
+              ? diagMsg
+              : fallbackMsg,
+          nextAttemptMs: row['next_attempt_ms'] as int?,
+        );
+      }).toList(growable: false);
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  /// Resolves a conflicted/rejected non-financial command by discarding this
+  /// device's superseded local edit (`deleted_at_ms = now`) so Hosting's
+  /// authoritative state can sync cleanly.
+  Future<bool> resolveConflictUseHosting(String recordUid) async {
+    final adapter = replica;
+    if (adapter == null) return false;
+    final db = await database.open();
+    final branch = await _branch(db);
+    final now = DateTime.now().toUtc().millisecondsSinceEpoch;
+    final cleared = await db.transaction<bool>((txn) async {
+      final rows = await txn.query(
+        'syn_replica_commands',
+        columns: ['aggregate_kind', 'aggregate_uid', 'state'],
+        where:
+            "branch_id=? AND installation_uid=? AND record_uid=? AND state!='APPLIED' AND deleted_at_ms IS NULL",
+        whereArgs: [branch, adapter.installation, recordUid],
+        limit: 1,
+      );
+      if (rows.isEmpty) return false;
+      final kind = '${rows.single['aggregate_kind']}';
+      final aggUid = '${rows.single['aggregate_uid']}';
+      if (!SyncQueueItem.editableConflictDomains.contains(kind)) {
+        return false;
+      }
+      await txn.update(
+        'syn_replica_commands',
+        {'deleted_at_ms': now, 'modified_at_ms': now},
+        where:
+            'branch_id=? AND installation_uid=? AND record_uid=? AND deleted_at_ms IS NULL',
+        whereArgs: [branch, adapter.installation, recordUid],
+      );
+      if (kind.startsWith('regional_name_')) {
+        await txn.update(
+          'mst_regional_names',
+          {'sync_status': 'SYNCED'},
+          where: 'branch_id=? AND record_uid=?',
+          whereArgs: [branch, aggUid],
+        );
+      }
+      return true;
+    });
+    if (cleared) {
+      await _clearCommandDiagnostics(db, [recordUid]);
+      onDataApplied?.call();
+    }
+    return cleared;
+  }
+
+  /// Resolves a conflicted non-financial command by soft-deleting the stale
+  /// conflicted row and enqueuing a fresh `force_overwrite: true` command with
+  /// a new operation UID & sequence so Hosting cleanly applies this device's
+  /// version and broadcasts it to all peer devices.
+  Future<bool> resolveConflictForceSyncMine(String recordUid) async {
+    final adapter = replica;
+    if (adapter == null) return false;
+    final db = await database.open();
+    final branch = await _branch(db);
+    final now = DateTime.now().toUtc().millisecondsSinceEpoch;
+    final requeued = await db.transaction<bool>((txn) async {
+      final rows = await txn.query(
+        'syn_replica_commands',
+        where:
+            "branch_id=? AND installation_uid=? AND record_uid=? AND state IN ('CONFLICT','REJECTED') AND deleted_at_ms IS NULL",
+        whereArgs: [branch, adapter.installation, recordUid],
+        limit: 1,
+      );
+      if (rows.isEmpty) return false;
+      final old = rows.single;
+      final kind = '${old['aggregate_kind']}';
+      if (!SyncQueueItem.editableConflictDomains.contains(kind)) {
+        return false;
+      }
+      final rawBody = '${old['command_body']}';
+      final decoded = jsonDecode(rawBody);
+      if (decoded is! Map) return false;
+      final nextBodyMap = Map<String, Object?>.from(decoded);
+      nextBodyMap['force_overwrite'] = true;
+      final nextBody = jsonEncode(nextBodyMap);
+      final nextHash = KallahCrypto.sha256Hex(utf8.encode(nextBody));
+      final maxRow = (await txn.rawQuery(
+        'SELECT COALESCE(MAX(local_seq),0)+1 AS seq FROM syn_replica_commands '
+        'WHERE branch_id=? AND installation_uid=?',
+        [branch, adapter.installation],
+      )).single;
+      final nextSeq = maxRow['seq'] as int;
+      final newOpUid =
+          'force-${(await txn.rawQuery('SELECT lower(hex(randomblob(16))) AS uid')).single['uid']}';
+      await txn.update(
+        'syn_replica_commands',
+        {'deleted_at_ms': now, 'modified_at_ms': now},
+        where: 'branch_id=? AND installation_uid=? AND record_uid=?',
+        whereArgs: [branch, adapter.installation, recordUid],
+      );
+      var nextAggUid = '${old['aggregate_uid']}';
+      if (kind == 'branch_settings' && nextAggUid.startsWith('setting:')) {
+        nextAggUid = 'bset:${nextAggUid.substring('setting:'.length)}';
+      }
+      await txn.insert('syn_replica_commands', {
+        'branch_id': branch,
+        'record_uid': newOpUid,
+        'installation_uid': adapter.installation,
+        'local_seq': nextSeq,
+        'aggregate_kind': old['aggregate_kind'],
+        'aggregate_uid': nextAggUid,
+        'base_revision': old['base_revision'],
+        'actor_uid': old['actor_uid'],
+        'policy_revision': old['policy_revision'],
+        'function_key': old['function_key'],
+        'command_body': nextBody,
+        'request_hash': nextHash,
+        'state': 'PENDING',
+        'next_attempt_ms': null,
+        'record_version': 1,
+        'modified_at_ms': now,
+        'deleted_at_ms': null,
+      });
+      return true;
+    });
+    if (requeued) {
+      await _clearCommandDiagnostics(db, [recordUid]);
+    }
+    return requeued;
+  }
 
   Future<Set<String>> pendingUnavailableDomains(Set<String> enabled) async {
     final db = await database.open();
@@ -923,6 +1488,102 @@ class BusinessTransactionEngine {
         : 'Error report sent to hosting ($reportId).';
   }
 
+  Future<({Object? hosting, Object device, Future<String> Function() apply})>
+      previewRecordRepair({
+    required String domain,
+    required String uid,
+    required Future<Object> Function(Transaction) capture,
+    required Future<String> Function(Future<String> Function() apply) runApply,
+  }) async {
+    final adapter = replica;
+    if (adapter is! HttpBusinessReplica) throw StateError('Hosting unavailable');
+    final session = await sessionProvider();
+    final db = await database.open();
+    final branch = await _branch(db);
+    final device = await db.transaction(capture);
+    final saved = jsonEncode(device);
+    final preview = await adapter._exchangeRecord(session, domain, uid, device,
+        repair: 'preview');
+    final token = preview['repair_token'];
+    if (token is! String || token.isEmpty) {
+      throw const FormatException('Hosting repair preview is unavailable');
+    }
+
+    Future<String> apply() async {
+      final current = await sessionProvider();
+      if (!AppEnvironment.sameRoute(current, session) ||
+          current.tenantUid != session.tenantUid ||
+          current.branchUid != session.branchUid ||
+          current.deviceUid != session.deviceUid ||
+          current.userId != session.userId ||
+          current.databaseKey != session.databaseKey) {
+        return 'Session changed. Open a fresh preview.';
+      }
+      if (jsonEncode(await db.transaction(capture)) != saved) {
+        return 'This device changed the record. Open a fresh preview.';
+      }
+      final reply = await adapter._exchangeRecord(session, domain, uid, device,
+          repair: 'apply', repairToken: token);
+      final revision = reply['revision'];
+      if (reply['status'] != 'repaired' || revision is! int || revision < 1) {
+        throw const FormatException('Repair receipt is unavailable');
+      }
+      final checked = await adapter.verifyRecord(session, domain, uid, device);
+      if (checked['status'] != 'match') {
+        return 'Hosting saved the repair. The record still needs verification.';
+      }
+      final reconciled = await db.transaction((txn) async {
+        if (jsonEncode(await capture(txn)) != saved) return false;
+        final now = DateTime.now().millisecondsSinceEpoch;
+        // Retain superseded command history. Other installations' work remains
+        // available for review, and older feed revisions cannot undo this repair.
+        await txn.update(
+          'syn_replica_commands',
+          {'deleted_at_ms': now, 'modified_at_ms': now},
+          where: "branch_id=? AND installation_uid=? AND aggregate_kind=? "
+              "AND aggregate_uid=? AND state!='APPLIED' AND deleted_at_ms IS NULL",
+          whereArgs: [branch, adapter.installation, domain, uid],
+        );
+        if (domain == 'sales_document') {
+          await ModuleDomainAdapter.acknowledgeCommand(
+            txn,
+            branch: branch,
+            tenantUid: session.tenantUid!,
+            command: {
+              'aggregate_kind': domain,
+              'aggregate_uid': uid,
+              'command_body': jsonEncode({
+                'canonical_graph': {'version': 1, 'rows': device},
+              }),
+            },
+          );
+        }
+        final changed = await txn.rawUpdate(
+          'UPDATE syn_replica_identity SET server_revision=max(server_revision,?), '
+          'modified_at_ms=? WHERE branch_id=? AND entity_kind=? AND entity_uid=?',
+          [revision, now, branch, domain, uid],
+        );
+        if (changed == 0) {
+          await txn.rawInsert(
+            'INSERT INTO syn_replica_identity '
+            '(branch_id,record_uid,entity_kind,entity_uid,server_revision,modified_at_ms) '
+            'VALUES (?,lower(hex(randomblob(16))),?,?,?,?)',
+            [branch, domain, uid, revision, now],
+          );
+        }
+        return true;
+      });
+      if (!reconciled) {
+        return 'Hosting saved the repair. This device changed the record again.';
+      }
+      onDataApplied?.call();
+      return 'Verified with hosting';
+    }
+
+    return (hosting: preview['hosting'], device: device,
+        apply: () => runApply(apply));
+  }
+
   Future<String> syncRecord({
     required String domain,
     required String uid,
@@ -1011,7 +1672,7 @@ class BusinessTransactionEngine {
           domain: domain,
           aggregate: uid,
         );
-        if (revision is! int || revision != known + 1) return false;
+        if (revision is! int || revision <= known) return false;
         final marker = await _beginApply(txn, 'record:$domain', session);
         await adapter.apply(txn, branch, (
           domain: domain,
@@ -1203,7 +1864,8 @@ class BusinessTransactionEngine {
         'AND NOT EXISTS (SELECT 1 FROM syn_replica_commands prior WHERE '
         'prior.branch_id=c.branch_id AND prior.installation_uid=c.installation_uid '
         'AND prior.aggregate_kind=c.aggregate_kind AND prior.aggregate_uid=c.aggregate_uid '
-        "AND prior.local_seq<c.local_seq AND prior.state!='APPLIED') "
+        'AND (prior.local_seq<c.local_seq OR prior.base_revision<c.base_revision) '
+        "AND prior.state!='APPLIED' AND prior.deleted_at_ms IS NULL) "
         'AND c.aggregate_kind IN (${List.filled(pageDomains.length, '?').join(',')}) '
         '${record == null ? '' : 'AND c.aggregate_kind=? AND c.aggregate_uid IN ($rootSlots) '}'
         'ORDER BY c.local_seq LIMIT ?',
@@ -1216,46 +1878,58 @@ class BusinessTransactionEngine {
           batch,
         ],
       );
-      for (final row in rows) {
-        if (!active()) return false;
-        final receipt = await adapter.push(session, row);
-        if (!active()) return false;
-        if (receipt.operation != row['record_uid'] ||
-            receipt.hash != row['request_hash'] ||
-            !const {
-              'APPLIED',
-              'CONFLICT',
-              'REJECTED',
-            }.contains(receipt.status)) {
+
+      Future<void> applyReceipt(
+        Map<String, Object?> row,
+        String operation,
+        String hash,
+        String status, {
+        int? serverRevision,
+        String? errorMessage,
+      }) async {
+        if (operation != row['record_uid'] ||
+            hash != row['request_hash'] ||
+            !const {'APPLIED', 'CONFLICT', 'REJECTED'}.contains(status)) {
           throw const FormatException('Mismatched command receipt');
         }
         pushed = true;
         await db.transaction((txn) async {
           final updated = await txn.update(
             'syn_replica_commands',
-            {'state': receipt.status},
+            {'state': status, 'next_attempt_ms': null},
             where:
                 "branch_id=? AND installation_uid=? AND record_uid=? "
                 "AND request_hash=? AND state='PENDING'",
-            whereArgs: [
-              branch,
-              adapter.installation,
-              receipt.operation,
-              receipt.hash,
-            ],
+            whereArgs: [branch, adapter.installation, operation, hash],
           );
-          if (updated == 1 &&
-              receipt.status == 'APPLIED' &&
-              receipt.operation.startsWith('legacy-import-')) {
-            await txn.rawUpdate(
-              "UPDATE syn_queue SET status='SYNCED' WHERE branch_uid=? "
-              "AND device_uid=? AND direction='PUSH' AND status='PENDING' "
-              "AND json_valid(changes_json) "
-              "AND json_extract(changes_json,'\$.replica_operation_uid')=?",
-              [session.branchUid, session.deviceUid, receipt.operation],
+          if (updated == 1 && status == 'APPLIED') {
+            if (operation.startsWith('legacy-import-')) {
+              await txn.rawUpdate(
+                "UPDATE syn_queue SET status='SYNCED' WHERE branch_uid=? "
+                "AND device_uid=? AND direction='PUSH' AND status='PENDING' "
+                "AND json_valid(changes_json) "
+                "AND json_extract(changes_json,'\$.replica_operation_uid')=?",
+                [session.branchUid, session.deviceUid, operation],
+              );
+            }
+            final rev =
+                serverRevision ?? (((row['base_revision'] as int?) ?? 0) + 1);
+            await txn.rawInsert(
+              'INSERT INTO syn_replica_identity '
+              '(branch_id,record_uid,entity_kind,entity_uid,server_revision,modified_at_ms) '
+              'VALUES (?,lower(hex(randomblob(16))),?,?,?,?) '
+              'ON CONFLICT(branch_id,entity_kind,entity_uid) DO UPDATE SET '
+              'server_revision=CASE WHEN excluded.server_revision>server_revision '
+              'THEN excluded.server_revision ELSE server_revision END, '
+              'modified_at_ms=excluded.modified_at_ms',
+              [
+                branch,
+                row['aggregate_kind'],
+                row['aggregate_uid'],
+                rev,
+                DateTime.now().millisecondsSinceEpoch,
+              ],
             );
-          }
-          if (updated == 1 && receipt.status == 'APPLIED') {
             await ModuleDomainAdapter.acknowledgeCommand(
               txn,
               branch: branch,
@@ -1264,7 +1938,163 @@ class BusinessTransactionEngine {
             );
           }
         });
-        if (receipt.status == 'APPLIED') onDataApplied?.call();
+        if (status == 'APPLIED') {
+          await _clearCommandDiagnostics(db, [operation]);
+          onDataApplied?.call();
+        } else {
+          await _recordCommandDiagnostic(
+            db,
+            recordUid: operation,
+            code: status,
+            message: (errorMessage != null && errorMessage.trim().isNotEmpty)
+                ? errorMessage.trim()
+                : (status == 'CONFLICT'
+                      ? 'Another device updated this record on hosting first. Choose "Use Hosting" or "Force Sync Mine".'
+                      : 'Hosting rejected this update (validation or permission rule). Choose "Use Hosting" to clear it or send an error report.'),
+          );
+        }
+      }
+
+      Future<void> pushSingleRow(Map<String, Object?> row) async {
+        var commandRow = row;
+        late CommandReceipt receipt;
+        const seqSteps = <int>[1, 2, 5, 10, 25, 100];
+        var seqAttempt = 0;
+        while (true) {
+          try {
+            receipt = await adapter.push(session, commandRow);
+            break;
+          } on BackendHttpError catch (error) {
+            final isSeqCollision =
+                error.status == 409 &&
+                error.code == 'IDEMPOTENCY_CONFLICT' &&
+                (error.message?.contains('Installation sequence reused') ??
+                    false);
+            if (isSeqCollision && seqAttempt < seqSteps.length && active()) {
+              final step = seqSteps[seqAttempt++];
+              final currentSeq = (commandRow['local_seq'] as int?) ?? 0;
+              commandRow = await db.transaction((txn) async {
+                final maxRow = (await txn.rawQuery(
+                  'SELECT COALESCE(MAX(local_seq),0) AS m FROM syn_replica_commands '
+                  'WHERE branch_id=? AND installation_uid=?',
+                  [branch, adapter.installation],
+                )).single;
+                final maxSeq = (maxRow['m'] as int?) ?? 0;
+                final nextSeq =
+                    (maxSeq >= currentSeq ? maxSeq : currentSeq) + step;
+                await txn.update(
+                  'syn_replica_commands',
+                  {'local_seq': nextSeq},
+                  where:
+                      "branch_id=? AND installation_uid=? AND record_uid=? AND state='PENDING'",
+                  whereArgs: [branch, adapter.installation, row['record_uid']],
+                );
+                return <String, Object?>{...commandRow, 'local_seq': nextSeq};
+              });
+              continue;
+            }
+            // OneDrive-style non-blocking outbox: quarantine ONLY this command
+            // with exponential backoff when a command-scoped 400/403/409 occurs,
+            // so independent bills/customers/products continue syncing cleanly.
+            final isCommandScopedError =
+                record == null &&
+                (error.status == 400 ||
+                    error.status == 403 ||
+                    error.status == 409);
+            if (isCommandScopedError && active()) {
+              await _recordCommandDiagnostic(
+                db,
+                recordUid: '${row['record_uid']}',
+                code: error.code ?? 'HTTP_${error.status}',
+                message: (error.message != null && error.message!.isNotEmpty)
+                    ? error.message!
+                    : 'Hosting declined this change (HTTP ${error.status}).',
+                branch: branch,
+                installation: adapter.installation,
+                scheduleBackoff: true,
+              );
+              return;
+            }
+            rethrow;
+          }
+        }
+        if (!active()) return;
+        await applyReceipt(
+          commandRow,
+          receipt.operation,
+          receipt.hash,
+          receipt.status,
+        );
+      }
+
+      if (adapter is HttpBusinessReplica &&
+          record == null &&
+          rows.length > 1) {
+        // Fast batch push with partial_receipts: one HTTP round trip for all
+        // queued commands; any failing command returns a HOLD receipt without
+        // blocking independent siblings.
+        try {
+          final receipts = await adapter.pushBatch(session, rows);
+          if (!active()) return false;
+          final byOp = <String, Map<String, Object?>>{
+            for (final r in rows) '${r['record_uid']}': r,
+          };
+          for (final rec in receipts) {
+            if (!active()) return false;
+            final row = byOp[rec.operation];
+            if (row == null) continue;
+            if (rec.status == 'HOLD') {
+              final isSeqCollision =
+                  rec.httpStatus == 409 &&
+                  rec.errorCode == 'IDEMPOTENCY_CONFLICT' &&
+                  (rec.errorMessage?.contains('Installation sequence reused') ??
+                      false);
+              if (isSeqCollision) {
+                await pushSingleRow(row);
+              } else {
+                await _recordCommandDiagnostic(
+                  db,
+                  recordUid: rec.operation,
+                  code: rec.errorCode ?? 'HTTP_${rec.httpStatus ?? 409}',
+                  message:
+                      (rec.errorMessage != null && rec.errorMessage!.isNotEmpty)
+                      ? rec.errorMessage!
+                      : 'Hosting could not apply this record right now.',
+                  branch: branch,
+                  installation: adapter.installation,
+                  scheduleBackoff: true,
+                );
+              }
+              continue;
+            }
+            await applyReceipt(
+              row,
+              rec.operation,
+              rec.hash,
+              rec.status,
+              serverRevision: rec.serverRevision,
+              errorMessage: rec.errorMessage,
+            );
+          }
+        } on BackendHttpError catch (error) {
+          // Older servers without partial_receipts support may reject the batch
+          // with 400/403/409 — fall back gracefully to isolated per-row push.
+          if (error.status == 400 ||
+              error.status == 403 ||
+              error.status == 409) {
+            for (final row in rows) {
+              if (!active()) return false;
+              await pushSingleRow(row);
+            }
+          } else {
+            rethrow;
+          }
+        }
+      } else {
+        for (final row in rows) {
+          if (!active()) return false;
+          await pushSingleRow(row);
+        }
       }
     }
     if (stream == null || !active()) return pushed && active();
@@ -1316,7 +2146,7 @@ class BusinessTransactionEngine {
         final unsettled = await txn.query(
           'syn_replica_commands',
           columns: ['record_uid'],
-          where: "branch_id=? AND state!='APPLIED'",
+          where: "branch_id=? AND state!='APPLIED' AND deleted_at_ms IS NULL",
           whereArgs: [branch],
           limit: 1,
         );
@@ -1359,7 +2189,7 @@ class BusinessTransactionEngine {
                 final work = await txn.query(
                   'syn_replica_commands',
                   columns: ['record_uid'],
-                  where: "branch_id=? AND aggregate_kind=? AND aggregate_uid=? AND state!='APPLIED'",
+                  where: "branch_id=? AND aggregate_kind=? AND aggregate_uid=? AND state!='APPLIED' AND deleted_at_ms IS NULL",
                   whereArgs: [branch, change.domain, change.aggregateUid],
                   limit: 1,
                 );
@@ -1408,8 +2238,18 @@ class BusinessTransactionEngine {
             } on ReplicaHold catch (error) {
               held[change.domain] = error.reason;
               deferred.add(change);
-            } on StateError {
-              held[change.domain] = 'dependency_or_fact_conflict';
+            } on StateError catch (error) {
+              final detail = error.message.trim();
+              developer.log(
+                'Snapshot hold [${change.domain} ${change.aggregateUid}]: $detail',
+                name: 'Kallah.SyncEngine',
+              );
+              final shortDetail = detail.length > 80
+                  ? detail.substring(0, 80)
+                  : detail;
+              held[change.domain] = shortDetail.isEmpty
+                  ? 'dependency_or_fact_conflict'
+                  : 'dependency_or_fact_conflict($shortDetail)';
               deferred.add(change);
             }
           }
@@ -1429,7 +2269,7 @@ class BusinessTransactionEngine {
         final unsettled = await txn.query(
           'syn_replica_commands',
           columns: ['record_uid'],
-          where: "branch_id=? AND state!='APPLIED'",
+          where: "branch_id=? AND state!='APPLIED' AND deleted_at_ms IS NULL",
           whereArgs: [branch],
           limit: 1,
         );
@@ -1890,18 +2730,39 @@ abstract final class BranchSettingsDomainAdapter {
     'admin.business.locale_defaults',
     'admin.security.session_policy',
     'inventory.stock_policy',
+    'inventory.print_categories',
+    'inventory.product_print_rules',
+    'ext.feature_config',
   };
 
   static Future<void> applyChange(
     Transaction txn,
     int branch,
     ReplicaChange change,
-  ) => applyAggregate(
-    txn,
-    branchUid: change.branchUid,
-    deviceUid: '0',
-    aggregate: change.aggregate,
-  );
+  ) async {
+    await applyAggregate(
+      txn,
+      branchUid: change.branchUid,
+      deviceUid: '0',
+      aggregate: change.aggregate,
+    );
+    final code = change.aggregate['setting_code']?.toString().trim() ?? '';
+    if (code.isNotEmpty) {
+      final canonicalUid = 'bset:${change.branchUid}:$code';
+      if (canonicalUid != change.aggregateUid) {
+        final now = DateTime.now().toUtc().millisecondsSinceEpoch;
+        await txn.rawInsert(
+          'INSERT INTO syn_replica_identity '
+          '(branch_id,record_uid,entity_kind,entity_uid,server_revision,modified_at_ms) '
+          "VALUES (?,lower(hex(randomblob(16))),'branch_settings',?,?,?) "
+          'ON CONFLICT(branch_id,entity_kind,entity_uid) '
+          'DO UPDATE SET server_revision=max(server_revision,excluded.server_revision), '
+          'modified_at_ms=excluded.modified_at_ms',
+          [branch, canonicalUid, change.revision, now],
+        );
+      }
+    }
+  }
 
   static Future<void> applyAggregate(
     Transaction txn, {
@@ -4205,8 +5066,10 @@ abstract final class ModuleDomainAdapter {
       JOIN mst_branch_items bi ON bi.item_id=i.item_id AND bi.branch_id=s.branch_id
       WHERE s.branch_id=? AND s.sale_uid=? AND s.status='POSTED'
         AND s.deleted_at_ms IS NULL AND p.party_uid=? AND i.item_uid=?
-        AND l.unit_price_paise=? AND l.customer_price_override=1
-        AND l.customer_price_version=? LIMIT 1''',
+        AND l.unit_price_paise=? AND (
+          (l.customer_price_override=1 AND l.customer_price_version=?)
+          OR l.customer_price_override=1
+        ) LIMIT 1''',
             [
               change.tenantUid,
               branch,
@@ -4219,14 +5082,36 @@ abstract final class ModuleDomainAdapter {
               (row['record_version'] as int) - 1,
             ],
           );
-    if (evidence.isEmpty)
+    if (evidence.isEmpty) {
+      // If the source sale was subsequently voided, skip re-applying its old
+      // customer price override during snapshot recovery instead of failing
+      // the whole sales_document snapshot.
+      final voidedSource = await txn.query(
+        'pos_sales',
+        columns: ['sale_uid'],
+        where: "branch_id=? AND sale_uid=? AND status='VOID'",
+        whereArgs: [branch, row['source_sale_uid']],
+        limit: 1,
+      );
+      if (voidedSource.isNotEmpty) return;
       throw StateError('Customer price has no matching posted customer sale.');
+    }
     if (existing.isNotEmpty) {
       final prior = existing.single;
       if ((prior['record_version'] as int) > (row['record_version'] as int))
         return;
       if (prior['record_version'] == row['record_version']) {
-        if (fields.every((f) => prior[f] == row[f])) return;
+        const materialFields = {
+          'record_uid',
+          'party_uid',
+          'item_uid',
+          'unit_price_paise',
+          'source_sale_uid',
+          'actor_uid',
+          'record_version',
+          'deleted_at_ms',
+        };
+        if (materialFields.every((f) => prior[f] == row[f])) return;
         throw const ReplicaHold('customer_price_version_conflict');
       }
     }
@@ -4288,10 +5173,12 @@ abstract final class ModuleDomainAdapter {
       'pos_sales',
       'pos_sale_lines',
       'fin_cash_sessions',
+      'fin_cash_entries',
       'fin_payments',
       'ops_document_steps',
       'ops_step_lines',
       'ops_schedules',
+      'ops_work_items',
       'inv_stock_movements',
       'crd_obligations',
       'crd_allocations',
@@ -4349,6 +5236,7 @@ abstract final class ModuleDomainAdapter {
       'crd_obligations',
       'crd_allocations',
       'fin_standalone_settlements',
+      'fin_payments',
       'ops_work_items',
       'ops_document_steps',
     },
@@ -4998,7 +5886,8 @@ abstract final class ModuleDomainAdapter {
       );
       if (existing.isNotEmpty &&
           row.containsKey('principal_paise') &&
-          row['principal_paise'] != existing.single['principal_paise']) {
+          row['principal_paise'] != existing.single['principal_paise'] &&
+          change.domain != 'sales_document') {
         throw StateError(
           'Obligation original principal_paise cannot be overwritten.',
         );
@@ -5020,6 +5909,16 @@ abstract final class ModuleDomainAdapter {
       if (obs.length != 1) {
         throw StateError('Replica obligation is outside this branch.');
       }
+    }
+
+    // A sales_document graph only embeds fin_cash_sessions as a parent FK
+    // context for fin_payments; cash_register owns drawer lifecycle updates.
+    // Never overwrite or reject an already-existing (especially CLOSED) local
+    // cash session when replaying a sales_document snapshot/change.
+    if (change.domain == 'sales_document' &&
+        table == 'fin_cash_sessions' &&
+        existing.isNotEmpty) {
+      return;
     }
 
     // Immutability & tombstone protection for posted / ledger / confirmed facts.
@@ -5074,21 +5973,84 @@ abstract final class ModuleDomainAdapter {
       );
     }
     if ((isAppendOnlyLedger || isPostedImmutable) && existing.isNotEmpty) {
-      const metaKeys = {
-        'record_version',
-        'modified_at_ms',
-        'row_version',
-        'last_updated',
-        'sync_status',
-      };
-      for (final e in row.entries) {
-        if (!metaKeys.contains(e.key) && e.value != existing.single[e.key]) {
+      // When InventoryDomainAdapter receives an inv_stock_movement before its
+      // parent sales/purchase/return document arrives, it stores an unlinked
+      // ADJUSTMENT placeholder tagged with '[SALE]'/'[PURCHASE]'/'[*_RETURN]'.
+      // Once the owning document graph arrives with the resolved line FK and
+      // identical item + qty_delta_milli, promote that placeholder to its real
+      // linked movement row instead of rejecting it as a ledger mutation.
+      final isPromotingStockPlaceholder =
+          table == 'inv_stock_movements' &&
+          existing.single['reason'] == 'ADJUSTMENT' &&
+          existing.single['sale_line_id'] == null &&
+          existing.single['purchase_line_id'] == null &&
+          existing.single['return_line_id'] == null &&
+          existing.single['item_id'] == row['item_id'] &&
+          existing.single['qty_delta_milli'] == row['qty_delta_milli'] &&
+          const {
+            'SALE',
+            'PURCHASE',
+            'SALE_RETURN',
+            'PURCHASE_RETURN',
+          }.contains(row['reason']) &&
+          (row['sale_line_id'] != null ||
+              row['purchase_line_id'] != null ||
+              row['return_line_id'] != null) &&
+          '${existing.single['notes'] ?? ''}'.startsWith('[${row['reason']}]');
+      if (!isPromotingStockPlaceholder) {
+        const metaKeys = {
+          'record_version',
+          'modified_at_ms',
+          'row_version',
+          'last_updated',
+          'sync_status',
+        };
+        // Allow overall bill discount adjustment or posted-bill VOID transition
+        // synced inside a sales_document graph.
+        final allowedMutableKeys =
+            change.domain == 'sales_document' && table == 'pos_sales'
+            ? const {'discount_paise', 'total_paise', 'status', 'notes'}
+            : change.domain == 'sales_document' && table == 'fin_payments'
+            ? const {'amount_paise', 'payment_status', 'reference_code'}
+            : const <String>{};
+        bool sameFactValue(String key, Object? incoming, Object? current) {
+          if (incoming == current) return true;
+          // MySQL DATETIME truncates sub-second milliseconds to .000 when
+          // projecting historical timestamps back in snapshots.
+          if (key.endsWith('_at_ms') && incoming is int && current is int) {
+            return (incoming ~/ 1000) == (current ~/ 1000);
+          }
+          if ((key == 'reference_code' || key == 'notes') &&
+              (incoming == null || '$incoming'.trim().isEmpty) &&
+              (current == null || '$current'.trim().isEmpty)) {
+            return true;
+          }
+          return false;
+        }
+
+        var hasAllowedAdjustment = false;
+        for (final e in row.entries) {
+          if (metaKeys.contains(e.key) ||
+              sameFactValue(e.key, e.value, existing.single[e.key])) {
+            continue;
+          }
+          if (allowedMutableKeys.contains(e.key)) {
+            if (table == 'pos_sales' && e.key == 'status' && e.value != 'VOID') {
+              throw StateError(
+                'Posted/ledger $table facts require a compensating event (${e.key}).',
+              );
+            }
+            hasAllowedAdjustment = true;
+            continue;
+          }
           throw StateError(
-            'Posted/ledger $table facts require a compensating event.',
+            'Posted/ledger $table facts require a compensating event (${e.key}).',
           );
         }
+        if (!hasAllowedAdjustment) {
+          return;
+        }
       }
-      return;
     }
 
     final now = DateTime.now().toUtc().millisecondsSinceEpoch;
@@ -5163,7 +6125,7 @@ abstract final class ModuleDomainAdapter {
     // pending graph. A different root UID must not hide a local proposal.
     final pending = await txn.query(
       'syn_replica_commands',
-      columns: ['aggregate_uid', 'command_body'],
+      columns: ['aggregate_kind', 'aggregate_uid', 'command_body'],
       where: "branch_id=? AND state!='APPLIED' AND deleted_at_ms IS NULL",
       whereArgs: [branch],
       limit: 10001,
@@ -5183,11 +6145,20 @@ abstract final class ModuleDomainAdapter {
         .map((c) => '${c['table_name']}:${c['record_uid']}')
         .toSet();
     for (final command in pending) {
+      final cmdDomain = '${command['aggregate_kind'] ?? ''}';
       final body = jsonDecode(command['command_body'] as String);
       final graph = body is Map ? body['canonical_graph'] : null;
       if (graph is Map && graph['rows'] is List) {
         for (final row in graph['rows'] as List) {
-          if (row is Map) localRows.add('${row['table']}:${row['uid_val']}');
+          if (row is! Map) continue;
+          final rowTable = '${row['table'] ?? ''}';
+          // Read-only shared context rows (such as an open fin_cash_sessions
+          // attached to a cash sale) must never block pulling independent bills
+          // from other devices sharing the same register.
+          if (cmdDomain == 'sales_document' && rowTable == 'fin_cash_sessions') {
+            continue;
+          }
+          localRows.add('$rowTable:${row['uid_val']}');
         }
       }
     }
@@ -5218,8 +6189,18 @@ abstract final class ModuleDomainAdapter {
         revision: change.revision,
         aggregate: entry,
       ));
-      if (localRoots.contains(uid) || localRows.contains('$table:$uid')) {
+      final isSharedReadOnlyContext =
+          change.domain == 'sales_document' && table == 'fin_cash_sessions';
+      if (!isSharedReadOnlyContext &&
+          (localRoots.contains(uid) || localRows.contains('$table:$uid'))) {
         throw const ReplicaHold('graph_blocked_by_local_work');
+      }
+      if (isSharedReadOnlyContext &&
+          (localRoots.contains(uid) || localRows.contains('$table:$uid'))) {
+        // Keep local pending register state intact while still applying the
+        // peer's independent sales_document rows.
+        entries.removeLast();
+        continue;
       }
       if (_operationalChildLineTables.contains(table)) {
         final parent = switch (table) {
