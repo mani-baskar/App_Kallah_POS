@@ -43,6 +43,7 @@ class _SalesPageState extends State<SalesPage> {
   String _selected = 'overview';
   int? _resumeId;
   int? _repeatSaleId;
+  int? _editSaleId;
   Map<String, Object?>? _pendingQuotation;
   int _billRevision = 0;
   bool _billingFullscreen = false;
@@ -191,9 +192,13 @@ class _SalesPageState extends State<SalesPage> {
   }
 
   void _billSaved() => setState(() {
-    if (_resumeId != null || _repeatSaleId != null || _pendingQuotation != null) {
+    if (_resumeId != null ||
+        _repeatSaleId != null ||
+        _editSaleId != null ||
+        _pendingQuotation != null) {
       _resumeId = null;
       _repeatSaleId = null;
+      _editSaleId = null;
       _pendingQuotation = null;
       _billRevision++;
     }
@@ -203,6 +208,7 @@ class _SalesPageState extends State<SalesPage> {
   void _resume(int id) => setState(() {
     _resumeId = id;
     _repeatSaleId = null;
+    _editSaleId = null;
     _pendingQuotation = null;
     _billRevision++;
     _selected = 'billing';
@@ -211,6 +217,16 @@ class _SalesPageState extends State<SalesPage> {
   void _repeatSale(int id) => setState(() {
     _repeatSaleId = id;
     _resumeId = null;
+    _editSaleId = null;
+    _pendingQuotation = null;
+    _billRevision++;
+    _selected = 'billing';
+  });
+
+  void _editSale(int id) => setState(() {
+    _editSaleId = id;
+    _resumeId = null;
+    _repeatSaleId = null;
     _pendingQuotation = null;
     _billRevision++;
     _selected = 'billing';
@@ -220,6 +236,7 @@ class _SalesPageState extends State<SalesPage> {
     _pendingQuotation = doc;
     _resumeId = null;
     _repeatSaleId = null;
+    _editSaleId = null;
     _billRevision++;
     _selected = 'billing';
   });
@@ -236,6 +253,7 @@ class _SalesPageState extends State<SalesPage> {
       snapshot: data,
       draftSaleId: _resumeId,
       repeatSaleId: _repeatSaleId,
+      editSaleId: _editSaleId,
       initialQuotation: _pendingQuotation,
       onSaved: _billSaved,
       isFullscreen: _effectiveFullscreen,
@@ -243,11 +261,13 @@ class _SalesPageState extends State<SalesPage> {
       onResetDraft:
           _resumeId == null &&
               _repeatSaleId == null &&
+              _editSaleId == null &&
               _pendingQuotation == null
           ? null
           : () => setState(() {
               _resumeId = null;
               _repeatSaleId = null;
+              _editSaleId = null;
               _pendingQuotation = null;
               _billRevision++;
             }),
@@ -269,6 +289,7 @@ class _SalesPageState extends State<SalesPage> {
       snapshot: data,
       onChanged: _refresh,
       onRepeatSale: _repeatSale,
+      onEditSale: _editSale,
     ),
     'payments' => SalesPaymentsPage(
       service: _service,

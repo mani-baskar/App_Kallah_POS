@@ -722,6 +722,7 @@ class SalesService {
     int? draftSaleId,
     int? customerId,
     int billDiscountPaise = 0,
+    int? billDateMs,
   }) async {
     if (lines.isEmpty || lines.length > 500) {
       throw StateError('A bill must contain 1–500 lines.');
@@ -733,6 +734,7 @@ class SalesService {
       throw StateError('Hold bills cannot collect payment.');
     }
     final now = DateTime.now().toUtc().millisecondsSinceEpoch;
+    final billStamp = billDateMs ?? now;
     var targetSaleUid = _uid();
     var targetSaleNo = '';
     final db = await database.open();
@@ -790,8 +792,8 @@ class SalesService {
             'sale_uid': targetSaleUid,
             'sale_no': targetSaleNo,
             'status': post ? 'POSTED' : 'DRAFT',
-            'created_at_ms': now,
-            'posted_at_ms': post ? now : null,
+            'created_at_ms': billStamp,
+            'posted_at_ms': post ? billStamp : null,
             'modified_at_ms': now,
           },
         },
@@ -1075,8 +1077,8 @@ class SalesService {
             'discount_paise': discount,
             'tax_paise': tax,
             'total_paise': grandTotal,
-            'created_at_ms': now,
-            'posted_at_ms': post ? now : null,
+            'created_at_ms': billStamp,
+            'posted_at_ms': post ? billStamp : null,
           });
         } else {
           final old = await _sale(txn, draftSaleId, branchId);
@@ -1125,7 +1127,7 @@ class SalesService {
               'discount_paise': discount,
               'tax_paise': tax,
               'total_paise': grandTotal,
-              'posted_at_ms': post ? now : null,
+              'posted_at_ms': post ? billStamp : null,
             },
             where: 'sale_id=?',
             whereArgs: [saleId],
@@ -1384,6 +1386,395 @@ class SalesService {
           {
             'discount_paise': newTotalDiscount,
             'total_paise': newGrandTotal,
+            'last_updated': now,
+          },
+          where: 'sale_id=?',
+          whereArgs: [saleId],
+        );
+      },
+    );
+    AppDataProvider.shared.notifyCatalogChanged();
+  }
+
+  /// Edits an already-POSTED bill (add/remove items, change quantities, custom
+  /// customer prices, overall bill discount, or bill date) using compensating
+  /// stock movements and payment/credit reconciliation so v2 financial sync
+  /// remains 100% consistent across all devices.
+  Future<void> editPostedBill({
+    required int saleId,
+    required List<SalesLineInput> lines,
+    int? customerId,
+    int billDiscountPaise = 0,
+    int? billDateMs,
+  }) async {
+    if (lines.isEmpty || lines.length > 500) {
+      throw StateError('A bill must contain 1–500 lines.');
+    }
+    if (billDiscountPaise < 0) {
+      throw StateError('Overall discount cannot be negative.');
+    }
+    final now = DateTime.now().toUtc().millisecondsSinceEpoch;
+    final meta = await database.transaction((txn) async {
+      final policy = await foundation.loadPolicyInTransaction(txn);
+      final sale = await _sale(txn, saleId, policy.branchId);
+      if (sale['status'] != 'POSTED') {
+        throw StateError('Only posted bills can be edited here.');
+      }
+      return (
+        saleUid: '${sale['sale_uid']}',
+        saleNo: '${sale['sale_no']}',
+      );
+    });
+    await foundation.commitEnvelope<void>(
+      canonicalKey: SalesFunctionKeys.billingCreate,
+      domain: 'sales_document',
+      aggregateUid: meta.saleUid,
+      auditAction: 'EDIT_POSTED_BILL',
+      captureLocal: (txn, p) =>
+          _captureSaleGraph(txn, p, saleUid: meta.saleUid),
+      commandBody: {
+        'action': 'EDIT_POSTED_BILL',
+        'sale_uid': meta.saleUid,
+        'sale_no': meta.saleNo,
+        'bill_discount_paise': billDiscountPaise,
+      },
+      writeLocal: (txn, policy) async {
+        final branchId = policy.branchId;
+        final sale = await _sale(txn, saleId, branchId);
+        if (sale['status'] != 'POSTED') {
+          throw StateError('Only posted bills can be edited here.');
+        }
+        final customerRow = await _customerRecord(txn, customerId, branchId);
+        final allowNegRows = await txn.query(
+          'app_settings',
+          columns: ['value_json'],
+          where:
+              "setting_key='admin.business.allow_negative_stock' AND deleted_at_ms IS NULL",
+          limit: 1,
+        );
+        final allowNegativeStock =
+            allowNegRows.isNotEmpty &&
+            '${allowNegRows.first['value_json']}'.toLowerCase().contains('true');
+
+        // Old active lines & old tracked stock per item.
+        final oldLines = await txn.query(
+          'pos_sale_lines',
+          where: 'sale_id=? AND deleted_at_ms IS NULL',
+          whereArgs: [saleId],
+          orderBy: 'line_no',
+        );
+        final oldStockByItem = <int, int>{};
+        for (final ol in oldLines) {
+          final itemId = ol['item_id'] as int?;
+          if (itemId != null) {
+            oldStockByItem[itemId] =
+                (oldStockByItem[itemId] ?? 0) + integer(ol['qty_milli']);
+          }
+        }
+
+        // Resolve edited lines, totals, and customer price overrides.
+        final resolved = <Map<String, Object?>>[];
+        final newStockByItem = <int, int>{};
+        final itemMeta = <int, (String, String)>{};
+        final remember = <String, ({int price, int version})>{};
+        var subtotal = 0;
+        var itemDiscount = 0;
+        var tax = 0;
+        for (final line in lines) {
+          if (line.qtyMilli <= 0) {
+            throw StateError('Quantity must be greater than zero.');
+          }
+          final items = await txn.rawQuery(
+            'SELECT i.item_id, i.item_uid, i.item_name, i.item_type, '
+            'u.unit_code, bi.selling_price_paise '
+            'FROM mst_items i '
+            'JOIN mst_units u ON u.unit_id=i.unit_id AND u.deleted_at_ms IS NULL '
+            'JOIN mst_branch_items bi ON bi.item_id=i.item_id AND bi.branch_id=? '
+            'AND bi.deleted_at_ms IS NULL '
+            'WHERE i.item_id=? AND i.tenant_uid=? AND i.is_active=1 '
+            'AND i.deleted_at_ms IS NULL LIMIT 1',
+            [branchId, line.itemId, policy.tenantUid],
+          );
+          if (items.isEmpty) {
+            throw StateError('An item in the bill is no longer active.');
+          }
+          final item = items.single;
+          final itemUid = '${item['item_uid'] ?? ''}';
+          final basePrice = integer(item['selling_price_paise']);
+          final effectivePrice = line.unitPricePaise ?? basePrice;
+          if (effectivePrice < 0) {
+            throw StateError('Unit price cannot be negative.');
+          }
+          final gross = (line.qtyMilli * effectivePrice + 500) ~/ 1000;
+          final lineDisc = line.discountPaise.clamp(0, gross);
+          final net = gross - lineDisc;
+          const lineTax = 0;
+          final lineTotal = net + lineTax;
+          subtotal += gross;
+          itemDiscount += lineDisc;
+          tax += lineTax;
+          if ('${item['item_type']}' == 'PRODUCT') {
+            newStockByItem[line.itemId] =
+                (newStockByItem[line.itemId] ?? 0) + line.qtyMilli;
+            itemMeta[line.itemId] = (
+              '${item['item_name']}',
+              '${item['unit_code']}',
+            );
+          }
+          if (customerRow != null &&
+              itemUid.isNotEmpty &&
+              effectivePrice != basePrice) {
+            final existingPrice = await txn.query(
+              'mst_customer_item_prices',
+              columns: ['record_version'],
+              where:
+                  'branch_id=? AND party_uid=? AND item_uid=? AND deleted_at_ms IS NULL',
+              whereArgs: [branchId, customerRow['party_uid'], itemUid],
+              limit: 1,
+            );
+            remember[itemUid] = (
+              price: effectivePrice,
+              version: existingPrice.isEmpty
+                  ? 0
+                  : integer(existingPrice.first['record_version']),
+            );
+          }
+          resolved.add({
+            'item_id': line.itemId,
+            'item_name_snapshot': item['item_name'],
+            'unit_code_snapshot': item['unit_code'],
+            'qty_milli': line.qtyMilli,
+            'unit_price_paise': effectivePrice,
+            'discount_paise': lineDisc,
+            'tax_rate_bps': 0,
+            'tax_paise': lineTax,
+            'line_total_paise': lineTotal,
+          });
+        }
+
+        final maxBillDisc = subtotal - itemDiscount;
+        if (billDiscountPaise > maxBillDisc) {
+          throw StateError('Overall bill discount exceeds subtotal.');
+        }
+        final totalDiscount = itemDiscount + billDiscountPaise;
+        final grandTotal = subtotal - totalDiscount + tax;
+
+        // Validate stock only for net increases when negative stock is disabled.
+        if (!allowNegativeStock) {
+          for (final entry in newStockByItem.entries) {
+            final extraNeeded = entry.value - (oldStockByItem[entry.key] ?? 0);
+            if (extraNeeded <= 0) continue;
+            final quantity = await txn.rawQuery(
+              'SELECT COALESCE(SUM(qty_delta_milli),0) AS qty '
+              'FROM inv_stock_movements '
+              'WHERE branch_id=? AND item_id=? AND deleted_at_ms IS NULL',
+              [branchId, entry.key],
+            );
+            final availableMilli = integer(quantity.single['qty']);
+            if (availableMilli < extraNeeded) {
+              final metaItem = itemMeta[entry.key];
+              throw StateError(
+                'Not enough stock for ${metaItem?.$1 ?? 'item #${entry.key}'} '
+                '(available: ${qty(availableMilli)} ${metaItem?.$2 ?? ''}, '
+                'additional required: ${qty(extraNeeded)}).',
+              );
+            }
+          }
+        }
+
+        // Soft-delete old lines and insert updated lines with fresh line_nos.
+        final maxLineRow = await txn.rawQuery(
+          'SELECT COALESCE(MAX(line_no),0) AS n FROM pos_sale_lines WHERE sale_id=?',
+          [saleId],
+        );
+        var nextLine = integer(maxLineRow.single['n']) + 1;
+        await txn.update(
+          'pos_sale_lines',
+          {'deleted_at_ms': now},
+          where: 'sale_id=? AND deleted_at_ms IS NULL',
+          whereArgs: [saleId],
+        );
+        final lineIdByItem = <int, int>{};
+        for (final line in resolved) {
+          final insertedLineId = await txn.insert('pos_sale_lines', {
+            ...line,
+            'sale_line_uid': _uid(),
+            'sale_id': saleId,
+            'line_no': nextLine++,
+          });
+          lineIdByItem[line['item_id'] as int] = insertedLineId;
+        }
+
+        // Insert compensating stock movements for every item whose net qty changed.
+        final allItemIds = <int>{...oldStockByItem.keys, ...newStockByItem.keys};
+        for (final itemId in allItemIds) {
+          final oldQty = oldStockByItem[itemId] ?? 0;
+          final newQty = newStockByItem[itemId] ?? 0;
+          final diff = newQty - oldQty;
+          if (diff == 0) continue;
+          // Only record stock movement if the item is a tracked PRODUCT.
+          final typeRows = await txn.query(
+            'mst_items',
+            columns: ['item_type'],
+            where: 'item_id=?',
+            whereArgs: [itemId],
+            limit: 1,
+          );
+          if (typeRows.isEmpty || '${typeRows.first['item_type']}' != 'PRODUCT') {
+            continue;
+          }
+          await txn.insert('inv_stock_movements', {
+            'movement_uid': _uid(),
+            'branch_id': branchId,
+            'item_id': itemId,
+            'sale_line_id': lineIdByItem[itemId],
+            'reason': diff > 0 ? 'SALE' : 'SALE_RETURN',
+            'qty_delta_milli': -diff,
+            'movement_at_ms': billDateMs ?? now,
+            'notes': 'Bill ${meta.saleNo} edited',
+          });
+        }
+
+        // Reconcile credit obligations if present.
+        final obligations = await txn.query(
+          'crd_obligations',
+          where:
+              "branch_id=? AND source_kind='SALE' AND source_uid=? AND deleted_at_ms IS NULL",
+          whereArgs: [branchId, meta.saleUid],
+        );
+        for (final ob in obligations) {
+          final obUid = '${ob['record_uid']}';
+          final applied = integer(
+            (await txn.rawQuery(
+              "SELECT COALESCE(SUM(CASE direction WHEN 'APPLY' THEN amount_paise ELSE -amount_paise END),0) AS n "
+              'FROM crd_allocations WHERE branch_id=? AND obligation_uid=? AND deleted_at_ms IS NULL',
+              [branchId, obUid],
+            )).single['n'],
+          );
+          if (grandTotal < applied) {
+            throw StateError(
+              'Edited total (${money(grandTotal)}) cannot be less than already collected credit (${money(applied)}).',
+            );
+          }
+          final nextState = grandTotal <= applied
+              ? 'SETTLED'
+              : applied > 0
+              ? 'PARTIAL'
+              : 'OPEN';
+          await txn.update(
+            'crd_obligations',
+            {
+              if (customerRow != null) 'party_uid': customerRow['party_uid'],
+              'principal_paise': grandTotal,
+              'state': nextState,
+              'record_version': integer(ob['record_version']) + 1,
+              'modified_at_ms': now,
+            },
+            where: 'branch_id=? AND record_uid=?',
+            whereArgs: [branchId, obUid],
+          );
+        }
+
+        // Reconcile active payments (shrink if reduced; grow if paid non-credit bill increased).
+        final payments = await txn.query(
+          'fin_payments',
+          where:
+              "branch_id=? AND sale_id=? AND payment_status IN ('CONFIRMED','PENDING') AND deleted_at_ms IS NULL",
+          whereArgs: [branchId, saleId],
+          orderBy: 'payment_id DESC',
+        );
+        final paidSum = payments.fold<int>(
+          0,
+          (sum, p) => sum + integer(p['amount_paise']),
+        );
+        if (paidSum > grandTotal) {
+          var excess = paidSum - grandTotal;
+          for (final pay in payments) {
+            if (excess <= 0) break;
+            final amt = integer(pay['amount_paise']);
+            if (amt > excess) {
+              await txn.update(
+                'fin_payments',
+                {'amount_paise': amt - excess, 'last_updated': now},
+                where: 'payment_id=?',
+                whereArgs: [pay['payment_id']],
+              );
+              excess = 0;
+            } else {
+              await txn.update(
+                'fin_payments',
+                {'payment_status': 'CANCELLED', 'last_updated': now},
+                where: 'payment_id=?',
+                whereArgs: [pay['payment_id']],
+              );
+              excess -= amt;
+            }
+          }
+        } else if (paidSum < grandTotal &&
+            obligations.isEmpty &&
+            payments.isNotEmpty) {
+          final delta = grandTotal - paidSum;
+          final latestPay = payments.first;
+          await txn.update(
+            'fin_payments',
+            {
+              'amount_paise': integer(latestPay['amount_paise']) + delta,
+              'last_updated': now,
+            },
+            where: 'payment_id=?',
+            whereArgs: [latestPay['payment_id']],
+          );
+        }
+
+        // Remember custom customer prices if applicable.
+        if (remember.isNotEmpty && customerRow != null) {
+          final actorRows = await txn.query(
+            'org_users',
+            columns: ['user_uid'],
+            where: 'user_id=? AND tenant_uid=?',
+            whereArgs: [policy.actorUserId, policy.tenantUid],
+            limit: 1,
+          );
+          final actor = actorRows.isNotEmpty ? actorRows.first['user_uid'] : null;
+          for (final entry in remember.entries) {
+            final uid =
+                'cprice:${KallahCrypto.sha256Hex(utf8.encode(jsonEncode([policy.tenantUid, policy.branchUid, customerRow['party_uid'], entry.key])))}';
+            final value = <String, Object?>{
+              'unit_price_paise': entry.value.price,
+              'source_sale_uid': meta.saleUid,
+              'actor_uid': actor,
+              'record_version': entry.value.version + 1,
+              'modified_at_ms': now,
+              'deleted_at_ms': null,
+            };
+            if (entry.value.version == 0) {
+              await txn.insert('mst_customer_item_prices', {
+                ...value,
+                'branch_id': branchId,
+                'record_uid': uid,
+                'party_uid': customerRow['party_uid'],
+                'item_uid': entry.key,
+              }, conflictAlgorithm: ConflictAlgorithm.replace);
+            } else {
+              await txn.update(
+                'mst_customer_item_prices',
+                value,
+                where: 'branch_id=? AND party_uid=? AND item_uid=?',
+                whereArgs: [branchId, customerRow['party_uid'], entry.key],
+              );
+            }
+          }
+        }
+
+        await txn.update(
+          'pos_sales',
+          {
+            'customer_id': customerId,
+            'sub_total_paise': subtotal,
+            'discount_paise': totalDiscount,
+            'tax_paise': tax,
+            'total_paise': grandTotal,
+            if (billDateMs != null) 'posted_at_ms': billDateMs,
             'last_updated': now,
           },
           where: 'sale_id=?',
