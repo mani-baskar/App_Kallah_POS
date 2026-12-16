@@ -303,6 +303,8 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
   int _customerPricingRequest = 0;
   bool _busy = false;
   bool _restoring = false;
+  bool _confirmingPaymentChange = false;
+  Set<String> _editPaymentMethods = {};
   int _billDiscountPaise = 0;
   DateTime? _selectedBillDate;
   bool _listeningSpeech = false;
@@ -790,6 +792,13 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
           : '#$sourceId';
       final customerId = sourceSale?['customer_id'] as int?;
       final savedLines = await widget.service.billLines(sourceId);
+      final savedPayments = await widget.service.billPayments(sourceId);
+      final paymentMethods = {
+        for (final payment in savedPayments)
+          if (payment['direction'] == 'IN' &&
+              const {'CONFIRMED', 'PENDING'}.contains(payment['payment_status']))
+            '${payment['method']}',
+      };
       final prices = customerId == null
           ? <int, ({int pricePaise, int version})>{}
           : await widget.service.customerPrices(customerId);
@@ -810,6 +819,7 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
             : (_customers[customerId] ??
                   sourceSale?['customer_name']?.toString().trim());
         _customerPrices = prices;
+        _editPaymentMethods = paymentMethods;
         _quickNewCustomer = false;
         _customerPricingError = null;
         if (billDate != null && !_isSameCalendarDay(billDate, DateTime.now())) {
@@ -1352,7 +1362,7 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
   }
 
   Future<void> _submitCheckout(String mode) async {
-    if (_busy || _restoring || _customerPricingLoading) return;
+    if (_busy || _restoring || _customerPricingLoading || _confirmingPaymentChange) return;
     if (_customerPricingError != null) {
       setState(
         () => _error = 'Select the customer again to reload their prices.',
@@ -1376,6 +1386,45 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
         });
         return;
       }
+    }
+
+    if (widget.editSaleId != null &&
+        const {'CASH', 'UPI'}.contains(mode) &&
+        _editPaymentMethods.isNotEmpty &&
+        _editPaymentMethods.any((method) => method != mode)) {
+      final previous = _editPaymentMethods
+          .map((method) => method == 'CASH' ? 'Cash' : method).join(' / ');
+      setState(() => _confirmingPaymentChange = true);
+      bool? confirmed;
+      try {
+        confirmed = await showDialog<bool>(
+          context: context,
+          barrierDismissible: false,
+          builder: (dialogContext) => AlertDialog(
+            title: const Text('Change payment method?'),
+            content: Text(
+              'This bill was originally recorded as $previous. '
+              'Change it to ${mode == 'CASH' ? 'Cash' : mode}? '
+              'The full bill amount will be recorded as a '
+              '${mode == 'CASH' ? 'Cash' : mode} payment. '
+              '${mode == 'UPI' ? 'It will remain pending until the UPI payment is confirmed.' : 'It will be marked as paid.'}',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext, false),
+                child: const Text('No'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(dialogContext, true),
+                child: const Text('OK, Process'),
+              ),
+            ],
+          ),
+        );
+      } finally {
+        if (mounted) setState(() => _confirmingPaymentChange = false);
+      }
+      if (!mounted || confirmed != true) return;
     }
 
     var effectiveCustomerId = _customerId;
@@ -1471,6 +1520,7 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
           customerId: effectiveCustomerId,
           billDiscountPaise: billDiscountPaise,
           billDateMs: _effectiveBillDateMs,
+          paymentMethod: const {'CASH', 'UPI'}.contains(mode) ? mode : null,
         );
       } else {
         saleId = await widget.service.saveBill(
