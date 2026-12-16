@@ -145,3 +145,11 @@ Owner requested customer and supplier business name/address promotion to TST fir
 ### PROM-20261212-BILLING - hosting checkpoint
 
 Owner cPanel output confirms Test_v01@4b30f2311797c346ee59060bd7bf7a0eda207271 deployed via the existing gateway mechanism. 34 staging tests, local API/DB/R2 smoke and direct/common TST health passed. An independent TST public health probe also passed. Final common verification still fails while parsing a non-JSON PRD unsupported-method response. That check remains open. No SQL was required. POS Tst_v01@a9c2993fc32a65155248eaf85f12b806eeb702eb debug APK compiled successfully, with com.dnatechy.kallahpos.tst and ARM64/x86_64 verified. APK SHA256 2891a0da700a9ac9aa970138ae129dea9db4559d30b0b97c2b5f4ee08cc41809. Customer/supplier peer sync, print and owner acceptance on this TST build await device results before PRD promotion.
+
+
+### PROM-20261216-EDIT-BILL-TST
+
+- Source `Dev_v01@fbc21825b6ec2c5153f1f0155bfdd351d5c6f672` (tax fix `572b961`, payment fix `fbc2182`) -> `Tst_v01` base `7ce173cc874033d32e825d22a9fb899d5475d7ec`; target `SELF:PROM-20261216-EDIT-BILL-TST`. Owner explicitly approved adding the missing edit fixes to TST and PRD.
+- Existing typed catalog-price fix already present. Added the correct SQLite tax column and English Cash/UPI change confirmation: No keeps the edit page without writing; OK records the full edited amount with UPI Pending or Cash Paid. Original receipts remain cancelled history; repeated same-method edits keep one active receipt.
+- Updated two Sales runtime files and two existing regression files; no new files, schema/API/dependency changes. Target channel, local version/lock edits and untracked devtools file preserved.
+- Run `TST-EDIT-BILL-20261216`: `flutter test --no-pub test/sales_redesign_test.dart test/v1_final_features_test.dart test/release_channel_test.dart --reporter expanded` -> 14 PASS; patch and whitespace checks PASS. App build/install, live hosting/peer sync, owner acceptance and R2 release are not performed by this source promotion.

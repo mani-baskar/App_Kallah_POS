@@ -1406,7 +1406,13 @@ class SalesService {
     int? customerId,
     int billDiscountPaise = 0,
     int? billDateMs,
+    String? paymentMethod,
   }) async {
+    final selectedPaymentMethod = paymentMethod?.trim().toUpperCase();
+    if (selectedPaymentMethod != null &&
+        !const {'CASH', 'UPI'}.contains(selectedPaymentMethod)) {
+      throw StateError('Choose Cash or UPI for the payment method.');
+    }
     if (lines.isEmpty || lines.length > 500) {
       throw StateError('A bill must contain 1–500 lines.');
     }
@@ -1434,6 +1440,7 @@ class SalesService {
           _captureSaleGraph(txn, p, saleUid: meta.saleUid),
       commandBody: {
         'action': 'EDIT_POSTED_BILL',
+        if (selectedPaymentMethod != null) 'payment_method': selectedPaymentMethod,
         'sale_uid': meta.saleUid,
         'sale_no': meta.saleNo,
         'bill_discount_paise': billDiscountPaise,
@@ -1546,7 +1553,7 @@ class SalesService {
             'qty_milli': line.qtyMilli,
             'unit_price_paise': effectivePrice,
             'discount_paise': lineDisc,
-            'tax_rate_bps': 0,
+            'tax_rate_milli_pct': 0,
             'tax_paise': lineTax,
             'line_total_paise': lineTotal,
           });
@@ -1687,7 +1694,42 @@ class SalesService {
           0,
           (sum, p) => sum + integer(p['amount_paise']),
         );
-        if (paidSum > grandTotal) {
+        final changePaymentMethod = selectedPaymentMethod != null &&
+            (payments.isEmpty ||
+                payments.any((pay) => pay['method'] != selectedPaymentMethod));
+        if (changePaymentMethod) {
+          if (obligations.isNotEmpty || payments.any((pay) =>
+              pay['direction'] != 'IN' ||
+              !const {'CASH', 'UPI'}.contains(pay['method']))) {
+            throw StateError(
+              'Use Payments & Credit to change a bill with credit or other payment methods.',
+            );
+          }
+          if (payments.isNotEmpty && paidSum != integer(sale['total_paise'])) {
+            throw StateError('Reload this bill before changing its payment method.');
+          }
+          final paymentKey = selectedPaymentMethod == 'CASH'
+              ? SalesFunctionKeys.billingCheckoutCash
+              : SalesFunctionKeys.paymentsRecordPendingNonCash;
+          if (!policy.can(paymentKey)) {
+            throw StateError('This payment method is not enabled for your account.');
+          }
+          // Preserve the original receipt and record the replacement separately.
+          for (final pay in payments) {
+            await txn.update(
+              'fin_payments',
+              {'payment_status': 'CANCELLED', 'last_updated': now},
+              where: 'payment_id=? AND branch_id=?',
+              whereArgs: [pay['payment_id'], branchId],
+            );
+          }
+          if (grandTotal > 0) {
+            await _insertPayment(
+              txn, branchId, saleId, now,
+              SalesPaymentInput(method: selectedPaymentMethod, amountPaise: grandTotal),
+            );
+          }
+        } else if (paidSum > grandTotal) {
           var excess = paidSum - grandTotal;
           for (final pay in payments) {
             if (excess <= 0) break;

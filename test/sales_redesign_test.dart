@@ -26,6 +26,36 @@ class _PricingSalesService extends SalesService {
   ) async => rates[customerId] ?? {};
 }
 
+class _EditPaymentSalesService extends _PricingSalesService {
+  int editRequests = 0;
+  String? requestedMethod;
+
+  @override
+  Future<List<Map<String, Object?>>> billLines(int saleId) async => [
+    {'item_id': 1, 'qty_milli': 1000, 'unit_price_paise': 1500, 'discount_paise': 0},
+  ];
+
+  @override
+  Future<List<Map<String, Object?>>> billPayments(int saleId) async => [
+    {'method': 'CASH', 'direction': 'IN', 'payment_status': 'CONFIRMED'},
+  ];
+
+  @override
+  Future<void> editPostedBill({
+    required int saleId,
+    required List<SalesLineInput> lines,
+    int? customerId,
+    int billDiscountPaise = 0,
+    int? billDateMs,
+    String? paymentMethod,
+  }) async {
+    editRequests++;
+    requestedMethod = paymentMethod;
+    // Stop after the request, so this UI test never opens a printer or writes data.
+    throw StateError('Test edit request captured');
+  }
+}
+
 SalesService _fakeSalesService() => _PricingSalesService();
 
 ModulePolicySnapshot _allowAllSalesPolicy() => ModulePolicySnapshot(
@@ -138,6 +168,48 @@ void main() {
       );
     },
   );
+
+  testWidgets('Changing an edited Cash bill to UPI requires confirmation', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1100, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final service = _EditPaymentSalesService();
+    final snapshot = SalesSnapshot(
+      policy: _allowAllSalesPolicy(),
+      products: const [{
+        'item_id': 1, 'item_uid': 'bun', 'item_code': 'BUN',
+        'item_name': 'Butter Bun', 'item_type': 'PRODUCT', 'unit_code': 'PCS',
+        'decimal_precision': 0, 'selling_price_paise': 1500,
+        'is_available': 1, 'branch_item_id': 1, 'stock_milli': 20000,
+      }],
+      bills: const [{
+        'sale_id': 42, 'sale_no': 'POS-B0042-example', 'status': 'POSTED',
+        'total_paise': 1500,
+      }],
+    );
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: SalesNewBillPage(
+      service: service, snapshot: snapshot, editSaleId: 42, onSaved: () {},
+    ))));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('UPI').last);
+    await tester.pumpAndSettle();
+    expect(find.text('Change payment method?'), findsOneWidget);
+    expect(find.textContaining('originally recorded as Cash'), findsOneWidget);
+    expect(find.textContaining('full bill amount'), findsOneWidget);
+    expect(service.editRequests, 0);
+
+    await tester.tap(find.text('No'));
+    await tester.pumpAndSettle();
+    expect(find.text('Change payment method?'), findsNothing);
+    expect(find.text('Butter Bun'), findsWidgets);
+    expect(service.editRequests, 0);
+
+    await tester.tap(find.text('UPI').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('OK, Process'));
+    await tester.pumpAndSettle();
+    expect(service.editRequests, 1);
+    expect(service.requestedMethod, 'UPI');
+  });
 
   test('shortBillCode & shortDocCode always return memorable max-5-char codes', () {
     expect(
