@@ -520,15 +520,10 @@ class RegionalNameService {
     final name = RegionalName.fromJson(change.aggregateUid, change.aggregate);
     if (change.domain != name.entity.domain)
       throw const FormatException('Regional entity domain mismatch.');
-    final actual = await entityName(
-      txn,
-      branch,
-      change.tenantUid,
-      name.entity,
-      name.entityUid,
-    );
-    if (actual == null && !name.deleted)
-      throw const ReplicaHold('missing_regional_name_parent');
+    // Authoritative Hosting regional-name projections are optional display
+    // labels with no SQLite FK to parent tables. Never hold/block a branch
+    // snapshot if a parent product/category/customer is archived or arrives
+    // on a separate stream.
     final value = <String, Object?>{
       ...name.toJson(),
       'record_uid': name.uid,
