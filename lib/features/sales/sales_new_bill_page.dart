@@ -667,11 +667,9 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
     try {
       final sourceSale = widget.snapshot.bills
           .where((s) => s['sale_id'] == sourceId)
-          .firstOrNull;
-      final shortCode = sourceSale != null
-          ? SalesService.shortBillCode(sourceSale)
-          : '#$sourceId';
-      final customerId = sourceSale?['customer_id'] as int?;
+          .firstOrNull ?? await widget.service.billHeader(sourceId);
+      final shortCode = SalesService.shortBillCode(sourceSale);
+      final customerId = sourceSale['customer_id'] as int?;
       final savedLines = await widget.service.billLines(sourceId);
       final prices = customerId == null
           ? <int, ({int pricePaise, int version})>{}
@@ -683,7 +681,7 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
         _customerName = customerId == null
             ? null
             : (_customers[customerId] ??
-                  sourceSale?['customer_name']?.toString().trim());
+                  sourceSale['customer_name']?.toString().trim());
         _customerPrices = prices;
         _quickNewCustomer = false;
         _customerPricingError = null;
@@ -786,11 +784,9 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
     try {
       final sourceSale = widget.snapshot.bills
           .where((s) => s['sale_id'] == sourceId)
-          .firstOrNull;
-      final shortCode = sourceSale != null
-          ? SalesService.shortBillCode(sourceSale)
-          : '#$sourceId';
-      final customerId = sourceSale?['customer_id'] as int?;
+          .firstOrNull ?? await widget.service.billHeader(sourceId);
+      final shortCode = SalesService.shortBillCode(sourceSale);
+      final customerId = sourceSale['customer_id'] as int?;
       final savedLines = await widget.service.billLines(sourceId);
       final savedPayments = await widget.service.billPayments(sourceId);
       final paymentMethods = {
@@ -804,12 +800,12 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
           : await widget.service.customerPrices(customerId);
       if (!mounted || widget.editSaleId != sourceId) return;
       final postedMs = SalesService.integer(
-        sourceSale?['posted_at_ms'] ?? sourceSale?['created_at_ms'],
+        sourceSale['posted_at_ms'] ?? sourceSale['created_at_ms'],
       );
       final billDate = postedMs > 0
           ? DateTime.fromMillisecondsSinceEpoch(postedMs)
           : null;
-      final totalDisc = SalesService.integer(sourceSale?['discount_paise']);
+      final totalDisc = SalesService.integer(sourceSale['discount_paise']);
       var lineDiscSum = 0;
       var skipped = 0;
       setState(() {
@@ -817,7 +813,7 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
         _customerName = customerId == null
             ? null
             : (_customers[customerId] ??
-                  sourceSale?['customer_name']?.toString().trim());
+                  sourceSale['customer_name']?.toString().trim());
         _customerPrices = prices;
         _editPaymentMethods = paymentMethods;
         _quickNewCustomer = false;

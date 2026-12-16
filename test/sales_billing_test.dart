@@ -965,6 +965,41 @@ void main() {
       (await salesService.customerPrices(customerId))[itemId]?.pricePaise,
       17000,
     );
+    // Filter reads reuse local posted data and never include another branch,
+    // drafts, deleted headers, or tombstoned lines. They also work for employees.
+    final beforeFilters = await salesService.loadSalesFilterRows();
+    expect(beforeFilters, isNotEmpty);
+    expect(beforeFilters.where((r) => r['customer_id'] == customerId), isNotEmpty);
+    final testStamp = DateTime.now().millisecondsSinceEpoch;
+    final excludedIds = <int>[];
+    for (final extra in [
+      (999, 'POSTED', null),
+      (branch, 'DRAFT', null),
+      (branch, 'POSTED', testStamp),
+    ]) {
+      excludedIds.add(await raw.insert('pos_sales', {
+        'sale_uid': 'filter-excluded-${excludedIds.length}',
+        'sale_no': 'FILTER-EXCLUDED-${excludedIds.length}',
+        'branch_id': extra.$1, 'status': extra.$2,
+        'total_paise': 77700, 'sub_total_paise': 77700,
+        'created_at_ms': testStamp, 'posted_at_ms': testStamp,
+        'deleted_at_ms': extra.$3,
+      }));
+    }
+    final filteredRows = await salesService.loadSalesFilterRows();
+    expect(filteredRows, hasLength(beforeFilters.length));
+    expect(filteredRows.any((r) => excludedIds.contains(r['sale_id'])), isFalse);
+    final filteredHistory = await salesService.queryOverviewAnalytics(
+      customerIds: {customerId}, itemIds: {itemId},
+    );
+    expect(filteredHistory.matchingBills, isNotEmpty);
+    expect(filteredHistory.matchingBills.every((r) => r['customer_id'] == customerId), isTrue);
+    expect(filteredHistory.matchingBills.first, contains('customer_address_json'));
+    final walkIns = await salesService.queryOverviewAnalytics(customerIds: {0});
+    expect(walkIns.matchingBills, isNotEmpty);
+    expect(walkIns.matchingBills.every((r) => r['customer_id'] == null), isTrue);
+    expect((await salesService.billHeader(creditSaleId))['customer_id'], customerId);
+    await expectLater(salesService.billHeader(excludedIds.first), throwsStateError);
     expect(await raw.rawQuery('PRAGMA foreign_key_check'), isEmpty);
   });
 

@@ -8,6 +8,7 @@ import '../../core/common/module_foundation/module_foundation.dart';
 import '../../core/common/print/bill_printer_config.dart';
 import '../../core/common/print/print_engine.dart';
 import '../../ui_kit/ui_kit.dart';
+import 'sales_filter.dart';
 import 'sales_service.dart';
 
 enum _InvoiceAction { save, print, whatsApp, share, receiptImage, instagram }
@@ -37,6 +38,70 @@ class _SalesHistoryPageState extends State<SalesHistoryPage> {
   String _statusFilter = 'all'; // 'all' | 'paid' | 'pending' | 'due'
   bool _compact = false;
   bool _busy = false;
+  AnalyticsFilterSelection _filter = const AnalyticsFilterSelection(
+    datePreset: AnalyticsDatePreset.allTime,
+  );
+  List<Map<String, Object?>>? _filteredBills;
+  bool _filterLoading = false;
+  String? _filterError;
+  int _filterRequest = 0;
+
+  @override
+  void didUpdateWidget(covariant SalesHistoryPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.snapshot, widget.snapshot) &&
+        (_filteredBills != null || _filterLoading || _filterError != null)) {
+      _reloadFilteredBills();
+    }
+  }
+
+  Future<void> _openFilters() async {
+    final updated = await Navigator.of(context).push<AnalyticsFilterSelection>(
+      MaterialPageRoute(
+        builder: (_) => SalesFilterPage(
+          service: widget.service,
+          title: 'Bill History Filters',
+          initial: _filter,
+          defaultDatePreset: AnalyticsDatePreset.allTime,
+        ),
+      ),
+    );
+    if (!mounted || updated == null) return;
+    setState(() => _filter = updated);
+    await _reloadFilteredBills();
+  }
+
+  Future<void> _reloadFilteredBills() async {
+    final request = ++_filterRequest;
+    setState(() {
+      _filterLoading = true;
+      _filterError = null;
+    });
+    try {
+      Set<int> ids(String key) =>
+          _filter.selectedFor(key).map(int.parse).toSet();
+      final bounds = _filter.datePreset.bounds();
+      final result = await widget.service.queryOverviewAnalytics(
+        fromMs: bounds.fromMs,
+        toMs: bounds.toMs,
+        itemIds: ids('product'),
+        categoryIds: ids('category'),
+        customerIds: ids('customer'),
+        paymentModes: _filter.selectedFor('payment'),
+      );
+      if (!mounted || request != _filterRequest) return;
+      setState(() {
+        _filteredBills = result.matchingBills;
+        _filterLoading = false;
+      });
+    } catch (_) {
+      if (!mounted || request != _filterRequest) return;
+      setState(() {
+        _filterLoading = false;
+        _filterError = 'Could not load matching bills. Please retry.';
+      });
+    }
+  }
 
   @override
   void dispose() {
@@ -529,7 +594,7 @@ class _SalesHistoryPageState extends State<SalesHistoryPage> {
     final colors = theme.colorScheme;
     final query = _query.text.trim().toLowerCase();
 
-    final bills = widget.snapshot.posted.where((r) {
+    final bills = (_filteredBills ?? widget.snapshot.posted).where((r) {
       final total = SalesService.integer(r['total_paise']);
       final paid = SalesService.integer(r['paid_paise']);
       final pending = SalesService.integer(r['pending_paise']);
@@ -621,6 +686,13 @@ class _SalesHistoryPageState extends State<SalesHistoryPage> {
                         ],
                       ),
                     ),
+                    const SizedBox(width: 6),
+                    AnalyticsFilterButton(
+                      key: const ValueKey('sales-history-filter-btn'),
+                      selection: _filter,
+                      defaultDatePreset: AnalyticsDatePreset.allTime,
+                      onPressed: _filterLoading ? null : _openFilters,
+                    ),
                     IconButton(
                       tooltip: _compact ? 'Expand cards' : 'Compact list',
                       visualDensity: VisualDensity.compact,
@@ -641,9 +713,25 @@ class _SalesHistoryPageState extends State<SalesHistoryPage> {
             ],
           ),
         ),
-        if (_busy) const LinearProgressIndicator(minHeight: 2),
+        if (_busy || _filterLoading)
+          const LinearProgressIndicator(minHeight: 2),
         Expanded(
-          child: bills.isEmpty
+          child: _filterError != null
+              ? Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(_filterError!),
+                      TextButton(
+                        onPressed: _reloadFilteredBills,
+                        child: const Text('Retry'),
+                      ),
+                    ],
+                  ),
+                )
+              : _filterLoading
+              ? const Center(child: CircularProgressIndicator())
+              : bills.isEmpty
               ? Center(
                   child: Container(
                     width: double.infinity,
