@@ -216,6 +216,122 @@ void main() {
     expect(repeatSnap.sale['total_paise'], 51200);
   });
 
+  test('Posted bill edit saves using the current SQLite sale-line schema', () async {
+    final fx = await _seedSalesDb();
+    addTearDown(() async {
+      await fx.db.close();
+      await fx.dir.delete(recursive: true);
+    });
+    final sales = SalesService(fx.db);
+    final saleId = await sales.saveBill(
+      customerId: fx.customerId,
+      post: true,
+      lines: [SalesLineInput(itemId: fx.itemId, qtyMilli: 1000)],
+      payments: const [SalesPaymentInput(method: 'CASH', amountPaise: 51200)],
+    );
+    final raw = await fx.db.open();
+    final original = (await raw.query(
+      'pos_sales', where: 'sale_id=?', whereArgs: [saleId],
+    )).single;
+    final stockBefore = await raw.rawQuery(
+      'SELECT movement_uid, qty_delta_milli FROM inv_stock_movements ORDER BY movement_uid',
+    );
+    final commandCount = (await raw.query('syn_replica_commands')).length;
+    final billDateMs = DateTime(2026, 12, 1, 23, 59, 59).millisecondsSinceEpoch;
+
+    await sales.editPostedBill(
+      saleId: saleId,
+      customerId: fx.customerId,
+      lines: [SalesLineInput(
+        itemId: fx.itemId, qtyMilli: 1000, unitPricePaise: 50000,
+      )],
+      billDiscountPaise: 1000,
+      billDateMs: billDateMs,
+    );
+
+    final invoice = await sales.invoiceForOutput(saleId, SalesFunctionKeys.sharePdf);
+    expect(invoice.sale['sale_uid'], original['sale_uid']);
+    expect(invoice.sale['sale_no'], original['sale_no']);
+    expect(invoice.sale['status'], 'POSTED');
+    expect(invoice.sale['sub_total_paise'], 50000);
+    expect(invoice.sale['discount_paise'], 1000);
+    expect(invoice.sale['total_paise'], 49000);
+    expect(invoice.sale['posted_at_ms'], billDateMs);
+    expect(invoice.lines, hasLength(1));
+    expect(invoice.lines.single['unit_price_paise'], 50000);
+    expect(invoice.lines.single['tax_rate_milli_pct'], 0);
+    expect(invoice.lines.single.containsKey('tax_rate_bps'), isFalse);
+    final payments = await raw.query(
+      'fin_payments', where: 'sale_id=? AND deleted_at_ms IS NULL',
+      whereArgs: [saleId],
+    );
+    expect(payments, hasLength(1));
+    expect(payments.single['amount_paise'], 49000);
+    expect(await raw.rawQuery(
+      'SELECT movement_uid, qty_delta_milli FROM inv_stock_movements ORDER BY movement_uid',
+    ), stockBefore);
+    expect((await raw.query('syn_replica_commands')).length, commandCount + 1);
+    expect(await raw.rawQuery('PRAGMA foreign_key_check'), isEmpty);
+  });
+
+  test('Cash to UPI bill edit preserves the cash receipt and becomes pending', () async {
+    final fx = await _seedSalesDb();
+    addTearDown(() async {
+      await fx.db.close();
+      await fx.dir.delete(recursive: true);
+    });
+    final sales = SalesService(fx.db);
+    final lines = [SalesLineInput(itemId: fx.itemId, qtyMilli: 1000)];
+    final saleId = await sales.saveBill(
+      post: true, lines: lines,
+      payments: const [SalesPaymentInput(method: 'CASH', amountPaise: 51200)],
+    );
+    final original = (await sales.billPayments(saleId)).single;
+
+    await sales.editPostedBill(
+      saleId: saleId, lines: lines, billDiscountPaise: 1200,
+      paymentMethod: 'UPI',
+    );
+    final payments = await sales.billPayments(saleId);
+    expect(payments, hasLength(2));
+    final cancelled = payments.singleWhere((p) => p['payment_status'] == 'CANCELLED');
+    final upi = payments.singleWhere((p) => p['payment_status'] == 'PENDING');
+    expect(cancelled['payment_uid'], original['payment_uid']);
+    expect(cancelled['method'], 'CASH');
+    expect(cancelled['amount_paise'], 51200);
+    expect(upi['method'], 'UPI');
+    expect(upi['amount_paise'], 50000);
+    expect(upi['cash_session_id'], isNull);
+    final snapshot = await sales.load();
+    final bill = snapshot.bills.singleWhere((b) => b['sale_id'] == saleId);
+    expect(bill['paid_paise'], 0);
+    expect(bill['pending_paise'], 50000);
+    expect(snapshot.pendingPayments.single['payment_uid'], upi['payment_uid']);
+
+    // Editing UPI again keeps the pending receipt instead of adding another.
+    await sales.editPostedBill(
+      saleId: saleId, lines: lines, billDiscountPaise: 1200,
+      paymentMethod: 'UPI',
+    );
+    final afterRepeat = await sales.billPayments(saleId);
+    expect(afterRepeat, hasLength(2));
+    expect(afterRepeat.singleWhere((p) => p['payment_status'] == 'PENDING')
+        ['payment_uid'], upi['payment_uid']);
+
+    // Returning to Cash records one confirmed receipt; the old UPI stays as history.
+    await sales.editPostedBill(
+      saleId: saleId, lines: lines, billDiscountPaise: 1200,
+      paymentMethod: 'CASH',
+    );
+    final afterCash = await sales.billPayments(saleId);
+    expect(afterCash.where((p) => p['payment_status'] == 'CANCELLED'), hasLength(2));
+    final cash = afterCash.singleWhere((p) => p['payment_status'] == 'CONFIRMED');
+    expect(cash['method'], 'CASH');
+    expect(cash['amount_paise'], 50000);
+    final raw = await fx.db.open();
+    expect(await raw.rawQuery('PRAGMA foreign_key_check'), isEmpty);
+  });
+
   testWidgets('FeedbackRecordingOverlay shows animated RGB frame and bottom-center Stop button', (tester) async {
     final captureKey = GlobalKey();
     final controller = FeedbackRecordingController(skipPlatformChannels: true);

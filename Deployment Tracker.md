@@ -138,3 +138,11 @@ Owner approved TST to PRD migration of the customer and supplier business/addres
 Owner transcript 99abfc11-7f3c-43b3-b59f-e0a30311b505 confirms API d3513e68fa8a936fadb4189267f4a7de3fc3bfe3 deployed. 34 staging tests, API import/health/protected diagnostics, environment, DB and R2 checks passed. Independent public PRD health returned 200 and report-issue returned AUTH_REQUIRED 401. Final common unsupported-method verifier still has the existing non-JSON parse failure.
 
 Android release is pending. A concurrent external production publisher was detected after a second publisher started. The agent stopped its own publisher before upload. The shared local pubspec now reads 1.4.5+21. Verify the remaining publisher's actual APK version, staged manifest and signing identity before declaring publication complete. The last observed public PRD Android release remained 1.4.2+18.
+
+
+### PROM-20261216-EDIT-BILL-PRD
+
+- Source `Tst_v01@e00d2588155b7453e83df90e58f093336ef7688a` (DEV origin `fbc21825b6ec2c5153f1f0155bfdd351d5c6f672`, tax fix `572b961`) -> `Prd_v01` base `2133a96881ab821fa58404fc6f0d22a5d3493b3f`; target `SELF:PROM-20261216-EDIT-BILL-PRD`. Owner explicitly approved adding these missing edit fixes to TST and PRD; TST targeted tests passed before this promotion.
+- Existing typed catalog-price fix already present. Added the correct SQLite tax column and English Cash/UPI change confirmation: No keeps the edit page without writing; OK records the full edited amount with UPI Pending or Cash Paid. Original receipts remain cancelled history; repeated same-method edits keep one active receipt.
+- Updated two Sales runtime files and two existing regression files; no new files, schema/API/dependency changes. Production channel and pre-existing local version/lock edits preserved.
+- Run `PRD-EDIT-BILL-20261216`: `flutter test --no-pub test/sales_redesign_test.dart test/v1_final_features_test.dart test/release_channel_test.dart --reporter expanded` -> 14 PASS; scoped patch/whitespace checks PASS. App build/install, live hosting/peer sync, owner acceptance and R2 release are not performed by this source promotion.
