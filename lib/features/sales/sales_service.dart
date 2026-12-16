@@ -1546,7 +1546,7 @@ class SalesService {
             'qty_milli': line.qtyMilli,
             'unit_price_paise': effectivePrice,
             'discount_paise': lineDisc,
-            'tax_rate_bps': 0,
+            'tax_rate_milli_pct': 0,
             'tax_paise': lineTax,
             'line_total_paise': lineTotal,
           });
