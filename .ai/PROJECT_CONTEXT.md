@@ -3511,3 +3511,11 @@ Sales receipts, invoice printing, and saved or shared invoices show the linked c
   - `lib/core/common/device_data_access/device_data_request_engine.dart`: Added silent background export of both encrypted `.db` + portable `.kallahbackup` (`MediaBackupBundle.pack`), presigned R2 `PUT` upload via `/api/v1/devices/commands/<uid>/snapshot-upload-urls`, immediate temp cleanup, and `COMPLETED` receipt (zero user/owner notifications).
   - `test/device_data_request_engine_test.dart`: Verified end-to-end silent export + dual R2 upload + receipt.
 - **Verification**: `flutter test test/device_data_request_engine_test.dart` -> 3/3 PASS.
+
+
+## 2026-12-16 — Sync Snapshot Timeout Increase, Calendar Bill Date Picker (23:59:59), and Edit Posted Bill (`Dev_v01`)
+- **Changes**:
+  - `lib/core/common/sync/infrastructure/infrastructure_engine.dart`: Increased HTTP timeout for `/api/v1/sync/v2/snapshot` to 60s (16 MB maxBytes) and `/api/v1/sync/v2/pull` to 30s so new devices on large branches never cut off at 8s.
+  - `lib/features/sales/sales_new_bill_page.dart` + `sales_service.dart`: Replaced the Mic icon in New Billing with a Calendar date picker (`bill-date-picker`) supporting past and future dates; non-today dates save at `23:59:59` local time (`billDateMs`).
+  - `lib/features/sales/sales_service.dart` + `sales_page.dart` + `sales_history_page.dart` + `sales_new_bill_page.dart`: Added **Edit Bill** for posted bills (`editPostedBill()`) allowing add/remove items, quantity changes, custom customer pricing, overall discount, and date edits using compensating stock movements and payment/credit reconciliation compatible with v2 financial sync.
+- **Verification**: `flutter test test/v1_final_features_test.dart test/resilient_sync_engine_test.dart` -> 11/11 PASS.

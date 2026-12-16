@@ -19,12 +19,14 @@ class SalesHistoryPage extends StatefulWidget {
     required this.snapshot,
     this.onChanged,
     this.onRepeatSale,
+    this.onEditSale,
   });
 
   final SalesService service;
   final SalesSnapshot snapshot;
   final VoidCallback? onChanged;
   final ValueChanged<int>? onRepeatSale;
+  final ValueChanged<int>? onEditSale;
 
   @override
   State<SalesHistoryPage> createState() => _SalesHistoryPageState();
@@ -418,6 +420,20 @@ class _SalesHistoryPageState extends State<SalesHistoryPage> {
                           }
                         },
                       ),
+                    if (widget.onEditSale != null &&
+                        '${sale['status']}' == 'POSTED' &&
+                        policy.can(SalesFunctionKeys.billingOpen))
+                      FilledButton.tonalIcon(
+                        key: ValueKey('preview-edit-$shortCode'),
+                        icon: const Icon(Icons.edit_outlined, size: 16),
+                        label: const Text('Edit Bill'),
+                        onPressed: () {
+                          Navigator.pop(sheet);
+                          widget.onEditSale!(
+                            SalesService.integer(sale['sale_id']),
+                          );
+                        },
+                      ),
                     if (widget.onRepeatSale != null &&
                         policy.can(SalesFunctionKeys.billingOpen))
                       FilledButton.tonalIcon(
@@ -778,6 +794,26 @@ class _SalesHistoryPageState extends State<SalesHistoryPage> {
                               ],
                             ),
                             const SizedBox(width: 4),
+                            if (widget.onEditSale != null &&
+                                '${bill['status']}' == 'POSTED' &&
+                                widget.snapshot.policy.can(
+                                  SalesFunctionKeys.billingOpen,
+                                ))
+                              IconButton(
+                                key: ValueKey('history-edit-$shortCode'),
+                                tooltip: 'Edit bill items & prices',
+                                visualDensity: VisualDensity.compact,
+                                icon: Icon(
+                                  Icons.edit_outlined,
+                                  size: 20,
+                                  color: colors.primary,
+                                ),
+                                onPressed: _busy
+                                    ? null
+                                    : () => widget.onEditSale!(
+                                        SalesService.integer(bill['sale_id']),
+                                      ),
+                              ),
                             if (widget.onRepeatSale != null &&
                                 widget.snapshot.policy.can(
                                   SalesFunctionKeys.billingOpen,
