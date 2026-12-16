@@ -830,9 +830,7 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
             continue;
           }
           lineDiscSum += disc;
-          final basePrice = SalesService.integer(
-            _byId[id]?['selling_price_paise'],
-          );
+          final basePrice = _byId[id]!.pricePaise;
           final isCustomPrice = unitPrice != basePrice;
           _lines.add(
             _CartLine(
