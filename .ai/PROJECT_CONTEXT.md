@@ -3341,3 +3341,12 @@ Owner approved TST to PRD migration of the customer and supplier business/addres
   - Guarded `sys_policy_leases` lookup in `BusinessTransactionEngine.commit()` against bare `.single` `No element` errors.
   - Preserved `release_channel.dart` (`prd`).
 - **Verification**: `flutter test test/device_data_request_engine_test.dart test/release_channel_test.dart test/resilient_sync_engine_test.dart` PASS.
+
+
+## 2026-12-16 — Sync Snapshot 16MB/60s Fix, Calendar Bill Date Picker (23:59:59), and Edit Posted Bill (`Prd_v01`)
+- **Changes**: Promoted from `Dev_v01`:
+  - Raised `/api/v1/sync/v2/snapshot` timeout to 60s and maxBytes to 16 MB (and `/pull` to 30s) in `infrastructure_engine.dart`.
+  - Replaced Mic icon with Calendar date picker (`bill-date-picker`, saving non-today dates at `23:59:59`) in `sales_new_bill_page.dart` + `sales_service.dart`.
+  - Added Edit Posted Bill (`editPostedBill`, add/remove items, qty, custom customer prices, discount) in `sales_service.dart`, `sales_history_page.dart`, `sales_page.dart`, `sales_new_bill_page.dart`.
+  - Preserved `release_channel.dart` (`prd`).
+- **Verification**: `flutter test test/v1_final_features_test.dart test/resilient_sync_engine_test.dart test/release_channel_test.dart` -> 13/13 PASS.

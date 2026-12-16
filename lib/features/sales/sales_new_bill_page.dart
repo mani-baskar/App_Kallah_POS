@@ -251,6 +251,7 @@ class SalesNewBillPage extends StatefulWidget {
     required this.onSaved,
     this.draftSaleId,
     this.repeatSaleId,
+    this.editSaleId,
     this.initialQuotation,
     this.isFullscreen = false,
     this.onToggleFullscreen,
@@ -261,6 +262,7 @@ class SalesNewBillPage extends StatefulWidget {
   final SalesSnapshot snapshot;
   final int? draftSaleId;
   final int? repeatSaleId;
+  final int? editSaleId;
   final Map<String, Object?>? initialQuotation;
   final VoidCallback onSaved;
   final bool isFullscreen;
@@ -302,6 +304,7 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
   bool _busy = false;
   bool _restoring = false;
   int _billDiscountPaise = 0;
+  DateTime? _selectedBillDate;
   bool _listeningSpeech = false;
   String? _error;
   String? _statusBanner;
@@ -356,6 +359,8 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
       _restoreDraft();
     } else if (widget.repeatSaleId != null) {
       _loadRepeatSale();
+    } else if (widget.editSaleId != null) {
+      _loadEditSale();
     } else if (widget.initialQuotation != null) {
       _loadInitialQuotation(widget.initialQuotation!);
     }
@@ -430,6 +435,10 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
     if (oldWidget.repeatSaleId != widget.repeatSaleId &&
         widget.repeatSaleId != null) {
       _loadRepeatSale();
+    }
+    if (oldWidget.editSaleId != widget.editSaleId &&
+        widget.editSaleId != null) {
+      _loadEditSale();
     }
   }
 
@@ -715,6 +724,139 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
       }
     } finally {
       if (mounted && widget.repeatSaleId == sourceId) {
+        setState(() => _restoring = false);
+      }
+    }
+  }
+
+  bool _isSameCalendarDay(DateTime a, DateTime b) =>
+      a.year == b.year && a.month == b.month && a.day == b.day;
+
+  /// Returns `23:59:59` local time in UTC epoch ms when a non-today date is
+  /// selected; returns null for Today so normal current time is used.
+  int? get _effectiveBillDateMs {
+    final picked = _selectedBillDate;
+    if (picked == null) return null;
+    if (_isSameCalendarDay(picked, DateTime.now())) return null;
+    return DateTime(
+      picked.year,
+      picked.month,
+      picked.day,
+      23,
+      59,
+      59,
+    ).toUtc().millisecondsSinceEpoch;
+  }
+
+  String _shortDateLabel(DateTime d) =>
+      '${d.day.toString().padLeft(2, '0')}-${d.month.toString().padLeft(2, '0')}-${d.year}';
+
+  Future<void> _pickBillDate() async {
+    final now = DateTime.now();
+    final initial = _selectedBillDate ?? now;
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: initial,
+      firstDate: DateTime(2020, 1, 1),
+      lastDate: DateTime(now.year + 2, 12, 31),
+      helpText: 'Select Bill Date (saves at 23:59:59 for other dates)',
+    );
+    if (picked == null || !mounted) return;
+    setState(() {
+      if (_isSameCalendarDay(picked, now)) {
+        _selectedBillDate = null;
+        _statusBanner = 'Bill date reset to Today (current time).';
+      } else {
+        _selectedBillDate = picked;
+        _statusBanner =
+            'Bill date set to ${_shortDateLabel(picked)} 23:59:59.';
+      }
+    });
+  }
+
+  Future<void> _loadEditSale() async {
+    final sourceId = widget.editSaleId;
+    if (sourceId == null) return;
+    setState(() {
+      _restoring = true;
+      _error = null;
+    });
+    try {
+      final sourceSale = widget.snapshot.bills
+          .where((s) => s['sale_id'] == sourceId)
+          .firstOrNull;
+      final shortCode = sourceSale != null
+          ? SalesService.shortBillCode(sourceSale)
+          : '#$sourceId';
+      final customerId = sourceSale?['customer_id'] as int?;
+      final savedLines = await widget.service.billLines(sourceId);
+      final prices = customerId == null
+          ? <int, ({int pricePaise, int version})>{}
+          : await widget.service.customerPrices(customerId);
+      if (!mounted || widget.editSaleId != sourceId) return;
+      final postedMs = SalesService.integer(
+        sourceSale?['posted_at_ms'] ?? sourceSale?['created_at_ms'],
+      );
+      final billDate = postedMs > 0
+          ? DateTime.fromMillisecondsSinceEpoch(postedMs)
+          : null;
+      final totalDisc = SalesService.integer(sourceSale?['discount_paise']);
+      var lineDiscSum = 0;
+      var skipped = 0;
+      setState(() {
+        _customerId = customerId;
+        _customerName = customerId == null
+            ? null
+            : (_customers[customerId] ??
+                  sourceSale?['customer_name']?.toString().trim());
+        _customerPrices = prices;
+        _quickNewCustomer = false;
+        _customerPricingError = null;
+        if (billDate != null && !_isSameCalendarDay(billDate, DateTime.now())) {
+          _selectedBillDate = billDate;
+        }
+        for (final line in _lines) {
+          line.dispose();
+        }
+        _lines.clear();
+        for (final row in savedLines) {
+          final id = SalesService.integer(row['item_id']);
+          final qty = SalesService.integer(row['qty_milli']);
+          final disc = SalesService.integer(row['discount_paise']);
+          final unitPrice = SalesService.integer(row['unit_price_paise']);
+          if (id <= 0 || qty <= 0) continue;
+          if (!_byId.containsKey(id)) {
+            skipped++;
+            continue;
+          }
+          lineDiscSum += disc;
+          final basePrice = _byId[id]!.pricePaise;
+          final isCustomPrice = unitPrice != basePrice;
+          _lines.add(
+            _CartLine(
+              itemId: id,
+              qtyMilli: qty,
+              discountPaise: disc,
+              unitPricePaise: isCustomPrice ? unitPrice : null,
+              rememberCustomerPrice: customerId != null && isCustomPrice,
+              customerPriceVersion: prices[id]?.version ?? 0,
+            ),
+          );
+        }
+        final billDisc = totalDisc - lineDiscSum;
+        _billDiscountPaise = billDisc > 0 ? billDisc : 0;
+        _statusBanner = skipped > 0
+            ? 'Editing posted bill $shortCode ($skipped inactive item(s) skipped) — add/remove items or change qty/price, then save.'
+            : 'Editing posted bill $shortCode — add/remove items or change qty/price, then tap Cash / UPI / Credit to update.';
+      });
+    } catch (error) {
+      if (mounted && widget.editSaleId == sourceId) {
+        setState(() {
+          _error = 'Unable to load bill for editing: $error';
+        });
+      }
+    } finally {
+      if (mounted && widget.editSaleId == sourceId) {
         setState(() => _restoring = false);
       }
     }
@@ -1306,27 +1448,41 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
     try {
       final billDiscountPaise = _effectiveBillDiscountPaise;
       discountPaise += billDiscountPaise;
-      final saleId = await widget.service.saveBill(
-        lines: [
-          for (final l in _lines)
-            SalesLineInput(
-              itemId: l.itemId,
-              qtyMilli: l.qtyMilli,
-              discountPaise: l.discountPaise,
-              unitPricePaise: _unitPrice(l),
-              priceCustomerId: effectiveCustomerId,
-              rememberCustomerPrice: l.rememberCustomerPrice,
-              customerPriceVersion: l.rememberCustomerPrice
-                  ? l.customerPriceVersion
-                  : (_customerPrices[l.itemId]?.version ?? 0),
-            ),
-        ],
-        post: post,
-        payments: payments,
-        draftSaleId: widget.draftSaleId,
-        customerId: effectiveCustomerId,
-        billDiscountPaise: billDiscountPaise,
-      );
+      final lineInputs = [
+        for (final l in _lines)
+          SalesLineInput(
+            itemId: l.itemId,
+            qtyMilli: l.qtyMilli,
+            discountPaise: l.discountPaise,
+            unitPricePaise: _unitPrice(l),
+            priceCustomerId: effectiveCustomerId,
+            rememberCustomerPrice: l.rememberCustomerPrice,
+            customerPriceVersion: l.rememberCustomerPrice
+                ? l.customerPriceVersion
+                : (_customerPrices[l.itemId]?.version ?? 0),
+          ),
+      ];
+      late final int saleId;
+      if (widget.editSaleId != null) {
+        saleId = widget.editSaleId!;
+        await widget.service.editPostedBill(
+          saleId: saleId,
+          lines: lineInputs,
+          customerId: effectiveCustomerId,
+          billDiscountPaise: billDiscountPaise,
+          billDateMs: _effectiveBillDateMs,
+        );
+      } else {
+        saleId = await widget.service.saveBill(
+          lines: lineInputs,
+          post: post,
+          payments: payments,
+          draftSaleId: widget.draftSaleId,
+          customerId: effectiveCustomerId,
+          billDiscountPaise: billDiscountPaise,
+          billDateMs: _effectiveBillDateMs,
+        );
+      }
       // Mark source Quotation / Proforma CONVERTED only after bill is actually posted!
       if (post && widget.initialQuotation != null) {
         final quoteUid = '${widget.initialQuotation!['record_uid'] ?? ''}'.trim();
@@ -1715,14 +1871,34 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
               ),
             ),
             IconButton(
-              key: const ValueKey('bill-voice-input'),
-              tooltip: _listeningSpeech ? 'Stop voice input' : 'Voice to text',
+              key: const ValueKey('bill-date-picker'),
+              tooltip: _selectedBillDate != null
+                  ? 'Bill date: ${_shortDateLabel(_selectedBillDate!)} 23:59:59 (tap to change)'
+                  : 'Select bill date (Today)',
               visualDensity: VisualDensity.compact,
-              onPressed: _busy ? null : _toggleVoiceInput,
-              icon: Icon(
-                _listeningSpeech ? Icons.mic : Icons.mic_none,
-                color: _listeningSpeech ? Colors.redAccent : null,
-                size: 20,
+              onPressed: _busy ? null : _pickBillDate,
+              icon: Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  Icon(
+                    Icons.calendar_month,
+                    color: _selectedBillDate != null ? totalColor : null,
+                    size: 20,
+                  ),
+                  if (_selectedBillDate != null)
+                    Positioned(
+                      right: -2,
+                      top: -2,
+                      child: Container(
+                        width: 7,
+                        height: 7,
+                        decoration: BoxDecoration(
+                          color: totalColor,
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                    ),
+                ],
               ),
             ),
             IconButton(

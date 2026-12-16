@@ -123,12 +123,19 @@ class BackendTransport {
       request.headers['Content-Type'] = 'application/json';
       request.bodyBytes = bytes;
     }
-    const timeout = Duration(seconds: 8);
+    final isSnapshot = path.startsWith('/api/v1/sync/v2/snapshot');
+    final isPull = path.startsWith('/api/v1/sync/v2/pull');
+    final timeout = isSnapshot
+        ? const Duration(seconds: 60)
+        : isPull
+        ? const Duration(seconds: 30)
+        : const Duration(seconds: 12);
+    final effectiveMaxBytes = isSnapshot ? 16 * 1024 * 1024 : maxBytes;
     final response = await _client.send(request).timeout(timeout);
     final received = <int>[];
     final elapsed = Stopwatch()..start();
     await for (final chunk in response.stream.timeout(timeout)) {
-      if (received.length + chunk.length > maxBytes ||
+      if (received.length + chunk.length > effectiveMaxBytes ||
           elapsed.elapsed >= timeout) {
         throw const FormatException('Response exceeded limits');
       }
