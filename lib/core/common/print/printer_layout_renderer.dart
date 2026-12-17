@@ -102,6 +102,8 @@ abstract final class PrinterLayoutRenderer {
     String? targetPrinterName,
     String? businessName,
     ReceiptBranding? branding,
+    PdfPageFormat? customFormat,
+    double textScale = 1.0,
   }) {
     final cleanBiz = (businessName ?? '').trim();
     final bizLabel = cleanBiz.isNotEmpty
@@ -111,7 +113,7 @@ abstract final class PrinterLayoutRenderer {
       return PrintEngine.buildTestDocument(preset: layout.legacyPreset!,
           includeTamil: includeTamil, includeColorStrip: includeColorStrip,
           targetPrinterName: targetPrinterName, businessName: cleanBiz,
-          branding: branding);
+          branding: branding, customFormat: customFormat, textScale: textScale);
     }
     return render(
       branding: branding,

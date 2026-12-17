@@ -7,7 +7,6 @@ import 'secret_db_editor_tab.dart';
 import 'secret_db_export_tab.dart';
 import 'secret_db_service.dart';
 import 'secret_db_tables_tab.dart';
-import 'secret_print_layout_tab.dart';
 
 /// Mount only after the existing Admin OTP verification has succeeded.
 class SecretDbConsole extends StatefulWidget {
@@ -161,10 +160,6 @@ class _SecretDbConsoleState extends State<SecretDbConsole>
         onActivity: _activity,
       ),
       SecretDbExportTab(service: widget.service),
-      SecretPrintLayoutTab(
-        service: widget.service,
-        onActivity: _activity,
-      ),
     ];
 
     return PopScope(
@@ -353,11 +348,6 @@ class _SecretDbConsoleState extends State<SecretDbConsole>
                         icon: Icon(Icons.download_outlined),
                         selectedIcon: Icon(Icons.download),
                         label: 'Export',
-                      ),
-                      NavigationDestination(
-                        icon: Icon(Icons.receipt_long_outlined),
-                        selectedIcon: Icon(Icons.receipt_long),
-                        label: 'Print Layout',
                       ),
                     ],
                   ),
