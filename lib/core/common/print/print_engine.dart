@@ -639,6 +639,7 @@ abstract final class PrintEngine {
     String? footerNote,
     PrintPaperPreset preset = PrintPaperPreset.thermal80,
     PdfPageFormat? customFormat,
+    double textScale = 1.0,
     ReceiptBranding? branding,
   }) => withReceiptFonts(branding, () async {
     final format = customFormat ??
@@ -649,9 +650,10 @@ abstract final class PrintEngine {
     final isNarrow =
         preset == PrintPaperPreset.thermal58 ||
         (customFormat != null && customFormat.width <= 60 * PdfPageFormat.mm);
-    final titleSize = isNarrow ? 13.5 : 15.0;
-    final bodySize = isNarrow ? 9.5 : 10.5;
-    final totalSize = isNarrow ? 12.5 : 14.0;
+    final scale = textScale.isFinite ? textScale.clamp(0.80, 1.50) : 1.0;
+    final titleSize = (isNarrow ? 13.5 : 15.0) * scale;
+    final bodySize = (isNarrow ? 9.5 : 10.5) * scale;
+    final totalSize = (isNarrow ? 12.5 : 14.0) * scale;
 
     final shopWidget = await localText(
       shopName,
@@ -1269,6 +1271,8 @@ abstract final class PrintEngine {
     String? targetPrinterName,
     String? businessName,
     ReceiptBranding? branding,
+    PdfPageFormat? customFormat,
+    double textScale = 1.0,
   }) {
     final now = DateTime.now();
     String pad2(int v) => v.toString().padLeft(2, '0');
@@ -1320,6 +1324,8 @@ abstract final class PrintEngine {
         grandTotalText: '${currency}183.75',
         footerNote: footer,
         preset: preset,
+        customFormat: customFormat,
+        textScale: textScale,
       );
     }
 

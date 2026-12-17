@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_common/sqlite_api.dart';
 
 import '../database/app_database.dart';
@@ -277,30 +278,40 @@ abstract final class PrintCategoryStore {
 
 /// Branch-synced horizontal margin calibration for thermal receipt printers
 /// (58mm & 80mm). Stored inside `ext.feature_config` under
-/// `thermal_layout_margins` so every device in the branch receives the exact
-/// calibrated left/right spacing via `branch_settings` v2 sync.
+/// Device-local thermal receipt margin & text-size calibration.
+///
+/// Stored strictly per device in `SharedPreferences` (NOT synced across
+/// devices) because Windows and Android print drivers apply different hardware
+/// offsets and scaling to the same thermal printer.
 class ThermalMarginConfig {
   const ThermalMarginConfig({
     this.leftMm58 = 2.0,
     this.rightMm58 = 2.0,
     this.leftMm80 = 2.5,
     this.rightMm80 = 2.5,
+    this.textScale = 1.0,
   });
 
   static const double minMarginMm = 0.0;
   static const double maxMarginMm58 = 18.0;
   static const double maxMarginMm80 = 22.0;
+  static const double minTextScale = 0.85;
+  static const double maxTextScale = 1.40;
 
   final double leftMm58;
   final double rightMm58;
   final double leftMm80;
   final double rightMm80;
+  final double textScale;
 
   static double _clamp58(num? v, double fallback) =>
       v == null || !v.isFinite ? fallback : v.toDouble().clamp(minMarginMm, maxMarginMm58);
 
   static double _clamp80(num? v, double fallback) =>
       v == null || !v.isFinite ? fallback : v.toDouble().clamp(minMarginMm, maxMarginMm80);
+
+  static double _clampScale(num? v, double fallback) =>
+      v == null || !v.isFinite ? fallback : v.toDouble().clamp(minTextScale, maxTextScale);
 
   factory ThermalMarginConfig.fromJson(Object? raw) {
     if (raw is! Map) return const ThermalMarginConfig();
@@ -309,6 +320,7 @@ class ThermalMarginConfig {
       rightMm58: _clamp58(raw['right_mm_58'] as num?, 2.0),
       leftMm80: _clamp80(raw['left_mm_80'] as num?, 2.5),
       rightMm80: _clamp80(raw['right_mm_80'] as num?, 2.5),
+      textScale: _clampScale(raw['text_scale'] as num?, 1.0),
     );
   }
 
@@ -317,6 +329,7 @@ class ThermalMarginConfig {
         'right_mm_58': double.parse(rightMm58.toStringAsFixed(1)),
         'left_mm_80': double.parse(leftMm80.toStringAsFixed(1)),
         'right_mm_80': double.parse(rightMm80.toStringAsFixed(1)),
+        'text_scale': double.parse(textScale.toStringAsFixed(2)),
       };
 
   ThermalMarginConfig copyWith({
@@ -324,42 +337,42 @@ class ThermalMarginConfig {
     double? rightMm58,
     double? leftMm80,
     double? rightMm80,
+    double? textScale,
   }) =>
       ThermalMarginConfig(
         leftMm58: _clamp58(leftMm58, this.leftMm58),
         rightMm58: _clamp58(rightMm58, this.rightMm58),
         leftMm80: _clamp80(leftMm80, this.leftMm80),
         rightMm80: _clamp80(rightMm80, this.rightMm80),
+        textScale: _clampScale(textScale, this.textScale),
       );
 }
 
 abstract final class ThermalMarginStore {
-  static const String _subKey = 'thermal_layout_margins';
+  static const String _prefsKey = 'kallah.pos.thermal_layout_device.v1';
 
-  static Future<ThermalMarginConfig> load(AppDatabase database) async {
-    final root = await FeatureJsonStore.readBranchJson(
-      database,
-      FeatureJsonStore.extFeatureConfigKey,
-    );
-    return ThermalMarginConfig.fromJson(root[_subKey]);
+  static Future<ThermalMarginConfig> load([AppDatabase? database]) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_prefsKey);
+      if (raw != null && raw.isNotEmpty) {
+        return ThermalMarginConfig.fromJson(jsonDecode(raw));
+      }
+    } catch (_) {}
+    return const ThermalMarginConfig();
+  }
+
+  static Future<void> saveLocal(ThermalMarginConfig config) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_prefsKey, jsonEncode(config.toJson()));
+    } catch (_) {}
   }
 
   static Future<void> save(
-    AppDatabase database,
+    AppDatabase? database,
     ThermalMarginConfig config, {
     ControllingEngine? controller,
-  }) async {
-    final existing = await FeatureJsonStore.readBranchJson(
-      database,
-      FeatureJsonStore.extFeatureConfigKey,
-    );
-    final merged = Map<String, dynamic>.from(existing)
-      ..[_subKey] = config.toJson();
-    await FeatureJsonStore.writeBranchJson(
-      database,
-      FeatureJsonStore.extFeatureConfigKey,
-      merged,
-      controller: controller,
-    );
-  }
+  }) =>
+      saveLocal(config);
 }
