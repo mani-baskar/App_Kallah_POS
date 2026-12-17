@@ -518,6 +518,7 @@ abstract final class BillPrinterConfig {
         footerNote: header.footerNote,
         preset: layout.legacyPreset ?? PrintPaperPreset.thermal80,
         customFormat: thermalPageFormat(layout, thermalMargins),
+        textScale: thermalMargins?.textScale ?? 1.0,
       );
     }
 
@@ -681,6 +682,7 @@ abstract final class BillPrinterConfig {
           footerNote: 'Counter Slip · $catName',
           preset: layout.legacyPreset ?? PrintPaperPreset.thermal80,
           customFormat: thermalPageFormat(layout, thermalMargins),
+          textScale: thermalMargins.textScale,
         );
         final ok = await PrinterService.submit(
           layout: layout,

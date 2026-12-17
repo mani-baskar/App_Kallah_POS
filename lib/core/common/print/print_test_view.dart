@@ -1,8 +1,11 @@
+import 'dart:async';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:printing/printing.dart';
 
+import '../feature_json_store.dart';
+import 'bill_printer_config.dart';
 import 'print_engine.dart';
 import 'printer_bluetooth_android.dart';
 import 'printer_device_discovery.dart';
@@ -92,6 +95,7 @@ class _PrintTestViewState extends State<PrintTestView> {
   bool _busy = false;
   String? _statusMessage;
   bool _statusIsError = false;
+  ThermalMarginConfig _thermalMargins = const ThermalMarginConfig();
 
   @override
   void initState() {
@@ -100,7 +104,59 @@ class _PrintTestViewState extends State<PrintTestView> {
       _preset = widget.initialLayout!;
       _selected = PrinterProfile.dialog(_preset);
     }
+    unawaited(_loadThermalMargins());
     _refreshPrinters();
+  }
+
+  Future<void> _loadThermalMargins() async {
+    final loaded = await ThermalMarginStore.load();
+    if (!mounted) return;
+    setState(() => _thermalMargins = loaded);
+  }
+
+  void _updateThermalMargins({double? left, double? right, double? textScale}) {
+    final is58 = _preset == PrinterLayout.thermal58;
+    final paperMm = is58 ? 58.0 : 80.0;
+    final maxMm = is58
+        ? ThermalMarginConfig.maxMarginMm58
+        : ThermalMarginConfig.maxMarginMm80;
+    final minPrintable = is58 ? 28.0 : 40.0;
+    double snapHalf(double v) => (v * 2).round() / 2.0;
+
+    var nextLeft = left != null
+        ? snapHalf(left)
+        : (is58 ? _thermalMargins.leftMm58 : _thermalMargins.leftMm80);
+    var nextRight = right != null
+        ? snapHalf(right)
+        : (is58 ? _thermalMargins.rightMm58 : _thermalMargins.rightMm80);
+    nextLeft = nextLeft.clamp(0.0, maxMm);
+    nextRight = nextRight.clamp(0.0, maxMm);
+    if (paperMm - nextLeft - nextRight < minPrintable) {
+      if (left != null) {
+        nextLeft = (paperMm - nextRight - minPrintable).clamp(0.0, maxMm);
+      } else if (right != null) {
+        nextRight = (paperMm - nextLeft - minPrintable).clamp(0.0, maxMm);
+      }
+    }
+    final nextScale = textScale != null
+        ? ((textScale * 20).round() / 20.0).clamp(
+            ThermalMarginConfig.minTextScale,
+            ThermalMarginConfig.maxTextScale,
+          )
+        : _thermalMargins.textScale;
+    final next = is58
+        ? _thermalMargins.copyWith(
+            leftMm58: nextLeft,
+            rightMm58: nextRight,
+            textScale: nextScale,
+          )
+        : _thermalMargins.copyWith(
+            leftMm80: nextLeft,
+            rightMm80: nextRight,
+            textScale: nextScale,
+          );
+    setState(() => _thermalMargins = next);
+    unawaited(ThermalMarginStore.saveLocal(next));
   }
 
   void _notifySelection() {
@@ -434,6 +490,10 @@ class _PrintTestViewState extends State<PrintTestView> {
         targetPrinterName: _selected.name,
         businessName: widget.businessName,
         branding: widget.branding,
+        customFormat: _preset.isThermal
+            ? BillPrinterConfig.thermalPageFormat(_preset, _thermalMargins)
+            : null,
+        textScale: _preset.isThermal ? _thermalMargins.textScale : 1.0,
       );
 
   String get _jobBaseName {
@@ -949,6 +1009,155 @@ class _PrintTestViewState extends State<PrintTestView> {
                 ),
               ),
               const SizedBox(height: 14),
+
+              // Thermal Layout & Text Size (Device-Local — Windows & Android separate)
+              if (_preset == PrinterLayout.thermal58 ||
+                  _preset == PrinterLayout.thermal80) ...[
+                Builder(
+                  builder: (context) {
+                    final is58 = _preset == PrinterLayout.thermal58;
+                    final paperMm = is58 ? 58.0 : 80.0;
+                    final maxMm = is58
+                        ? ThermalMarginConfig.maxMarginMm58
+                        : ThermalMarginConfig.maxMarginMm80;
+                    final leftMm = is58
+                        ? _thermalMargins.leftMm58
+                        : _thermalMargins.leftMm80;
+                    final rightMm = is58
+                        ? _thermalMargins.rightMm58
+                        : _thermalMargins.rightMm80;
+                    final printableMm =
+                        (paperMm - leftMm - rightMm).clamp(0.0, paperMm);
+                    final scalePct = (_thermalMargins.textScale * 100).round();
+                    return Card(
+                      elevation: 0,
+                      color: colors.surfaceContainerLow,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                        side: BorderSide(color: colors.outlineVariant),
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.all(16),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Icon(Icons.tune_rounded,
+                                    color: colors.primary, size: 20),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    'Print Layout & Text Size (This Device Only)',
+                                    style: theme.textTheme.titleSmall?.copyWith(
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
+                                ),
+                                TextButton.icon(
+                                  onPressed: () => _updateThermalMargins(
+                                    left: is58 ? 2.0 : 2.5,
+                                    right: is58 ? 2.0 : 2.5,
+                                    textScale: 1.0,
+                                  ),
+                                  icon: const Icon(Icons.restart_alt, size: 16),
+                                  label: const Text('Reset'),
+                                ),
+                              ],
+                            ),
+                            Text(
+                              'Paper: ${paperMm.toStringAsFixed(0)}mm · '
+                              'Left: ${leftMm.toStringAsFixed(1)}mm · '
+                              'Print: ${printableMm.toStringAsFixed(1)}mm · '
+                              'Right: ${rightMm.toStringAsFixed(1)}mm · '
+                              'Text: $scalePct%',
+                              style: theme.textTheme.labelMedium?.copyWith(
+                                color: colors.onSurfaceVariant,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            Row(
+                              children: [
+                                SizedBox(
+                                  width: 96,
+                                  child: Text(
+                                    'Left (${leftMm.toStringAsFixed(1)}mm)',
+                                    style: theme.textTheme.bodySmall,
+                                  ),
+                                ),
+                                Expanded(
+                                  child: Slider(
+                                    value: leftMm,
+                                    min: 0.0,
+                                    max: maxMm,
+                                    divisions: (maxMm * 2).round(),
+                                    label: '${leftMm.toStringAsFixed(1)} mm',
+                                    onChanged: (v) =>
+                                        _updateThermalMargins(left: v),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            Row(
+                              children: [
+                                SizedBox(
+                                  width: 96,
+                                  child: Text(
+                                    'Right (${rightMm.toStringAsFixed(1)}mm)',
+                                    style: theme.textTheme.bodySmall,
+                                  ),
+                                ),
+                                Expanded(
+                                  child: Slider(
+                                    value: rightMm,
+                                    min: 0.0,
+                                    max: maxMm,
+                                    divisions: (maxMm * 2).round(),
+                                    label: '${rightMm.toStringAsFixed(1)} mm',
+                                    onChanged: (v) =>
+                                        _updateThermalMargins(right: v),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            Row(
+                              children: [
+                                SizedBox(
+                                  width: 96,
+                                  child: Text(
+                                    'Text ($scalePct%)',
+                                    style: theme.textTheme.bodySmall,
+                                  ),
+                                ),
+                                Expanded(
+                                  child: Slider(
+                                    value: _thermalMargins.textScale,
+                                    min: ThermalMarginConfig.minTextScale,
+                                    max: ThermalMarginConfig.maxTextScale,
+                                    divisions: 11,
+                                    label: '$scalePct%',
+                                    onChanged: (v) =>
+                                        _updateThermalMargins(textScale: v),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            Text(
+                              'Saved automatically on this device only (Windows & Android stay separate). Applied to Test Print, Sales Bills, and Counter Slips.',
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: colors.onSurfaceVariant,
+                                fontSize: 11,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
+                const SizedBox(height: 14),
+              ],
 
               // Step 3: Action Buttons
               Card(
