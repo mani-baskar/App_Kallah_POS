@@ -1127,7 +1127,7 @@ class BusinessTransactionEngine {
       if (rows.isEmpty) return false;
       final kind = '${rows.single['aggregate_kind']}';
       final aggUid = '${rows.single['aggregate_uid']}';
-      if (!SyncQueueItem.editableConflictDomains.contains(kind)) {
+      if (!SyncQueueItem.useHostingConflictDomains.contains(kind)) {
         return false;
       }
       await txn.update(
@@ -1137,7 +1137,14 @@ class BusinessTransactionEngine {
             'branch_id=? AND installation_uid=? AND record_uid=? AND deleted_at_ms IS NULL',
         whereArgs: [branch, adapter.installation, recordUid],
       );
-      if (kind.startsWith('regional_name_')) {
+      if (kind == 'sales_document') {
+        await txn.delete(
+          'syn_replica_checkpoints',
+          where:
+              "branch_id=? AND installation_uid=? AND stream_key IN ('general','page:sales')",
+          whereArgs: [branch, adapter.installation],
+        );
+      } else if (kind.startsWith('regional_name_')) {
         await txn.update(
           'mst_regional_names',
           {'sync_status': 'SYNCED'},
@@ -5089,18 +5096,19 @@ abstract final class ModuleDomainAdapter {
             ],
           );
     if (evidence.isEmpty) {
-      // If the source sale was subsequently voided, skip re-applying its old
-      // customer price override during snapshot recovery instead of failing
-      // the whole sales_document snapshot.
-      final voidedSource = await txn.query(
-        'pos_sales',
-        columns: ['sale_uid'],
-        where: "branch_id=? AND sale_uid=? AND status='VOID'",
-        whereArgs: [branch, row['source_sale_uid']],
-        limit: 1,
+      // Customer item price is a price-memory convenience hint. After a posted
+      // bill is edited (line removed, price changed, or older edit without
+      // customer_price_override=1) or voided, never abort/pause the snapshot:
+      // if the source sale is still a posted sale for this customer, accept
+      // the price; otherwise skip gracefully.
+      final postedSource = await txn.rawQuery(
+        '''SELECT s.sale_uid FROM pos_sales s
+      JOIN mst_parties p ON p.party_id=s.customer_id AND p.tenant_uid=? AND p.branch_id=?
+      WHERE s.branch_id=? AND s.sale_uid=? AND s.status='POSTED'
+        AND s.deleted_at_ms IS NULL AND p.party_uid=? LIMIT 1''',
+        [change.tenantUid, branch, branch, row['source_sale_uid'], row['party_uid']],
       );
-      if (voidedSource.isNotEmpty) return;
-      throw StateError('Customer price has no matching posted customer sale.');
+      if (postedSource.isEmpty) return;
     }
     if (existing.isNotEmpty) {
       final prior = existing.single;
