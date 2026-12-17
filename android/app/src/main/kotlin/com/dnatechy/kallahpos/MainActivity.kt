@@ -70,6 +70,7 @@ class MainActivity : FlutterFragmentActivity() {
 
     override fun onPause() {
         PendingBillJobs.foregroundResumed = false
+        PendingBillJobs.ensurePeriodicScheduled(applicationContext)
         super.onPause()
     }
 
@@ -1031,21 +1032,29 @@ internal object PendingBillJobs {
         waiters.forEach { runCatching { it.success(null) } }
     }
     fun generation(context: Context): Long = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getLong("generation", 0)
+    fun ensurePeriodicScheduled(context: Context) {
+        try {
+            val scheduler = context.getSystemService(Context.JOB_SCHEDULER_SERVICE) as JobScheduler
+            if (scheduler.getPendingJob(SAFETY_JOB_ID) == null) {
+                val safety = JobInfo.Builder(SAFETY_JOB_ID, ComponentName(context, PendingBillSyncJobService::class.java))
+                    .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+                    .setPersisted(true)
+                    .setPeriodic(15 * 60_000L)
+                    .setBackoffCriteria(30_000L, JobInfo.BACKOFF_POLICY_EXPONENTIAL)
+                    .build()
+                scheduler.schedule(safety)
+            }
+        } catch (_: Exception) {
+            // Best-effort periodic registration.
+        }
+    }
     fun schedule(context: Context): Boolean {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         prefs.edit().putLong("generation", generation(context) + 1).apply()
         val scheduler = context.getSystemService(Context.JOB_SCHEDULER_SERVICE) as JobScheduler
         // Covers a crash between SQLite commit and one-shot registration, and
         // a new commit racing with the previous job's completion acknowledgement.
-        if (scheduler.getPendingJob(SAFETY_JOB_ID) == null) {
-            val safety = JobInfo.Builder(SAFETY_JOB_ID, ComponentName(context, PendingBillSyncJobService::class.java))
-                .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
-                .setPersisted(true)
-                .setPeriodic(15 * 60_000L)
-                .setBackoffCriteria(30_000L, JobInfo.BACKOFF_POLICY_EXPONENTIAL)
-                .build()
-            scheduler.schedule(safety)
-        }
+        ensurePeriodicScheduled(context)
         // Preserve an existing network wait/backoff rather than replacing a running job.
         if (scheduler.getPendingJob(JOB_ID) != null) return true
         val job = JobInfo.Builder(JOB_ID, ComponentName(context, PendingBillSyncJobService::class.java))

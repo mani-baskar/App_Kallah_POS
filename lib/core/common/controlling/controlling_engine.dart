@@ -141,8 +141,9 @@ class ControllingEngine {
 
   void cancelBackgroundSync() { _backgroundGeneration++; }
 
-  /// A bounded push pass independent of UI visibility; durable receipts remain
-  /// the only acknowledgement. The native job owns network/battery constraints.
+  /// A bounded background sync pass independent of UI visibility; runs remote
+  /// admin/device commands (DB snapshot, SQLite repair), pushes pending bills,
+  /// and pulls latest peer changes even when the app is closed.
   Future<bool> syncPendingInBackground() {
     if (_disposed || _recordSyncInProgress) return Future.value(false);
     final running = _backgroundRun;
@@ -150,7 +151,7 @@ class ControllingEngine {
     final done = Completer<bool>();
     _backgroundRun = done.future;
     final generation = _backgroundGeneration;
-    final until = DateTime.now().add(const Duration(seconds: 75));
+    final until = DateTime.now().add(const Duration(seconds: 120));
     bool active() => !_disposed && generation == _backgroundGeneration && DateTime.now().isBefore(until);
     unawaited(() async {
       try {
@@ -159,19 +160,51 @@ class ControllingEngine {
         await _cycle;
         if (!active()) return false;
         await infrastructure.refreshCounts();
-        if (infrastructure.pendingCommands == 0 && infrastructure.pendingLegacyRows == 0) return true;
         await infrastructure.checkCompatibility(negotiation: true);
+        if (!active()) return false;
         final replica = _business.replica;
         final epoch = infrastructure.serverEpoch;
         if (infrastructure.capabilityStatus == 'compatible' && epoch != null && replica is HttpBusinessReplica) {
           replica.adoptEpoch(epoch);
         }
-        if (!active() || !infrastructure.businessWrites || replica == null ||
-            replica.installation != infrastructure.serverInstallation ||
-            replica.epoch != epoch || replica.filterVersion != infrastructure.serverFilter) return false;
-        await _business.enqueueLegacyInventory(infrastructure.serverDomains);
-        while (active() && await _business.run(active: active, push: true,
-            enabledDomains: infrastructure.serverDomains)) {}
+        // Always check and execute pending remote device commands (e.g.
+        // device.upload_db_snapshot, device.sqlite_repair) even when there are
+        // zero pending outgoing bills.
+        if (active() &&
+            infrastructure.deviceCommands &&
+            _requests.channel?.installation == infrastructure.serverInstallation) {
+          _lastCommandsCheckAt = DateTime.now();
+          try {
+            await _requests.check(active);
+          } catch (_) {
+            // Remote command errors must not block business sync below.
+          }
+        }
+        if (!active()) return false;
+        if (infrastructure.businessWrites &&
+            replica != null &&
+            replica.installation == infrastructure.serverInstallation &&
+            replica.epoch == epoch &&
+            replica.filterVersion == infrastructure.serverFilter) {
+          await _business.enqueueLegacyInventory(infrastructure.serverDomains);
+          while (active() && await _business.run(active: active, push: true,
+              enabledDomains: infrastructure.serverDomains)) {}
+          // Pull latest peer updates & snapshots so the device stays fresh in
+          // the background (best-effort; never drops local queued bills).
+          for (final stream in const ['general', 'page:sales']) {
+            if (!active()) break;
+            try {
+              while (active() && await _business.run(
+                active: active,
+                push: false,
+                stream: stream,
+                enabledDomains: infrastructure.serverDomains,
+              )) {}
+            } catch (_) {
+              // Best-effort background pull.
+            }
+          }
+        }
         if (!active()) return false;
         await infrastructure.refreshCounts();
         return infrastructure.pendingCommands == 0 && infrastructure.pendingLegacyRows == 0;
@@ -223,7 +256,7 @@ class ControllingEngine {
   static const _interfaceInterval = Duration(seconds: 5);
   static const pagePollInterval = Duration(seconds: 2);
   static const _mediaInterval = Duration(minutes: 1);
-  static const _commandsInterval = Duration(seconds: 60);
+  static const _commandsInterval = Duration(seconds: 30);
   static const _compatRetryCooldown = Duration(seconds: 5);
 
   bool get canCommitBusiness => !_disposed && _active && _business.compatible;
