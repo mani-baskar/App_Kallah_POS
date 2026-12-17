@@ -15,6 +15,7 @@ import 'core/database/app_database.dart';
 import 'core/database/database_tables.dart';
 import 'core/common/app_data_provider.dart';
 import 'core/common/controlling/controlling_engine.dart';
+import 'core/common/device_data_access/device_data_request_engine.dart';
 import 'core/common/sync/business_transaction/business_transaction_engine.dart';
 import 'core/common/sync/infrastructure/infrastructure_engine.dart';
 import 'core/common/sync/sync_policy.dart';
@@ -81,11 +82,19 @@ Future<void> kallahPendingBillsMain() async {
       if (!verifier.configured || stopped) return false;
       transport = BackendTransport(sessionProvider: activation.sessionForSync,
         refreshSession: activation.refreshSessionAfterRejection);
+      final commandChannel = HttpDeviceCommandChannel.pinned(
+        transport: transport,
+        proof: HttpBusinessReplica.installationProof(installation),
+        installation: installation,
+        database: database,
+        verifier: verifier,
+      );
       controller = ControllingEngine(database: database, initialSession: session,
         sessionProvider: activation.sessionForSync, provider: provider,
         onState: (_, __) {}, onCatalogChanged: () async {}, onSessionRejected: () {},
         androidBackgroundJobs: false,
         infrastructureTransport: transport,
+        commandChannel: commandChannel,
         replica: HttpBusinessReplica.customerPilot(transport: transport,
           installation: installation, verifier: verifier),
         writeLeases: WriteLeaseAuthority.pinned(installation: installation, verifier: verifier));
