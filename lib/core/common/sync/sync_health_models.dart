@@ -44,11 +44,18 @@ class SyncQueueItem {
     'regional_name_supplier',
   };
 
+  /// Domains where a user can safely choose "Use Hosting" to discard a
+  /// conflicted local edit and pull Hosting's authoritative record.
+  static const Set<String> useHostingConflictDomains = {
+    ...editableConflictDomains,
+    'sales_document',
+  };
+
   bool get isTerminalIssue => state == 'CONFLICT' || state == 'REJECTED';
   bool get canForceSync =>
       isTerminalIssue && editableConflictDomains.contains(domain);
   bool get canUseHosting =>
-      isTerminalIssue && editableConflictDomains.contains(domain);
+      isTerminalIssue && useHostingConflictDomains.contains(domain);
   bool get isHeld =>
       isTerminalIssue ||
       (errorMessage != null && errorMessage!.trim().isNotEmpty);

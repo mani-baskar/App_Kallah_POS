@@ -1528,6 +1528,8 @@ class SalesService {
               '${item['unit_code']}',
             );
           }
+          var isCustomerOverride = false;
+          var customerPriceVersion = 0;
           if (customerRow != null &&
               itemUid.isNotEmpty &&
               effectivePrice != basePrice) {
@@ -1539,11 +1541,13 @@ class SalesService {
               whereArgs: [branchId, customerRow['party_uid'], itemUid],
               limit: 1,
             );
+            isCustomerOverride = true;
+            customerPriceVersion = existingPrice.isEmpty
+                ? 0
+                : integer(existingPrice.first['record_version']);
             remember[itemUid] = (
               price: effectivePrice,
-              version: existingPrice.isEmpty
-                  ? 0
-                  : integer(existingPrice.first['record_version']),
+              version: customerPriceVersion,
             );
           }
           resolved.add({
@@ -1552,6 +1556,8 @@ class SalesService {
             'unit_code_snapshot': item['unit_code'],
             'qty_milli': line.qtyMilli,
             'unit_price_paise': effectivePrice,
+            'customer_price_override': isCustomerOverride ? 1 : 0,
+            'customer_price_version': customerPriceVersion,
             'discount_paise': lineDisc,
             'tax_rate_milli_pct': 0,
             'tax_paise': lineTax,
