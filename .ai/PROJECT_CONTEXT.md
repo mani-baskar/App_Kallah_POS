@@ -1,3 +1,7 @@
+## 2026-12-18 - Prevent circular waits after retry sequence collisions
+
+BusinessTransactionEngine now uses base revision then local sequence in both scheduled retry and outbox dispatch. Unresolved holds still block the same record. New SQLite tests failed before and passed after for sales and inventory units. 63 SQLite and billing tests passed. Broader regression 127 passed, nine role and thermal assertions failed. No changes to permissions, printer policy, schema or hosting. DEV live replay pending.
+
 ## 2026-12-18 - DEV-SYNC-20261218
 
 Recover posted sales edits and voids without resending unrelated customer price memory. Require complete, balanced replacement lines and retain pending work. Recover an archived conflicting edit only for equivalent unlinked lines with matching financial facts. On peer apply failure, use itemized snapshot recovery without acknowledging gaps. Retry overdue commands, catch up on reconnect/resume and once per minute while active, keep minimized Windows sync running and retry failed background pulls. API counterpart Dev_v01 2992ecf accepts valid legacy voids and verifies matching second cancellations.

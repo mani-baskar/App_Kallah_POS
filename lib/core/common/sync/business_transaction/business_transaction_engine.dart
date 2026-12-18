@@ -996,6 +996,13 @@ class BusinessTransactionEngine {
     return '${domain.replaceAll('_', ' ')} ($shortUid)';
   }
 
+  // A sequence collision may move an older revision behind its successor.
+  // Use the same order as nextCommandRevision for wake-up and dispatch.
+  // A held edit still blocks this record until explicitly reconciled.
+  static const _priorRevision =
+      "(prior.state!='PENDING' OR prior.base_revision<c.base_revision OR "
+      '(prior.base_revision=c.base_revision AND prior.local_seq<c.local_seq))';
+
   /// Earliest scheduled `next_attempt_ms` for backed-off PENDING commands so
   /// [ControllingEngine] can wake and self-heal automatically.
   Future<int?> nextScheduledOutboxAttemptMs({Set<String>? enabledDomains}) async {
@@ -1018,7 +1025,7 @@ class BusinessTransactionEngine {
         'AND NOT EXISTS (SELECT 1 FROM syn_replica_commands prior WHERE '
         'prior.branch_id=c.branch_id AND prior.installation_uid=c.installation_uid '
         'AND prior.aggregate_kind=c.aggregate_kind AND prior.aggregate_uid=c.aggregate_uid '
-        'AND (prior.local_seq<c.local_seq OR prior.base_revision<c.base_revision) '
+        'AND $_priorRevision '
         "AND prior.state!='APPLIED' AND prior.deleted_at_ms IS NULL)",
         [branch, adapter.installation, ...allowed],
       );
@@ -1890,7 +1897,7 @@ class BusinessTransactionEngine {
         'AND NOT EXISTS (SELECT 1 FROM syn_replica_commands prior WHERE '
         'prior.branch_id=c.branch_id AND prior.installation_uid=c.installation_uid '
         'AND prior.aggregate_kind=c.aggregate_kind AND prior.aggregate_uid=c.aggregate_uid '
-        'AND (prior.local_seq<c.local_seq OR prior.base_revision<c.base_revision) '
+        'AND $_priorRevision '
         "AND prior.state!='APPLIED' AND prior.deleted_at_ms IS NULL) "
         'AND c.aggregate_kind IN (${List.filled(pageDomains.length, '?').join(',')}) '
         '${record == null ? '' : 'AND c.aggregate_kind=? AND c.aggregate_uid IN ($rootSlots) '}'

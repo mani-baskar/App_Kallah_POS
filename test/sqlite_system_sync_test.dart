@@ -565,6 +565,60 @@ void main() {
     expect((await db.query('syn_replica_commands', where: 'record_uid=?', whereArgs: ['background-3'])).single['state'], 'PENDING');
   });
 
+  for (final domain in ['sales_document', 'inv_unit']) {
+    test('Resequenced $domain retries follow revision order and respect holds', () async {
+      final folder = Directory.systemTemp.createTempSync('kallah_record_push_');
+      final database = await _createDatabase(folder);
+      addTearDown(() async {
+        await database.close();
+        folder.deleteSync(recursive: true);
+      });
+      final db = await database.open();
+      final branch = (await db.query('org_branches')).single['branch_id'] as int;
+      for (final (seq, uid) in [(1, 'second'), (2, 'first'), (3, 'held'), (4, 'blocked')]) {
+        await db.insert('syn_replica_commands', {
+          'branch_id': branch,
+          'record_uid': 'operation-$uid',
+          'installation_uid': 'installation',
+          'local_seq': seq,
+          'aggregate_kind': domain,
+          'aggregate_uid': seq <= 2 ? 'edited' : 'review',
+          'base_revision': seq == 1 || seq == 4 ? 1 : 0,
+          'actor_uid': '101',
+          'policy_revision': 'policy',
+          'function_key': 'sales.billing.post_bill',
+          'command_body': '{}',
+          'request_hash': KallahCrypto.sha256Hex(utf8.encode('{}')),
+          'state': seq == 3 ? 'CONFLICT' : 'PENDING', 'next_attempt_ms': seq,
+          'modified_at_ms': seq,
+        });
+      }
+      final _TestReplica replica = domain == 'sales_document'
+          ? _SalesReceiptReplica() : _TypedReceiptReplica();
+      replica.lostReceipt = false;
+      final engine = BusinessTransactionEngine(
+        database,
+        () async => ActivationSession(
+          username: 'fixture', licenseKey: 'fixture', deviceKey: 'fixture',
+          databaseKey: 'fixture', tenantUid: 'test-tenant', branchUid: 'test-branch',
+          deviceUid: '42', accessToken: 'fixture',
+          expiresAt: DateTime.now().add(const Duration(days: 1)),
+        ),
+        replica: replica,
+      );
+      // The original first command moved to seq 2 after a sequence collision.
+      expect(await engine.nextScheduledOutboxAttemptMs(), 2);
+      for (final expected in ['operation-first', 'operation-second']) {
+        await engine.run(active: () => true, push: true, record: (domain: domain, uid: 'edited'));
+        expect(replica.sent.last, expected);
+      }
+      expect(replica.sent, ['operation-first', 'operation-second']);
+      expect(await engine.nextScheduledOutboxAttemptMs(), isNull);
+      expect((await db.query('syn_replica_commands', orderBy: 'local_seq')).map((r) => r['state']),
+          ['APPLIED', 'APPLIED', 'CONFLICT', 'PENDING']);
+    });
+  }
+
   test('Targeted outbox push leaves other records queued', () async {
     final folder = Directory.systemTemp.createTempSync('kallah_record_push_');
     final database = await _createDatabase(folder);

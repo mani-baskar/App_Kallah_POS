@@ -72,3 +72,6 @@ DEV shared filters regression. Repeat category -> product restriction, customer 
 
 PARTIAL - POS commit containing this entry + API DEV 2992ecf. PASS locally 77 SQLite/sales/UI + 1 Windows lifecycle + 46 API tests. Replay an edited bill, retired and replacement lines, matching double void, divergent receipt, archived equivalent lines with different IDs, offline retry and missed pull. DEV debug builds PASS (local pubspec version override excluded). Android SHA-256 1E42E85A83EEBF4D003C245B0330A4BAA7C5D3F1A1EF045C4A7A8AD4BB44EC7D. Windows EXE SHA-256 40168C9D9B84CFAB0BAA3DAF671F35DA337573ECD0AC157F26149D9934FE56B4.
 WAITING - Deploy and verify DEV API, then A/B/Windows offline and bidirectional replay. Confirm one financial cancellation, unchanged prices, matching histories, zero unaccounted pending rows and confirmed cursors. No release acceptance.
+
+### DEV-RETRY-20261218
+Resequence two offline edits on the same record. Verify lowest revision wakes first, successor waits and held records remain unchanged. Sales and inventory unit fixtures failed before fix and passed after. SQLite/billing 63 PASS. Wider suite 127 PASS, 9 FAIL (role expectations and device-local thermal margins). WAITING_DEVICE for DEV A/B/Windows delivery and replay. No promotion for this batch.
