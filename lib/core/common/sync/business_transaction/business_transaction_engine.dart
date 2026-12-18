@@ -996,20 +996,31 @@ class BusinessTransactionEngine {
     return '${domain.replaceAll('_', ' ')} ($shortUid)';
   }
 
-  /// Earliest future `next_attempt_ms` for backed-off PENDING commands so
+  /// Earliest scheduled `next_attempt_ms` for backed-off PENDING commands so
   /// [ControllingEngine] can wake and self-heal automatically.
-  Future<int?> nextScheduledOutboxAttemptMs() async {
+  Future<int?> nextScheduledOutboxAttemptMs({Set<String>? enabledDomains}) async {
     final adapter = replica;
     if (adapter == null) return null;
+    final allowed = enabledDomains == null
+        ? adapter.domains
+        : adapter.domains.intersection(enabledDomains);
+    if (allowed.isEmpty) return null;
     try {
       final db = await database.open();
       final branch = await _branch(db);
-      final now = DateTime.now().millisecondsSinceEpoch;
+      // A health refresh may run just after the deadline but before the
+      // scheduled timer fires. Keep eligible overdue retries visible.
       final rows = await db.rawQuery(
-        'SELECT MIN(next_attempt_ms) AS next_ms FROM syn_replica_commands '
-        "WHERE branch_id=? AND installation_uid=? AND state='PENDING' "
-        'AND deleted_at_ms IS NULL AND next_attempt_ms IS NOT NULL AND next_attempt_ms>?',
-        [branch, adapter.installation, now],
+        'SELECT MIN(c.next_attempt_ms) AS next_ms FROM syn_replica_commands c '
+        "WHERE c.branch_id=? AND c.installation_uid=? AND c.state='PENDING' "
+        'AND c.deleted_at_ms IS NULL AND c.next_attempt_ms IS NOT NULL '
+        'AND c.aggregate_kind IN (${List.filled(allowed.length, '?').join(',')}) '
+        'AND NOT EXISTS (SELECT 1 FROM syn_replica_commands prior WHERE '
+        'prior.branch_id=c.branch_id AND prior.installation_uid=c.installation_uid '
+        'AND prior.aggregate_kind=c.aggregate_kind AND prior.aggregate_uid=c.aggregate_uid '
+        'AND (prior.local_seq<c.local_seq OR prior.base_revision<c.base_revision) '
+        "AND prior.state!='APPLIED' AND prior.deleted_at_ms IS NULL)",
+        [branch, adapter.installation, ...allowed],
       );
       final raw = rows.firstOrNull?['next_ms'];
       return raw is int ? raw : null;
@@ -1095,7 +1106,9 @@ class BusinessTransactionEngine {
           modifiedAtMs: (row['modified_at_ms'] as int?) ?? 0,
           attempts: (diag?['attempts'] as int?) ?? 0,
           errorCode: diag?['code']?.toString(),
-          errorMessage: (diagMsg != null && diagMsg.isNotEmpty)
+          errorMessage: state == 'CONFLICT' && domain == 'sales_document'
+              ? 'Another device edited this bill. Review both versions before choosing Use Hosting. Other bills can still sync.'
+              : (diagMsg != null && diagMsg.isNotEmpty)
               ? diagMsg
               : fallbackMsg,
           nextAttemptMs: row['next_attempt_ms'] as int?,
@@ -2206,8 +2219,6 @@ class BusinessTransactionEngine {
                   whereArgs: [branch, change.domain, change.aggregateUid],
                   limit: 1,
                 );
-                if (work.isNotEmpty)
-                  throw const ReplicaHold('unresolved_proposal');
                 final identity = (await txn.query(
                   'syn_replica_identity',
                   columns: ['server_revision'],
@@ -2218,6 +2229,11 @@ class BusinessTransactionEngine {
                     (identity?['server_revision'] as int? ?? 0) >=
                         change.revision)
                   return false;
+                // A local edit only blocks a newer incoming version. The
+                // already-applied base is safe to skip without touching it.
+                if (work.isNotEmpty) {
+                  throw const ReplicaHold('unresolved_proposal');
+                }
                 final marker = await _beginApply(txn, stream, session);
                 await adapter.apply(txn, branch, change);
                 if (!active()) throw StateError('Recovery paused');
@@ -2429,7 +2445,16 @@ class BusinessTransactionEngine {
             if (proposals.isNotEmpty) {
               throw const ReplicaHold('unresolved_proposal');
             }
-            await adapter.apply(txn, branch, change);
+            try {
+              await adapter.apply(txn, branch, change);
+            } on StateError {
+              // Roll back this page and retry through the signed itemized
+              // snapshot. A bad fact must not strand independent peer bills.
+              if (adapter is SnapshotRecovery && active()) {
+                throw const ReplicaHold('dependency_or_fact_conflict');
+              }
+              rethrow;
+            }
             final modified = DateTime.now().millisecondsSinceEpoch;
             if (identity == null) {
               await txn.rawInsert(
@@ -5126,7 +5151,14 @@ abstract final class ModuleDomainAdapter {
           'deleted_at_ms',
         };
         if (materialFields.every((f) => prior[f] == row[f])) return;
-        throw const ReplicaHold('customer_price_version_conflict');
+        // Independent devices can remember the same rate with different
+        // source bills or actors. A different amount still needs resolution.
+        if (tombstone || prior['deleted_at_ms'] != null || evidence.isEmpty ||
+            prior['party_uid'] != row['party_uid'] || prior['item_uid'] != row['item_uid'] ||
+            prior['unit_price_paise'] != row['unit_price_paise']) {
+          throw const ReplicaHold('customer_price_version_conflict');
+        }
+        if ((prior['modified_at_ms'] as int) >= (row['modified_at_ms'] as int)) return;
       }
     }
     final value = {...row, 'branch_id': branch};
@@ -5437,6 +5469,7 @@ abstract final class ModuleDomainAdapter {
     int branch,
     ReplicaChange change, {
     bool allowDraftLineEdits = false,
+    bool saleRevision = false,
   }) async {
     final scopes = await txn.query(
       'org_branches',
@@ -5972,7 +6005,10 @@ abstract final class ModuleDomainAdapter {
         (table == 'hrm_staff_pay_lines' &&
             existing.firstOrNull?['state'] == 'POSTED');
 
-    if ((isAppendOnlyLedger || isPostedImmutable) &&
+    final retiredLine = saleRevision && table == 'pos_sale_lines' &&
+        existing.isNotEmpty && existing.single['sale_id'] == row['sale_id'] &&
+        agg['deleted'] == true && row['deleted_at_ms'] != null;
+    if ((isAppendOnlyLedger || isPostedImmutable) && !retiredLine &&
         (agg['deleted'] == true || row['deleted_at_ms'] != null)) {
       // A released bill can replay a line removed while it was still held.
       // Keep the existing deletion and continue applying the feed.
@@ -6023,9 +6059,13 @@ abstract final class ModuleDomainAdapter {
         // synced inside a sales_document graph.
         final allowedMutableKeys =
             change.domain == 'sales_document' && table == 'pos_sales'
-            ? const {'discount_paise', 'total_paise', 'status', 'notes'}
+            ? {'discount_paise', 'total_paise', 'status', 'notes',
+                if (saleRevision) ...{'customer_id', 'sub_total_paise', 'tax_paise', 'posted_at_ms'}}
+            : saleRevision && table == 'pos_sale_lines'
+            ? {'customer_price_override', 'customer_price_version',
+                if (retiredLine) 'deleted_at_ms'}
             : change.domain == 'sales_document' && table == 'fin_payments'
-            ? const {'amount_paise', 'payment_status', 'reference_code'}
+            ? {'amount_paise', 'payment_status', 'reference_code', if (saleRevision) 'method'}
             : const <String>{};
         bool sameFactValue(String key, Object? incoming, Object? current) {
           if (incoming == current) return true;
@@ -6061,7 +6101,8 @@ abstract final class ModuleDomainAdapter {
             'Posted/ledger $table facts require a compensating event (${e.key}).',
           );
         }
-        if (!hasAllowedAdjustment) {
+        if (!hasAllowedAdjustment &&
+            !(saleRevision && existing.single['sync_status'] == 'NOT_SYNCED')) {
           return;
         }
       }
@@ -6114,6 +6155,114 @@ abstract final class ModuleDomainAdapter {
       return _applyOperational(txn, branch, change);
     }
     throw ReplicaHold('unsupported_domain:' + change.domain);
+  }
+
+  // A hosted edit retires existing lines and appends replacements. Only a
+  // complete, scoped revision can change an already-posted local bill.
+  static Future<bool> _prepareSaleRevision(
+    Transaction txn,
+    int branch,
+    ReplicaChange change,
+    List<ReplicaChange> entries,
+    Set<String> localRows,
+  ) async {
+    if (change.domain != 'sales_document' || change.revision < 2) return false;
+    final headers = entries.where((e) => e.aggregate['table'] == 'pos_sales');
+    if (headers.length != 1 || headers.single.aggregateUid != change.aggregateUid) {
+      return false;
+    }
+    final header = headers.single.aggregate['row'] as Map;
+    if (!{'POSTED', 'VOID'}.contains(header['status']) ||
+        header['sale_uid'] != change.aggregateUid || header['deleted_at_ms'] != null) {
+      return false;
+    }
+    final saved = await txn.query('pos_sales',
+        where: "branch_id=? AND sale_uid=? AND status='POSTED' AND deleted_at_ms IS NULL",
+        whereArgs: [branch, change.aggregateUid]);
+    if (saved.isEmpty) return false;
+    final sale = saved.single;
+    final lines = <int, Map>{};
+    var subtotal = 0, tax = 0, discounts = 0, active = 0;
+    for (final entry in entries) {
+      if (entry.aggregate['table'] != 'pos_sale_lines') continue;
+      final line = entry.aggregate['row'] as Map;
+      final number = line['line_no'];
+      if (line['sale_uid'] != change.aggregateUid ||
+          line['sale_line_uid'] != entry.aggregateUid ||
+          number is! int || number < 1 || lines.containsKey(number) ||
+          (entry.aggregate['deleted'] == true) != (line['deleted_at_ms'] != null)) {
+        throw const ReplicaHold('invalid_sale_revision');
+      }
+      lines[number] = line;
+      if (line['deleted_at_ms'] != null) continue;
+      final qty = line['qty_milli'] as int, price = line['unit_price_paise'] as int;
+      final gross = (qty * price + 500) ~/ 1000;
+      final discount = line['discount_paise'] as int, vat = line['tax_paise'] as int;
+      if (qty <= 0 || price < 0 || discount < 0 || discount > gross || vat < 0 ||
+          gross - discount + vat != line['line_total_paise']) {
+        throw const ReplicaHold('invalid_sale_revision');
+      }
+      active++;
+      subtotal += gross;
+      discounts += discount;
+      tax += vat;
+    }
+    final discount = header['discount_paise'];
+    if (active == 0 || discount is! int || discount < discounts || discount > subtotal ||
+        subtotal != header['sub_total_paise'] || tax != header['tax_paise'] ||
+        subtotal - discount + tax != header['total_paise']) {
+      throw const ReplicaHold('incomplete_invoice_projection');
+    }
+
+    // "Use Hosting" can leave local replacement UIDs occupying the same
+    // (sale_id,line_no) as the accepted edit. Keep the archived command and
+    // local PK. Adopt a peer UID only for an identical unreferenced line.
+    final existing = await txn.rawQuery(
+      'SELECT l.*,i.item_uid FROM pos_sale_lines l LEFT JOIN mst_items i ON i.item_id=l.item_id '
+      'WHERE l.sale_id=? AND l.deleted_at_ms IS NULL', [sale['sale_id']],
+    );
+    Set<String>? discarded;
+    for (final old in existing) {
+      final line = lines[old['line_no']];
+      if (line == null) throw const ReplicaHold('incomplete_invoice_projection');
+      final uid = old['sale_line_uid'];
+      if (uid == line['sale_line_uid']) continue;
+      if (discarded == null) {
+        discarded = <String>{};
+        final archived = await txn.query('syn_replica_commands',
+          columns: ['command_body'],
+          where: "branch_id=? AND aggregate_kind='sales_document' AND aggregate_uid=? "
+              "AND state='CONFLICT' AND deleted_at_ms IS NOT NULL AND base_revision<?",
+          whereArgs: [branch, change.aggregateUid, change.revision],
+          orderBy: 'local_seq DESC', limit: 1,
+        );
+        if (archived.isNotEmpty) {
+          final body = jsonDecode(archived.single['command_body'] as String);
+          if (body['action'] == 'EDIT_POSTED_BILL') {
+            for (final e in body['canonical_graph']['rows'] as List) {
+              if (e['table'] == 'pos_sale_lines' && e['deleted'] == false &&
+                  e['row']['sale_uid'] == change.aggregateUid) {
+                discarded.add(e['uid_val'] as String);
+              }
+            }
+          }
+        }
+      }
+      if (!discarded.contains(uid) || localRows.contains('pos_sale_lines:$uid') ||
+          line['deleted_at_ms'] != null || old['sync_status'] != 'NOT_SYNCED' ||
+          const ['item_uid', 'qty_milli', 'unit_price_paise', 'discount_paise',
+            'tax_paise', 'line_total_paise', 'tax_rate_milli_pct'].any((k) => old[k] != line[k])) {
+        throw const ReplicaHold('sale_line_conflict');
+      }
+      final count = await txn.rawUpdate(
+        'UPDATE pos_sale_lines SET sale_line_uid=? WHERE sale_line_id=? AND sale_line_uid=? '
+        'AND NOT EXISTS (SELECT 1 FROM inv_stock_movements WHERE sale_line_id=?) '
+        'AND NOT EXISTS (SELECT 1 FROM pos_return_lines WHERE sale_line_id=?)',
+        [line['sale_line_uid'], old['sale_line_id'], uid, old['sale_line_id'], old['sale_line_id']],
+      );
+      if (count != 1) throw const ReplicaHold('sale_line_conflict');
+    }
+    return true;
   }
 
   static Future<void> _applyGraph(
@@ -6234,6 +6383,7 @@ abstract final class ModuleDomainAdapter {
         }
       }
     }
+    final saleRevision = await _prepareSaleRevision(txn, branch, change, entries, localRows);
     // Domain producers supply dependency order. A missing parent fails the
     // enclosing page/snapshot transaction; no child advances a cursor alone.
     for (final entry in entries) {
@@ -6247,6 +6397,8 @@ abstract final class ModuleDomainAdapter {
           txn,
           branch,
           entry,
+          saleRevision: saleRevision && (t == 'pos_sales' ||
+              (entry.aggregate['row'] as Map)['sale_uid'] == change.aggregateUid),
           allowDraftLineEdits: draftLines.contains(
             '${entry.aggregate['table']}:${entry.aggregateUid}',
           ),

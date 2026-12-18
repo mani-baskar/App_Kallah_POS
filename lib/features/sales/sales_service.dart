@@ -2531,11 +2531,21 @@ class SalesService {
             "WHERE branch_id=? AND source_kind='SALE' AND source_uid=?)",
         [branch, branch, uid],
       ),
-      ...await read(
-        'mst_customer_item_prices',
-        'branch_id=? AND source_sale_uid=?',
-        [branch, uid],
-      ),
+      // A remembered price can outlive the bill or its original customer.
+      // Only carry evidence that still belongs to this posted sale.
+      if (sale['status'] == 'POSTED')
+        ...await read(
+          'mst_customer_item_prices',
+          '''branch_id=? AND source_sale_uid=? AND (deleted_at_ms IS NOT NULL OR
+             (party_uid IN (SELECT party_uid FROM mst_parties
+                 WHERE party_id=? AND tenant_uid=? AND (branch_id=? OR branch_id IS NULL))
+              AND EXISTS (SELECT 1 FROM pos_sale_lines l
+                 JOIN mst_items i ON i.item_id=l.item_id AND i.tenant_uid=?
+                 WHERE l.sale_id=? AND l.deleted_at_ms IS NULL
+                   AND i.item_uid=mst_customer_item_prices.item_uid
+                   AND l.unit_price_paise=mst_customer_item_prices.unit_price_paise)))''',
+          [branch, uid, sale['customer_id'], policy.tenantUid, branch, policy.tenantUid, id],
+        ),
     ];
   }
 

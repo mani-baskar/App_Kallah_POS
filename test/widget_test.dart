@@ -30,13 +30,14 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  test('Windows focus loss keeps sync active; hidden and Android inactive pause', () {
+  test('Windows sync survives focus loss and minimize, detached and mobile background pause', () {
     for (final platform in TargetPlatform.values) {
       expect(KallahApp.keepsSyncRunning(AppLifecycleState.resumed, platform), isTrue);
       expect(KallahApp.keepsSyncRunning(AppLifecycleState.inactive, platform),
           platform == TargetPlatform.windows);
-      for (final state in [AppLifecycleState.hidden, AppLifecycleState.paused,
-        AppLifecycleState.detached]) {
+      expect(KallahApp.keepsSyncRunning(AppLifecycleState.hidden, platform),
+          platform == TargetPlatform.windows);
+      for (final state in [AppLifecycleState.paused, AppLifecycleState.detached]) {
         expect(KallahApp.keepsSyncRunning(state, platform), isFalse);
       }
     }

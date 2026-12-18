@@ -925,6 +925,15 @@ void main() {
       )),
     );
     await applyPrice(priceImage);
+    final samePrice = {
+      ...priceImage,
+      'row': {...(priceImage['row'] as Map), 'actor_uid': 'peer', 'modified_at_ms': 1},
+    };
+    await applyPrice(samePrice);
+    await expectLater(applyPrice({
+      ...priceImage,
+      'row': {...(priceImage['row'] as Map), 'unit_price_paise': 18001},
+    }), throwsA(isA<ReplicaHold>()));
     final invalid = {
       ...priceImage,
       'row': {...(priceImage['row'] as Map), 'party_uid': 'another-customer'},
@@ -965,6 +974,112 @@ void main() {
       (await salesService.customerPrices(customerId))[itemId]?.pricePaise,
       17000,
     );
+    Future<List<dynamic>> lastGraph(int saleId) async {
+      final row = (await raw.rawQuery(
+        'SELECT c.command_body FROM syn_replica_commands c JOIN pos_sales s '
+        'ON c.aggregate_uid=s.sale_uid WHERE s.sale_id=? ORDER BY c.local_seq DESC LIMIT 1',
+        [saleId],
+      )).single;
+      return jsonDecode(row['command_body'] as String)['canonical_graph']['rows'] as List;
+    }
+    final edited = await priceBill(customerId, price: 16000, remember: true, version: 3, payment: 16000);
+    final beforeEdit = await lastGraph(edited);
+    await salesService.editPostedBill(
+      saleId: edited,
+      lines: [SalesLineInput(itemId: itemId, qtyMilli: 1000)],
+    );
+    expect((await lastGraph(edited)).where((r) => r['table'] == 'mst_customer_item_prices'), isEmpty);
+    expect((await salesService.customerPrices(customerId))[itemId]?.pricePaise, 16000);
+    final voided = await priceBill(customerId, price: 15000, remember: true, version: 4, payment: 15000);
+    await salesService.voidPostedBill(voided);
+    final voidGraph = await lastGraph(voided);
+    expect(voidGraph.where((r) => r['table'] == 'mst_customer_item_prices'), isEmpty);
+    expect(voidGraph.singleWhere((r) => r['table'] == 'pos_sales')['row']['status'], 'VOID');
+    expect(voidGraph.singleWhere((r) => r['table'] == 'fin_payments')['row']['payment_status'], 'CANCELLED');
+    expect((await salesService.customerPrices(customerId))[itemId]?.pricePaise, 15000);
+
+    // Replay an edit on a peer that still has the original, posted bill.
+    List<dynamic> peerRows(List<dynamic> graph) {
+      final rows = jsonDecode(jsonEncode(graph)) as List;
+      rows.removeWhere((e) => !const {'pos_sales', 'pos_sale_lines', 'fin_payments'}.contains(e['table']));
+      for (final entry in rows) {
+        final row = entry['row'];
+        final uid = 'peer-${entry['uid_val']}';
+        entry['uid_val'] = row[entry['uid_col']] = uid;
+        row['sale_uid'] = 'peer-bill';
+        if (entry['table'] == 'pos_sales') {
+          entry['uid_val'] = 'peer-bill';
+          row['sale_no'] = 'peer-number';
+        }
+        if (entry['table'] == 'fin_payments') row['cash_session_uid'] = null;
+      }
+      return rows;
+    }
+
+    Future<void> peerApply(List<dynamic> rows, int revision) => db.transaction((txn) async {
+      await txn.insert('syn_queue', {
+        'event_uid': 'peer-apply', 'direction': 'PULL',
+        'table_name': 'syn_replica_commands', 'record_uid': 'peer-bill',
+        'changes_json': '{}', 'device_uid': '42', 'branch_uid': 'branch-sales',
+        'created_at': 1, 'status': 'APPLYING',
+      });
+      await ModuleDomainAdapter.apply(txn, branch, (
+        sequence: revision, domain: 'sales_document', branchUid: 'branch-sales',
+        tenantUid: 'tenant-sales', aggregateUid: 'peer-bill',
+        baseRevision: revision - 1, revision: revision,
+        aggregate: {'canonical_graph': {'version': 1, 'rows': rows}},
+      ));
+      await txn.delete('syn_queue', where: "event_uid='peer-apply'");
+    });
+    final first = peerRows(beforeEdit);
+    final replacement = peerRows(await lastGraph(edited));
+    await peerApply(first, 1);
+    final peerId = (await raw.query('pos_sales', where: "sale_uid='peer-bill'")).single['sale_id'] as int;
+    expect(((await raw.query('pos_sales', where: 'branch_id=? AND sale_id=?', whereArgs: [branch, peerId])).single)['total_paise'], 16000);
+    final incomplete = replacement.where((e) => e['deleted'] != true).toList();
+    await expectLater(peerApply(incomplete, 2), throwsA(isA<ReplicaHold>()));
+    expect(((await raw.query('pos_sales', where: 'branch_id=? AND sale_id=?', whereArgs: [branch, peerId])).single)['total_paise'], 16000);
+    await peerApply(replacement, 2);
+    expect(((await raw.query('pos_sales', where: 'branch_id=? AND sale_id=?', whereArgs: [branch, peerId])).single)['customer_id'], isNull);
+    expect(((await raw.query('pos_sales', where: 'branch_id=? AND sale_id=?', whereArgs: [branch, peerId])).single)['total_paise'], 20000);
+    expect(await salesService.billLines(peerId), hasLength(1));
+
+    // A discarded local edit used a different UID for the same financial fact.
+    final current = replacement.singleWhere((e) =>
+        e['table'] == 'pos_sale_lines' && e['deleted'] == false);
+    final previousUid = current['uid_val'] as String;
+    final discardedBody = jsonEncode({'action': 'EDIT_POSTED_BILL',
+      'canonical_graph': {'version': 1, 'rows': replacement}});
+    await raw.update('pos_sale_lines', {'sync_status': 'NOT_SYNCED'},
+        where: 'sale_line_uid=?', whereArgs: [previousUid]);
+    current['uid_val'] = current['row']['sale_line_uid'] = 'accepted-line';
+    await expectLater(peerApply(replacement, 2), throwsA(isA<ReplicaHold>()));
+    await raw.insert('syn_replica_commands', {
+      'branch_id': branch, 'record_uid': 'discarded-edit', 'installation_uid': 'peer-install',
+      'local_seq': 9000, 'aggregate_kind': 'sales_document', 'aggregate_uid': 'peer-bill',
+      'base_revision': 1, 'actor_uid': '101', 'policy_revision': 'policy',
+      'function_key': 'sales.billing.post_bill', 'command_body': discardedBody,
+      'request_hash': 'fixture', 'state': 'CONFLICT', 'modified_at_ms': 1, 'deleted_at_ms': 2,
+    });
+    current['row']['qty_milli'] = 2000;
+    current['row']['unit_price_paise'] = 10000;
+    await expectLater(peerApply(replacement, 2), throwsA(isA<ReplicaHold>()));
+    current['row']['qty_milli'] = 1000;
+    current['row']['unit_price_paise'] = 20000;
+    await peerApply(replacement, 2);
+    final restored = await raw.query('pos_sale_lines',
+        where: 'sale_id=? AND deleted_at_ms IS NULL', whereArgs: [peerId]);
+    expect(restored.single['sale_line_uid'], 'accepted-line');
+    expect(restored.single['sync_status'], 'SYNCED');
+    expect((await raw.query('syn_replica_commands', where: "record_uid='discarded-edit'"))
+        .single['command_body'], discardedBody);
+    replacement.singleWhere((e) => e['table'] == 'pos_sales')['row']['status'] = 'VOID';
+    for (final e in replacement.where((e) => e['table'] == 'fin_payments')) {
+      e['row']['payment_status'] = 'CANCELLED';
+    }
+    await peerApply(replacement, 3);
+    expect((await raw.query('pos_sales', where: 'sale_id=?', whereArgs: [peerId])).single['status'], 'VOID');
+    expect((await raw.query('fin_payments', where: 'sale_id=?', whereArgs: [peerId])).single['payment_status'], 'CANCELLED');
     expect(await raw.rawQuery('PRAGMA foreign_key_check'), isEmpty);
   });
 

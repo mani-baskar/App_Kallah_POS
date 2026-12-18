@@ -12,6 +12,7 @@ import 'package:app_kallah_pos/activation/secure_device_store.dart';
 import 'package:app_kallah_pos/activation/activation_service.dart';
 import 'package:app_kallah_pos/core/common/sync/business_transaction/business_transaction_engine.dart';
 import 'package:app_kallah_pos/core/common/sync/sync_policy.dart';
+import 'package:app_kallah_pos/core/common/sync/sync_health_models.dart';
 import 'package:app_kallah_pos/core/common/app_data_provider.dart';
 import 'package:app_kallah_pos/core/database/app_database.dart';
 import 'package:app_kallah_pos/core/database/database_tables.dart';
@@ -183,7 +184,7 @@ class _TestReplica implements BusinessReplica {
           : [
               (
                 sequence: 1,
-                domain: 'test-domain',
+                domain: domains.first,
                 aggregateUid: 'record',
                 baseRevision: 0,
                 revision: 1,
@@ -302,6 +303,17 @@ class _RecoveryReplica extends _TestReplica implements SnapshotRecovery {
 }
 
 class _SalesReceiptReplica extends _TestReplica {
+  bool missGeneral = false;
+
+  @override
+  Future<ChangePage> pull(ActivationSession session, String stream, int after) async {
+    if (missGeneral && stream == 'general') {
+      pulls.add(stream);
+      throw TimeoutException('Peer pull interrupted');
+    }
+    return super.pull(session, stream, after);
+  }
+
   @override
   Set<String> get domains => {'sales_document'};
 }
@@ -461,6 +473,13 @@ void main() {
     expect(find.text('Close'), findsOneWidget);
   });
 
+  test('A held pull never reports all synced even with an empty queue', () {
+    const held = SyncHealthSnapshot(lastHoldMessage: 'general: missing_predecessor');
+    expect(held.isAllSynced, isFalse);
+    expect(held.headline, 'Waiting for sync confirmation');
+    expect(const SyncHealthSnapshot(isOnline: false).isAllSynced, isFalse);
+  });
+
   test('Background pending bills survive offline lock and retry with one matching receipt', () async {
     SharedPreferencesAsyncPlatform.instance = InMemorySharedPreferencesAsync.empty();
     final folder = Directory.systemTemp.createTempSync('kallah_background_bills_');
@@ -484,6 +503,7 @@ void main() {
       branchUid: 'test-branch', deviceUid: '42', accessToken: 'fixture',
       expiresAt: DateTime.now().add(const Duration(days: 1)));
     final replica = _SalesReceiptReplica()..lostReceipt = false;
+    replica.pageStreams.add('page:sales');
     var online = false;
     final client = MockClient((_) async {
       if (!online) throw const SocketException('offline fixture');
@@ -519,7 +539,14 @@ void main() {
     expect(await overlapping, isTrue);
     expect(replica.sent, ['background-1']);
     expect((await db.query('syn_replica_commands')).single['state'], 'APPLIED');
-    expect(replica.pulls, isEmpty); // No page/media polling during a background pass.
+    expect(replica.pulls, ['general', 'page:sales']);
+    expect(await db.query('sys_audit_events', where: "audit_uid='test:1'"), hasLength(1));
+    replica.missGeneral = true;
+    expect(await controller.syncPendingInBackground(), isFalse);
+    expect(replica.pulls.last, 'page:sales');
+    replica.missGeneral = false;
+    expect(await controller.syncPendingInBackground(), isTrue);
+    expect(replica.sent, ['background-1']);
 
     // OS cancellation after server commit retains the original command for replay.
     await queue(2);
@@ -576,6 +603,10 @@ void main() {
       ),
       replica: replica,
     );
+    await db.update('syn_replica_commands', {'next_attempt_ms': 1},
+        where: "record_uid='operation-other'");
+    expect(await engine.nextScheduledOutboxAttemptMs(), 1);
+    expect(await engine.nextScheduledOutboxAttemptMs(enabledDomains: {'customer'}), isNull);
     expect(await engine.run(
       active: () => true, push: true, record: (domain: 'sales_document', uid: 'selected'),
       relatedUids: {'linked-payment'},
@@ -2018,6 +2049,15 @@ void main() {
         (await raw.query('syn_replica_checkpoints')).single['epoch'],
         'epoch-2',
       );
+      await raw.update('syn_replica_commands', {'aggregate_uid': 'sale', 'base_revision': 1});
+      await raw.update('syn_replica_checkpoints', {'snapshot_uid': null});
+      await engine.run(active: () => true, push: false, stream: 'general');
+      expect((await raw.query('syn_replica_checkpoints')).single['snapshot_uid'], 'snapshot');
+      expect((await raw.query('syn_replica_commands')).single['state'], 'PENDING');
+      replica.currentEpoch = 'epoch-3';
+      await expectLater(engine.run(active: () => true, push: false, stream: 'general'),
+          throwsA(isA<ReplicaHold>().having((e) => e.reason, 'reason', contains('unresolved_proposal'))));
+      expect((await raw.query('syn_replica_checkpoints')).single['epoch'], 'epoch-2');
     },
   );
 

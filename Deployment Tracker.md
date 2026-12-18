@@ -153,3 +153,7 @@ Owner cPanel output confirms Test_v01@4b30f2311797c346ee59060bd7bf7a0eda207271 d
 - Existing typed catalog-price fix already present. Added the correct SQLite tax column and English Cash/UPI change confirmation: No keeps the edit page without writing; OK records the full edited amount with UPI Pending or Cash Paid. Original receipts remain cancelled history; repeated same-method edits keep one active receipt.
 - Updated two Sales runtime files and two existing regression files; no new files, schema/API/dependency changes. Target channel, local version/lock edits and untracked devtools file preserved.
 - Run `TST-EDIT-BILL-20261216`: `flutter test --no-pub test/sales_redesign_test.dart test/v1_final_features_test.dart test/release_channel_test.dart --reporter expanded` -> 14 PASS; patch and whitespace checks PASS. App build/install, live hosting/peer sync, owner acceptance and R2 release are not performed by this source promotion.
+
+### PROM-20261218-SYNC-TST
+
+Dev_v01@81ef51b to Tst_v01 base cce061a target SELF:PROM-20261218-SYNC-TST. Owner confirmed DEV deployment and three-device tests. Sync-only promotion. Recover peer edits and duplicate voids with API Test_v01 c4f56ad. Add reconnect and minimized Windows retry. Adapt test to branch-scoped SQLite without DEV filter helpers. 61 SQLite and billing tests plus Windows lifecycle passed. Android and Windows debug builds passed with existing local version override. TST hosting and live acceptance pending. No schema or release change.

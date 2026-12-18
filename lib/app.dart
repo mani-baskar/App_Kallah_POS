@@ -368,8 +368,8 @@ Future<List<_Module>> _readModuleAssets(AppDataProvider provider) async {
 }
 
 class KallahApp extends StatefulWidget {
-  // Windows inactive means focus moved to another visible window. It must not
-  // stop branch sync; hidden/paused/detached still suspend background work.
+  // A minimized Windows process can continue syncing. Dashboard privacy
+  // still locks independently, and detaching always stops the controller.
   static bool keepsSyncRunning(
     AppLifecycleState state,
     TargetPlatform platform,
@@ -377,7 +377,7 @@ class KallahApp extends StatefulWidget {
       state == AppLifecycleState.resumed ||
       (!kIsWeb &&
           platform == TargetPlatform.windows &&
-          state == AppLifecycleState.inactive);
+          (state == AppLifecycleState.inactive || state == AppLifecycleState.hidden));
 
   const KallahApp({super.key})
     : _skipActivation = false,
