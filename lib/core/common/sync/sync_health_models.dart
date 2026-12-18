@@ -112,7 +112,9 @@ class SyncHealthSnapshot {
 
   int get totalUnsynced => pendingCount + legacyPendingCount;
   bool get hasAttention => heldCount > 0;
-  bool get isAllSynced => totalUnsynced == 0 && heldCount == 0;
+  bool get isAllSynced =>
+      isOnline && totalUnsynced == 0 && heldCount == 0 &&
+      (lastHoldMessage?.isNotEmpty != true);
 
   String get headline {
     if (isSyncing && totalUnsynced > 0) {
@@ -128,6 +130,7 @@ class SyncHealthSnapshot {
           : 'Offline · $totalUnsynced saved locally';
     }
     if (!isOnline) return 'Offline · All changes saved locally';
+    if (!isAllSynced) return 'Waiting for sync confirmation';
     return 'All synced';
   }
 
