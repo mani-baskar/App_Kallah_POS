@@ -181,33 +181,38 @@ class ControllingEngine {
           }
         }
         if (!active()) return false;
-        if (infrastructure.businessWrites &&
-            replica != null &&
-            replica.installation == infrastructure.serverInstallation &&
-            replica.epoch == epoch &&
-            replica.filterVersion == infrastructure.serverFilter) {
-          await _business.enqueueLegacyInventory(infrastructure.serverDomains);
-          while (active() && await _business.run(active: active, push: true,
-              enabledDomains: infrastructure.serverDomains)) {}
-          // Pull latest peer updates & snapshots so the device stays fresh in
-          // the background (best-effort; never drops local queued bills).
-          for (final stream in const ['general', 'page:sales']) {
-            if (!active()) break;
-            try {
-              while (active() && await _business.run(
-                active: active,
-                push: false,
-                stream: stream,
-                enabledDomains: infrastructure.serverDomains,
-              )) {}
-            } catch (_) {
-              // Best-effort background pull.
-            }
+        if (!infrastructure.businessWrites ||
+            replica == null ||
+            replica.installation != infrastructure.serverInstallation ||
+            replica.epoch != epoch ||
+            replica.filterVersion != infrastructure.serverFilter ||
+            replica.domains.intersection(infrastructure.serverDomains).isEmpty) {
+          return false;
+        }
+        var pullsComplete = true;
+        await _business.enqueueLegacyInventory(infrastructure.serverDomains);
+        while (active() && await _business.run(active: active, push: true,
+            enabledDomains: infrastructure.serverDomains)) {}
+        // Pull latest peer updates & snapshots so the device stays fresh in
+        // the background (best-effort; never drops local queued bills).
+        for (final stream in const ['general', 'page:sales']) {
+          if (!active()) break;
+          try {
+            while (active() && await _business.run(
+              active: active,
+              push: false,
+              stream: stream,
+              enabledDomains: infrastructure.serverDomains,
+            )) {}
+          } catch (_) {
+            // Let the other stream proceed, but retry a missed peer pull.
+            pullsComplete = false;
           }
         }
         if (!active()) return false;
         await infrastructure.refreshCounts();
-        return infrastructure.pendingCommands == 0 && infrastructure.pendingLegacyRows == 0;
+        return pullsComplete && infrastructure.pendingCommands == 0 &&
+            infrastructure.pendingLegacyRows == 0;
       } catch (_) {
         // Network, permission, schema and receipt conflicts retain the queue.
         return false;
@@ -241,7 +246,8 @@ class ControllingEngine {
   late final StreamSubscription<void> _subscription;
   final _pending = <SyncChannel>{};
   final _businessHolds = <String, String>{};
-  Timer? _hourly, _pagePoll, _retry, _outboxWake, _network;
+  Timer? _hourly, _pagePoll, _retry, _outboxWake, _network, _recoveryPoll;
+  int _wakeGeneration = 0;
   bool _active = false, _disposed = false, _checkingNetwork = false;
   int _generation = 0;
   Future<void>? _cycle;
@@ -321,18 +327,23 @@ class ControllingEngine {
   }
 
   Future<void> _scheduleNextOutboxWake() async {
+    final wake = ++_wakeGeneration;
     _outboxWake?.cancel();
     _outboxWake = null;
-    if (!_active || _disposed) return;
-    final nextMs = await _business.nextScheduledOutboxAttemptMs();
-    if (nextMs == null || !_active || _disposed) return;
+    if (!_active || _disposed || !infrastructure.businessWrites ||
+        _businessHolds.containsKey('compatibility') ||
+        _businessHolds.containsKey('outbox') || _retry?.isActive == true) return;
+    final nextMs = await _business.nextScheduledOutboxAttemptMs(
+      enabledDomains: infrastructure.serverDomains,
+    );
+    if (nextMs == null || wake != _wakeGeneration || !_active || _disposed) return;
     final delayMs = (nextMs - DateTime.now().millisecondsSinceEpoch).clamp(
       1000,
       900000,
     );
     _outboxWake = Timer(Duration(milliseconds: delayMs), () {
       _outboxWake = null;
-      if (_active && !_disposed) {
+      if (_active && !_disposed && _retry?.isActive != true) {
         request({SyncChannel.outbox});
       }
     });
@@ -478,6 +489,13 @@ class ControllingEngine {
       (_) => request(SyncChannel.values.toSet()),
     );
     _resetPagePoll();
+    // A page poll covers only its own domains. Catch up peer changes even
+    // while the user stays on a different page or has no selected module.
+    _recoveryPoll = Timer.periodic(const Duration(minutes: 1), (_) {
+      if (_active && !_disposed && _retry?.isActive != true) {
+        request({SyncChannel.recovery, SyncChannel.commands});
+      }
+    });
     _network = Timer.periodic(
       _interfaceInterval,
       (_) => unawaited(_checkInterfaces()),
@@ -547,7 +565,6 @@ class ControllingEngine {
   }
 
   void _catchUp() {
-    final last = infrastructure.lastGeneralRecovery;
     request({
       SyncChannel.health,
       SyncChannel.commands,
@@ -555,9 +572,7 @@ class ControllingEngine {
       SyncChannel.page,
       if (_system.due || infrastructure.readiness != ApiReadiness.ready)
         SyncChannel.system,
-      if (last == null ||
-          DateTime.now().difference(last) >= SystemSyncEngine.interval)
-        SyncChannel.recovery,
+      SyncChannel.recovery,
     });
   }
 
@@ -964,10 +979,15 @@ class ControllingEngine {
                     (_lastCompatCheckAt == null ||
                         DateTime.now().difference(_lastCompatCheckAt!) >=
                             _compatRetryCooldown)))) {
+          final writesWereAvailable = infrastructure.businessWrites;
           _lastCompatCheckAt = DateTime.now();
           await infrastructure.checkCompatibility(
             negotiation: _business.compatible || _requests.channel != null,
           );
+          if (active() && !writesWereAvailable && infrastructure.businessWrites) {
+            // Negotiation can recover on a page-only poll after offline saves.
+            work.add(SyncChannel.recovery);
+          }
           final negotiatedEpoch = infrastructure.serverEpoch;
           if (infrastructure.capabilityStatus == 'compatible' &&
               negotiatedEpoch != null &&
@@ -1188,6 +1208,8 @@ class ControllingEngine {
     _retry?.cancel();
     _outboxWake?.cancel();
     _outboxWake = null;
+    _wakeGeneration++;
+    _recoveryPoll?.cancel();
     _network?.cancel();
     if (!_disposed) _system.pause();
   }

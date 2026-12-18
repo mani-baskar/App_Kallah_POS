@@ -1,3 +1,9 @@
+## 2026-12-18 - DEV-SYNC-20261218
+
+Recover posted sales edits and voids without resending unrelated customer price memory. Require complete, balanced replacement lines and retain pending work. Recover an archived conflicting edit only for equivalent unlinked lines with matching financial facts. On peer apply failure, use itemized snapshot recovery without acknowledging gaps. Retry overdue commands, catch up on reconnect/resume and once per minute while active, keep minimized Windows sync running and retry failed background pulls. API counterpart Dev_v01 2992ecf accepts valid legacy voids and verifies matching second cancellations.
+
+77 SQLite/sales/UI tests and one Windows lifecycle test passed. DEV Android and Windows debug builds passed with the pre-existing local pubspec version edit excluded from commit. See Testing Check list for pending live checks. No schema changes, production writes or releases.
+
 ## 2026-12-16 - Shared dependent sales filters (DEV)
 
 Bill History now has a pinned Filters action beside its existing payment-status and compact controls. It defaults/resets to All Time, preserving access to older and future-dated bills. Overview defaults to Today. Both open the shared analytics_filter.dart UI through sales_filter.dart. Current period and selected customer restrict available categories/products; category selection restricts products. Incompatible child selections are removed before Apply. Optional groups, dependencies, related records, default period and date controls are page parameters, so other modules can omit Customer or Product without copying the page. Available sales options come from posted, nondeleted local bill/line history for the active branch.
