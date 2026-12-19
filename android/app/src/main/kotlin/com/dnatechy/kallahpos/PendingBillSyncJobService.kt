@@ -116,6 +116,16 @@ class PendingBillSyncJobService : JobService() {
         parameters = params
         stopped = false
         running = true
+        // Acknowledge JobScheduler before touching preferences or loading Flutter.
+        handler.post {
+            if (parameters === params && running && !stopped) {
+                try { startPass(params) } catch (_: Exception) { finish(true) }
+            }
+        }
+        return true
+    }
+
+    private fun startPass(params: JobParameters) {
         generation = PendingBillJobs.generation(this)
         val ui = PendingBillJobs.uiChannel
         if (ui != null) {
@@ -124,42 +134,49 @@ class PendingBillSyncJobService : JobService() {
                 // Do not hold _backgroundRun and stall foreground UI polls.
                 android.util.Log.i("KallahPendingSync", "deferred mode=foreground-active")
                 finish(false)
-                return true
+                return
             }
             PendingBillJobs.uiDetached = { finish(true) }
             android.util.Log.i("KallahPendingSync", "started mode=existing-engine")
             channel = ui
             dispatch()
-            return true
+            return
         }
-        try {
-            PendingBillJobs.workerStarted()
-            android.util.Log.i("KallahPendingSync", "started mode=headless")
-            val loader = FlutterInjector.instance().flutterLoader()
-            loader.startInitialization(applicationContext)
-            loader.ensureInitializationComplete(applicationContext, null)
-            val worker = FlutterEngine(applicationContext)
-            engine = worker
-            val bridge = MethodChannel(worker.dartExecutor.binaryMessenger, "kallah/pending_sync_worker")
-            channel = bridge
-            PendingBillJobs.cancelHeadless = { bridge.invokeMethod("stop", null) }
-            bridge.setMethodCallHandler { call, result ->
-                if (call.method == "ready") {
-                    handler.removeCallbacks(startupTimeout)
-                    result.success(null)
-                    if (stopped || PendingBillJobs.foregroundWaiting) finish(true) else dispatch()
-                } else result.notImplemented()
+        PendingBillJobs.workerStarted()
+        handler.postDelayed(startupTimeout, 45_000L)
+        val loader = FlutterInjector.instance().flutterLoader()
+        loader.startInitialization(applicationContext)
+        loader.ensureInitializationCompleteAsync(applicationContext, null, handler) {
+            if (parameters !== params || !running) return@ensureInitializationCompleteAsync
+            if (stopped || PendingBillJobs.foregroundWaiting || PendingBillJobs.uiChannel != null) {
+                finish(true)
+                return@ensureInitializationCompleteAsync
             }
-            handler.postDelayed(startupTimeout, 45_000L)
-            worker.dartExecutor.executeDartEntrypoint(
-                DartExecutor.DartEntrypoint(loader.findAppBundlePath(), "kallahPendingBillsMain")
-            )
-        } catch (_: Exception) { finish(true) }
-        return true
+            try {
+                android.util.Log.i("KallahPendingSync", "started mode=headless")
+                val worker = FlutterEngine(applicationContext)
+                engine = worker
+                val bridge = MethodChannel(worker.dartExecutor.binaryMessenger, "kallah/pending_sync_worker")
+                channel = bridge
+                PendingBillJobs.cancelHeadless = { bridge.invokeMethod("stop", null) }
+                bridge.setMethodCallHandler { call, result ->
+                    if (call.method == "ready") {
+                        handler.removeCallbacks(startupTimeout)
+                        result.success(null)
+                        if (stopped || PendingBillJobs.foregroundWaiting) finish(true) else dispatch()
+                    } else result.notImplemented()
+                }
+                worker.dartExecutor.executeDartEntrypoint(
+                    DartExecutor.DartEntrypoint(loader.findAppBundlePath(), "kallahPendingBillsMain")
+                )
+            } catch (_: Exception) { finish(true) }
+        }
     }
+
     private fun dispatch() {
         val owner = parameters
         val mode = parameters?.extras?.getString("mode") ?: "refresh"
+        android.util.Log.i("KallahPendingSync", "dispatch mode=$mode")
         SyncNotification.show(this, "Working · $mode")
         channel?.invokeMethod("run", mode, object : MethodChannel.Result {
             override fun success(result: Any?) {
@@ -207,7 +224,12 @@ class PendingBillSyncJobService : JobService() {
         android.util.Log.i("KallahPendingSync", "stopped; queue retained")
         // Let an in-flight refresh/receipt finish before releasing the UI gate.
         // Dart checks this cancellation at every subsequent sync boundary.
-        channel?.invokeMethod("stop", null)
+        if (channel == null) {
+            // No Dart work exists yet. A late loader callback checks ownership.
+            finish(true)
+        } else {
+            channel?.invokeMethod("stop", null)
+        }
         return true
     }
 }

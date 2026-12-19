@@ -78,3 +78,6 @@ Resequence two offline edits on the same record. Verify lowest revision wakes fi
 
 ### DEV-SYNC-20261219
 63 SQLite and billing tests PASS including page timeout isolation, 413 hold, lost receipt, direction and replay. DEV Android debug build and emulator install PASS. API 6e8e0aa suite 98 PASS. WAITING for DEV hosting, mail receipt, three-device bidirectional and offline verification. Check app-closed status probe, retry after reconnect, one held bill beside a good bill and confirmed peer cursors before promotion.
+
+### DEV-WORKER-KPI-20261219
+Dashboard tests 9 PASS. Windows and Android debug builds PASS. Phone emulator DEV 1.4.6+22 in-place install, notification Pull/Push/Refresh and Home refresh each finished with retry=false. After the idle process exited, manually triggering Android job 93543 launched a fresh headless worker and refresh finished without retry. WAITING for autonomous interval, physical device, real Windows Hello and three-device record comparison. DEV API 6e8e0aa deployed per owner output. Shared gateway postcheck JSON error stopped the mail test. No email acceptance yet.

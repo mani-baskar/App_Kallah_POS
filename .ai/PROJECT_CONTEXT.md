@@ -1,3 +1,7 @@
+## 2026-12-19 - DEV Android worker startup and Windows KPI
+
+PendingBillSyncJobService acknowledges Android before worker preparation. Flutter initialization waits asynchronously with a startup timeout and verifies ownership before dispatch. An earlier DEV exit record showed a job start ANR. A separate emulator cold launch also reported slow process startup. Monitor on physical devices. Windows KPI retains role and plan checks, accepts only the Windows Hello not-configured signal when no credential is set and keeps cancellation, policy errors and mobile privacy locked.
+
 ## 2026-12-19 - DEV record retries and Android sync
 
 Independent page, general and outbox retry timers. Failed background push still permits peer pulls. Keep failed records and their successors queued with backoff. Scoped snapshots never acknowledge an incomplete stream. Extract replica adapters and the Android worker. Android status notification offers Pull, Push and Refresh. Requires notification permission and OS job execution. Force stop and device lock after reboot can delay work. The API probe now waits 30 minutes. Cron email setup in API Dev_v01 6e8e0aa.
