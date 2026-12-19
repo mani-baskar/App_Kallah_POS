@@ -1591,8 +1591,7 @@ class _CashPageState extends State<CashPage> {
                       ),
                     if (open != null &&
                         !data.countFrozen &&
-                        p.isSupervisor &&
-                        p.can(CashFunctionKeys.manualCashIn))
+                        p.allowsCashAction(CashFunctionKeys.manualCashIn))
                       FilledButton.tonalIcon(
                         onPressed: () => _openManualCashDialog('CASH_OUT', 'OUT'),
                         icon: const Icon(Icons.north_east_rounded, size: 18),
@@ -1780,8 +1779,7 @@ class _CashPageState extends State<CashPage> {
                 label: const Text('Request Handover'),
               ),
             if (data.openSession != null &&
-                p.isSupervisor &&
-                p.can(CashFunctionKeys.emergencyReassignment))
+                p.allowsCashAction(CashFunctionKeys.emergencyReassignment))
               OutlinedButton.icon(
                 onPressed: () => _openEmergencyReassignDialog(data),
                 icon: Icon(Icons.warning_amber_rounded, size: 18, color: cs.error),
@@ -1991,7 +1989,7 @@ class _CashPageState extends State<CashPage> {
     final variance = counted - expected;
     final isSelf = c['requested_by'] == '${p.actorUserId}';
     final isOwner = p.actorRoleCode.toUpperCase() == 'OWNER';
-    final canApprove = p.can(CashFunctionKeys.varianceApproval);
+    final canApprove = p.allowsCashAction(CashFunctionKeys.varianceApproval);
     final matchedSession = data.sessions.where(
       (s) => '${s['cash_session_uid']}' == '${c['source_uid']}',
     );
@@ -2033,7 +2031,7 @@ class _CashPageState extends State<CashPage> {
             Row(
               mainAxisAlignment: MainAxisAlignment.end,
               children: [
-                if (canApprove && p.isSupervisor && !isSelf)
+                if (canApprove && !isSelf)
                   FilledButton(
                     onPressed: () => _approveCount(c),
                     child: const Text('Review & Approve'),
@@ -2047,7 +2045,7 @@ class _CashPageState extends State<CashPage> {
                   )
                 else
                   Text(
-                    'Awaiting independent supervisor approval',
+                    'Awaiting an independent reviewer',
                     style: Theme.of(context).textTheme.labelSmall,
                   ),
               ],
@@ -2163,8 +2161,7 @@ class _CashPageState extends State<CashPage> {
                       mainAxisAlignment: MainAxisAlignment.end,
                       children: [
                         if (t['state'] == 'REQUESTED' &&
-                            p.isSupervisor &&
-                            p.can(CashFunctionKeys.transferApproval))
+                            p.allowsCashAction(CashFunctionKeys.transferApproval))
                           FilledButton(
                             onPressed: () => _approveTransfer(t),
                             child: const Text('Approve Transfer'),

@@ -95,6 +95,12 @@ abstract final class CashFunctionKeys {
   ];
 }
 
+extension CashAuthorization on ModulePolicySnapshot {
+  // A legacy module-wide grant is not a grant for a sensitive cash action.
+  bool allowsCashAction(String key) =>
+      actorUserId != null && enabledFeatures.contains(key) && can(key);
+}
+
 class CashSnapshot {
   const CashSnapshot({
     required this.policy,
@@ -834,8 +840,8 @@ class CashService {
           CashFunctionKeys.closeRegister,
           CashFunctionKeys.endOfDayCashClose,
         ]);
-        if (!p.isSupervisor) {
-          throw StateError('Supervisor approval is required.');
+        if (!p.allowsCashAction(CashFunctionKeys.varianceApproval)) {
+          throw StateError('Cash variance approval permission required.');
         }
         final cases = await txn.query(
           'ops_work_items',
@@ -930,7 +936,6 @@ class CashService {
       tag: kind,
       amountPaise: amountPaise,
       note: note,
-      requireSupervisorForOut: true,
       requestUid: requestUid,
     );
   }
@@ -994,7 +999,6 @@ class CashService {
       tag: cat,
       amountPaise: amountPaise,
       note: fullNote,
-      requireSupervisorForOut: cat == 'SALARY_PAYMENT' || cat == 'SUPPLIER_PAYMENT',
     );
   }
 
@@ -1005,7 +1009,6 @@ class CashService {
     required String tag,
     required int amountPaise,
     required String note,
-    required bool requireSupervisorForOut,
     String? requestUid,
   }) async {
     final uid =
@@ -1038,8 +1041,8 @@ class CashService {
             'An unambiguous open drawer and its custodian are required.',
           );
         }
-        if (direction == 'OUT' && requireSupervisorForOut && !p.isSupervisor) {
-          throw StateError('A supervisor must authorize this cash removal.');
+        if (direction == 'OUT' && !p.allowsCashAction(canonicalKey)) {
+          throw StateError('Cash payout permission required.');
         }
         final session = sessions.single;
         if ((await txn.query(
@@ -1214,8 +1217,8 @@ class CashService {
         },
       },
       writeLocal: (txn, p) async {
-        if (!p.isSupervisor) {
-          throw StateError('Supervisor authority required for emergency reassignment.');
+        if (!p.allowsCashAction(CashFunctionKeys.emergencyReassignment)) {
+          throw StateError('Emergency reassignment permission required.');
         }
         final open = await txn.query(
           'fin_cash_sessions',
@@ -1364,8 +1367,8 @@ class CashService {
         'fields': {'record_uid': transferUid, 'reason': cleanReason},
       },
       writeLocal: (txn, p) async {
-        if (!p.isSupervisor) {
-          throw StateError('Supervisor transfer approval required.');
+        if (!p.allowsCashAction(CashFunctionKeys.transferApproval)) {
+          throw StateError('Transfer approval permission required.');
         }
         final rows = await txn.query(
           'ops_document_steps',

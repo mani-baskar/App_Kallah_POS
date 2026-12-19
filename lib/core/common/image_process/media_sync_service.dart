@@ -57,6 +57,15 @@ class MediaSyncService {
   final Uri? _baseUriOverride;
   final bool _usePlatformDefaults;
 
+  http.Client? _manifestClient;
+  String? _manifestScope;
+
+  void _closeManifest() {
+    _manifestClient?.close();
+    _manifestClient = null;
+    _manifestScope = null;
+  }
+
   http.Client _retryClient(Uri uri) {
     // An IOClient alone still shares the default TLS session cache. Isolate
     // retries for hosted Android media from a failed session negotiation.
@@ -69,7 +78,8 @@ class MediaSyncService {
     final context = SecurityContext(withTrustedRoots: true)
       ..setAlpnProtocols(['http/1.1'], false);
     return IOClient(HttpClient(context: context)
-      ..connectionTimeout = const Duration(seconds: 6));
+      ..idleTimeout = const Duration(seconds: 100)
+      ..connectionTimeout = const Duration(seconds: 12));
   }
 
   Future<ActivationSession> Function()? _sessionProvider;
@@ -84,6 +94,7 @@ class MediaSyncService {
 
   /// Attaches the live authenticated session provider (called by ControllingEngine).
   void attachSessionProvider(Future<ActivationSession> Function() provider) {
+    if (!identical(provider, _sessionProvider)) _closeManifest();
     _sessionProvider = provider;
     _registerEngineHooks();
   }
@@ -92,6 +103,7 @@ class MediaSyncService {
   void detachSessionProvider(Future<ActivationSession> Function() provider) {
     if (identical(_sessionProvider, provider)) {
       _sessionProvider = null;
+      _closeManifest();
       _debounce?.cancel();
       _debounce = null;
     }
@@ -130,31 +142,58 @@ class MediaSyncService {
       transport, method, uri, headers: headers, body: body,
     );
 
-    // The manifest may run immediately after an Android network change.
-    // A protocol alert precedes HTTP delivery. Discard that connection pool
-    // on retry, keeping the same HTTPS origin, payload and trust checks.
+    final manifest = method == 'GET' && path == '/api/v1/media/manifest' &&
+        uri.scheme == 'https';
+    final pool = manifest && _usePlatformDefaults && Platform.isAndroid &&
+        uri.host == 'api.kallah.in' && uri.port == 443 && HttpOverrides.current == null;
+    final provider = _sessionProvider;
+    final scope = jsonEncode([uri.origin, uri.path, session.tenantUid,
+      session.branchUid, session.deviceUid]);
+    if (pool && _manifestScope != scope) _closeManifest();
+
+    // Reuse a healthy connection across minute polls. Give each safe read
+    // its own deadline, so a slow first connection cannot starve recovery.
     final elapsed = Stopwatch()..start();
-    const budget = Duration(seconds: 20);
+    const readLimits = [10, 12, 15];
     for (var attempt = 0; ; attempt++) {
-      final remaining = budget - elapsed.elapsed;
-      if (remaining <= Duration.zero) throw TimeoutException('Media API timeout');
-      final current = attempt == 0 ? client : _retryClient(uri);
+      final limit = manifest
+          ? Duration(seconds: readLimits[attempt])
+          : const Duration(seconds: 20) - elapsed.elapsed;
+      if (limit <= Duration.zero) throw TimeoutException('Media API timeout');
+      if (!identical(provider, _sessionProvider)) {
+        throw StateError('Media session changed');
+      }
+      final current = pool
+          ? (_manifestClient ?? _retryClient(uri))
+          : (attempt == 0 ? client : _retryClient(uri));
+      var retained = false;
       try {
-        return await send(current).timeout(remaining);
+        final response = await send(current).timeout(limit);
+        if (pool && identical(provider, _sessionProvider) &&
+            response.statusCode == 200) {
+          _manifestClient = current;
+          _manifestScope = scope;
+          retained = true;
+        }
+        return response;
       } on HandshakeException catch (error) {
         if (uri.scheme != 'https' || attempt >= 2 ||
             !error.toString().contains('TLSV1_ALERT_PROTOCOL_VERSION')) {
           rethrow;
         }
       } on SocketException {
-        // A dropped read can be restarted within this cycle's budget.
-        // Delivery of a write may be ambiguous, so keep it queued instead.
-        if (attempt >= 2 || method != 'GET' ||
-            path != '/api/v1/media/manifest' || uri.scheme != 'https') {
-          rethrow;
-        }
+        if (!manifest || attempt >= 2) rethrow;
+      } on TimeoutException {
+        // A write may already have reached hosting. Never replay it here.
+        if (!manifest || attempt >= 2) rethrow;
       } finally {
-        if (!identical(current, client)) current.close();
+        if (!retained && !identical(current, client)) {
+          if (identical(_manifestClient, current)) {
+            _closeManifest();
+          } else {
+            current.close();
+          }
+        }
       }
       await Future<void>.delayed(Duration(milliseconds: attempt == 0 ? 500 : 2000));
     }
