@@ -1,3 +1,7 @@
+## 2026-12-19 - Sync status on startup
+
+Only show All synced after a page or general pull, with an empty queue and no active sync or holds. A heartbeat alone only confirms connectivity.
+
 ## 2026-12-19 - DEV business sync structure
 
 Continue importing lib/core/common/sync/business_transaction/business_transaction_engine.dart. The engine owns local commits and record recovery. Keep fields and branch checks in their owning adapters.

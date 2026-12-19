@@ -473,6 +473,16 @@ void main() {
     expect(find.text('Close'), findsOneWidget);
   });
 
+  test('Startup and active sync never claim that an empty queue is caught up', () {
+    const startup = SyncHealthSnapshot();
+    expect(startup.headline, 'Waiting for sync confirmation');
+    final checked = startup.copyWith(lastSyncedAt: DateTime.utc(2026));
+    expect(checked.isAllSynced, isTrue);
+    expect(checked.copyWith(isSyncing: true).isAllSynced, isFalse);
+    expect(checked.copyWith(pendingCount: 5).isAllSynced, isFalse);
+    expect(checked.copyWith(lastHoldMessage: 'held').isAllSynced, isFalse);
+  });
+
   test('A held pull never reports all synced even with an empty queue', () {
     const held = SyncHealthSnapshot(lastHoldMessage: 'general: missing_predecessor');
     expect(held.isAllSynced, isFalse);

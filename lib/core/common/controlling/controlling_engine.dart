@@ -328,11 +328,12 @@ class ControllingEngine {
       final isOnline =
           infrastructure.readiness != ApiReadiness.unavailable &&
           !const {'network_unavailable', 'network_timeout'}.contains(_businessHolds['control']);
-      final lastSynced =
-          infrastructure.lastPageSync ??
-          infrastructure.lastGeneralRecovery ??
-          infrastructure.lastHeartbeat ??
-          syncHealth.value.lastSyncedAt;
+      // A heartbeat confirms connectivity only. Wait for a successful pull.
+      final general = infrastructure.lastGeneralRecovery;
+      final page = infrastructure.lastPageSync;
+      final lastSynced = general == null || (page != null && page.isAfter(general))
+          ? page
+          : general;
       syncHealth.value = SyncHealthSnapshot(
         isSyncing: syncing ?? (_cycle != null),
         isOnline: isOnline,
