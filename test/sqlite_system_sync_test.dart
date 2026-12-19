@@ -590,7 +590,8 @@ void main() {
     expect(await controller.syncPendingInBackground(), isFalse);
     final hold = (await db.query('syn_replica_commands', where: "record_uid='background-5'")).single;
     expect(hold['state'], 'PENDING');
-    expect(hold['next_attempt_ms'], isNotNull);
+    expect(hold['next_attempt_ms'] as int,
+        lessThanOrEqualTo(DateTime.now().millisecondsSinceEpoch + 5000));
     expect((await db.query('syn_replica_commands', where: "record_uid='background-6'")).single['state'], 'APPLIED');
     replica.beforeReceipt = null;
 
@@ -2032,6 +2033,38 @@ void main() {
       expect(calls, 0);
     },
   );
+
+  test('TLS version alert retries once with identical signed bytes and no redirects', () async {
+    final session = ActivationSession(
+      username: 'fixture', licenseKey: 'fixture', deviceKey: 'fixture',
+      databaseKey: 'fixture', tenantUid: 'test-tenant', branchUid: 'test-branch',
+      deviceUid: '42', accessToken: 'fixture',
+      expiresAt: DateTime.now().add(const Duration(days: 1)),
+    );
+    for (final failure in ['transient', 'persistent', 'certificate']) {
+      final sent = <http.Request>[];
+      final transport = BackendTransport(client: MockClient((request) async {
+        sent.add(request);
+        if (failure == 'certificate') throw HandshakeException('CERTIFICATE_VERIFY_FAILED');
+        if (sent.length == 1 || failure == 'persistent') {
+          throw HandshakeException('TLSV1_ALERT_PROTOCOL_VERSION');
+        }
+        return http.Response('{"success":true,"data":{"ok":true}}', 200);
+      }));
+      final result = transport.exchange(session, 'POST', '/api/v1/sync/v2/push',
+          payload: {'id': 'same-operation'}, proof: (_, _, _) async => {'X-Proof': 'proof'});
+      if (failure == 'transient') {
+        expect((await result)['ok'], true);
+      } else {
+        await expectLater(result, throwsA(isA<HandshakeException>()));
+      }
+      expect(sent.length, failure == 'certificate' ? 1 : 2);
+      expect(sent.last.url, sent.first.url);
+      expect(sent.last.bodyBytes, sent.first.bodyBytes);
+      expect(sent.last.headers['X-Proof'], 'proof');
+      expect(sent.last.followRedirects, false);
+    }
+  });
 
   test('Compatibility reports schema mismatch and clears stale negotiation',() async {
     final folder=Directory.systemTemp.createTempSync('kallah_capability_guard_');

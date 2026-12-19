@@ -111,6 +111,7 @@ class MediaSyncService {
       ...AppEnvironment.sessionHeaders(session),
     },
     body: body,
+    syncRequest: true,
   ).timeout(const Duration(seconds: 20));
 
   void _log(String message) {

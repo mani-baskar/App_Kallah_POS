@@ -243,13 +243,15 @@ class _SyncCenterSheetState extends State<_SyncCenterSheet> {
                     child: Column(
                       children: [
                         Icon(
-                          Icons.verified_outlined,
+                          snap.isAllSynced ? Icons.verified_outlined : Icons.sync_outlined,
                           size: 40,
-                          color: Colors.green.shade600,
+                          color: snap.isAllSynced ? Colors.green.shade600 : cs.primary,
                         ),
                         const SizedBox(height: 8),
                         Text(
-                          'Every bill, customer, and setting on this device is synced.',
+                          snap.isAllSynced
+                              ? 'All queued changes have synced.'
+                              : snap.headline,
                           textAlign: TextAlign.center,
                           style: textTheme.bodyMedium?.copyWith(
                             color: cs.onSurfaceVariant,

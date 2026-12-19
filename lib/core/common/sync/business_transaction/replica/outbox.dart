@@ -17,7 +17,7 @@ mixin _Outbox {
   static const _diagScopeUid = 'local:sync';
   static const _diagSettingKey = 'sync.command_diagnostics.v1';
   static const _diagSettingUid = 'local:sync:command_diagnostics.v1';
-  static const _holdBackoffSeconds = <int>[15, 30, 60, 120, 300, 900];
+  static const _holdBackoffSeconds = <int>[5, 10, 20, 40, 60];
 
   Future<Map<String, Map<String, Object?>>> _loadCommandDiagnostics(
     DatabaseExecutor db,
