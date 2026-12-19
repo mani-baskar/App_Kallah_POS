@@ -409,8 +409,9 @@ abstract final class BillPrinterConfig {
       );
       if (rows.isNotEmpty) {
         final decoded = jsonDecode(rows.single['value_json'] as String);
-        if (decoded is Map && decoded['currency_symbol'] is String)
+        if (decoded is Map && decoded['currency_symbol'] is String) {
           currency = decoded['currency_symbol'];
+        }
         break;
       }
     }
@@ -458,7 +459,11 @@ abstract final class BillPrinterConfig {
     PrinterLayout layout,
     ThermalMarginConfig? margins,
   ) {
-    if (layout == PrinterLayout.thermal102) return layout.format;
+    // System print queues use the roll PDF directly (six lines per inch).
+    final extra = (ThermalMarginConfig.boundedFeed(margins?.feedLines) ?? 0) * 12.0;
+    if (layout == PrinterLayout.thermal102) {
+      return layout.format.copyWith(marginBottom: layout.format.marginBottom + extra);
+    }
     if (margins == null) return null;
     if (layout == PrinterLayout.thermal58) {
       return PdfPageFormat(
@@ -467,7 +472,7 @@ abstract final class BillPrinterConfig {
         marginLeft: margins.leftMm58 * PdfPageFormat.mm,
         marginRight: margins.rightMm58 * PdfPageFormat.mm,
         marginTop: 2 * PdfPageFormat.mm,
-        marginBottom: 2 * PdfPageFormat.mm,
+        marginBottom: 2 * PdfPageFormat.mm + extra,
       );
     }
     if (layout == PrinterLayout.thermal80) {
@@ -477,7 +482,7 @@ abstract final class BillPrinterConfig {
         marginLeft: margins.leftMm80 * PdfPageFormat.mm,
         marginRight: margins.rightMm80 * PdfPageFormat.mm,
         marginTop: 2.5 * PdfPageFormat.mm,
-        marginBottom: 2.5 * PdfPageFormat.mm,
+        marginBottom: 2.5 * PdfPageFormat.mm + extra,
       );
     }
     return null;

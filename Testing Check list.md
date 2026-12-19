@@ -125,3 +125,7 @@ POS 9340e3a / API 2265510. API sync 76 PASS, POS session/recovery 15 PASS. Andro
 - DEV cash/media 18 and sync 63 passed. Device evidence below is TST only. Employee cash grants and revocation covered in fixtures. Manual in/out share one permission.
 - TST tablet offline BC0008 INR 25 queued, Wi-Fi restored, no manual refresh. Windows, Android phone and both emulators showed INR 215 / 10 bills. Both emulator graphs 6e2d3476cb0e, one POSTED copy each, pending/unresolved 0 and holds cleared.
 - Tablet required OS reboot after system ANRs. Final offline DNS failure recovered. Live employee grant/revoke and visibility change require primary Owner #1 and employee fixture. Separate branch, mixed versions and direct hosting ledger proof still open. No promotion.
+
+### Thermal receipt feed | Dev_v02 | automated checks
+- Printer Setup 0–12 extra lines, device storage, legacy defaults, ESC/POS cut and manual tear, thermal PDF and color layout checks. Print engine and final features suites 62/62 passed. Changed files analyzed cleanly.
+- Physical feed/cut pending. Cash to UPI test passed with a sqflite null argument warning. No production promotion.

@@ -290,6 +290,7 @@ class ThermalMarginConfig {
     this.leftMm80 = 2.5,
     this.rightMm80 = 2.5,
     this.textScale = 1.0,
+    this.feedLines,
   });
 
   static const double minMarginMm = 0.0;
@@ -303,6 +304,13 @@ class ThermalMarginConfig {
   final double leftMm80;
   final double rightMm80;
   final double textScale;
+  // Null preserves the original feed for each transport until calibrated.
+  final int? feedLines;
+  static const maxFeedLines = 12;
+
+  static int? boundedFeed(Object? value) => value is num && value.isFinite
+      ? value.round().clamp(0, maxFeedLines)
+      : null;
 
   static double _clamp58(num? v, double fallback) =>
       v == null || !v.isFinite ? fallback : v.toDouble().clamp(minMarginMm, maxMarginMm58);
@@ -321,6 +329,7 @@ class ThermalMarginConfig {
       leftMm80: _clamp80(raw['left_mm_80'] as num?, 2.5),
       rightMm80: _clamp80(raw['right_mm_80'] as num?, 2.5),
       textScale: _clampScale(raw['text_scale'] as num?, 1.0),
+      feedLines: boundedFeed(raw['feed_lines']),
     );
   }
 
@@ -330,6 +339,7 @@ class ThermalMarginConfig {
         'left_mm_80': double.parse(leftMm80.toStringAsFixed(1)),
         'right_mm_80': double.parse(rightMm80.toStringAsFixed(1)),
         'text_scale': double.parse(textScale.toStringAsFixed(2)),
+        if (feedLines != null) 'feed_lines': boundedFeed(feedLines),
       };
 
   ThermalMarginConfig copyWith({
@@ -338,6 +348,8 @@ class ThermalMarginConfig {
     double? leftMm80,
     double? rightMm80,
     double? textScale,
+    int? feedLines,
+    bool resetFeed = false,
   }) =>
       ThermalMarginConfig(
         leftMm58: _clamp58(leftMm58, this.leftMm58),
@@ -345,6 +357,7 @@ class ThermalMarginConfig {
         leftMm80: _clamp80(leftMm80, this.leftMm80),
         rightMm80: _clamp80(rightMm80, this.rightMm80),
         textScale: _clampScale(textScale, this.textScale),
+        feedLines: resetFeed ? null : boundedFeed(feedLines ?? this.feedLines),
       );
 }
 
