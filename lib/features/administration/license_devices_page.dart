@@ -48,6 +48,79 @@ class _LicenseDevicesPageState extends State<LicenseDevicesPage> {
           controller: widget.controller,
         );
 
+  Future<void> _editModules(int id, String label) async {
+    const path = '/api/v1/devices/owner/module-visibility';
+    final client = widget.api;
+    if (client == null) return;
+    final query = {'device_id': id.toString()};
+    try {
+      final data = await client.authenticatedJson(
+        'GET', path, query: query, operation: 'Load device menu',
+      );
+      final modules = Map<String, String>.from(data['modules'] as Map);
+      final hidden = (data['hidden'] as List).cast<String>().toSet();
+      if (!mounted) return;
+      final save = await showDialog<bool>(
+        context: context,
+        builder: (dialog) => StatefulBuilder(
+          builder: (context, update) => AlertDialog(
+            title: Text('Modules · $label'),
+            content: SizedBox(
+              width: 380,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Text(
+                      'Show these modules on this device after System Sync. '
+                      'Existing permissions still apply. Hiding a module does not stop sync.',
+                    ),
+                    for (final item in modules.entries)
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(item.value),
+                        value: !hidden.contains(item.key),
+                        onChanged: (visible) => update(() {
+                          if (visible) {
+                            hidden.remove(item.key);
+                          } else {
+                            hidden.add(item.key);
+                          }
+                        }),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialog, false),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(dialog, true),
+                child: const Text('Save'),
+              ),
+            ],
+          ),
+        ),
+      );
+      if (!mounted || save != true) return;
+      await client.authenticatedJson(
+        'POST', path, query: query,
+        body: {'version': data['version'], 'hidden': hidden.toList()},
+        operation: 'Save device menu',
+      );
+      if (mounted) {
+        setState(() => _message = '$label menu saved. Run System Sync on that device to apply now.');
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() => _message = 'Could not confirm device menu. Check access and connection, then reopen it.');
+      }
+    }
+  }
+
   Future<void> _showOneTimeKeyDialog({
     required String title,
     required String keyLabel,
@@ -1055,9 +1128,27 @@ class _LicenseDevicesPageState extends State<LicenseDevicesPage> {
                         color: isSelf ? accent : theme.colorScheme.onSurfaceVariant,
                       ),
                     ),
-                    title: Text(
-                      '${d['device_label'] ?? 'Device #$dId'}'
-                      '${isSelf ? ' (This Device)' : ''}',
+                    title: Wrap(
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Text(
+                          '${d['device_label'] ?? 'Device #$dId'}'
+                          '${isSelf ? ' (This Device)' : ''}',
+                        ),
+                        if (dId != null && widget.api != null && actor.isOwnerDevice &&
+                            policy.canUse(
+                              AdminFunctionKeys.accessSecurityFunctionPermissionPolicy,
+                              write: true,
+                              requireOwnerDevice: true,
+                            ))
+                          TextButton.icon(
+                            icon: const Icon(Icons.view_module_outlined),
+                            label: const Text('Modules'),
+                            onPressed: () => _editModules(
+                              dId, d['device_label']?.toString() ?? 'Device',
+                            ),
+                          ),
+                      ],
                     ),
                     subtitle: Text(
                       showMapping

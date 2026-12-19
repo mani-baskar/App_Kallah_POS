@@ -2060,31 +2060,38 @@ void main() {
     },
   );
 
-  test('TLS version alert retries once with identical signed bytes and no redirects', () async {
+  test('TLS version alert retries bounded bursts with identical signed bytes and no redirects', () async {
     final session = ActivationSession(
       username: 'fixture', licenseKey: 'fixture', deviceKey: 'fixture',
       databaseKey: 'fixture', tenantUid: 'test-tenant', branchUid: 'test-branch',
       deviceUid: '42', accessToken: 'fixture',
       expiresAt: DateTime.now().add(const Duration(days: 1)),
     );
-    for (final failure in ['transient', 'persistent', 'certificate']) {
+    for (final failure in ['transient', 'burst', 'persistent', 'certificate', 'timeout']) {
       final sent = <http.Request>[];
       final transport = BackendTransport(client: MockClient((request) async {
         sent.add(request);
         if (failure == 'certificate') throw HandshakeException('CERTIFICATE_VERIFY_FAILED');
-        if (sent.length == 1 || failure == 'persistent') {
+        if (failure == 'timeout') throw TimeoutException('unknown delivery');
+        if (sent.length == 1 || failure == 'persistent' || (failure == 'burst' && sent.length == 2)) {
           throw HandshakeException('TLSV1_ALERT_PROTOCOL_VERSION');
         }
         return http.Response('{"success":true,"data":{"ok":true}}', 200);
       }));
       final result = transport.exchange(session, 'POST', '/api/v1/sync/v2/push',
           payload: {'id': 'same-operation'}, proof: (_, _, _) async => {'X-Proof': 'proof'});
-      if (failure == 'transient') {
+      if (failure == 'transient' || failure == 'burst') {
         expect((await result)['ok'], true);
+      } else if (failure == 'timeout') {
+        await expectLater(result, throwsA(isA<TimeoutException>()));
       } else {
         await expectLater(result, throwsA(isA<HandshakeException>()));
       }
-      expect(sent.length, failure == 'certificate' ? 1 : 2);
+      expect(sent.length, switch (failure) {
+        'certificate' || 'timeout' => 1,
+        'transient' => 2,
+        _ => 3,
+      });
       expect(sent.last.url, sent.first.url);
       expect(sent.last.bodyBytes, sent.first.bodyBytes);
       expect(sent.last.headers['X-Proof'], 'proof');
