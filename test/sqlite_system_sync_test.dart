@@ -2640,11 +2640,17 @@ void main() {
       'modules':_modules,'features':[],'branch_devices':_devices,'branch_users':_users,
       'plan_limits':{'items':-1},
     };
+    var catalogReads = 0;
     final worker=SystemSyncEngine(database:db,initialSession:session,sessionProvider:()async=>session,
       provider:AppDataProvider()..bindDatabase(db),onState:(_,_) {},onCatalogChanged:() async {},
       onSessionRejected:() {},platformOverride:TargetPlatform.windows,
       installedVersionOverride:'1.0',installedBuildNumberOverride:3,
-      client:MockClient((_) async=>http.Response(jsonEncode({'success':true,'data':data}),200)));
+      client:MockClient((request) async {
+        if (request.url.path.endsWith('/devices/system-sync') && ++catalogReads == 2) {
+          throw const HandshakeException('TLSV1_ALERT_PROTOCOL_VERSION');
+        }
+        return http.Response(jsonEncode({'success':true,'data':data}),200);
+      }));
     addTearDown(worker.dispose);
     worker.activate();
     expect(await worker.syncNow(),isFalse);
@@ -2652,6 +2658,8 @@ void main() {
     expect(await db.hasSystemCatalog(),isFalse);
     data['plan_limits']={'items':10};
     expect(await worker.syncNow(),isTrue);
+    expect(catalogReads, 3);
+    expect(worker.lastFailure, isNull);
     expect(await db.hasSystemRoster(),isTrue);
     expect(await db.hasSystemCatalog(),isTrue);
     expect(await db.pendingPush(),isEmpty);

@@ -569,7 +569,7 @@ class ControllingEngine {
         _retry?.cancel();
         _retry = null;
         _catchUp();
-      } else if ((_retry?.isActive == true || _businessRetries.isNotEmpty) && _cycle == null) {
+      } else if ((_retry?.isActive == true || _businessRetries.keys.any((key) => key != 'control')) && _cycle == null) {
         // Internet recovery does not always change the LAN address. A public
         // health response only nudges authenticated negotiation; it grants no
         // business access and never acknowledges pending records.
@@ -614,13 +614,14 @@ class ControllingEngine {
   }
 
   void _catchUp() {
+    final retryControl = _businessRetries.containsKey('control');
     _clearBusinessRetries();
     request({
       SyncChannel.health,
       SyncChannel.commands,
       SyncChannel.outbox,
       SyncChannel.page,
-      if (_system.due || infrastructure.readiness != ApiReadiness.ready)
+      if (retryControl || _system.due || infrastructure.readiness != ApiReadiness.ready)
         SyncChannel.system,
       SyncChannel.recovery,
     });
@@ -1012,10 +1013,22 @@ class ControllingEngine {
             _businessHolds['control'] =
                 _system.lastFailure ?? 'system_sync_unavailable';
             infrastructure.lastHold = _businessHolds['control'];
+            // A healthy outbox can coexist with a failed catalog read.
+            // Retry only the control channel, never a denied session or certificate.
+            if (const {'network_unavailable', 'network_timeout', 'tls_protocol_alert'}
+                .contains(_system.lastFailure)) {
+              _businessRetries.putIfAbsent('control', () {
+                return Timer(infrastructure.retryDelay(), () {
+                  _businessRetries.remove('control');
+                  if (active()) request({SyncChannel.system});
+                });
+              });
+            }
             // Continue to authenticated capability negotiation below. If the
             // session/license was actually revoked, that endpoint will fail
             // closed and Business Sync will remain held.
           } else {
+            _businessRetries.remove('control')?.cancel();
             _businessHolds.remove('control');
           }
         }
