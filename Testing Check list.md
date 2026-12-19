@@ -111,3 +111,5 @@ POS 9340e3a / API 2265510. API sync 76 PASS, POS session/recovery 15 PASS. Andro
 - Phone 5554 offline B0018 INR 25 pending 1, reboot + unlock, initial job bind timeout then automatic recovery without opening POS. Tablet 5556 and Windows received once. Three graphs dd1c70b32824.
 - Tablet C0015 INR 25 reached phone and hidden Windows once. Three graphs 5fb8955a95c2, 57 to 59 bills. Transient tablet hold cleared automatically. All queues zero. Tray reopen same PID. Phone data restored.
 - WAITING: confirm hosting b85a0de, live simultaneous offline same-bill edits. Full promotion gate remains open.
+
+- UPDATE-TLS-20261219 Dev_v02 | sqlite_system_sync_test 55 PASS. Update API and storage GET retry transient TLS handshakes twice. Persistent handshake failures block installation. Android, Windows and notice tests use simulated responses. Live R2 upgrade pending.

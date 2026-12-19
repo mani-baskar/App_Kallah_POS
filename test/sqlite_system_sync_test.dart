@@ -3280,11 +3280,17 @@ void main() {
     var downloadedBytes = fakeApkBytes;
     var reportedHash = fakeSha256;
     var failInstaller = false;
+    var apiFailures = 0, storageFailures = 0;
+    const issuer = 'CERTIFICATE_VERIFY_FAILED: unable to get local issuer certificate';
     String? installedApkPath;
     String? installedSha256;
 
     final mockClient = MockClient((request) async {
       if (request.url.path == '/api/v1/app-updates/latest') {
+        if (apiFailures > 0) {
+          apiFailures--;
+          throw const HandshakeException(issuer);
+        }
         return http.Response(
           jsonEncode({
             'success': true,
@@ -3308,6 +3314,11 @@ void main() {
         );
       }
       if (request.url.host == 'r2.example.invalid') {
+        expect(request.headers.containsKey('authorization'), isFalse);
+        if (storageFailures > 0) {
+          storageFailures--;
+          throw const HandshakeException('TLSV1_ALERT_PROTOCOL_VERSION');
+        }
         downloadCount++;
         return http.Response.bytes(
           downloadedBytes,
@@ -3385,7 +3396,23 @@ void main() {
       expect(notice.isR2Update, isTrue);
       expect(notice.title, contains('v1.0'));
 
+      apiFailures = 4;
+      expect(await worker.installUpdate(notice), isFalse);
+      expect(apiFailures, 1);
+      expect(worker.updateError, contains('Update API: certificate'));
+      expect(downloadCount, 0);
+      expect(installCount, 0);
+      apiFailures = 0;
+      storageFailures = 4;
+      expect(await worker.installUpdate(notice), isFalse);
+      expect(storageFailures, 1);
+      expect(worker.updateError, contains('Installer download: secure'));
+      expect(installCount, 0);
+      apiFailures = 1;
+      storageFailures = 1;
       final updateTriggered = await worker.installUpdate(notice);
+      expect(apiFailures, 0);
+      expect(storageFailures, 0);
       expect(updateTriggered, isTrue);
       expect(installedSha256, fakeSha256);
       expect(installedApkPath, isNotNull);
