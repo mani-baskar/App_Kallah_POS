@@ -106,3 +106,8 @@ POS 165 and API 111 local tests PASS. Owner approved source promotion with DEV l
 - During testing BF0003 offline + BC0005 online, BC0006 offline, Windows BD0002. Final build BC0007 INR 5 offline -> automatic retry -> both emulators 21 bills, matched POSTED line/payment digest 4e7733e85536, one copy each. Windows today INR 90 / 5 bills. Final two emulator queues 0 pending, 0 unresolved, hold cleared.
 - Earlier POS run 417/419. Print matrix split per font pair, passed rerun. Final media 11/11. Employee salary payout blocked by supervisor check, original cash test still expects allow. Owner decision required.
 - Final Android sample no TLS alert, media DNS/connection/timeouts observed. Earlier startup ANRs under memory pressure. Physical Android installed, locked, refresh notification only. Manager menu checks and synthetic scope tests only. Owner menu change, mixed versions, live role/isolation, full four-device writes, hosting ledger proof and final full suite pending. No promotion.
+
+### 2026-12-19 | Tst_v02 12e7e3c | Partial live QA
+- TST final full suite 448/448 passed. Local TST build 1.5.3+29 uses pre-existing version override. Employee cash grants and revocation covered in fixtures. Manual in/out share one permission.
+- TST tablet offline BC0008 INR 25 queued, Wi-Fi restored, no manual refresh. Windows, Android phone and both emulators showed INR 215 / 10 bills. Both emulator graphs 6e2d3476cb0e, one POSTED copy each, pending/unresolved 0 and holds cleared.
+- Tablet required OS reboot after system ANRs. Final offline DNS failure recovered. Live employee grant/revoke and visibility change require primary Owner #1 and employee fixture. Separate branch, mixed versions and direct hosting ledger proof still open. No promotion.
