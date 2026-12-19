@@ -349,12 +349,13 @@ void main() {
     );
   });
 
-  test('Media manifest retries a TLS version alert on a fresh client only', () async {
+  test('Media manifest reconnects for protocol alerts and dropped reads, never for certificate errors', () async {
     final dir = await Directory.systemTemp.createTemp('kallah_media_tls_');
     addTearDown(() => dir.delete(recursive: true));
     final engine = ImageProcessEngine(documentsDirectory: () async => dir);
     Future<ActivationSession> provider() async => _fakeSession('font-device');
-    for (final certificate in [false, true]) {
+    for (final failure in ['protocol', 'certificate', 'socket']) {
+      final certificate = failure == 'certificate';
       var clients = 0;
       final requests = <http.Request>[];
       final sync = MediaSyncService(
@@ -366,13 +367,16 @@ void main() {
             requests.add(request);
             if (certificate) throw const HandshakeException('CERTIFICATE_VERIFY_FAILED');
             if (index == 0) throw const HandshakeException('TLSV1_ALERT_PROTOCOL_VERSION');
+            if (failure == 'socket' && index == 1) {
+              throw const SocketException('HTTP connection timed out');
+            }
             return http.Response('{"ok":true,"data":{"entries":[]}}', 200);
           });
         },
       )..attachSessionProvider(provider);
       final result = await sync.syncNow();
       sync.detachSessionProvider(provider);
-      expect(clients, certificate ? 1 : 2);
+      expect(clients, certificate ? 1 : (failure == 'socket' ? 3 : 2));
       expect(requests.length, clients);
       expect(requests.first.url.path, endsWith('/media/manifest'));
       expect(requests.last.url, requests.first.url);
