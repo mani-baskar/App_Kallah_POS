@@ -131,7 +131,7 @@ class BackendTransport {
         ? const Duration(seconds: 30)
         : const Duration(seconds: 12);
     final effectiveMaxBytes = isSnapshot ? 16 * 1024 * 1024 : maxBytes;
-    final response = await _client.send(request).timeout(timeout);
+    final response = await AppEnvironment.sendSyncRequest(_client, request).timeout(timeout);
     final received = <int>[];
     final elapsed = Stopwatch()..start();
     await for (final chunk in response.stream.timeout(timeout)) {
@@ -239,7 +239,7 @@ class InfrastructureEngine {
   }
 
   Duration retryDelay() {
-    final seconds = min(300, 5 * (1 << min(_failures, 6)));
+    final seconds = min(48, 5 * (1 << min(_failures, 6)));
     _failures = min(6, _failures + 1);
     return Duration(seconds: seconds + _random.nextInt(seconds ~/ 4 + 1));
   }

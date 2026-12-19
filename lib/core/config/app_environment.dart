@@ -275,16 +275,42 @@ abstract final class AppEnvironment {
     return transport.replace(path: '$prefix${relative.path}', queryParameters: query);
   }
 
+  /// Retry a transient TLS version alert once, before HTTP delivery only.
+  /// Preserve the exact signed bytes, origin and certificate checks.
+  static Future<http.StreamedResponse> sendSyncRequest(
+    http.Client client,
+    http.Request request,
+  ) async {
+    try {
+      return await client.send(request);
+    } on HandshakeException catch (error) {
+      if (request.url.scheme != 'https' ||
+          request.followRedirects ||
+          !error.toString().contains('TLSV1_ALERT_PROTOCOL_VERSION')) {
+        rethrow;
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 350));
+      final retry = http.Request(request.method, request.url)
+        ..followRedirects = false
+        ..headers.addAll(request.headers)
+        ..bodyBytes = request.bodyBytes;
+      return client.send(retry);
+    }
+  }
+
   static Future<http.Response> send(
     http.Client client,
     String method,
     Uri uri, {
     required Map<String, String> headers,
     String? body,
+    bool syncRequest = false,
   }) async {
     final request = http.Request(method, uri)..followRedirects = false;
     request.headers.addAll(headers);
     if (body != null) request.body = body;
-    return http.Response.fromStream(await client.send(request));
+    return http.Response.fromStream(
+      await (syncRequest ? sendSyncRequest(client, request) : client.send(request)),
+    );
   }
 }

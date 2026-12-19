@@ -587,6 +587,13 @@ class _KallahAppState extends State<KallahApp>
               // An interrupted prompt must fail closed instead of retrying later.
               persistAcrossBackgrounding: false,
             );
+    } on LocalAuthException catch (error) {
+      // local_auth_windows maps Windows Hello NotConfiguredForUser to
+      // noBiometricsEnrolled. Keep cancellation, policy and device errors locked.
+      // Dashboard role and plan access remain enforced by DashboardPage.
+      authenticated = !kIsWeb &&
+          defaultTargetPlatform == TargetPlatform.windows &&
+          error.code == LocalAuthExceptionCode.noBiometricsEnrolled;
     } catch (_) {
       authenticated = false;
     }
@@ -817,7 +824,9 @@ class _KallahAppState extends State<KallahApp>
     _controller = worker;
     worker.selectPage(_selectedId);
     final state = WidgetsBinding.instance.lifecycleState;
-    if (state == null || state == AppLifecycleState.resumed) worker.resume();
+    if (state == null || KallahApp.keepsSyncRunning(state, defaultTargetPlatform)) {
+      worker.resume();
+    }
   }
 
   void _showPendingNativeDrawer() {

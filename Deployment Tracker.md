@@ -157,3 +157,6 @@ Owner cPanel output confirms Test_v01@4b30f2311797c346ee59060bd7bf7a0eda207271 d
 ### PROM-20261218-SYNC-TST
 
 Dev_v01@81ef51b to Tst_v01 base cce061a target SELF:PROM-20261218-SYNC-TST. Owner confirmed DEV deployment and three-device tests. Sync-only promotion. Recover peer edits and duplicate voids with API Test_v01 c4f56ad. Add reconnect and minimized Windows retry. Adapt test to branch-scoped SQLite without DEV filter helpers. 61 SQLite and billing tests plus Windows lifecycle passed. Android and Windows debug builds passed with existing local version override. TST hosting and live acceptance pending. No schema or release change.
+
+### PROM-V02-POS-20261219
+Dev_v02@ecc6459768424bc5308e2f4c59b3e17c3ffc01a4 -> Tst_v02 base Tst_v01@4204b0e774d2965a51f6304a682578ea88ab1e08 SELF:PROM-V02-POS-20261219. Bill reconciliation, conflict guards, Android jobs, Windows tray, sales filters and v02 build tools. TST 1.5.1+27 retained. 165 tests PASS. Owner approved Git migration. Live acceptance pending. Rollback by reviewed revert of this promotion.

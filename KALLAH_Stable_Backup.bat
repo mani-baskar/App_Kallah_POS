@@ -9,7 +9,7 @@ pause
 exit /b %RC%
 # POWERSHELL BODY
 $ErrorActionPreference = 'Stop'
-$POS = 'D:\My Project\Flutter\App_Kallah_POS'
+$POS = Split-Path -Parent $env:KALLAH_BACKUP_SELF
 $ADMIN = 'D:\My Project\Flutter\App_Kallah\App_Kallah_Admin'
 $API = 'D:\My Project\WebApp\api.kallah.in'
 $BASE = 'D:\My Project\Flutter\App_Kallah_POS_Stable Release'
@@ -27,11 +27,11 @@ $Report.Add('Source snapshot only; stability must be confirmed by testing.')
 $Report.Add('PRIVATE: contains environment secrets and TLS keys. Do not upload or share.')
 
 $Repos = @(
-    @{Name='POS'; Source=$POS; Relative='pos'; Branch='v1.0.1'; Kind='flutter'},
+    @{Name='POS'; Source=$POS; Relative='pos'; Branch='Tst_v02'; Kind='flutter'},
     @{Name='Admin'; Source=$ADMIN; Relative='admin'; Branch='Dev_v01'; Kind='flutter'},
     @{Name='API Hosting root'; Source=$API; Relative='api'; Branch='Hosting_v01'; Kind='root'},
-    @{Name='API DEV'; Source=(Join-Path $API 'dev'); Relative='api\dev'; Branch='Dev_v01'; Kind='api'},
-    @{Name='API TST'; Source=(Join-Path $API 'tst'); Relative='api\tst'; Branch='Test_v01'; Kind='api'},
+    @{Name='API DEV'; Source=(Join-Path $API 'dev'); Relative='api\dev'; Branch='Dev_v02'; Kind='api'},
+    @{Name='API TST'; Source=(Join-Path $API 'tst'); Relative='api\tst'; Branch='Tst_v02'; Kind='api'},
     @{Name='API PRD'; Source=(Join-Path $API 'prd'); Relative='api\prd'; Branch='prd_v01'; Kind='api'}
 )
 

@@ -974,6 +974,42 @@ void main() {
       (await salesService.customerPrices(customerId))[itemId]?.pricePaise,
       17000,
     );
+    // Filter reads reuse local posted data and never include another branch,
+    // drafts, deleted headers, or tombstoned lines. They also work for employees.
+    final beforeFilters = await salesService.loadSalesFilterRows();
+    expect(beforeFilters, isNotEmpty);
+    expect(beforeFilters.where((r) => r['customer_id'] == customerId), isNotEmpty);
+    final testStamp = DateTime.now().millisecondsSinceEpoch;
+    final excludedIds = <int>[];
+    for (final extra in [
+      (999, 'POSTED', null),
+      (branch, 'DRAFT', null),
+      (branch, 'POSTED', testStamp),
+    ]) {
+      excludedIds.add(await raw.insert('pos_sales', {
+        'sale_uid': 'filter-excluded-${excludedIds.length}',
+        'sale_no': 'FILTER-EXCLUDED-${excludedIds.length}',
+        'branch_id': extra.$1, 'status': extra.$2,
+        'total_paise': 77700, 'sub_total_paise': 77700,
+        'created_at_ms': testStamp, 'posted_at_ms': testStamp,
+        'deleted_at_ms': extra.$3,
+      }));
+    }
+    final filteredRows = await salesService.loadSalesFilterRows();
+    expect(filteredRows, hasLength(beforeFilters.length));
+    expect(filteredRows.any((r) => excludedIds.contains(r['sale_id'])), isFalse);
+    final filteredHistory = await salesService.queryOverviewAnalytics(
+      customerIds: {customerId}, itemIds: {itemId},
+    );
+    expect(filteredHistory.matchingBills, isNotEmpty);
+    expect(filteredHistory.matchingBills.every((r) => r['customer_id'] == customerId), isTrue);
+    expect(filteredHistory.matchingBills.first, contains('customer_address_json'));
+    final walkIns = await salesService.queryOverviewAnalytics(customerIds: {0});
+    expect(walkIns.matchingBills, isNotEmpty);
+    expect(walkIns.matchingBills.every((r) => r['customer_id'] == null), isTrue);
+    expect((await salesService.billHeader(creditSaleId))['customer_id'], customerId);
+    await expectLater(salesService.billHeader(excludedIds.first), throwsStateError);
+
     Future<List<dynamic>> lastGraph(int saleId) async {
       final row = (await raw.rawQuery(
         'SELECT c.command_body FROM syn_replica_commands c JOIN pos_sales s '
@@ -1035,13 +1071,37 @@ void main() {
     final replacement = peerRows(await lastGraph(edited));
     await peerApply(first, 1);
     final peerId = (await raw.query('pos_sales', where: "sale_uid='peer-bill'")).single['sale_id'] as int;
-    expect(((await raw.query('pos_sales', where: 'branch_id=? AND sale_id=?', whereArgs: [branch, peerId])).single)['total_paise'], 16000);
+    expect((await salesService.billHeader(peerId))['total_paise'], 16000);
     final incomplete = replacement.where((e) => e['deleted'] != true).toList();
     await expectLater(peerApply(incomplete, 2), throwsA(isA<ReplicaHold>()));
-    expect(((await raw.query('pos_sales', where: 'branch_id=? AND sale_id=?', whereArgs: [branch, peerId])).single)['total_paise'], 16000);
+    expect((await salesService.billHeader(peerId))['total_paise'], 16000);
     await peerApply(replacement, 2);
-    expect(((await raw.query('pos_sales', where: 'branch_id=? AND sale_id=?', whereArgs: [branch, peerId])).single)['customer_id'], isNull);
-    expect(((await raw.query('pos_sales', where: 'branch_id=? AND sale_id=?', whereArgs: [branch, peerId])).single)['total_paise'], 20000);
+    final removed = replacement.firstWhere((e) =>
+        e['table'] == 'pos_sale_lines' && e['deleted'] == true);
+    final stamp = removed['row']['deleted_at_ms'] as int;
+    Future<int> retiredStamp() async => (await raw.query('pos_sale_lines',
+        where: 'sale_line_uid=?', whereArgs: [removed['uid_val']])).single['deleted_at_ms'] as int;
+    expect(await retiredStamp(), stamp);
+    await raw.transaction((txn) async {
+      await txn.insert('syn_queue', {
+        'event_uid': 'repair-check', 'direction': 'PULL',
+        'table_name': 'syn_replica_identity', 'record_uid': 'peer-bill',
+        'changes_json': '{}', 'device_uid': '42', 'branch_uid': 'branch-sales',
+        'created_at': 1, 'status': 'APPLYING',
+      });
+      await txn.update('pos_sale_lines', {'deleted_at_ms': stamp + 10000},
+          where: 'sale_line_uid=?', whereArgs: [removed['uid_val']]);
+      final graph = {'canonical_graph': {'rows': replacement}};
+      Future<bool> restore(int b) => ModuleDomainAdapter.restoreRetirementTimes(
+          txn, b, 'peer-bill', graph);
+      expect(await restore(branch + 1), false);
+      expect(await restore(branch), true);
+      expect(await restore(branch), false);
+      await txn.delete('syn_queue', where: "event_uid='repair-check'");
+    });
+    expect(await retiredStamp(), stamp);
+    expect((await salesService.billHeader(peerId))['customer_id'], isNull);
+    expect((await salesService.billHeader(peerId))['total_paise'], 20000);
     expect(await salesService.billLines(peerId), hasLength(1));
 
     // A discarded local edit used a different UID for the same financial fact.

@@ -4,9 +4,23 @@
 
 #include "flutter_window.h"
 #include "utils.h"
+#include "sync_tray.h"
 
 int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
                       _In_ wchar_t *command_line, _In_ int show_command) {
+  // A second launch restores this environment's window, including tray mode.
+  HANDLE instance_lock = CreateMutexW(nullptr, FALSE, L"Local\\" KALLAH_PRODUCT_NAME L".SyncOwner");
+  if (instance_lock && GetLastError() == ERROR_ALREADY_EXISTS) {
+    HWND window = FindWindowW(L"FLUTTER_RUNNER_WIN32_WINDOW", L"" KALLAH_PRODUCT_NAME);
+    if (window) {
+      DWORD pid = 0;
+      GetWindowThreadProcessId(window, &pid);
+      if (pid) AllowSetForegroundWindow(pid);
+      PostMessageW(window, SyncTray::kRestore, 0, 0);
+    }
+    CloseHandle(instance_lock);
+    return EXIT_SUCCESS;
+  }
   // Attach to console when present (e.g., 'flutter run') or create a
   // new console when running with a debugger.
   if (!::AttachConsole(ATTACH_PARENT_PROCESS) && ::IsDebuggerPresent()) {
@@ -38,6 +52,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
     ::DispatchMessage(&msg);
   }
 
+  if (instance_lock) CloseHandle(instance_lock);
   ::CoUninitialize();
   return EXIT_SUCCESS;
 }

@@ -85,3 +85,6 @@ Owner cPanel output confirms Test_v01@4b30f2311797c346ee59060bd7bf7a0eda207271 d
 ### PROM-20261218-SYNC-TST
 
 Dev_v01@81ef51b to Tst_v01 base cce061a target SELF:PROM-20261218-SYNC-TST. Owner confirmed DEV deployment and three-device tests. Sync-only promotion. Recover peer edits and duplicate voids with API Test_v01 c4f56ad. Add reconnect and minimized Windows retry. Adapt test to branch-scoped SQLite without DEV filter helpers. 61 SQLite and billing tests plus Windows lifecycle passed. Android and Windows debug builds passed with existing local version override. TST hosting and live acceptance pending. No schema or release change.
+
+### TST-V02-20261219 | source checks only
+POS 165 and API 111 local tests PASS. Owner approved source promotion with DEV live conflict confirmation outstanding. TST hosting, offline reboot, peer billing, concurrent edits and Windows tray acceptance pending. No release approval.

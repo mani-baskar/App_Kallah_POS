@@ -1,4 +1,4 @@
-// DEV-only debugger inspection. Uses the existing vm_service dependency.
+// DEV-only debugger inspection and explicit pause/job scheduling. Uses vm_service.
 // No credentials or VM capability URL are emitted in the report.
 // ignore_for_file: depend_on_referenced_packages
 import 'dart:async';
@@ -11,6 +11,9 @@ Future<void> main(List<String> args) async {
   try {
     await probe(args);
   } catch (error) {
+    if (error is StateError && (error.message == 'PID mismatch' || error.message == 'DEV database/session is not active' || error.message.startsWith('Runtime '))) {
+      stderr.writeln('DEV probe status: ${error.message}');
+    }
     stderr.writeln('DEV probe failed (${error.runtimeType}); verify the current '
       'PID, DEV page and debugger connection. Private diagnostics omitted.');
     exitCode = 2;
@@ -249,6 +252,28 @@ Future<void> probe(List<String> args) async {
       stdout.writeln(jsonEncode(report));
       return;
     }
+    if (args[1] == 'schedule-background') {
+      final workerClass = await clazz('controlling/controlling_engine.dart', 'ControllingEngine');
+      final workers = await rpc('getInstances', {'isolateId': iso, 'objectId': workerClass['id'], 'limit': 10});
+      final matching = <Map<String, dynamic>>[];
+      for (final ref in workers['instances'] as List? ?? []) {
+        final worker = await object((ref as Map)['id'] as String);
+        final infra = await object(field(worker, 'infrastructure')!['id'] as String);
+        final db = await object(field(infra, 'database')!['id'] as String);
+        if (field(db, 'deviceId')?['valueAsString'] == scope['deviceId'] &&
+            field(worker, '_disposed')?['valueAsString'] != 'true') matching.add(worker);
+      }
+      if (matching.length != 1) {
+        stdout.writeln(jsonEncode({'environment': channel, 'background_controller_count': matching.length}));
+        throw StateError('Expected one saved DEV sync controller');
+      }
+      await rpc('invoke', {'isolateId': iso, 'targetId': matching.single['id'],
+        'selector': 'pause', 'argumentIds': <String>[], 'disableBreakpoints': true});
+      report['background_job_schedule_requested'] = true;
+      report['foreground_controller_paused'] = true;
+      stdout.writeln(jsonEncode(report));
+      return;
+    }
     if (args[1] == 'refresh') {
       final workerClass = await clazz('controlling/controlling_engine.dart', 'ControllingEngine');
       final workers = await rpc('getInstances', {'isolateId': iso, 'objectId': workerClass['id'], 'limit': 10});
@@ -360,7 +385,7 @@ Future<void> probe(List<String> args) async {
       report['sales_service_count'] = found['totalCount'];
       report['sales_class_methods'] = (sales['functions'] as List? ?? []).cast<Map>().map((x) => x['name']).toList();
     } else {
-      throw ArgumentError('Supported actions: identity, sync, refresh, sales, graph, ledger, outbox, open-sales, tree, services');
+      throw ArgumentError('Supported actions: identity, sync, refresh, schedule-background, sales, graph, ledger, outbox, open-sales, tree, services');
     }
     stdout.writeln(jsonEncode(report));
   } finally {

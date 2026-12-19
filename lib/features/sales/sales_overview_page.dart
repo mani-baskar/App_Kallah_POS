@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../ui_kit/ui_kit.dart';
+import 'sales_filter.dart';
 import 'sales_service.dart';
 
 class SalesOverviewPage extends StatefulWidget {
@@ -39,65 +40,6 @@ class _SalesOverviewPageState extends State<SalesOverviewPage> {
     if (!identical(oldWidget.snapshot, widget.snapshot)) {
       _reloadAnalytics();
     }
-  }
-
-  List<AnalyticsFilterGroup> _buildFilterGroups() {
-    final productOptions = <AnalyticsFilterOption>[
-      for (final p in widget.snapshot.products)
-        AnalyticsFilterOption(
-          id: '${SalesService.integer(p['item_id'])}',
-          label: '${p['item_name'] ?? ''}'.trim(),
-          subtitle: '${p['category_name'] ?? p['unit_code'] ?? ''}'.trim(),
-        ),
-    ]..sort((a, b) => a.label.toLowerCase().compareTo(b.label.toLowerCase()));
-
-    final categoryOptions = <AnalyticsFilterOption>[
-      for (final c in widget.snapshot.categories)
-        AnalyticsFilterOption(
-          id: '${SalesService.integer(c['category_id'])}',
-          label: '${c['name'] ?? ''}'.trim(),
-        ),
-    ]..sort((a, b) => a.label.toLowerCase().compareTo(b.label.toLowerCase()));
-
-    final customerOptions = <AnalyticsFilterOption>[
-      for (final c in widget.snapshot.customers)
-        AnalyticsFilterOption(
-          id: '${SalesService.integer(c['party_id'])}',
-          label: '${c['party_name'] ?? ''}'.trim(),
-          subtitle: '${c['phone'] ?? ''}'.trim(),
-        ),
-    ]..sort((a, b) => a.label.toLowerCase().compareTo(b.label.toLowerCase()));
-
-    return [
-      AnalyticsFilterGroup(
-        key: 'product',
-        label: 'Products',
-        icon: Icons.inventory_2_outlined,
-        options: productOptions,
-      ),
-      AnalyticsFilterGroup(
-        key: 'category',
-        label: 'Categories',
-        icon: Icons.category_outlined,
-        options: categoryOptions,
-      ),
-      AnalyticsFilterGroup(
-        key: 'customer',
-        label: 'Customers',
-        icon: Icons.person_outline,
-        options: customerOptions,
-      ),
-      const AnalyticsFilterGroup(
-        key: 'payment',
-        label: 'Payment Mode',
-        icon: Icons.payments_outlined,
-        options: [
-          AnalyticsFilterOption(id: 'CASH', label: 'Cash'),
-          AnalyticsFilterOption(id: 'UPI', label: 'UPI'),
-          AnalyticsFilterOption(id: 'CREDIT', label: 'Credit'),
-        ],
-      ),
-    ];
   }
 
   Future<void> _reloadAnalytics() async {
@@ -144,9 +86,9 @@ class _SalesOverviewPageState extends State<SalesOverviewPage> {
   Future<void> _openFilterPage() async {
     final updated = await Navigator.of(context).push<AnalyticsFilterSelection>(
       MaterialPageRoute(
-        builder: (_) => AnalyticsFilterPage(
+        builder: (_) => SalesFilterPage(
+          service: widget.service!,
           title: 'Sales Overview Filters',
-          groups: _buildFilterGroups(),
           initial: _filter,
         ),
       ),
@@ -287,15 +229,10 @@ class _SalesOverviewPageState extends State<SalesOverviewPage> {
               ),
             ),
             const SizedBox(width: 8),
-            FilledButton.tonalIcon(
+            AnalyticsFilterButton(
               key: const ValueKey('sales-overview-filter-btn'),
-              onPressed: _openFilterPage,
-              icon: const Icon(Icons.tune_rounded, size: 18),
-              label: Text(
-                _filter.activeFilterCount > 0
-                    ? 'Filters (${_filter.activeFilterCount})'
-                    : 'Filters',
-              ),
+              selection: _filter,
+              onPressed: widget.service == null ? null : _openFilterPage,
             ),
           ],
         ),

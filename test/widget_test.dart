@@ -25,6 +25,7 @@ import 'package:app_kallah_pos/ui_kit/ui_kit.dart';
 import 'package:app_kallah_pos/menu/menu_drawer.dart';
 import 'package:app_kallah_pos/menu/menu_style.dart';
 import 'package:flutter/material.dart';
+import 'package:local_auth/local_auth.dart';
 import 'package:flutter/foundation.dart' show debugDefaultTargetPlatformOverride, TargetPlatform;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -674,6 +675,31 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
     expect(find.text('KPI & Trends is protected'), findsOneWidget);
   });
+
+  for (final scenario in [
+    (platform: TargetPlatform.windows, code: LocalAuthExceptionCode.noBiometricsEnrolled, allow: true),
+    (platform: TargetPlatform.android, code: LocalAuthExceptionCode.noBiometricsEnrolled, allow: false),
+    (platform: TargetPlatform.windows, code: LocalAuthExceptionCode.unknownError, allow: false),
+    (platform: TargetPlatform.windows, code: LocalAuthExceptionCode.biometricHardwareTemporarilyUnavailable, allow: false),
+  ]) {
+    testWidgets('KPI privacy on ${scenario.platform} with ${scenario.code}', (tester) async {
+      final previous = debugDefaultTargetPlatformOverride;
+      debugDefaultTargetPlatformOverride = scenario.platform;
+      try {
+        await tester.pumpWidget(KallahApp.testing(
+          authenticatePrivacy: () async => throw LocalAuthException(code: scenario.code),
+        ));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Unlock KPI & Trends'));
+        await tester.pumpAndSettle();
+        expect(find.text('KPI & Trends is protected'), scenario.allow ? findsNothing : findsOneWidget);
+        expect(find.text('\u20b96,353.00'), scenario.allow ? findsOneWidget : findsNothing);
+        await tester.pumpWidget(const SizedBox.shrink());
+      } finally {
+        debugDefaultTargetPlatformOverride = previous;
+      }
+    });
+  }
 
   testWidgets('Failed or cancelled dashboard authentication stays hidden',
       (WidgetTester tester) async {

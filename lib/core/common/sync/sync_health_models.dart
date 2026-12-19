@@ -113,7 +113,8 @@ class SyncHealthSnapshot {
   int get totalUnsynced => pendingCount + legacyPendingCount;
   bool get hasAttention => heldCount > 0;
   bool get isAllSynced =>
-      isOnline && totalUnsynced == 0 && heldCount == 0 &&
+      isOnline && !isSyncing && lastSyncedAt != null &&
+      totalUnsynced == 0 && heldCount == 0 && items.isEmpty &&
       (lastHoldMessage?.isNotEmpty != true);
 
   String get headline {

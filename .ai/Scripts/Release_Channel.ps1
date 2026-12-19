@@ -8,10 +8,10 @@ function Get-KallahReleaseChannel {
     $branch = (& $git.Source -C $RepoRoot branch --show-current | Out-String).Trim()
     if ($LASTEXITCODE -ne 0) { throw 'Could not determine the POS Git branch.' }
     $environment = switch -CaseSensitive ($branch) {
-        'Dev_v01' { 'dev' }
-        'Tst_v01' { 'tst' }
+        'Dev_v02' { 'dev' }
+        'Tst_v02' { 'tst' }
         'Prd_v01' { 'prd' }
-        default { throw "Build from Dev_v01, Tst_v01, or Prd_v01 (current: '$branch')." }
+        default { throw "Build from Dev_v02, Tst_v02, or Prd_v01 (current: '$branch')." }
     }
     if ($RequestedEnvironment -and $RequestedEnvironment -ne $environment) {
         throw "$branch can only build and publish the $environment environment."
