@@ -896,7 +896,8 @@ Future<void> _applyOperational(
 
   final now = DateTime.now().toUtc().millisecondsSinceEpoch;
   if (agg['deleted'] == true) {
-    row['deleted_at_ms'] = now;
+    // Replaying an edit must preserve the source retirement time.
+    row['deleted_at_ms'] ??= now;
   }
   if (!isChildLine) {
     row['branch_id'] = branch;

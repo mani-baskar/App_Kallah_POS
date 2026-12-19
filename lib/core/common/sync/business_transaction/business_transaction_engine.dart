@@ -500,7 +500,17 @@ class BusinessTransactionEngine with _Outbox {
           domain: domain,
           aggregate: uid,
         );
-        if (revision is! int || revision <= known) return false;
+        if (revision is! int || revision < known) return false;
+        if (revision == known) {
+          if (domain != 'sales_document' || revision <= 0) return false;
+          final marker = await _beginApply(txn, 'record:$domain', session);
+          final changed = await ModuleDomainAdapter.restoreRetirementTimes(
+            txn, branch, uid, reply['aggregate'],
+          );
+          await txn.delete('syn_queue', where: 'event_uid=?', whereArgs: [marker]);
+          if (!active()) throw const ReplicaHold('sync_paused');
+          return changed;
+        }
         final marker = await _beginApply(txn, 'record:$domain', session);
         await adapter.apply(txn, branch, (
           domain: domain,

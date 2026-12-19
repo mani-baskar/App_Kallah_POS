@@ -88,3 +88,5 @@ POS sync tests 94 PASS including the corrected device-local calibration fixture.
 DEV follow-up. POS 95 and API 2265510 123 local tests passed. Checked startup status, retained stock, edit increments, replay, peer response and rejected incomplete history. Android debug APK rebuilt and installed on the tablet. WAITING for live deployment, tablet retry and peer comparison.
 
 DEV 2265510 deployed per owner output. Tablet POS-C0013-e97737 after retry went from five pending to zero pending and zero review. Intermittent TLS protocol alerts seen. 96 POS tests passed including transient, repeated and certificate failures. Peer verification pending.
+
+DEV tablet to hosting to phone. Tablet 5 pending to 0. Phone BC0013 paid INR 325 on 15/12 showed pos_sale_lines.deleted_at_ms differences before repair and Verified with hosting after the updated APK. Sales suite 10 PASS. Devices tested sequentially. Reverse direction and final tablet APK still pending.

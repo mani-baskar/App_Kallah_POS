@@ -37,6 +37,35 @@ const _graphReferences = <String, (String, String, String)>{
 /// Applies canonical aggregate payloads straight into their physical SQLite
 /// tables idempotently during Device B pull or snapshot recovery.
 abstract final class ModuleDomainAdapter {
+  /// Older clients stamped retired lines at pull time. Only reconcile clocks
+  /// for rows already retired on both sides. Never touch live lines or money.
+  static Future<bool> restoreRetirementTimes(
+    Transaction txn, int branch, String saleUid, Object? aggregate,
+  ) async {
+    if (aggregate is! Map) return false;
+    final graph = aggregate['canonical_graph'];
+    if (graph is! Map || graph['rows'] is! List) return false;
+    final entries = (graph['rows'] as List).whereType<Map>();
+    final roots = entries.where((e) => e['table'] == 'pos_sales');
+    if (roots.length != 1 || roots.single['uid_val'] != saleUid) return false;
+    var changed = 0;
+    for (final e in entries) {
+      if (e['table'] != 'pos_sale_lines' || e['deleted'] != true) continue;
+      final row = e['row'];
+      if (row is! Map || row['sale_uid'] != saleUid ||
+          row['sale_line_uid'] != e['uid_val'] || e['uid_val'] is! String) continue;
+      final stamp = row['deleted_at_ms'];
+      if (stamp is! int || stamp <= 0) continue;
+      changed += await txn.rawUpdate(
+        'UPDATE pos_sale_lines SET deleted_at_ms=? WHERE sale_line_uid=? '
+        'AND deleted_at_ms IS NOT NULL AND deleted_at_ms<>? '
+        'AND sale_id IN (SELECT sale_id FROM pos_sales WHERE branch_id=? AND sale_uid=?)',
+        [stamp, e['uid_val'], stamp, branch, saleUid],
+      );
+    }
+    return changed > 0;
+  }
+
   static const maxGraphRows = 512;
   static const maxGraphBytes = 512 * 1024;
 

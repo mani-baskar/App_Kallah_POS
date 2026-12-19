@@ -1076,6 +1076,30 @@ void main() {
     await expectLater(peerApply(incomplete, 2), throwsA(isA<ReplicaHold>()));
     expect((await salesService.billHeader(peerId))['total_paise'], 16000);
     await peerApply(replacement, 2);
+    final removed = replacement.firstWhere((e) =>
+        e['table'] == 'pos_sale_lines' && e['deleted'] == true);
+    final stamp = removed['row']['deleted_at_ms'] as int;
+    Future<int> retiredStamp() async => (await raw.query('pos_sale_lines',
+        where: 'sale_line_uid=?', whereArgs: [removed['uid_val']])).single['deleted_at_ms'] as int;
+    expect(await retiredStamp(), stamp);
+    await raw.transaction((txn) async {
+      await txn.insert('syn_queue', {
+        'event_uid': 'repair-check', 'direction': 'PULL',
+        'table_name': 'syn_replica_identity', 'record_uid': 'peer-bill',
+        'changes_json': '{}', 'device_uid': '42', 'branch_uid': 'branch-sales',
+        'created_at': 1, 'status': 'APPLYING',
+      });
+      await txn.update('pos_sale_lines', {'deleted_at_ms': stamp + 10000},
+          where: 'sale_line_uid=?', whereArgs: [removed['uid_val']]);
+      final graph = {'canonical_graph': {'rows': replacement}};
+      Future<bool> restore(int b) => ModuleDomainAdapter.restoreRetirementTimes(
+          txn, b, 'peer-bill', graph);
+      expect(await restore(branch + 1), false);
+      expect(await restore(branch), true);
+      expect(await restore(branch), false);
+      await txn.delete('syn_queue', where: "event_uid='repair-check'");
+    });
+    expect(await retiredStamp(), stamp);
     expect((await salesService.billHeader(peerId))['customer_id'], isNull);
     expect((await salesService.billHeader(peerId))['total_paise'], 20000);
     expect(await salesService.billLines(peerId), hasLength(1));

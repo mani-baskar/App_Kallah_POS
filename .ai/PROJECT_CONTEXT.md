@@ -1,3 +1,7 @@
+## 2026-12-19 - Retired sale lines
+
+Keep source deletion times on feed replay. An equal-revision sales check can restore retired timestamps under the existing pull marker when both sides have retired the same line and no local edits are pending. Always recheck against hosting.
+
 ## 2026-12-19 - DEV retry timing
 
 Scheduled command delays are 5, 10, 20, 40 and 60 seconds. Android background jobs and offline devices can take longer. Sync transport and media API calls retry a TLS protocol alert once with unchanged signed bytes. Keep certificate validation and redirect restrictions. Empty queue with an outstanding pull is not confirmation.
