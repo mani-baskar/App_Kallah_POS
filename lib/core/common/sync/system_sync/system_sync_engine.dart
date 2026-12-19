@@ -344,6 +344,7 @@ class SystemSyncEngine {
     _client,
     'GET',
     AppEnvironment.endpoint(AppEnvironment.sessionBase(session), path, query: query),
+    syncRequest: path == _path,
     headers: {
       'Accept': 'application/json',
       'Authorization': 'Bearer ${session.accessToken}',
@@ -960,6 +961,9 @@ class SystemSyncEngine {
     } catch (error) {
       lastFailure = error is ActivationException && error.requiresActivation
           ? 'authentication_required'
+          : error is HandshakeException &&
+              error.toString().contains('TLSV1_ALERT_PROTOCOL_VERSION')
+          ? 'tls_protocol_alert'
           : error is TlsException
           ? 'tls_certificate_or_handshake_failed'
           : error is SocketException || error is http.ClientException
