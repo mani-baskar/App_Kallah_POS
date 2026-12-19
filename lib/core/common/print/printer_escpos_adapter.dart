@@ -137,8 +137,10 @@ abstract final class PrinterEscPosAdapter {
     if (lastInk < 0) return Uint8List(0);
     final rows = (lastInk + 9).clamp(1, scaledHeight).toInt();
     final output = BytesBuilder(copy: false);
-    for (var y = 0; y < rows; y += 128) {
-      final count = (rows - y).clamp(1, 128).toInt();
+    // Keep a 384-dot GS v 0 command under 1 KiB on compact printers.
+    final bandRows = dots <= 384 ? 16 : 128;
+    for (var y = 0; y < rows; y += bandRows) {
+      final count = math.min(rows - y, bandRows);
       output.add([
         0x1d, 0x76, 0x30, 0,
         stride & 255, stride >> 8,
@@ -199,12 +201,14 @@ abstract final class PrinterEscPosAdapter {
     );
     var closedCleanly = false;
     try {
-      const chunkSize = 2048;
+      final compact = profile.layout == PrinterLayout.thermal58;
+      final chunkSize = compact ? 256 : 2048;
       for (var offset = 0; offset < bytes.length; offset += chunkSize) {
         final end = math.min(offset + chunkSize, bytes.length);
         socket.add(Uint8List.sublistView(bytes, offset, end));
         if (end < bytes.length) {
-          await Future<void>.delayed(const Duration(milliseconds: 12));
+          if (compact) await socket.flush().timeout(const Duration(seconds: 5));
+          await Future<void>.delayed(Duration(milliseconds: compact ? 25 : 12));
         }
       }
       await socket.flush().timeout(const Duration(seconds: 20));
@@ -241,6 +245,7 @@ abstract final class PrinterEscPosAdapter {
     await AndroidUsbPrinter.writeBytes(
       endpoint: profile.endpoint,
       bytes: bytes,
+      compact: profile.layout == PrinterLayout.thermal58,
     );
   }
 
@@ -266,6 +271,7 @@ abstract final class PrinterEscPosAdapter {
     await AndroidBluetoothPrinter.writeBytes(
       address: profile.endpoint,
       bytes: bytes,
+      compact: profile.layout == PrinterLayout.thermal58,
     );
   }
 }

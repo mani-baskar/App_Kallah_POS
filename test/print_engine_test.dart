@@ -583,6 +583,50 @@ void main() {
     );
   });
 
+  test('58mm restores stale 576 dots safely and accepts narrower profiles', () {
+    final profile = PrinterProfile.bluetooth(
+      layout: PrinterLayout.thermal58,
+      name: 'Compact',
+      address: '66:12:34:56:78:9A',
+    );
+    final wide = profile.copyWith(printableDots: 576);
+    expect(wide.validate, throwsArgumentError);
+    expect(PrinterProfile.fromJson(wide.toJson()).dots, 384);
+    expect(PrinterProfile.fromJson(profile.copyWith(printableDots: 360).toJson()).dots, 360);
+  });
+
+  test('Thermal bands preserve both edges and all rows across boundaries', () {
+    for (final dots in [384, 576]) {
+      const height = 259;
+      final pixels = Uint8List(dots * height * 4);
+      for (var y = 0; y < height; y++) {
+        pixels[y * dots * 4 + 3] = 255;
+        pixels[(y + 1) * dots * 4 - 1] = 255;
+      }
+      final bytes = PrinterEscPosAdapter.rasterCommands(
+        rgba: pixels, width: dots, height: height, dots: dots,
+      );
+      final stride = dots ~/ 8;
+      var offset = 0;
+      var rows = 0;
+      while (offset < bytes.length) {
+        expect(bytes.sublist(offset, offset + 6), [29, 118, 48, 0, stride, 0]);
+        final count = bytes[offset + 6] + 256 * bytes[offset + 7];
+        expect(count, inInclusiveRange(1, dots == 384 ? 16 : 128));
+        if (rows == 0) expect(count, dots == 384 ? 16 : 128);
+        offset += 8;
+        for (var i = 0; i < count; i++) {
+          expect(bytes[offset], 128);
+          expect(bytes[offset + stride - 1], 1);
+          offset += stride;
+        }
+        rows += count;
+      }
+      expect(rows, height);
+      expect(offset, bytes.length);
+    }
+  });
+
   test('ESC/POS raster packs opaque black, ignores transparent pixel', () {
     final pixels = Uint8List(128 * 4);
     for (var i = 0; i < 128; i++) {
@@ -669,6 +713,37 @@ void main() {
         () => PrinterEscPosAdapter.targetDpiForDots(560, paperWidthMm: 0),
         throwsArgumentError,
       );
+    },
+  );
+
+  testWidgets(
+    'Reopening a saved 58mm Bluetooth printer keeps the narrow layout',
+    (tester) async {
+      final bluetooth = PrinterProfile.bluetooth(
+        layout: PrinterLayout.thermal58,
+        name: 'Thermal BT',
+        address: '66:12:34:56:78:9A',
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: PrintTestView(
+              loadCapabilities: () async => PrintingInfo.unavailable,
+              loadPrinters: () async => [],
+              loadUsbPrinters: () async => [],
+              hasBluetoothPermission: () async => true,
+              loadBluetoothPrinters: () async => [],
+              loadProfiles: () async => {PrinterLayout.thermal58: bluetooth},
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final field = find.byKey(const ValueKey('printer-printable-dots'));
+      await tester.ensureVisible(field);
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextField>(field).controller!.text, '384');
+      expect(find.textContaining('Default: 384 dots'), findsOneWidget);
     },
   );
 

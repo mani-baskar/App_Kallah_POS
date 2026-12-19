@@ -129,3 +129,7 @@ POS 9340e3a / API 2265510. API sync 76 PASS, POS session/recovery 15 PASS. Andro
 ### Thermal receipt feed | Dev_v02 | automated checks
 - Printer Setup 0–12 extra lines, device storage, legacy defaults, ESC/POS cut and manual tear, thermal PDF and color layout checks. Print engine and final features suites 62/62 passed. Changed files analyzed cleanly.
 - Physical feed/cut pending. Cash to UPI test passed with a sqflite null argument warning. No production promotion.
+
+### 58mm thermal output | Dev_v02
+- Analyzer clean, 60/60 printer tests passed, Android arm64 debug built. Reopen 58mm, restore stale dots, check both edges across raster bands and 80mm regression.
+- Physical acceptance pending. Print two consecutive receipts on 58mm at 384 dots and verify logo, right totals, Tamil, footer and feed. Repeat on 80mm at 576 dots.

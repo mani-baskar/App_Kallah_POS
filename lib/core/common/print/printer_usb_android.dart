@@ -84,6 +84,7 @@ abstract final class AndroidUsbPrinter {
   static Future<void> writeBytes({
     required String endpoint,
     required Uint8List bytes,
+    bool compact = false,
   }) async {
     if (!isSupported) {
       throw UnsupportedError('Direct USB printing is only available on Android');
@@ -94,6 +95,7 @@ abstract final class AndroidUsbPrinter {
     await _channel.invokeMethod<void>('writeBytes', {
       'endpoint': endpoint.trim().toLowerCase(),
       'bytes': bytes,
+      'compact': compact,
     });
   }
 }
