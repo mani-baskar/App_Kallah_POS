@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:ui' as ui;
 import 'dart:typed_data';
 
+import 'package:app_kallah_pos/core/common/feature_json_store.dart';
 import 'package:app_kallah_pos/core/common/print/bill_printer_config.dart';
 import 'package:app_kallah_pos/core/common/print/print_engine.dart';
 import 'package:app_kallah_pos/core/common/print/printer_models.dart';
@@ -24,6 +25,39 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('Thermal feed preserves defaults and controls blank lines on all rolls', () async {
+    SharedPreferences.setMockInitialValues({});
+    final legacy = ThermalMarginConfig.fromJson({'text_scale': 1.2});
+    expect(legacy.feedLines, isNull);
+    expect(legacy.copyWith(feedLines: -1).feedLines, 0);
+    expect(ThermalMarginConfig.fromJson({'feed_lines': 80}).feedLines, 12);
+    expect(ThermalMarginConfig.fromJson({'feed_lines': 'bad'}).feedLines, isNull);
+    for (final lines in [0, 1, 6, 12]) {
+      final config = legacy.copyWith(feedLines: lines).copyWith(leftMm58: 3);
+      await ThermalMarginStore.saveLocal(config);
+      final saved = await ThermalMarginStore.load();
+      expect(saved.feedLines, lines);
+      expect(saved.textScale, 1.2);
+      expect(saved.copyWith(resetFeed: true).feedLines, isNull);
+      expect(PrinterEscPosAdapter.trailerCommands(feedLines: lines),
+          [10, if (lines > 0) ...[27, 100, lines], 29, 86, 66, 0]);
+      expect(PrinterEscPosAdapter.trailerCommands(autoCut: false, feedLines: lines),
+          List.filled(lines + 1, 10));
+      for (final layout in PrinterLayout.values.where((l) => l.isThermal)) {
+        final before = BillPrinterConfig.thermalPageFormat(layout, legacy)!;
+        final after = BillPrinterConfig.thermalPageFormat(layout, saved)!;
+        expect(after.marginBottom, closeTo(before.marginBottom + 12 * lines, 0.001));
+      }
+      expect(BillPrinterConfig.thermalPageFormat(PrinterLayout.a4Color, saved), isNull);
+    }
+    final purchase = await PrinterLayoutRenderer.sample(
+      layout: PrinterLayout.thermal80, documentType: 'purchase',
+      includeTamil: false, includeColorStrip: false,
+    );
+    PrintEngine.validatePdf(purchase);
+    await ThermalMarginStore.saveLocal(legacy);
+  });
 
   test('Every regional script renders offline and saved names honor branch print mode', () async {
     const samples = {'ta':'பன்','hi':'बन','ml':'ബൺ','te':'బన్','kn':'ಬನ್','mr':'बन','bn':'বান'};
@@ -806,11 +840,19 @@ void main() {
     expect(find.text('POS-80 Thermal'), findsOneWidget);
     expect(find.text('Canon G3010 Color'), findsOneWidget);
     expect(find.text('Print to POS-80 Thermal'), findsOneWidget);
+    final feed = find.byKey(const ValueKey('thermal-feed-lines'));
+    expect(feed, findsOneWidget);
+    tester.widget<Slider>(feed).onChanged!(7);
+    await tester.pumpAndSettle();
+    expect(find.text('Blank lines after bill · 7'), findsOneWidget);
+    expect((await ThermalMarginStore.load()).feedLines, 7);
+    await ThermalMarginStore.saveLocal(const ThermalMarginConfig());
 
     await tester.tap(find.text('Canon G3010 Color'));
     await tester.pumpAndSettle();
 
     expect(find.text('Print to Canon G3010 Color'), findsOneWidget);
+    expect(feed, findsNothing);
   });
 
   testWidgets('PrintTestView shows connected Android USB OTG printer and grants selection', (tester) async {
