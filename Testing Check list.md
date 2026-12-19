@@ -136,3 +136,6 @@ POS 9340e3a / API 2265510. API sync 76 PASS, POS session/recovery 15 PASS. Andro
 
 ### 58mm pacing and anonymous Cash to UPI sale | Dev_v02
 - 65 printer and final-feature tests passed. Android debug built. No null argument warning. Physical timing, live permissions, mixed-version conflict and ledger checks remain open.
+
+### 2026-12-20 Dev_v02 Android background refresh
+- Desktop/Android live results below are TST only. DEV API f25df53 and TST API 637eda5 smoke passed. Each API 73 isolated tests. Android debug built and 58 targeted tests passed per environment.

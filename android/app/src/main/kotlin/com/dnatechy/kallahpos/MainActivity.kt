@@ -106,6 +106,7 @@ class MainActivity : FlutterFragmentActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        PendingBillJobs.bindSnapshotUpload(flutterEngine)
         val syncChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "kallah/pending_sync")
         pendingSyncChannel = syncChannel
         PendingBillJobs.attachUi(syncChannel)
