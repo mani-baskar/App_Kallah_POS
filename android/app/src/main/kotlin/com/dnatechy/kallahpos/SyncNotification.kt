@@ -13,6 +13,11 @@ import androidx.core.app.NotificationCompat
 class SyncNotification : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val mode = intent.action ?: return
+        if (mode == Intent.ACTION_BOOT_COMPLETED || mode == Intent.ACTION_MY_PACKAGE_REPLACED) {
+            // Credential storage is accessible after first unlock. No UI or new login.
+            runCatching { PendingBillJobs.schedule(context.applicationContext) }
+            return
+        }
         if (mode !in listOf("pull", "push", "refresh")) return
         val queued = runCatching { PendingBillJobs.request(context, mode) }.getOrDefault(false)
         show(context, if (queued) "Queued · $mode" else "Open app to retry")

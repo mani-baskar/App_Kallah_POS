@@ -381,6 +381,14 @@ mixin _Outbox {
       if (rows.isEmpty) return false;
       final kind = '${rows.single['aggregate_kind']}';
       final aggUid = '${rows.single['aggregate_uid']}';
+      if (kind == 'sales_document') {
+        if (rows.single['state'] != 'CONFLICT' && rows.single['state'] != 'REJECTED') return false;
+        final related = await txn.query('syn_replica_commands',
+          columns: ['record_uid'],
+          where: "branch_id=? AND aggregate_kind=? AND aggregate_uid=? AND record_uid!=? AND state!='APPLIED' AND deleted_at_ms IS NULL",
+          whereArgs: [branch, kind, aggUid, recordUid], limit: 1);
+        if (related.isNotEmpty) return false;
+      }
       if (!SyncQueueItem.useHostingConflictDomains.contains(kind)) {
         return false;
       }

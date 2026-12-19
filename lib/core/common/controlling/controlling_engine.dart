@@ -10,6 +10,7 @@ import 'package:sqflite_common/sqlite_api.dart';
 
 import 'package:http/http.dart' as http;
 
+import '../../../features/sales/sales_service.dart';
 import '../../../activation/activation_service.dart';
 import '../../../activation/secure_device_store.dart';
 import '../../database/app_database.dart';
@@ -228,6 +229,7 @@ class ControllingEngine {
           }
         }
         if (!active()) return false;
+        if (pullsComplete && mode != 'push') await _auditSales(active);
         await infrastructure.refreshCounts();
         return pullsComplete && (mode == 'pull' ||
             (infrastructure.pendingCommands == 0 && infrastructure.pendingLegacyRows == 0));
@@ -256,6 +258,18 @@ class ControllingEngine {
   final NotificationEngine? notifications;
   final SystemSyncEngine _system;
   final BusinessTransactionEngine _business;
+
+  Future<void> _auditSales(bool Function() active) async {
+    try {
+      await _business.reconcileSales(
+        active: active,
+        enabledDomains: infrastructure.serverDomains,
+        capture: SalesService(_business.database).captureSaleForSync,
+      );
+    } catch (error) {
+      developer.log('Sale audit deferred: ${error.runtimeType}', name: 'sync');
+    }
+  }
   final InfrastructureEngine infrastructure;
   final ValueNotifier<SyncHealthSnapshot> syncHealth =
       ValueNotifier<SyncHealthSnapshot>(const SyncHealthSnapshot());
@@ -341,7 +355,8 @@ class ControllingEngine {
         heldCount: heldItems.length,
         legacyPendingCount: infrastructure.unresolvedLegacyRows,
         lastSyncedAt: lastSynced,
-        lastHoldMessage: infrastructure.lastHold,
+        lastHoldMessage: infrastructure.lastHold ?? (_business.reconciliationReviews > 0
+            ? '${_business.reconciliationReviews} bill(s) need hosting review.' : null),
         items: items,
       );
       if (Platform.isAndroid && androidBackgroundJobs) {
@@ -1076,6 +1091,7 @@ class ControllingEngine {
                 _pending.add(SyncChannel.recovery);
               } else if (active() && !_businessHolds.containsKey('general')) {
                 infrastructure.lastGeneralRecovery = DateTime.now().toUtc();
+                await _auditSales(active);
               }
             }
           }

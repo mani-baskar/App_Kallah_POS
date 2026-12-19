@@ -91,7 +91,7 @@ internal object PendingBillJobs {
             .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
             .setPersisted(true)
             .setMinimumLatency(5_000L) // Coalesce rapid bill saves and scheduler calls.
-            .setBackoffCriteria(30_000L, JobInfo.BACKOFF_POLICY_EXPONENTIAL)
+            .setBackoffCriteria(15_000L, JobInfo.BACKOFF_POLICY_LINEAR)
             .build()
         return scheduler.schedule(job) == JobScheduler.RESULT_SUCCESS
     }

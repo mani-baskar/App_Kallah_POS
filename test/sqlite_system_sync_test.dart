@@ -717,6 +717,32 @@ void main() {
     ), 'Verified with hosting');
     expect(recheck.replayed, ['operation-selected']);
     expect(recheck.comparisons, 2);
+    SharedPreferences.setMockInitialValues({});
+    for (final uid in ['selected', 'other', 'broken']) {
+      await db.insert('pos_sales', {
+        'branch_id': branch, 'sale_uid': uid, 'sale_no': uid, 'status': 'POSTED',
+        'created_at_ms': 1, 'posted_at_ms': 1, 'sync_status': 'SYNCED',
+      });
+    }
+    // Simulate legacy acceptance for the already-acknowledged fixture bill.
+    await db.update('syn_queue', {'status': 'SYNCED'},
+        where: "direction='PUSH' AND record_uid='selected'");
+    recheck.replayed.clear();
+    final checked = <String>{};
+    Future<void> audit() => recovery.reconcileSales(
+      active: () => true, enabledDomains: {'sales_document'},
+      capture: (_, uid) async {
+        checked.add(uid);
+        if (uid == 'broken') throw const FormatException();
+        return <Object>[];
+      },
+    );
+    await audit();
+    await audit();
+    expect(checked, {'selected', 'broken'});
+    expect(recheck.replayed, ['operation-selected']);
+    expect(recheck.comparisons, 4);
+    expect(await recovery.resolveConflictUseHosting('operation-other'), isFalse);
     expect(
       (await db.query('syn_replica_commands', orderBy: 'local_seq'))
           .map((row) => row['state']),

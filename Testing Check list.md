@@ -105,3 +105,9 @@ POS 9340e3a / API 2265510. API sync 76 PASS, POS session/recovery 15 PASS. Andro
 - Windows DEV active in matching scope. BB0015, BB0016, BC0014 and BB0017 each once with matching Android graph hashes and confirmed cash. Overview INR 100.
 - Tablet offline at 56 bills. Windows posted BD0002 INR 25, queue cleared. Tablet restarted offline, reconnected and reached INR 125 (5 today). One BD0002 per database, same graph c3c65986f11e, verified with hosting from tablet. Wi-Fi restored. No unresolved commands.
 - Windows blocked INR 10 biscuit checkout at 0 PK although its card showed Available. Prior tablet attempt consistent with this but unconfirmed. Windows offline-origin, phone readback of BD0002, separate ledger checks and full release acceptance still open.
+
+### 2026-12-19 DEV sync regression | partial
+- API b85a0de local 77 PASS including equivalent and conflicting edits. POS targeted 111 PASS including interrupted audit, queued exclusion and missing-host replay. APK SHA256 2ec31ccb...5b5e0d, Windows debug.
+- Phone 5554 offline B0018 INR 25 pending 1, reboot + unlock, initial job bind timeout then automatic recovery without opening POS. Tablet 5556 and Windows received once. Three graphs dd1c70b32824.
+- Tablet C0015 INR 25 reached phone and hidden Windows once. Three graphs 5fb8955a95c2, 57 to 59 bills. Transient tablet hold cleared automatically. All queues zero. Tray reopen same PID. Phone data restored.
+- WAITING: confirm hosting b85a0de, live simultaneous offline same-bill edits. Full promotion gate remains open.

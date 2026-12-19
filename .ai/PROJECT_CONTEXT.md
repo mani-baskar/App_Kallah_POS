@@ -3568,3 +3568,7 @@ Sales receipts, invoice printing, and saved or shared invoices show the linked c
   - `lib/features/sales/sales_new_bill_page.dart` + `sales_service.dart`: Replaced the Mic icon in New Billing with a Calendar date picker (`bill-date-picker`) supporting past and future dates; non-today dates save at `23:59:59` local time (`billDateMs`).
   - `lib/features/sales/sales_service.dart` + `sales_page.dart` + `sales_history_page.dart` + `sales_new_bill_page.dart`: Added **Edit Bill** for posted bills (`editPostedBill()`) allowing add/remove items, quantity changes, custom customer pricing, overall discount, and date edits using compensating stock movements and payment/credit reconciliation compatible with v2 financial sync.
 - **Verification**: `flutter test test/v1_final_features_test.dart test/resilient_sync_engine_test.dart` -> 11/11 PASS.
+
+## DEV bill recovery 2026-12-19
+- replica/reconciliation.dart checks up to two posted/void local sales per recovery window, scoped by installation and branch. Standard pull handles peer records. Replay only contiguous APPLIED commands from this installation, then verify. Hold divergent money or unresolved changes for review.
+- Android SyncNotification schedules recovery on boot after unlock and package update. Windows sync_tray.h keeps one engine on close. Quit stops it. Reopen after Windows restart.

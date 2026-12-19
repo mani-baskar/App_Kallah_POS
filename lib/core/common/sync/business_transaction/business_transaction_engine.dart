@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:developer' as developer;
 
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_common/sqlite_api.dart';
 
 import '../../../../activation/secure_device_store.dart';
@@ -18,6 +19,7 @@ part 'replica/contracts.dart';
 part 'replica/http_replica.dart';
 part 'replica/transfer.dart';
 part 'replica/outbox.dart';
+part 'replica/reconciliation.dart';
 part 'adapters/customers.dart';
 part 'adapters/branch_settings.dart';
 part 'adapters/work_items.dart';
@@ -412,7 +414,10 @@ class BusinessTransactionEngine with _Outbox {
         apply: () => runApply(apply));
   }
 
+  int reconciliationReviews = 0;
+
   Future<String> syncRecord({
+    Future<void> Function(String)? onAutomaticResult,
     required String domain,
     required String uid,
     required Future<Object> Function(Transaction) capture,
@@ -462,7 +467,7 @@ class BusinessTransactionEngine with _Outbox {
       return legacy.isEmpty ? null : 'An earlier sync entry for this record needs review.';
     }
 
-    while (active() &&
+    while (onAutomaticResult == null && active() &&
         await run(
           active: active,
           push: true,
@@ -564,6 +569,10 @@ class BusinessTransactionEngine with _Outbox {
     });
     if (after != null) return after;
     final formatted = _formatRecordSyncMessage(reply);
+    if (onAutomaticResult != null) {
+      await onAutomaticResult('${reply['status'] ?? 'error'}');
+      return formatted;
+    }
     if (reply['status'] == 'match') {
       lastRecordSyncIssue = null;
     } else {

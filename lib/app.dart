@@ -824,7 +824,9 @@ class _KallahAppState extends State<KallahApp>
     _controller = worker;
     worker.selectPage(_selectedId);
     final state = WidgetsBinding.instance.lifecycleState;
-    if (state == null || state == AppLifecycleState.resumed) worker.resume();
+    if (state == null || KallahApp.keepsSyncRunning(state, defaultTargetPlatform)) {
+      worker.resume();
+    }
   }
 
   void _showPendingNativeDrawer() {
