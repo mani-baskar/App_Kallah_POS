@@ -142,15 +142,12 @@ void main() {
     );
   });
 
-  test(
-    'Every English and Tamil combination prints on narrow and sheet layouts',
-    () async {
-      for (final english in ReceiptFont.values.where(
-        (font) => !font.isRegional,
-      )) {
-        for (final regional in ReceiptFont.values.where(
-          (font) => font.isRegional,
-        )) {
+  // Keep every layout assertion and report the exact font pair on failure.
+  for (final english in ReceiptFont.values.where((font) => !font.isRegional)) {
+    for (final regional in ReceiptFont.values.where((font) => font.isRegional)) {
+      test(
+        'Print ${english.name} + ${regional.name} on narrow and sheet layouts',
+        () async {
           for (final layout in [
             PrinterLayout.thermal58,
             PrinterLayout.thermal80,
@@ -171,10 +168,10 @@ void main() {
             );
             PrintEngine.validatePdf(pdf);
           }
-        }
-      }
-    },
-  );
+        },
+      );
+    }
+  }
 
   test('Branch typography serializes only small references and survives asset copies', () {
     final brand = ReceiptBranding(

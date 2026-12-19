@@ -349,6 +349,39 @@ void main() {
     );
   });
 
+  test('Media manifest retries a TLS version alert on a fresh client only', () async {
+    final dir = await Directory.systemTemp.createTemp('kallah_media_tls_');
+    addTearDown(() => dir.delete(recursive: true));
+    final engine = ImageProcessEngine(documentsDirectory: () async => dir);
+    Future<ActivationSession> provider() async => _fakeSession('font-device');
+    for (final certificate in [false, true]) {
+      var clients = 0;
+      final requests = <http.Request>[];
+      final sync = MediaSyncService(
+        engine: engine,
+        baseUri: Uri.parse('https://api.kallah.in'),
+        httpClientFactory: () {
+          final index = clients++;
+          return MockClient((request) async {
+            requests.add(request);
+            if (certificate) throw const HandshakeException('CERTIFICATE_VERIFY_FAILED');
+            if (index == 0) throw const HandshakeException('TLSV1_ALERT_PROTOCOL_VERSION');
+            return http.Response('{"ok":true,"data":{"entries":[]}}', 200);
+          });
+        },
+      )..attachSessionProvider(provider);
+      final result = await sync.syncNow();
+      sync.detachSessionProvider(provider);
+      expect(clients, certificate ? 1 : 2);
+      expect(requests.length, clients);
+      expect(requests.first.url.path, endsWith('/media/manifest'));
+      expect(requests.last.url, requests.first.url);
+      expect(requests.last.headers['Authorization'], requests.first.headers['Authorization']);
+      expect(requests.last.followRedirects, isFalse);
+      expect(result.error == null, !certificate);
+    }
+  });
+
   test('Corrupt pending font never blocks unrelated photo uploads', () async {
     final dir = await Directory.systemTemp.createTemp('kallah_font_corrupt_');
     addTearDown(() => dir.delete(recursive: true));

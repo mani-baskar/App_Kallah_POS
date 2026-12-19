@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math' show Random;
 
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
@@ -275,26 +276,37 @@ abstract final class AppEnvironment {
     return transport.replace(path: '$prefix${relative.path}', queryParameters: query);
   }
 
-  /// Retry a transient TLS version alert once, before HTTP delivery only.
+  /// Retry bounded bursts of TLS version alerts, before HTTP delivery only.
   /// Preserve the exact signed bytes, origin and certificate checks.
   static Future<http.StreamedResponse> sendSyncRequest(
     http.Client client,
     http.Request request,
   ) async {
-    try {
-      return await client.send(request);
-    } on HandshakeException catch (error) {
-      if (request.url.scheme != 'https' ||
-          request.followRedirects ||
-          !error.toString().contains('TLSV1_ALERT_PROTOCOL_VERSION')) {
-        rethrow;
+    // Keep retries inside the normal transport timeout. Stagger devices
+    // reconnecting to the same host. Never replay a timeout or HTTP response.
+    final originalBytes = request.bodyBytes.toList(growable: false);
+    final originalHeaders = Map<String, String>.of(request.headers);
+    var current = request;
+    const delays = [350, 1350];
+    for (var attempt = 0; ; attempt++) {
+      try {
+        return await client.send(current);
+      } on HandshakeException catch (error) {
+        if (attempt >= delays.length ||
+            request.url.scheme != 'https' ||
+            request.followRedirects ||
+            !error.toString().contains('TLSV1_ALERT_PROTOCOL_VERSION')) {
+          rethrow;
+        }
+        await Future<void>.delayed(
+          Duration(milliseconds: delays[attempt] + Random().nextInt(250)),
+        );
+        current = http.Request(request.method, request.url)
+          ..followRedirects = false
+          ..persistentConnection = request.persistentConnection
+          ..headers.addAll(originalHeaders)
+          ..bodyBytes = originalBytes;
       }
-      await Future<void>.delayed(const Duration(milliseconds: 350));
-      final retry = http.Request(request.method, request.url)
-        ..followRedirects = false
-        ..headers.addAll(request.headers)
-        ..bodyBytes = request.bodyBytes;
-      return client.send(retry);
     }
   }
 

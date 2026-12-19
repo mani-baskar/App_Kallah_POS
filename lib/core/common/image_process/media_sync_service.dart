@@ -96,23 +96,44 @@ class MediaSyncService {
     String path, {
     Map<String, String>? query,
     String? body,
-  }) => AppEnvironment.send(
-    client,
-    method,
-    AppEnvironment.endpoint(
+  }) async {
+    final uri = AppEnvironment.endpoint(
       _baseUriOverride ?? AppEnvironment.sessionBase(session),
       path,
       query: query,
-    ),
-    headers: {
+    );
+    final headers = {
       'Authorization': 'Bearer ${session.accessToken}',
       'Accept': 'application/json',
       if (body != null) 'Content-Type': 'application/json',
       ...AppEnvironment.sessionHeaders(session),
-    },
-    body: body,
-    syncRequest: true,
-  ).timeout(const Duration(seconds: 20));
+    };
+    Future<http.Response> send(http.Client transport) => AppEnvironment.send(
+      transport, method, uri, headers: headers, body: body,
+    );
+
+    // The manifest may run immediately after an Android network change.
+    // A protocol alert precedes HTTP delivery. Discard that connection pool
+    // on retry, keeping the same HTTPS origin, payload and trust checks.
+    final elapsed = Stopwatch()..start();
+    const budget = Duration(seconds: 20);
+    for (var attempt = 0; ; attempt++) {
+      final remaining = budget - elapsed.elapsed;
+      if (remaining <= Duration.zero) throw TimeoutException('Media API timeout');
+      final current = attempt == 0 ? client : _httpClientFactory();
+      try {
+        return await send(current).timeout(remaining);
+      } on HandshakeException catch (error) {
+        if (uri.scheme != 'https' || attempt >= 2 ||
+            !error.toString().contains('TLSV1_ALERT_PROTOCOL_VERSION')) {
+          rethrow;
+        }
+      } finally {
+        if (!identical(current, client)) current.close();
+      }
+      await Future<void>.delayed(Duration(milliseconds: attempt == 0 ? 500 : 2000));
+    }
+  }
 
   void _log(String message) {
     developer.log(message, name: 'Kallah.MediaSync');
