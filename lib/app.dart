@@ -20,6 +20,7 @@ import 'Secret Page/secret_db_service.dart';
 import 'activation/activation_service.dart';
 import 'activation/secure_device_store.dart';
 import 'core/common/app_data_provider.dart';
+import 'core/config/release_channel.dart';
 import 'core/common/feedback/in_app_feedback_recorder.dart';
 import 'core/common/test_page.dart';
 import 'core/common/notification/notification_engine.dart';
@@ -368,6 +369,13 @@ Future<List<_Module>> _readModuleAssets(AppDataProvider provider) async {
 }
 
 class KallahApp extends StatefulWidget {
+  // Match the Android launcher label in Recents before activation as well.
+  static const appTitle = releaseChannel == 'dev'
+      ? 'KALLAH POS DEV'
+      : releaseChannel == 'tst'
+          ? 'KALLAH POS TST'
+          : 'KALLAH POS';
+
   // A minimized Windows process can continue syncing. Dashboard privacy
   // still locks independently, and detaching always stops the controller.
   static bool keepsSyncRunning(
@@ -2956,7 +2964,7 @@ class _KallahAppState extends State<KallahApp>
           ),
           const SizedBox(height: 18),
           const Text(
-            'KALLAH POS',
+            KallahApp.appTitle,
             style: TextStyle(
               color: Color(0xFF08265F),
               fontSize: 21,
@@ -2980,7 +2988,7 @@ class _KallahAppState extends State<KallahApp>
 
   @override
   Widget build(BuildContext context) => MaterialApp(
-    title: 'KALLAH POS',
+    title: KallahApp.appTitle,
     navigatorKey: _navigatorKey,
     scaffoldMessengerKey: _scaffoldMessengerKey,
     debugShowCheckedModeBanner: false,

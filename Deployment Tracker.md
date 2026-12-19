@@ -163,3 +163,6 @@ Dev_v02@ecc6459768424bc5308e2f4c59b3e17c3ffc01a4 -> Tst_v02 base Tst_v01@4204b0e
 
 ### UPDATE-TLS-20261219
 Dev_v02@4aa50f6da604355052073e32acb8587ed1f78a86 -> Tst_v02 base 56e13dc5 SELF:UPDATE-TLS-20261219. Owner requested both. Update GET retries and stage-specific errors. No release, API or schema change.
+
+### POS-LABEL-20261219
+Dev_v02@fd3c965383e05d06be8be298d300151d57a8f8fc -> Tst_v02 base b34ba507 SELF:POS-LABEL-20261219. Owner requested both. Channel label in Recents and splash. No release, API or schema change.

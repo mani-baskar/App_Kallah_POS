@@ -90,3 +90,5 @@ Dev_v01@81ef51b to Tst_v01 base cce061a target SELF:PROM-20261218-SYNC-TST. Owne
 POS 165 and API 111 local tests PASS. Owner approved source promotion with DEV live conflict confirmation outstanding. TST hosting, offline reboot, peer billing, concurrent edits and Windows tray acceptance pending. No release approval.
 
 - UPDATE-TLS-20261219 Tst_v02 | sqlite_system_sync_test 55 PASS. Update API and storage GET retry transient TLS handshakes twice. Persistent handshake failures block installation. Android, Windows and notice tests use simulated responses. Live R2 upgrade pending. Source Dev_v02@4aa50f6da604355052073e32acb8587ed1f78a86.
+
+- POS-LABEL-20261219 Tst_v02 | release_channel_test 3 PASS. Android Recents and startup use channel labels from the same build configuration as the launcher. Source Dev_v02@fd3c965383e05d06be8be298d300151d57a8f8fc.

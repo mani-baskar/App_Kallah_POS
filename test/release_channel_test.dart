@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'package:app_kallah_pos/app.dart' show KallahApp;
+
 import 'package:app_kallah_pos/activation/activation_service.dart';
 import 'package:app_kallah_pos/activation/secure_device_store.dart';
 import 'package:app_kallah_pos/core/config/app_environment.dart';
@@ -30,6 +32,12 @@ void main() {
   final other = KallahDbEnv.values.firstWhere((env) => env != target);
   final base = AppEnvironment.approvedBase(target);
   final license = '${target.licensePrefix}-ABCD-2345';
+
+  test('Recent apps label distinguishes non-production builds', () {
+    expect(KallahApp.appTitle, target == KallahDbEnv.prd
+        ? 'KALLAH POS'
+        : 'KALLAH POS ${target.name.toUpperCase()}');
+  });
 
   setUpAll(() async {
     SharedPreferences.setMockInitialValues({
