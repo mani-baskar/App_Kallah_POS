@@ -133,3 +133,6 @@ POS 9340e3a / API 2265510. API sync 76 PASS, POS session/recovery 15 PASS. Andro
 ### 58mm thermal output | Dev_v02
 - Analyzer clean, 60/60 printer tests passed, Android arm64 debug built. Reopen 58mm, restore stale dots, check both edges across raster bands and 80mm regression.
 - Physical acceptance pending. Print two consecutive receipts on 58mm at 384 dots and verify logo, right totals, Tamil, footer and feed. Repeat on 80mm at 576 dots.
+
+### 58mm pacing and anonymous Cash to UPI sale | Dev_v02
+- 65 printer and final-feature tests passed. Android debug built. No null argument warning. Physical timing, live permissions, mixed-version conflict and ledger checks remain open.

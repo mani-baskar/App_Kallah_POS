@@ -208,7 +208,7 @@ abstract final class PrinterEscPosAdapter {
         socket.add(Uint8List.sublistView(bytes, offset, end));
         if (end < bytes.length) {
           if (compact) await socket.flush().timeout(const Duration(seconds: 5));
-          await Future<void>.delayed(Duration(milliseconds: compact ? 25 : 12));
+          await Future<void>.delayed(Duration(milliseconds: compact ? 16 : 12));
         }
       }
       await socket.flush().timeout(const Duration(seconds: 20));

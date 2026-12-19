@@ -703,7 +703,7 @@ class MainActivity : FlutterFragmentActivity() {
                 out.flush()
                 offset += len
                 if (offset < bytes.size) {
-                    Thread.sleep(if (compact) 25L else 22L)
+                    Thread.sleep(if (compact) 16L else 22L)
                 }
             }
             out.flush()
@@ -882,7 +882,7 @@ class MainActivity : FlutterFragmentActivity() {
                     throw IOException("USB bulk transfer failed at byte $offset of ${bytes.size}")
                 }
                 offset += sent
-                if (compact && offset < bytes.size) Thread.sleep(25L)
+                if (compact && offset < bytes.size) Thread.sleep(16L)
             }
             // Brief drain pause so USB-to-serial bridge finishes forwarding cut command.
             Thread.sleep(150L)
