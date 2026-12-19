@@ -90,3 +90,12 @@ DEV follow-up. POS 95 and API 2265510 123 local tests passed. Checked startup st
 DEV 2265510 deployed per owner output. Tablet POS-C0013-e97737 after retry went from five pending to zero pending and zero review. Intermittent TLS protocol alerts seen. 96 POS tests passed including transient, repeated and certificate failures. Peer verification pending.
 
 DEV tablet to hosting to phone. Tablet 5 pending to 0. Phone BC0013 paid INR 325 on 15/12 showed pos_sale_lines.deleted_at_ms differences before repair and Verified with hosting after the updated APK. Sales suite 10 PASS. Devices tested sequentially. Reverse direction and final tablet APK still pending.
+
+### DEV-20261219-9340e3a — partial, promotion blocked
+
+POS 9340e3a / API 2265510. API sync 76 PASS, POS session/recovery 15 PASS. Android debug 1.4.6+22. A phone c1599590feb0, B tablet 5965b7873161 then c1599590feb0 (APK SHA256 prefixes, same version label). Verified matching DEV scope, distinct devices. Tablet showed transient app and System UI unresponsive dialogs during startup under memory pressure.
+
+- A → B BB0015. Simultaneous ₹25 cash saves BB0016 and BC0014 replicated both ways on mixed builds. First tablet ₹10 biscuit attempt stayed in cart, no posted bill. Cause unconfirmed.
+- Offline A BB0017 survived app restart with 1 pending. B stayed at 55 bills. Reconnect without manual refresh showed ₹75 → ₹100 on B by 14.1s. Both queues 0 pending, 0 unresolved, no hold.
+- All four bills had exactly one occurrence per device, matching line/payment hashes and confirmed cash. Hosting record checks verified all four. Separate stock/drawer ledger probe returned RPCError. No direct ledger certification.
+- Windows debug build succeeded. INVALID_SESSION at startup after reported key/PC change. WAITING_DEVICE. Windows and full baseline acceptance, tablet-offline backlog and separate release-version coverage remain open. No promotion.
