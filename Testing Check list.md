@@ -75,3 +75,6 @@ WAITING - Deploy and verify DEV API, then A/B/Windows offline and bidirectional 
 
 ### DEV-RETRY-20261218
 Resequence two offline edits on the same record. Verify lowest revision wakes first, successor waits and held records remain unchanged. Sales and inventory unit fixtures failed before fix and passed after. SQLite/billing 63 PASS. Wider suite 127 PASS, 9 FAIL (role expectations and device-local thermal margins). WAITING_DEVICE for DEV A/B/Windows delivery and replay. No promotion for this batch.
+
+### DEV-SYNC-20261219
+63 SQLite and billing tests PASS including page timeout isolation, 413 hold, lost receipt, direction and replay. DEV Android debug build and emulator install PASS. API 6e8e0aa suite 98 PASS. WAITING for DEV hosting, mail receipt, three-device bidirectional and offline verification. Check app-closed status probe, retry after reconnect, one held bill beside a good bill and confirmed peer cursors before promotion.

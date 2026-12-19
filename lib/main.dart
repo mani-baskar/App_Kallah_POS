@@ -54,8 +54,8 @@ Future<void> kallahPendingBillsMain() async {
   const channel = MethodChannel('kallah/pending_sync_worker');
   ControllingEngine? controller;
   var stopped = false;
-  Future<bool>? running;
-  Future<bool> run() async {
+  Future<bool?>? running;
+  Future<bool?> run(String mode) async {
     AppDatabase? database;
     BackendTransport? transport;
     final activation = ActivationService();
@@ -63,12 +63,12 @@ Future<void> kallahPendingBillsMain() async {
     try {
       await _initializeEnvironment();
       final stored = await activation.restoreSession();
-      if (stored == null) return true;
+      if (stored == null) return null;
       final installation = await SecureDeviceStore().readInstallationInstanceId();
       if (installation == null || stopped) return false;
       final root = await getApplicationSupportDirectory();
       final dbPath = path.join(root.path, DatabaseTables.suggestedFileName);
-      if (!await File(dbPath).exists()) return true;
+      if (!await File(dbPath).exists()) return null;
       // The foreground launch waits on the native worker gate through cleanup.
       final session = stored;
       if (stopped) return false;
@@ -99,7 +99,7 @@ Future<void> kallahPendingBillsMain() async {
           installation: installation, verifier: verifier),
         writeLeases: WriteLeaseAuthority.pinned(installation: installation, verifier: verifier));
       if (stopped) return false;
-      return await controller!.syncPendingInBackground();
+      return await controller!.syncPendingInBackground(mode: mode);
     } catch (_) {
       return false;
     } finally {
@@ -115,7 +115,7 @@ Future<void> kallahPendingBillsMain() async {
       controller?.cancelBackgroundSync();
       return null;
     }
-    if (call.method == 'run') return running ??= run();
+    if (call.method == 'run') return running ??= run(call.arguments as String? ?? 'refresh');
     throw MissingPluginException();
   });
   await channel.invokeMethod<void>('ready');

@@ -1,3 +1,7 @@
+## 2026-12-19 - DEV record retries and Android sync
+
+Independent page, general and outbox retry timers. Failed background push still permits peer pulls. Keep failed records and their successors queued with backoff. Scoped snapshots never acknowledge an incomplete stream. Extract replica adapters and the Android worker. Android status notification offers Pull, Push and Refresh. Requires notification permission and OS job execution. Force stop and device lock after reboot can delay work. The API probe now waits 30 minutes. Cron email setup in API Dev_v01 6e8e0aa.
+
 ## 2026-12-18 - Prevent circular waits after retry sequence collisions
 
 BusinessTransactionEngine now uses base revision then local sequence in both scheduled retry and outbox dispatch. Unresolved holds still block the same record. New SQLite tests failed before and passed after for sales and inventory units. 63 SQLite and billing tests passed. Broader regression 127 passed, nine role and thermal assertions failed. No changes to permissions, printer policy, schema or hosting. DEV live replay pending.

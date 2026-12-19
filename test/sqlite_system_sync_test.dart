@@ -558,6 +558,32 @@ void main() {
     expect(replica.sent.where((id) => id == 'background-2'), hasLength(2));
     expect((await db.query('syn_replica_commands', where: 'record_uid=?', whereArgs: ['background-2'])).single['state'], 'APPLIED');
 
+    await queue(4);
+    final sentBefore = replica.sent.length;
+    expect(await controller.syncPendingInBackground(mode: 'pull'), isTrue);
+    expect(replica.sent, hasLength(sentBefore));
+    replica.lostReceipt = true;
+    final pullsBefore = replica.pulls.length;
+    expect(await controller.syncPendingInBackground(), isFalse);
+    expect(replica.pulls.skip(pullsBefore), ['general', 'page:sales']);
+    replica.lostReceipt = false;
+    final afterFailure = replica.pulls.length;
+    expect(await controller.syncPendingInBackground(mode: 'push'), isTrue);
+    expect(replica.pulls, hasLength(afterFailure));
+    expect(replica.sent.last, 'background-4');
+
+    await queue(5);
+    await queue(6);
+    replica.beforeReceipt = () async {
+      if (replica.sent.last == 'background-5') throw const BackendHttpError(413);
+    };
+    expect(await controller.syncPendingInBackground(), isFalse);
+    final hold = (await db.query('syn_replica_commands', where: "record_uid='background-5'")).single;
+    expect(hold['state'], 'PENDING');
+    expect(hold['next_attempt_ms'], isNotNull);
+    expect((await db.query('syn_replica_commands', where: "record_uid='background-6'")).single['state'], 'APPLIED');
+    replica.beforeReceipt = null;
+
     // Another installation's queue is never pushed or falsely marked complete.
     await queue(3, installation: 'another-installation');
     expect(await controller.syncPendingInBackground(), isFalse);
@@ -1036,6 +1062,14 @@ void main() {
         controller.infrastructure.lastHold,
         contains('page:inventory: network_timeout'),
       );
+      // A page-specific timeout cannot block unrelated peer recovery.
+      final priorGeneral = replica.pulls.where((s) => s == 'general').length;
+      controller.request({SyncChannel.recovery});
+      for (var attempt = 0; attempt < 30 &&
+          replica.pulls.where((s) => s == 'general').length == priorGeneral; attempt++) {
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
+      expect(replica.pulls.where((s) => s == 'general').length, greaterThan(priorGeneral));
       replica.pageStreams.add('page:sales');
       controller.selectPage('sales');
       for (
