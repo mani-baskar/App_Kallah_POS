@@ -99,3 +99,9 @@ POS 9340e3a / API 2265510. API sync 76 PASS, POS session/recovery 15 PASS. Andro
 - Offline A BB0017 survived app restart with 1 pending. B stayed at 55 bills. Reconnect without manual refresh showed ₹75 → ₹100 on B by 14.1s. Both queues 0 pending, 0 unresolved, no hold.
 - All four bills had exactly one occurrence per device, matching line/payment hashes and confirmed cash. Hosting record checks verified all four. Separate stock/drawer ledger probe returned RPCError. No direct ledger certification.
 - Windows debug build succeeded. INVALID_SESSION at startup after reported key/PC change. WAITING_DEVICE. Windows and full baseline acceptance, tablet-offline backlog and separate release-version coverage remain open. No promotion.
+
+### DEV-20261219-9340e3a Windows follow-up
+
+- Windows DEV active in matching scope. BB0015, BB0016, BC0014 and BB0017 each once with matching Android graph hashes and confirmed cash. Overview INR 100.
+- Tablet offline at 56 bills. Windows posted BD0002 INR 25, queue cleared. Tablet restarted offline, reconnected and reached INR 125 (5 today). One BD0002 per database, same graph c3c65986f11e, verified with hosting from tablet. Wi-Fi restored. No unresolved commands.
+- Windows blocked INR 10 biscuit checkout at 0 PK although its card showed Available. Prior tablet attempt consistent with this but unconfirmed. Windows offline-origin, phone readback of BD0002, separate ledger checks and full release acceptance still open.
