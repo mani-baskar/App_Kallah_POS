@@ -92,3 +92,17 @@ POS 165 and API 111 local tests PASS. Owner approved source promotion with DEV l
 - UPDATE-TLS-20261219 Tst_v02 | sqlite_system_sync_test 55 PASS. Update API and storage GET retry transient TLS handshakes twice. Persistent handshake failures block installation. Android, Windows and notice tests use simulated responses. Live R2 upgrade pending. Source Dev_v02@4aa50f6da604355052073e32acb8587ed1f78a86.
 
 - POS-LABEL-20261219 Tst_v02 | release_channel_test 3 PASS. Android Recents and startup use channel labels from the same build configuration as the launcher. Source Dev_v02@fd3c965383e05d06be8be298d300151d57a8f8fc.
+
+### TST-20261219-FOUR | BLOCKED | no PRD
+- Local POS 9a93802, Android 1.5.3+29, Windows debug predates label change. API local 2461307. Edge cPanel live Test_v01 ec5d32b. Candidate not live.
+- Flutter 411/419 passed. Role expectations failed in assets, branches, credit, customers, employees, expenses, reports and suppliers. Verify actual grants and payroll privacy.
+- API 32 selected suites 269/288 passed. 9 failures (feature policy 2, purchase 2, sales changes 4, supplier reads 1). 10 fixture errors (branch device 2, order 5, stock 3). Operational 51/51, system 22/22, alert 4/4 passed locally.
+- Windows Manager, RMX3360 and both emulators showed 0 sales today and 3 unverified. Emulators 16 bills each, F0002 INR 40 graph aa50f543bed6 matched. 5554 offline reads retained 16 and same graph. Network hold cleared after reconnect, pending/review 0. No new writes.
+- Resume after TST deployment verification. Run four-way module writes, interrupted uploads, duplicate retry, conflict and branch isolation, missed push after reboot, mixed versions and separate ledger checks. Offline read alone does not pass FL-37..39.
+
+
+### TST-20261219-FOUR follow-up | HOLD
+- POS Tst_v02 7587d58, API Tst_v02 b4a2052 deployed. API 302/302 local, hosted smoke OK. Debug APK 1.5.3+29 (local pubspec override) SHA256 7839082C5BA2BD9A8A3E365855FE3DDF78FB08F80F2A44BC9DB36ED1D58ED266.
+- During testing BF0003 offline + BC0005 online, BC0006 offline, Windows BD0002. Final build BC0007 INR 5 offline -> automatic retry -> both emulators 21 bills, matched POSTED line/payment digest 4e7733e85536, one copy each. Windows today INR 90 / 5 bills. Final two emulator queues 0 pending, 0 unresolved, hold cleared.
+- Earlier POS run 417/419. Print matrix split per font pair, passed rerun. Final media 11/11. Employee salary payout blocked by supervisor check, original cash test still expects allow. Owner decision required.
+- Final Android sample no TLS alert, media DNS/connection/timeouts observed. Earlier startup ANRs under memory pressure. Physical Android installed, locked, refresh notification only. Manager menu checks and synthetic scope tests only. Owner menu change, mixed versions, live role/isolation, full four-device writes, hosting ledger proof and final full suite pending. No promotion.
