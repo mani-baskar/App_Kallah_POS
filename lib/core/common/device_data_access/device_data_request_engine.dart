@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
+import 'package:flutter/services.dart' show MethodChannel;
 
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
@@ -150,15 +151,28 @@ class HttpDeviceCommandChannel implements DeviceCommandChannel {
     Uint8List bytes,
     String contentType,
   ) async {
-    final response = await http
-        .put(
-          Uri.parse(uploadUrl),
-          headers: {'Content-Type': contentType},
-          body: bytes,
-        )
-        .timeout(DeviceDataAccessPolicy.snapshotTimeout);
-    if (response.statusCode < 200 || response.statusCode >= 300) {
-      throw StateError('R2 upload failed (HTTP ${response.statusCode})');
+    final uri = Uri.parse(uploadUrl);
+    final client = http.Client();
+    int status;
+    try {
+      final request = http.Request('PUT', uri)
+        ..followRedirects = false
+        ..headers['Content-Type'] = contentType
+        ..bodyBytes = bytes;
+      final response = await client.send(request).timeout(DeviceDataAccessPolicy.snapshotTimeout);
+      status = response.statusCode;
+    } on HandshakeException {
+      if (!Platform.isAndroid || uri.scheme != 'https' ||
+          !uri.host.endsWith('.r2.cloudflarestorage.com') ||
+          !uri.path.contains('/device-db-snapshots/')) rethrow;
+      status = await const MethodChannel('kallah/snapshot_tls')
+          .invokeMethod<int>('put', {'url': uploadUrl, 'bytes': bytes, 'type': contentType})
+          .timeout(DeviceDataAccessPolicy.snapshotTimeout) ?? -1;
+    } finally {
+      client.close();
+    }
+    if (status < 200 || status >= 300) {
+      throw StateError('R2 upload failed (HTTP $status)');
     }
   }
 }
@@ -566,7 +580,7 @@ class DeviceDataRequestEngine {
     } catch (error) {
       return {
         'ok': false,
-        'error': error.toString(),
+        'error': 'Snapshot failed (${error.runtimeType})',
       };
     } finally {
       try {

@@ -15,6 +15,48 @@ import io.flutter.FlutterInjector
 import io.flutter.plugin.common.MethodChannel
 
 internal object PendingBillJobs {
+    // Android's platform TLS stack can build intermediate chains missing in
+    // the Dart client. Never replace the trust manager or hostname verifier.
+    fun bindSnapshotUpload(engine: FlutterEngine) {
+        MethodChannel(engine.dartExecutor.binaryMessenger, "kallah/snapshot_tls")
+            .setMethodCallHandler { call, result ->
+                if (call.method != "put") {
+                    result.notImplemented()
+                    return@setMethodCallHandler
+                }
+                val data = call.argument<ByteArray>("bytes")
+                val url = call.argument<String>("url")
+                val type = call.argument<String>("type")
+                if (data == null || url == null || type == null) {
+                    result.error("INVALID_UPLOAD", null, null)
+                    return@setMethodCallHandler
+                }
+                Thread {
+                    val code = try {
+                        val uri = java.net.URI(url)
+                        require(uri.scheme == "https" && uri.port in listOf(-1, 443) &&
+                            uri.userInfo == null && uri.host.endsWith(".r2.cloudflarestorage.com") &&
+                            uri.path.contains("/device-db-snapshots/"))
+                        val conn = uri.toURL().openConnection() as javax.net.ssl.HttpsURLConnection
+                        try {
+                            conn.instanceFollowRedirects = false
+                            conn.connectTimeout = 12000
+                            conn.readTimeout = 30000
+                            conn.requestMethod = "PUT"
+                            conn.doOutput = true
+                            conn.setRequestProperty("Content-Type", type)
+                            conn.setFixedLengthStreamingMode(data.size)
+                            conn.outputStream.use { it.write(data) }
+                            conn.responseCode
+                        } finally {
+                            conn.disconnect()
+                        }
+                    } catch (_: Exception) { -1 }
+                    Handler(Looper.getMainLooper()).post { result.success(code) }
+                }.start()
+            }
+    }
+
     private const val JOB_ID = 93542
     private const val SAFETY_JOB_ID = 93543
     var jobActive = false
@@ -156,6 +198,7 @@ class PendingBillSyncJobService : JobService() {
                 android.util.Log.i("KallahPendingSync", "started mode=headless")
                 val worker = FlutterEngine(applicationContext)
                 engine = worker
+                PendingBillJobs.bindSnapshotUpload(worker)
                 val bridge = MethodChannel(worker.dartExecutor.binaryMessenger, "kallah/pending_sync_worker")
                 channel = bridge
                 PendingBillJobs.cancelHeadless = { bridge.invokeMethod("stop", null) }

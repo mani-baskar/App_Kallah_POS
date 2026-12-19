@@ -122,3 +122,6 @@ POS 165 and API 111 local tests PASS. Owner approved source promotion with DEV l
 
 ### 58mm pacing and anonymous Cash to UPI sale | Tst_v02
 - 452 full-suite tests and 72 isolated API tests passed. Android debug built. No null argument warning. Physical timing, live permissions, mixed-version conflict and ledger checks remain open.
+
+### 2026-12-20 Tst_v02 Android background refresh
+- Desktop/Android live results below are TST only. DEV API f25df53 and TST API 637eda5 smoke passed. Each API 73 isolated tests. Android debug built and 58 targeted tests passed per environment. TST B49 Check status 3 replies. Request sync PC and emulator caught up. Android headless job completed with manual scheduler trigger. Snapshot phone + PC received, emulator upload failed. G0005 old phone to hosting to newer emulator passed. 30 posted bills INR 3125 reconciled payments and credit. HOLD for tablet session, snapshot TLS, conflict, employee, isolation, stock/cash ledger, physical print and automatic idle recovery.

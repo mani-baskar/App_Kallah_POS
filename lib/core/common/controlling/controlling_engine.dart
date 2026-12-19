@@ -133,6 +133,7 @@ class ControllingEngine {
   final bool androidBackgroundJobs;
   static const _backgroundChannel = MethodChannel('kallah/pending_sync');
   Future<bool>? _backgroundRun;
+  Timer? _adminWake;
   int _backgroundGeneration = 0;
   String? _lastStatus;
   DateTime _lastStatusTime = DateTime.fromMillisecondsSinceEpoch(0);
@@ -529,6 +530,8 @@ class ControllingEngine {
   Future<void> dismissAll() => _system.dismissAll();
 
   void resume() {
+    _adminWake?.cancel();
+    _adminWake = null;
     if (_active || _disposed) return;
     _active = true;
     notifications?.resume();
@@ -1269,6 +1272,18 @@ class ControllingEngine {
 
   void pause() {
     _scheduleAndroidSync();
+    _adminWake?.cancel();
+    _adminWake = null;
+    // While Android keeps the UI isolate alive, request a network-bound job
+    // even without outgoing bills. The persisted job covers process death.
+    if (!_disposed && Platform.isAndroid && androidBackgroundJobs &&
+        _requests.channel != null) {
+      _adminWake = Timer.periodic(const Duration(minutes: 1), (_) {
+        if (!_active && !_disposed && _backgroundRun == null) {
+          _scheduleAndroidSync();
+        }
+      });
+    }
     _active = false;
     notifications?.pause();
     _generation++;
