@@ -119,3 +119,6 @@ POS 165 and API 111 local tests PASS. Owner approved source promotion with DEV l
 ### 58mm thermal output | Tst_v02
 - Analyzer clean, 60/60 printer tests passed, Android arm64 debug built. Reopen 58mm, restore stale dots, check both edges across raster bands and 80mm regression.
 - Physical acceptance pending. Print two consecutive receipts on 58mm at 384 dots and verify logo, right totals, Tamil, footer and feed. Repeat on 80mm at 576 dots.
+
+### 58mm pacing and anonymous Cash to UPI sale | Tst_v02
+- 452 full-suite tests and 72 isolated API tests passed. Android debug built. No null argument warning. Physical timing, live permissions, mixed-version conflict and ledger checks remain open.
