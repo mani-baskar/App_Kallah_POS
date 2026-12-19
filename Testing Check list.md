@@ -115,3 +115,8 @@ POS 9340e3a / API 2265510. API sync 76 PASS, POS session/recovery 15 PASS. Andro
 - UPDATE-TLS-20261219 Dev_v02 | sqlite_system_sync_test 55 PASS. Update API and storage GET retry transient TLS handshakes twice. Persistent handshake failures block installation. Android, Windows and notice tests use simulated responses. Live R2 upgrade pending.
 
 - POS-LABEL-20261219 Dev_v02 | release_channel_test 3 PASS. Android Recents and startup use channel labels from the same build configuration as the launcher.
+
+
+### DEV-20261219-V02 | HOLD
+- POS Dev_v02 a680011 and API Dev_v02 addb538 pushed. API 299/299 local. POS initial 417/419, targeted print/media/SQLite 122 passed after font case split. Final media 11/11.
+- Employee cash policy pending. No live DEV or four-device acceptance for this revision. TST results are separate.
