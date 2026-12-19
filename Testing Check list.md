@@ -81,3 +81,6 @@ Resequence two offline edits on the same record. Verify lowest revision wakes fi
 
 ### DEV-WORKER-KPI-20261219
 Dashboard tests 9 PASS. Windows and Android debug builds PASS. Phone emulator DEV 1.4.6+22 in-place install, notification Pull/Push/Refresh and Home refresh each finished with retry=false. After the idle process exited, manually triggering Android job 93543 launched a fresh headless worker and refresh finished without retry. WAITING for autonomous interval, physical device, real Windows Hello and three-device record comparison. DEV API 6e8e0aa deployed per owner output. Shared gateway postcheck JSON error stopped the mail test. No email acceptance yet.
+
+### DEV-SYNC-STRUCTURE-20261219
+POS sync tests 94 PASS including the corrected device-local calibration fixture. API 0756659 tests 112 PASS. DEV 1.4.6+22 installed over existing data on phone and tablet. Phone reported All synced and refresh completed. Tablet first displayed All synced, then showed five pending updates for POS-C0013-e97737. Stock evidence mismatch on one update, four successors waiting. Keep records for review. First phone process start timed out before successful relaunch. Tablet system UI paused on boot. Check constrained-device startup again. WAITING for hosting confirmation and a new three-device record comparison. Owner confirmed the earlier test email.

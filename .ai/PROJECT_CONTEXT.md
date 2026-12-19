@@ -1,3 +1,14 @@
+## 2026-12-19 - DEV business sync structure
+
+Continue importing lib/core/common/sync/business_transaction/business_transaction_engine.dart. The engine owns local commits and record recovery. Keep fields and branch checks in their owning adapters.
+
+| Folder | Responsibility |
+| --- | --- |
+| replica/ | contracts, HTTP, outbox scheduling, conflict decisions and push/pull processing |
+| adapters/ | customers, branch settings, work items, inventory, local commands, module graphs, relationships and operational rows |
+
+DEV API counterpart 0756659. No database, route, role or printer policy changes. The branch settings test now verifies the saved branch payload separately from the device calibration introduced in cc0a3a9. Never mark delivery complete from a device status label alone.
+
 ## 2026-12-19 - DEV Android worker startup and Windows KPI
 
 PendingBillSyncJobService acknowledges Android before worker preparation. Flutter initialization waits asynchronously with a startup timeout and verifies ownership before dispatch. An earlier DEV exit record showed a job start ANR. A separate emulator cold launch also reported slow process startup. Monitor on physical devices. Windows KPI retains role and plan checks, accepts only the Windows Hello not-configured signal when no credential is set and keeps cancellation, policy errors and mobile privacy locked.
