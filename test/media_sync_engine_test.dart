@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -354,7 +355,7 @@ void main() {
     addTearDown(() => dir.delete(recursive: true));
     final engine = ImageProcessEngine(documentsDirectory: () async => dir);
     Future<ActivationSession> provider() async => _fakeSession('font-device');
-    for (final failure in ['protocol', 'certificate', 'socket']) {
+    for (final failure in ['protocol', 'certificate', 'socket', 'timeout']) {
       final certificate = failure == 'certificate';
       var clients = 0;
       final requests = <http.Request>[];
@@ -366,6 +367,7 @@ void main() {
           return MockClient((request) async {
             requests.add(request);
             if (certificate) throw const HandshakeException('CERTIFICATE_VERIFY_FAILED');
+            if (index == 0 && failure == 'timeout') throw TimeoutException('slow manifest');
             if (index == 0) throw const HandshakeException('TLSV1_ALERT_PROTOCOL_VERSION');
             if (failure == 'socket' && index == 1) {
               throw const SocketException('HTTP connection timed out');
