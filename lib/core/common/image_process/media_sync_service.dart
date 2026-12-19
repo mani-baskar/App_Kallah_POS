@@ -5,6 +5,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
+import 'package:http/io_client.dart';
 
 import '../../../activation/secure_device_store.dart';
 import '../../config/app_environment.dart';
@@ -44,6 +45,7 @@ class MediaSyncService {
     Uri? baseUri,
   }) : _engine = engine ?? ImageProcessEngine.instance,
        _httpClientFactory = httpClientFactory ?? http.Client.new,
+       _usePlatformDefaults = httpClientFactory == null,
        _baseUriOverride = baseUri {
     _registerEngineHooks();
   }
@@ -53,6 +55,22 @@ class MediaSyncService {
   final ImageProcessEngine _engine;
   final http.Client Function() _httpClientFactory;
   final Uri? _baseUriOverride;
+  final bool _usePlatformDefaults;
+
+  http.Client _retryClient(Uri uri) {
+    // An IOClient alone still shares the default TLS session cache. Isolate
+    // retries for hosted Android media from a failed session negotiation.
+    // Preserve injected clients, local CA configuration and platform trust.
+    if (!_usePlatformDefaults || !Platform.isAndroid ||
+        uri.host != 'api.kallah.in' || uri.port != 443 ||
+        HttpOverrides.current != null) {
+      return _httpClientFactory();
+    }
+    final context = SecurityContext(withTrustedRoots: true)
+      ..setAlpnProtocols(['http/1.1'], false);
+    return IOClient(HttpClient(context: context)
+      ..connectionTimeout = const Duration(seconds: 6));
+  }
 
   Future<ActivationSession> Function()? _sessionProvider;
   Future<MediaSyncSummary>? _inFlight;
@@ -120,12 +138,19 @@ class MediaSyncService {
     for (var attempt = 0; ; attempt++) {
       final remaining = budget - elapsed.elapsed;
       if (remaining <= Duration.zero) throw TimeoutException('Media API timeout');
-      final current = attempt == 0 ? client : _httpClientFactory();
+      final current = attempt == 0 ? client : _retryClient(uri);
       try {
         return await send(current).timeout(remaining);
       } on HandshakeException catch (error) {
         if (uri.scheme != 'https' || attempt >= 2 ||
             !error.toString().contains('TLSV1_ALERT_PROTOCOL_VERSION')) {
+          rethrow;
+        }
+      } on SocketException {
+        // A dropped read can be restarted within this cycle's budget.
+        // Delivery of a write may be ambiguous, so keep it queued instead.
+        if (attempt >= 2 || method != 'GET' ||
+            path != '/api/v1/media/manifest' || uri.scheme != 'https') {
           rethrow;
         }
       } finally {
