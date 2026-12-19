@@ -454,6 +454,8 @@ class _PrinterSetupPageState extends State<PrinterSetupPage> {
   }
 
   Future<void> _openConnection() async {
+    final settings = await BillPrinterConfig.load(database: widget.database);
+    if (!mounted) return;
     final header = await BillPrinterConfig.resolveBusinessHeader(
       widget.database,
     );
@@ -463,6 +465,7 @@ class _PrinterSetupPageState extends State<PrinterSetupPage> {
         builder: (_) => Scaffold(
           appBar: AppBar(title: const Text('Printer Connection & Test')),
           body: PrintTestView(
+            initialLayout: settings.activeProfile?.layout,
             loadProfiles: _service.loadPrinterProfiles,
             saveProfile: (layout, profile) async {
               await _service.savePrinterProfile(layout, profile);

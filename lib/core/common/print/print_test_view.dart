@@ -296,6 +296,10 @@ class _PrintTestViewState extends State<PrintTestView> {
         _btPermissionGranted = btPerm;
         _btPrinters = btPrinters;
         if (profiles != null) _defaults = Map.of(profiles);
+        if (_firstRefresh && widget.initialLayout == null &&
+            _defaults.length == 1 && _defaults.containsKey(PrinterLayout.thermal58)) {
+          _preset = PrinterLayout.thermal58;
+        }
         if (_firstRefresh && _defaults.isEmpty && widget.initialLayout == null) {
           final usable = printers.where((p) =>
               p.isAvailable && p.category != PrinterCategory.virtualPdf);
@@ -924,7 +928,7 @@ class _PrintTestViewState extends State<PrintTestView> {
                           decoration: InputDecoration(
                             labelText: 'Printable width (dots)',
                             helperText: 'Default: ${_preset.defaultDots} dots for ${_preset.title}. '
-                                '128-1024, in multiples of 8. Used for direct Bluetooth/USB/LAN printing.',
+                                '128-${_preset == PrinterLayout.thermal58 ? 384 : 1024}, in multiples of 8. Used for direct Bluetooth/USB/LAN printing.',
                             helperMaxLines: 3,
                           ),
                         ),

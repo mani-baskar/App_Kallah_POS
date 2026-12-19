@@ -451,6 +451,9 @@ class PrinterProfile {
   }
 
   void validate() {
+    if (layout == PrinterLayout.thermal58 && dots > layout.defaultDots) {
+      throw ArgumentError('58mm printers support up to 384 dots in this profile');
+    }
     if (name.trim().isEmpty || name.length > 160 || endpoint.length > 1024) {
       throw ArgumentError('Invalid printer identity');
     }
@@ -481,13 +484,18 @@ class PrinterProfile {
     'auto_cut': autoCut,
   };
   factory PrinterProfile.fromJson(Map<String, dynamic> json) {
+    final layout = PrinterLayout.values.byName(json['layout'] as String);
+    final savedDots = json['printable_dots'] as int?;
+    // Recover older 58mm profiles saved with a wider printer's dot count.
+    final oversized = layout == PrinterLayout.thermal58 && savedDots != null &&
+        savedDots > layout.defaultDots && savedDots <= 1024 && savedDots % 8 == 0;
     final profile = PrinterProfile(
-      layout: PrinterLayout.values.byName(json['layout'] as String),
+      layout: layout,
       transport: PrinterTransport.values.byName(json['transport'] as String),
       name: json['name'] as String,
       endpoint: (json['endpoint'] as String?) ?? '',
       port: (json['port'] as int?) ?? 9100,
-      printableDots: json['printable_dots'] as int?,
+      printableDots: oversized ? layout.defaultDots : savedDots,
       autoCut: (json['auto_cut'] as bool?) ?? true,
     );
     profile.validate();

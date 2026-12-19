@@ -532,6 +532,7 @@ class MainActivity : FlutterFragmentActivity() {
                     }
                     "writeBytes" -> {
                         val endpoint = call.argument<String>("endpoint")?.trim()?.lowercase()
+                        val compact = call.argument<Boolean>("compact") == true
                         val bytes = call.argument<ByteArray>("bytes")
                         if (endpoint.isNullOrBlank() || bytes == null || bytes.isEmpty() ||
                             bytes.size > 4 * 1024 * 1024) {
@@ -540,7 +541,7 @@ class MainActivity : FlutterFragmentActivity() {
                         }
                         Thread({
                             try {
-                                writeBytesToUsbPrinter(endpoint, bytes)
+                                writeBytesToUsbPrinter(endpoint, bytes, compact)
                                 runOnUiThread { result.success(null) }
                             } catch (error: Exception) {
                                 runOnUiThread {
@@ -576,6 +577,7 @@ class MainActivity : FlutterFragmentActivity() {
                     }
                     "writeBytes" -> {
                         val address = call.argument<String>("address")?.trim()?.uppercase()
+                        val compact = call.argument<Boolean>("compact") == true
                         val bytes = call.argument<ByteArray>("bytes")
                         if (address.isNullOrBlank() || bytes == null || bytes.isEmpty() ||
                             bytes.size > 4 * 1024 * 1024) {
@@ -584,7 +586,7 @@ class MainActivity : FlutterFragmentActivity() {
                         }
                         Thread({
                             try {
-                                writeBytesToBluetoothPrinter(address, bytes)
+                                writeBytesToBluetoothPrinter(address, bytes, compact)
                                 runOnUiThread { result.success(null) }
                             } catch (error: Exception) {
                                 runOnUiThread {
@@ -659,7 +661,7 @@ class MainActivity : FlutterFragmentActivity() {
     }
 
     @SuppressLint("MissingPermission")
-    private fun writeBytesToBluetoothPrinter(address: String, bytes: ByteArray) {
+    private fun writeBytesToBluetoothPrinter(address: String, bytes: ByteArray, compact: Boolean) {
         if (!hasBluetoothConnectPermission()) {
             throw SecurityException("Bluetooth permission not granted")
         }
@@ -693,7 +695,7 @@ class MainActivity : FlutterFragmentActivity() {
             val out = socket.outputStream
             // 1 KB paced chunks match BT RFCOMM SPP MTU & thermal UART FIFOs
             // so trailing ESC/POS auto-cut bytes are never truncated.
-            val chunkSize = 1024
+            val chunkSize = if (compact) 256 else 1024
             var offset = 0
             while (offset < bytes.size) {
                 val len = minOf(chunkSize, bytes.size - offset)
@@ -701,7 +703,7 @@ class MainActivity : FlutterFragmentActivity() {
                 out.flush()
                 offset += len
                 if (offset < bytes.size) {
-                    Thread.sleep(22L)
+                    Thread.sleep(if (compact) 25L else 22L)
                 }
             }
             out.flush()
@@ -847,7 +849,7 @@ class MainActivity : FlutterFragmentActivity() {
         usbManager.requestPermission(device, pendingIntent)
     }
 
-    private fun writeBytesToUsbPrinter(endpoint: String, bytes: ByteArray) {
+    private fun writeBytesToUsbPrinter(endpoint: String, bytes: ByteArray, compact: Boolean) {
         val usbManager = getSystemService(Context.USB_SERVICE) as? UsbManager
             ?: throw IOException("USB Host service is unavailable on this device")
         val device = findUsbDeviceByEndpoint(usbManager, endpoint)
@@ -866,7 +868,7 @@ class MainActivity : FlutterFragmentActivity() {
             if (!claimed) {
                 throw IOException("Could not claim USB printer interface")
             }
-            val chunkSize = 16 * 1024
+            val chunkSize = if (compact) 256 else 16 * 1024
             var offset = 0
             while (offset < bytes.size) {
                 val len = minOf(chunkSize, bytes.size - offset)
@@ -880,6 +882,7 @@ class MainActivity : FlutterFragmentActivity() {
                     throw IOException("USB bulk transfer failed at byte $offset of ${bytes.size}")
                 }
                 offset += sent
+                if (compact && offset < bytes.size) Thread.sleep(25L)
             }
             // Brief drain pause so USB-to-serial bridge finishes forwarding cut command.
             Thread.sleep(150L)
