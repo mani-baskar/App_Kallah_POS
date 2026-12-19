@@ -120,3 +120,8 @@ POS 9340e3a / API 2265510. API sync 76 PASS, POS session/recovery 15 PASS. Andro
 ### DEV-20261219-V02 | HOLD
 - POS Dev_v02 a680011 and API Dev_v02 addb538 pushed. API 299/299 local. POS initial 417/419, targeted print/media/SQLite 122 passed after font case split. Final media 11/11.
 - Employee cash policy pending. No live DEV or four-device acceptance for this revision. TST results are separate.
+
+### 2026-12-19 | Dev_v02 ed45878 | Partial live QA
+- DEV cash/media 18 and sync 63 passed. Device evidence below is TST only. Employee cash grants and revocation covered in fixtures. Manual in/out share one permission.
+- TST tablet offline BC0008 INR 25 queued, Wi-Fi restored, no manual refresh. Windows, Android phone and both emulators showed INR 215 / 10 bills. Both emulator graphs 6e2d3476cb0e, one POSTED copy each, pending/unresolved 0 and holds cleared.
+- Tablet required OS reboot after system ANRs. Final offline DNS failure recovered. Live employee grant/revoke and visibility change require primary Owner #1 and employee fixture. Separate branch, mixed versions and direct hosting ledger proof still open. No promotion.
