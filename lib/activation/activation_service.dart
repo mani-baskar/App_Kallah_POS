@@ -168,6 +168,7 @@ class ActivationService {
           _client,
           'POST',
           AppEnvironment.endpoint(base, _activationPath),
+          syncRequest: true,
           headers: {
             'Accept': 'application/json',
             'Content-Type': 'application/json',

@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io' show HandshakeException;
 
 import 'package:app_kallah_pos/app.dart' show KallahApp;
 
@@ -66,11 +67,18 @@ void main() {
     () async {
       final store = _MemoryDeviceStore();
       var requests = 0;
+      String? firstBody;
       var responseBase = AppEnvironment.approvedBase(other);
       final service = ActivationService(
         secureStore: store,
         client: MockClient((request) async {
           requests++;
+          expect(request.followRedirects, isFalse);
+          if (requests == 2) {
+            firstBody = request.body;
+            throw const HandshakeException('TLSV1_ALERT_PROTOCOL_VERSION');
+          }
+          if (requests == 3) expect(request.body, firstBody);
           expect(request.url.toString(), '$base/api/v1/devices/activate');
           expect(request.headers['X-Kallah-Env'], target.headerValue);
           expect(jsonDecode(request.body)['activation_key'], license);
@@ -120,7 +128,7 @@ void main() {
       expect(AppEnvironment.sessionHeaders(saved), {
         'X-Kallah-Env': target.headerValue,
       });
-      expect(requests, 2);
+      expect(requests, 3);
 
       final otherBase = AppEnvironment.approvedBase(other);
       store.record = ActivationSession.fromJson({
@@ -133,7 +141,7 @@ void main() {
         () => AppEnvironment.endpoint(otherBase, '/api/v1/app-updates/latest'),
         throwsStateError,
       );
-      expect(requests, 2);
+      expect(requests, 3);
 
       if (target == KallahDbEnv.prd) {
         store.record = saved.copyWith(apiBaseUrl: 'https://api.kallah.in');
@@ -141,7 +149,7 @@ void main() {
         expect(upgraded.apiBaseUrl, base.toString());
         expect(upgraded.databaseKey, saved.databaseKey);
         expect(upgraded.deviceUid, saved.deviceUid);
-        expect(requests, 2);
+        expect(requests, 3);
       }
     },
   );
