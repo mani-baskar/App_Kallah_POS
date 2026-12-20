@@ -327,6 +327,10 @@ void main() {
           (e) => e.requiresActivation,
           'requiresActivation',
           isTrue,
+        ).having(
+          (e) => e.retryDeviceCheck,
+          'retryDeviceCheck',
+          isFalse,
         ),
       ),
     );
@@ -353,11 +357,26 @@ void main() {
           const Duration(seconds: 1),
         ),
       );
+    var online = false;
     final service = ActivationService(
       secureStore: store,
-      client: MockClient(
-        (_) async => http.Response('<html>Unavailable</html>', 503),
-      ),
+      client: MockClient((request) async {
+        if (!online) return http.Response('<html>Unavailable</html>', 503);
+        if (request.url.path.endsWith('/auth/refresh')) {
+          final body = jsonDecode(request.body) as Map;
+          return http.Response(jsonEncode({
+            'data': {
+              'device_id': 501,
+              'access_token': 'recovered',
+              'refresh_token': 'renewed-refresh',
+              'expires_in': 900,
+              'refresh_protocol': 2,
+              'refresh_request_id': body['refresh_request_id'],
+            },
+          }), 200);
+        }
+        return _activeStatus();
+      }),
     );
     addTearDown(service.dispose);
     await expectLater(
@@ -367,9 +386,19 @@ void main() {
           (e) => e.requiresActivation,
           'requiresActivation',
           isTrue,
+        ).having(
+          (e) => e.retryDeviceCheck,
+          'retryDeviceCheck',
+          isTrue,
         ),
       ),
     );
+    online = true;
+    final stored = await service.restoreSession();
+    final verified = await service.validateDeviceSession(stored!);
+    expect(verified.accessToken, 'recovered');
+    expect(verified.deviceUid, stored.deviceUid);
+    expect(verified.databaseKey, stored.databaseKey);
   });
 
   test(

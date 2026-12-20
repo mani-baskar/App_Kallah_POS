@@ -23,12 +23,14 @@ class RecordSyncButton extends StatefulWidget {
     this.onSendError,
     this.previewRepair,
     this.compact = false,
+    this.shortLabel = false,
   });
 
   final Future<String> Function() sync;
   final Future<String> Function(String message)? onSendError;
   final Future<RecordRepairPreview> Function()? previewRepair;
   final bool compact;
+  final bool shortLabel;
 
   @override
   State<RecordSyncButton> createState() => _RecordSyncButtonState();
@@ -67,6 +69,20 @@ class _RecordSyncButtonState extends State<RecordSyncButton> {
           )
         : const Icon(Icons.cloud_sync_outlined, size: 20);
     final action = _checking ? null : _check;
+    if (widget.shortLabel) {
+      return TextButton(
+        onPressed: action,
+        style: TextButton.styleFrom(
+          padding: const EdgeInsets.symmetric(horizontal: 2),
+        ),
+        child: FittedBox(
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [icon, const SizedBox(width: 4), const Text('Sync')],
+          ),
+        ),
+      );
+    }
     if (widget.compact) {
       return IconButton(
         tooltip: 'Check this record with hosting',

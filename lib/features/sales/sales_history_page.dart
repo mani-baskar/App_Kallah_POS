@@ -37,6 +37,7 @@ class _SalesHistoryPageState extends State<SalesHistoryPage> {
   final _query = TextEditingController();
   String _statusFilter = 'all'; // 'all' | 'paid' | 'pending' | 'due'
   bool _compact = false;
+  bool _local = true;
   bool _busy = false;
   AnalyticsFilterSelection _filter = const AnalyticsFilterSelection(
     datePreset: AnalyticsDatePreset.allTime,
@@ -47,10 +48,21 @@ class _SalesHistoryPageState extends State<SalesHistoryPage> {
   int _filterRequest = 0;
 
   @override
+  void initState() {
+    super.initState();
+    // The dashboard snapshot is capped. A busy peer must not crowd a
+    // terminal's older bills out of either history tab.
+    if (widget.snapshot.bills.length >= SalesService.snapshotBillLimit) {
+      _reloadFilteredBills();
+    }
+  }
+
+  @override
   void didUpdateWidget(covariant SalesHistoryPage oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.snapshot, widget.snapshot) &&
-        (_filteredBills != null || _filterLoading || _filterError != null)) {
+        (widget.snapshot.bills.length >= SalesService.snapshotBillLimit ||
+            _filteredBills != null || _filterLoading || _filterError != null)) {
       _reloadFilteredBills();
     }
   }
@@ -82,6 +94,7 @@ class _SalesHistoryPageState extends State<SalesHistoryPage> {
           _filter.selectedFor(key).map(int.parse).toSet();
       final bounds = _filter.datePreset.bounds();
       final result = await widget.service.queryOverviewAnalytics(
+        historyOnly: true,
         fromMs: bounds.fromMs,
         toMs: bounds.toMs,
         itemIds: ids('product'),
@@ -588,6 +601,39 @@ class _SalesHistoryPageState extends State<SalesHistoryPage> {
     );
   }
 
+  Widget _action(
+    String key,
+    IconData icon,
+    String label,
+    VoidCallback action, {
+    String? hint,
+    Color? color,
+  }) {
+    return Expanded(
+      child: Tooltip(
+        message: hint ?? label,
+        child: TextButton(
+          key: ValueKey(key),
+          style: TextButton.styleFrom(
+            foregroundColor: color,
+            padding: const EdgeInsets.symmetric(horizontal: 2),
+          ),
+          onPressed: _busy ? null : action,
+          child: FittedBox(
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(icon, size: 17),
+                const SizedBox(width: 4),
+                Text(label),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -595,6 +641,7 @@ class _SalesHistoryPageState extends State<SalesHistoryPage> {
     final query = _query.text.trim().toLowerCase();
 
     final bills = (_filteredBills ?? widget.snapshot.posted).where((r) {
+      if (widget.snapshot.isLocalBill(r) != _local) return false;
       final total = SalesService.integer(r['total_paise']);
       final paid = SalesService.integer(r['paid_paise']);
       final pending = SalesService.integer(r['pending_paise']);
@@ -616,7 +663,20 @@ class _SalesHistoryPageState extends State<SalesHistoryPage> {
           padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
           child: Column(
             children: [
-              // Row 1: Compact 40px Search bar
+              SizedBox(
+                width: double.infinity,
+                child: SegmentedButton<bool>(
+                  showSelectedIcon: false,
+                  segments: const [
+                    ButtonSegment(value: true, label: Text('This Device')),
+                    ButtonSegment(value: false, label: Text('Other Devices')),
+                  ],
+                  selected: {_local},
+                  onSelectionChanged: (value) =>
+                      setState(() => _local = value.single),
+                ),
+              ),
+              const SizedBox(height: 6),
               SizedBox(
                 height: 40,
                 child: TextField(
@@ -733,33 +793,36 @@ class _SalesHistoryPageState extends State<SalesHistoryPage> {
               ? const Center(child: CircularProgressIndicator())
               : bills.isEmpty
               ? Center(
-                  child: Container(
-                    width: double.infinity,
-                    margin: const EdgeInsets.all(14),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 22,
-                      vertical: 28,
-                    ),
-                    decoration: BoxDecoration(
-                      color: colors.primaryContainer.withValues(alpha: 0.22),
-                      borderRadius: BorderRadius.circular(18),
-                      border: Border.all(color: colors.outlineVariant),
-                    ),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          Icons.receipt_long_outlined,
-                          size: 42,
-                          color: colors.primary,
-                        ),
-                        const SizedBox(height: 10),
-                        const Text('No matching posted bills.'),
-                      ],
+                  child: SingleChildScrollView(
+                    child: Container(
+                      width: double.infinity,
+                      margin: const EdgeInsets.all(14),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 22,
+                        vertical: 28,
+                      ),
+                      decoration: BoxDecoration(
+                        color: colors.primaryContainer.withValues(alpha: 0.22),
+                        borderRadius: BorderRadius.circular(18),
+                        border: Border.all(color: colors.outlineVariant),
+                      ),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.receipt_long_outlined,
+                            size: 42,
+                            color: colors.primary,
+                          ),
+                          const SizedBox(height: 10),
+                          const Text('No matching posted bills.'),
+                        ],
+                      ),
                     ),
                   ),
                 )
               : ListView.separated(
+                  key: ValueKey(_local),
                   padding: const EdgeInsets.fromLTRB(12, 4, 12, 92),
                   itemCount: bills.length,
                   separatorBuilder: (_, _) =>
@@ -799,160 +862,166 @@ class _SalesHistoryPageState extends State<SalesHistoryPage> {
                           ? colors.surfaceContainerLow
                           : colors.surface,
                       shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(
-                          _compact ? 12 : 14,
-                        ),
+                        borderRadius: BorderRadius.circular(_compact ? 12 : 14),
                         side: BorderSide(
                           color: colors.outlineVariant.withValues(alpha: 0.85),
                         ),
                       ),
-                      child: ListTile(
-                        dense: _compact,
-                        visualDensity: _compact
-                            ? VisualDensity.compact
-                            : VisualDensity.standard,
-                        contentPadding: EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: _compact ? 2 : 4,
-                        ),
-                        onTap: _busy ? null : () => _preview(bill),
-                        leading: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 6,
-                          ),
-                          decoration: BoxDecoration(
-                            color: colors.primaryContainer,
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          child: Text(
-                            shortCode,
-                            style: TextStyle(
-                              fontWeight: FontWeight.w900,
-                              fontSize: 12,
-                              color: colors.onPrimaryContainer,
-                            ),
-                          ),
-                        ),
-                        title: Text(
-                          customer.isEmpty ? 'Walk-in Customer' : customer,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.titleSmall?.copyWith(
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
-                        subtitle: Text(
-                          when.isEmpty ? statusLabel : '$when · $statusLabel',
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: colors.onSurfaceVariant,
-                          ),
-                        ),
-                        trailing: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Column(
-                              mainAxisSize: MainAxisSize.min,
-                              crossAxisAlignment: CrossAxisAlignment.end,
-                              children: [
-                                Text(
-                                  SalesService.money(total),
-                                  style: theme.textTheme.titleSmall?.copyWith(
-                                    fontWeight: FontWeight.w900,
+                      key: ValueKey(bill['sale_uid'] ?? bill['sale_id']),
+                      clipBehavior: Clip.antiAlias,
+                      child: Column(
+                        children: [
+                          InkWell(
+                            onTap: _busy ? null : () => _preview(bill),
+                            child: Padding(
+                              padding: EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: _compact ? 7 : 12,
+                              ),
+                              child: Column(
+                                children: [
+                                  Row(
+                                    children: [
+                                      Expanded(
+                                        flex: 3,
+                                        child: FittedBox(
+                                          alignment: Alignment.centerLeft,
+                                          fit: BoxFit.scaleDown,
+                                          child: Text(
+                                            shortCode,
+                                            style: theme.textTheme.titleSmall
+                                                ?.copyWith(
+                                                  fontWeight: FontWeight.w800,
+                                                ),
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Expanded(
+                                        flex: 5,
+                                        child: FittedBox(
+                                          fit: BoxFit.scaleDown,
+                                          alignment: Alignment.centerLeft,
+                                          child: Text(
+                                            when,
+                                            style: theme.textTheme.bodySmall,
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 6),
+                                      Expanded(
+                                        flex: 4,
+                                        child: Align(
+                                          alignment: Alignment.centerRight,
+                                          child: FittedBox(
+                                            fit: BoxFit.scaleDown,
+                                            child: Text(
+                                              SalesService.money(total),
+                                              style: theme.textTheme.titleMedium
+                                                  ?.copyWith(
+                                                    fontWeight: FontWeight.w800,
+                                                  ),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ],
                                   ),
-                                ),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 6,
-                                    vertical: 1.5,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: statusColor.withValues(alpha: 0.12),
-                                    borderRadius: BorderRadius.circular(6),
-                                  ),
-                                  child: Text(
-                                    statusLabel,
-                                    style: TextStyle(
-                                      fontSize: 10,
-                                      fontWeight: FontWeight.w800,
-                                      color: statusColor,
+                                  if (!_compact) ...[
+                                    const SizedBox(height: 4),
+                                    Row(
+                                      children: [
+                                        Expanded(
+                                          child: Text(
+                                            customer.isEmpty
+                                                ? 'Walk-in Customer'
+                                                : customer,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: theme.textTheme.bodySmall,
+                                          ),
+                                        ),
+                                        Text(
+                                          statusLabel,
+                                          style: theme.textTheme.labelMedium
+                                              ?.copyWith(color: statusColor),
+                                        ),
+                                      ],
                                     ),
-                                  ),
-                                ),
-                              ],
+                                  ],
+                                ],
+                              ),
                             ),
-                            const SizedBox(width: 4),
-                            if (widget.onEditSale != null &&
-                                '${bill['status']}' == 'POSTED' &&
-                                widget.snapshot.policy.can(
-                                  SalesFunctionKeys.billingOpen,
-                                ))
-                              IconButton(
-                                key: ValueKey('history-edit-$shortCode'),
-                                tooltip: 'Edit bill items & prices',
-                                visualDensity: VisualDensity.compact,
-                                icon: Icon(
+                          ),
+                          const Divider(height: 1),
+                          Row(
+                            children: [
+                              if (widget.onEditSale != null &&
+                                  bill['status'] == 'POSTED' &&
+                                  widget.snapshot.policy.can(
+                                    SalesFunctionKeys.billingOpen,
+                                  ))
+                                _action(
+                                  'history-edit-$shortCode',
                                   Icons.edit_outlined,
-                                  size: 20,
-                                  color: colors.primary,
+                                  'Edit',
+                                  () => widget.onEditSale!(
+                                    SalesService.integer(bill['sale_id']),
+                                  ),
                                 ),
-                                onPressed: _busy
-                                    ? null
-                                    : () => widget.onEditSale!(
-                                        SalesService.integer(bill['sale_id']),
-                                      ),
-                              ),
-                            if (widget.onRepeatSale != null &&
-                                widget.snapshot.policy.can(
-                                  SalesFunctionKeys.billingOpen,
-                                ))
-                              IconButton(
-                                key: ValueKey('history-repeat-$shortCode'),
-                                tooltip: 'Repeat this sale as new bill',
-                                visualDensity: VisualDensity.compact,
-                                icon: Icon(
-                                  Icons.replay_outlined,
-                                  size: 20,
-                                  color: colors.primary,
+                              if (widget.onRepeatSale != null &&
+                                  widget.snapshot.policy.can(
+                                    SalesFunctionKeys.billingOpen,
+                                  ))
+                                _action(
+                                  'history-repeat-$shortCode',
+                                  Icons.replay,
+                                  'Reload',
+                                  () => widget.onRepeatSale!(
+                                    SalesService.integer(bill['sale_id']),
+                                  ),
+                                  hint: 'Repeat this sale as a new bill',
                                 ),
-                                onPressed: _busy
-                                    ? null
-                                    : () => widget.onRepeatSale!(
-                                        SalesService.integer(bill['sale_id']),
-                                      ),
-                              ),
-                            IconButton(
-                              key: ValueKey('history-delete-$shortCode'),
-                              tooltip: 'Delete bill',
-                              visualDensity: VisualDensity.compact,
-                              icon: Icon(
-                                Icons.delete_outline,
-                                size: 20,
-                                color: colors.error,
-                              ),
-                              onPressed: _busy
-                                  ? null
-                                  : () => _confirmDeleteBill(bill),
-                            ),
-                            if (bill['sale_uid'] is String &&
-                                widget.service.controller != null)
-                              RecordSyncButton(
-                                compact: true,
-                                sync: () => widget.service.syncBill(
-                                  bill['sale_uid'] as String,
+                              if (widget.snapshot.policy.can(
+                                SalesFunctionKeys.billingCreate,
+                              ))
+                                _action(
+                                  'history-delete-$shortCode',
+                                  Icons.delete_outline,
+                                  'Delete',
+                                  () => _confirmDeleteBill(bill),
+                                  color: colors.error,
                                 ),
-                                previewRepair: widget.service.controller?.canPreviewRecordRepair == true
-                                    ? () => widget.service.previewBillRepair(bill['sale_uid'] as String)
-                                    : null,
-                                onSendError: (msg) =>
-                                    widget.service.reportBillSyncIssue(
+                              if (bill['sale_uid'] is String &&
+                                  widget.service.controller != null)
+                                Expanded(
+                                  child: RecordSyncButton(
+                                    shortLabel: true,
+                                    sync: () => widget.service.syncBill(
                                       bill['sale_uid'] as String,
-                                      label: shortCode,
-                                      message: msg,
                                     ),
-                              ),
-                          ],
-                        ),
+                                    previewRepair:
+                                        widget
+                                                .service
+                                                .controller
+                                                ?.canPreviewRecordRepair ==
+                                            true
+                                        ? () =>
+                                              widget.service.previewBillRepair(
+                                                bill['sale_uid'] as String,
+                                              )
+                                        : null,
+                                    onSendError: (msg) =>
+                                        widget.service.reportBillSyncIssue(
+                                          bill['sale_uid'] as String,
+                                          label: shortCode,
+                                          message: msg,
+                                        ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ],
                       ),
                     );
                   },
