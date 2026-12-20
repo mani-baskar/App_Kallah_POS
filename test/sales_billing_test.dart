@@ -358,6 +358,7 @@ void main() {
             body: SalesNewBillPage(
               service: service,
               snapshot: sales,
+              onToggleFullscreen: () {},
               onSaved: () {},
             ),
           ),
@@ -367,17 +368,30 @@ void main() {
 
       final pane = find.byKey(const ValueKey('bill-pane'));
       final handle = find.byKey(const ValueKey('bill-resize-handle'));
+      void checkWideHeader() {
+        final quick = tester.getRect(find.byKey(const ValueKey('picker-tab-quick')));
+        final printer = tester.getRect(find.byKey(const ValueKey('bill-printer-config')));
+        final tools = tester.getRect(find.byKey(const ValueKey('bill-fullscreen-toggle')));
+        expect(quick.center.dy, closeTo(printer.center.dy, 3));
+        expect(quick.right, lessThan(printer.left));
+        expect(tools.right, greaterThan(tester.view.physicalSize.width - 60));
+      }
+      checkWideHeader();
       await tester.drag(handle, const Offset(700, 0));
       await tester.pumpAndSettle();
       expect(pane, findsNothing);
       await tester.drag(find.byKey(const ValueKey('bill-toggle')), const Offset(-80, 0));
       await tester.pumpAndSettle();
       expect(tester.getSize(pane).width, closeTo(1250 * .25, 1));
+      checkWideHeader();
+      expect(tester.getRect(find.byKey(const ValueKey('bill-column-3'))).right,
+          lessThanOrEqualTo(tester.getRect(pane).right + 1));
       await tester.drag(handle, const Offset(-740, 0));
       await tester.pumpAndSettle();
       expect(tester.getSize(pane).width, closeTo(1250 * .5, 1));
       tester.view.physicalSize = const Size(760, 1024);
       await tester.pumpAndSettle();
+      checkWideHeader();
       expect(tester.getSize(pane).width, closeTo(730 * .5, 1));
       expect(tester.getTopLeft(pane).dx, greaterThan(370));
       await tester.drag(handle, const Offset(220, 0));

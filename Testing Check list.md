@@ -142,3 +142,7 @@ POS 165 and API 111 local tests PASS. Owner approved source promotion with DEV l
 - TST emulator 5554 had All synced but failed three R2 TLS attempts. 5556 session rejected. No activation change.
 - Both v02 Flutter suites passed 453/453. Simulated three failed PUTs followed by one authenticated portable backup POST with identical bytes. Wrong receipt rejected. TST Android debug built.
 - API Dev_v02 401efe7 and Tst_v02 b49eb42 needed for live relay (max 8 MiB). Pending deployment, device confirmation, Windows rebuild and earlier live holds.
+
+### 2026-12-20 | Tablet and Windows billing | HOLD
+- Both v02 billing suites 26/26 PASS. TST tablet and Windows verified the single-row toolbar and fitted default amount columns. Employee cash grant/revoke automated PASS. B49 tablet has an active Manager assignment, unchanged.
+- Live backup verification still open. DEV storage checks passed, but the public binary relay returned HTTP 403 and the shared gateway caps requests at 2 MiB.
