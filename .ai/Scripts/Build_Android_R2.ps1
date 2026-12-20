@@ -511,7 +511,7 @@ try {
             Write-Host "Mount path:        $R2AndroidDir"
             Write-Host "Manifest R2:       $r2ManifestRemoteDest"
             Write-Host "Version:           $displayVersion  |  build: $buildNumber"
-            Write-Host "SHA-256:           $readyHash ($expectedBytes bytes verified)"
+            Write-Host "SHA-256:           $readyHash ($((Get-Item -LiteralPath $readyArtifact).Length) bytes verified)"
             Write-Host 'Next -PublishToR2 run will automatically bump +0.01 (e.g. 1.2.1 -> 1.2.2).' -ForegroundColor Cyan
         } elseif ($PublishToR2) {
             Write-Host ''
