@@ -644,6 +644,14 @@ void main() {
     expect(service.requestedMethod, 'UPI');
   });
 
+  test('same local sale id retains distinct originating bill codes', () {
+    for (final letter in ['C', 'F', 'G']) {
+      final row = {'sale_id': 34, 'sale_no': 'POS-${letter}0010-abcdef'};
+      expect(SalesService.shortBillCode(row), 'B${letter}0010');
+      expect(SalesService.shortBillCode(row, draft: true), 'H${letter}0010');
+    }
+  });
+
   test('shortBillCode & shortDocCode always return memorable max-5-char codes', () {
     expect(
       SalesService.shortBillCode({'sale_id': 1, 'status': 'POSTED'}),
