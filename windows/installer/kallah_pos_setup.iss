@@ -3,7 +3,7 @@
 ; - Per-user VS Code-style install (%LOCALAPPDATA%\Programs\KALLAH POS)
 ; - Zero UAC admin prompt required for install or silent auto-updates
 ; - Preserves encrypted SQLCipher DB & activation in %APPDATA%\dnatechy\KALLAH POS
-; - Supports silent in-place upgrade + automatic relaunch:
+; - Silent upgrades leave launch to the user after setup completes:
 ;     KALLAH_POS_Setup_<ver>.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS
 ; =============================================================================
 
@@ -78,8 +78,5 @@ Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "
 Name: "{group}\Uninstall {#MyAppName}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon; IconFilename: "{app}\{#MyAppExeName}"
 
-[Run]
-; Interactive install: user-checked launch option.
-Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent runascurrentuser
-; Silent auto-update (/VERYSILENT): automatically relaunches KALLAH POS like VS Code!
-Filename: "{app}\{#MyAppExeName}"; Flags: nowait postinstall skipifnotsilent runascurrentuser
+; Do not start a signed-in app from setup. A second installer context can
+; refresh the same device session before the user opens the installed copy.

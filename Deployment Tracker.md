@@ -172,3 +172,6 @@ Dev_v02@1bc1e836a7be64c2394952b7d779b27e90297bb5 -> Tst_v02 base 6bbc3addb3ff50c
 
 ### SR588-TST-B32
 Dev_v02@3616dca64bd8318b9153baba3e5b6d690f8c40f1 -> Tst_v02 base add4aa305815dd9b777f863fc3a4d0431d7db2a4, SELF:SR588-TST-B32. Owner requested both channels. Retain SR588 on 58 mm, fit 48 mm head and trim bottom feed. Back up zeroed Windows preferences. Validate v02 release scripts and upload hashes. Local 1.5.6+32, Run-ID SR588-TST-B32 HOLD. No API, schema or PRD changes. Roll back via reviewed revert.
+
+### SESSION-TST-B34
+Dev_v02@2e79e89a49a22a1fd12f36410644754877137bd2 -> Tst_v02 base bd84a06a118402163b9730dac90115afc6657ef4, SELF:SESSION-TST-B34. Serialize session renewal, reuse refresh operation after interrupted updates, verify newer sign-in after a late rejection. Reopen from Start after setup. Local 1.5.8+34, Run-ID SESSION-TST-B34 HOLD. No API, schema or PRD changes. Roll back via reviewed revert.

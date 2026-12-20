@@ -944,7 +944,7 @@ class _KallahAppState extends State<KallahApp>
               const Text('Connect to verify this device'),
               const SizedBox(height: 8),
               const Text(
-                'Offline access has expired. We?ll retry in 30 seconds.',
+                'Checking your saved sign-in again in 30 seconds.',
                 textAlign: TextAlign.center,
               ),
               const SizedBox(height: 16),
@@ -2502,10 +2502,10 @@ class _KallahAppState extends State<KallahApp>
         context: dialogContext,
         barrierDismissible: !notice.isForceUpdate,
         builder: (ctx) => AlertDialog(
-          title: Text('Update & Restart (${notice.title})'),
+          title: Text('Install update (${notice.title})'),
           content: const Text(
             'KALLAH POS will download the verified Windows installer, close '
-            'briefly to apply the update, and automatically reopen.\n\n'
+            'to apply the update. Reopen it from the Windows Start menu when setup finishes.\n\n'
             'Your encrypted database and device activation will remain intact.',
           ),
           actions: [
@@ -2517,7 +2517,7 @@ class _KallahAppState extends State<KallahApp>
             FilledButton.icon(
               onPressed: () => Navigator.of(ctx).pop(true),
               icon: const Icon(Icons.system_update_alt_rounded, size: 18),
-              label: const Text('Update & Restart'),
+              label: const Text('Install update'),
             ),
           ],
         ),
