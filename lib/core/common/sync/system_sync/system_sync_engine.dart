@@ -306,6 +306,36 @@ class SystemSyncEngine {
     return session;
   }
 
+  // Retry only the handshake for read-only update requests. Each attempt
+  // creates a new request with normal platform certificate and hostname checks.
+  Future<T> _updateGet<T>(Future<T> Function() send) async {
+    const waits = [Duration(milliseconds: 400), Duration(milliseconds: 1200)];
+    for (var attempt = 0; ; attempt++) {
+      if (_disposed) throw StateError('Update cancelled');
+      try {
+        return await send();
+      } on HandshakeException catch (error) {
+        final reason = error.toString().toLowerCase();
+        if (attempt == waits.length ||
+            !(reason.contains('tlsv1_alert_protocol_version') ||
+              reason.contains('unable to get local issuer certificate') ||
+              reason.contains('unable to verify the first certificate') ||
+              reason.contains('handshake terminated'))) {
+          rethrow;
+        }
+        await Future<void>.delayed(waits[attempt]);
+      }
+    }
+  }
+
+  Future<http.Response> _releaseInfo(String platform) => _updateGet(() async {
+    final session = await _checkedSession();
+    return _apiGet(session, _updatePath, {
+      'app': 'kallah-pos',
+      'platform': platform,
+    });
+  });
+
   Future<http.Response> _apiGet(
     ActivationSession session,
     String path,
@@ -314,6 +344,7 @@ class SystemSyncEngine {
     _client,
     'GET',
     AppEnvironment.endpoint(AppEnvironment.sessionBase(session), path, query: query),
+    syncRequest: path == _path,
     headers: {
       'Accept': 'application/json',
       'Authorization': 'Bearer ${session.accessToken}',
@@ -358,10 +389,7 @@ class SystemSyncEngine {
     final platformName = _r2PlatformName();
     if (platformName == null) return;
     try {
-      final reply = await _apiGet(session, _updatePath, {
-        'app': 'kallah-pos',
-        'platform': platformName,
-      });
+      final reply = await _releaseInfo(platformName);
       if (reply.statusCode == 404) {
         _cached.removeWhere((n) => n.id.startsWith('r2-app-update:'));
         return;
@@ -412,7 +440,7 @@ class SystemSyncEngine {
         ),
       );
     } catch (error) {
-      developer.log('R2 app update check skipped: $error',
+      developer.log('R2 app update check skipped: ${error.runtimeType}',
           name: 'Kallah.SystemSyncEngine');
     }
   }
@@ -504,14 +532,12 @@ class SystemSyncEngine {
     _updating = true;
     _updateError = null;
     _updateProgress = null;
+    var stage = 'Update API';
     _updateStatus = 'Checking release...';
     _emit(_inFlight);
     try {
       final session = await _checkedSession();
-      final metaReply = await _apiGet(session, _updatePath, {
-        'app': 'kallah-pos',
-        'platform': platformName,
-      });
+      final metaReply = await _releaseInfo(platformName);
       if (metaReply.statusCode < 200 || metaReply.statusCode >= 300) {
         throw StateError('Update metadata HTTP ${metaReply.statusCode}');
       }
@@ -556,9 +582,14 @@ class SystemSyncEngine {
           _updateStatus = 'Downloading 0%';
           _updateProgress = 0;
           _emit(_inFlight);
-          final request = http.Request('GET', Uri.parse(downloadUrl));
-          final streamed = await _client.send(request).timeout(_downloadTimeout);
+          stage = 'Installer download';
+          final streamed = await _updateGet(() {
+            final request = http.Request('GET', Uri.parse(downloadUrl))
+              ..followRedirects = false;
+            return _client.send(request).timeout(_downloadTimeout);
+          });
           if (streamed.statusCode < 200 || streamed.statusCode >= 300) {
+            await streamed.stream.listen(null).cancel();
             throw StateError('Installer download HTTP ${streamed.statusCode}');
           }
           final totalBytes = (expectedSize is int && expectedSize > 0)
@@ -599,7 +630,7 @@ class SystemSyncEngine {
 
       _updateProgress = 1.0;
       _updateStatus = isWindows
-          ? 'Applying update & restarting...'
+          ? 'Applying update. Reopen from Start after setup.'
           : 'Verifying & opening installer...';
       _emit(_inFlight);
 
@@ -615,8 +646,15 @@ class SystemSyncEngine {
       }
       return true;
     } catch (error) {
-      developer.log('App update failed: $error', name: 'Kallah.SystemSyncEngine');
-      _updateError = error is PlatformException
+      // Signed download URLs and session details must stay out of logs.
+      developer.log('App update failed at $stage: ${error.runtimeType}',
+          name: 'Kallah.SystemSyncEngine');
+      _updateError = error is HandshakeException
+          ? (error.toString().toLowerCase().contains('certificate')
+              ? '$stage: certificate verification failed. Check device time, '
+                  'try another trusted network, or contact support.'
+              : '$stage: secure connection failed. Try another trusted network.')
+          : error is PlatformException
           ? (error.message ?? 'Could not open Android package installer')
           : (error is FormatException && error.message.contains('SHA-256'))
               ? 'Installer checksum mismatch. Update aborted for security.'
@@ -923,6 +961,9 @@ class SystemSyncEngine {
     } catch (error) {
       lastFailure = error is ActivationException && error.requiresActivation
           ? 'authentication_required'
+          : error is HandshakeException &&
+              error.toString().contains('TLSV1_ALERT_PROTOCOL_VERSION')
+          ? 'tls_protocol_alert'
           : error is TlsException
           ? 'tls_certificate_or_handshake_failed'
           : error is SocketException || error is http.ClientException
@@ -1114,7 +1155,7 @@ class SystemNoticeBar extends StatelessWidget {
                               !kIsWeb &&
                                       defaultTargetPlatform ==
                                           TargetPlatform.windows
-                                  ? 'Update & Restart'
+                                  ? 'Install update'
                                   : 'Update',
                               style: const TextStyle(
                                 fontSize: 11,

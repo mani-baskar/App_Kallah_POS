@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -347,6 +348,44 @@ void main() {
       ),
       throwsArgumentError,
     );
+  });
+
+  test('Media manifest reconnects for protocol alerts and dropped reads, never for certificate errors', () async {
+    final dir = await Directory.systemTemp.createTemp('kallah_media_tls_');
+    addTearDown(() => dir.delete(recursive: true));
+    final engine = ImageProcessEngine(documentsDirectory: () async => dir);
+    Future<ActivationSession> provider() async => _fakeSession('font-device');
+    for (final failure in ['protocol', 'certificate', 'socket', 'timeout']) {
+      final certificate = failure == 'certificate';
+      var clients = 0;
+      final requests = <http.Request>[];
+      final sync = MediaSyncService(
+        engine: engine,
+        baseUri: Uri.parse('https://api.kallah.in'),
+        httpClientFactory: () {
+          final index = clients++;
+          return MockClient((request) async {
+            requests.add(request);
+            if (certificate) throw const HandshakeException('CERTIFICATE_VERIFY_FAILED');
+            if (index == 0 && failure == 'timeout') throw TimeoutException('slow manifest');
+            if (index == 0) throw const HandshakeException('TLSV1_ALERT_PROTOCOL_VERSION');
+            if (failure == 'socket' && index == 1) {
+              throw const SocketException('HTTP connection timed out');
+            }
+            return http.Response('{"ok":true,"data":{"entries":[]}}', 200);
+          });
+        },
+      )..attachSessionProvider(provider);
+      final result = await sync.syncNow();
+      sync.detachSessionProvider(provider);
+      expect(clients, certificate ? 1 : (failure == 'socket' ? 3 : 2));
+      expect(requests.length, clients);
+      expect(requests.first.url.path, endsWith('/media/manifest'));
+      expect(requests.last.url, requests.first.url);
+      expect(requests.last.headers['Authorization'], requests.first.headers['Authorization']);
+      expect(requests.last.followRedirects, isFalse);
+      expect(result.error == null, !certificate);
+    }
   });
 
   test('Corrupt pending font never blocks unrelated photo uploads', () async {
@@ -758,30 +797,30 @@ void main() {
       );
       expect(find.byKey(const ValueKey('edit-image-btn')), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('edit-image-btn')));
-      for (var i = 0; i < 30; i++) {
-        await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 20)),
-        );
-        await tester.pump();
-        if (find.text('Recommended (Saved Locally)').evaluate().isNotEmpty) {
-          break;
+      // Real file reads can outlast a few frames on a busy Windows runner.
+      // Advance dialog animations too, while keeping each wait bounded.
+      Future<void> pumpUntil(bool Function() ready) async {
+        final watch = Stopwatch()..start();
+        while (!ready() && watch.elapsed < const Duration(seconds: 5)) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 20)),
+          );
+          await tester.pump(const Duration(milliseconds: 20));
         }
       }
+
+      final savedPhoto = find.byKey(
+        ValueKey('local-history-${first.sha256.substring(0, 8)}'),
+      );
+      await pumpUntil(() => savedPhoto.hitTestable().evaluate().isNotEmpty);
 
       expect(find.text('Edit Image · Product'), findsOneWidget);
       expect(find.text('Fetch Online Photos'), findsOneWidget);
       expect(find.text('Recommended (Saved Locally)'), findsOneWidget);
 
       // Tap the previously saved local photo in the Recommended strip inside the unified dialog.
-      await tester.tap(
-        find.byKey(ValueKey('local-history-${first.sha256.substring(0, 8)}')),
-      );
-      for (var i = 0; i < 30 && changedTo == null; i++) {
-        await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 20)),
-        );
-        await tester.pump();
-      }
+      await tester.tap(savedPhoto);
+      await pumpUntil(() => changedTo != null);
 
       expect(changedTo, isNotNull);
       expect(changedTo!.sha256, first.sha256);

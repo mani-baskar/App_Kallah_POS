@@ -1,9 +1,11 @@
 import 'package:app_kallah_pos/core/common/regional_name_service.dart';
+import 'package:app_kallah_pos/main.dart' show preserveZeroedPreferences;
 import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 import 'dart:typed_data';
 
+import 'package:app_kallah_pos/core/common/feature_json_store.dart';
 import 'package:app_kallah_pos/core/common/print/bill_printer_config.dart';
 import 'package:app_kallah_pos/core/common/print/print_engine.dart';
 import 'package:app_kallah_pos/core/common/print/printer_models.dart';
@@ -24,6 +26,116 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('Windows backs up only fully zeroed preferences before Dashboard and Printer Setup', () async {
+    final dir = await Directory.systemTemp.createTemp('pos-prefs-test-');
+    addTearDown(() => dir.delete(recursive: true));
+    final file = File('${dir.path}/shared_preferences.json');
+    await preserveZeroedPreferences(dir);
+    expect(dir.listSync(), isEmpty);
+    for (final content in ['{"ok":true}', '{"partial":', '']) {
+      await file.writeAsString(content);
+      await preserveZeroedPreferences(dir);
+      expect(await file.readAsString(), content);
+    }
+    final zeros = Uint8List(2290);
+    await file.writeAsBytes(zeros);
+    await preserveZeroedPreferences(dir);
+    expect(await file.exists(), isFalse);
+    final backup = dir.listSync().single as File;
+    expect(backup.path, endsWith('.bak'));
+    expect(await backup.readAsBytes(), zeros);
+  });
+
+  test('Windows 58mm fits full width and trims white rows before one feed', () async {
+    final data = Uint8List(384 * 1000 * 4)..fillRange(0, 384 * 1000 * 4, 255);
+    // Only the last pixel of the amount column has ink. It must be retained.
+    data.fillRange(384 * 500 * 4 - 4, 384 * 500 * 4 - 1, 0);
+    final page = PdfRaster(384, 1000, data);
+    for (final feed in [0, 5, 12]) {
+      final fitted = await PrinterService.fitWindows58(
+        Stream.fromIterable([page, page]), feed,
+      );
+      expect(fitted.format.width / PdfPageFormat.mm, closeTo(48, 0.001));
+      expect(fitted.format.height,
+          closeTo(126 * PdfPageFormat.mm + feed * 12, 0.01));
+      PrintEngine.validatePdf(fitted.bytes);
+    }
+  });
+
+  testWidgets('SR588 keeps 58mm when a POS80 queue is first and the preset is tapped again', (tester) async {
+    DiscoveredPrinter device(String name, String model) {
+      final printer = Printer(url: name, name: name, model: model, isAvailable: true);
+      return DiscoveredPrinter(printer: printer, category: PrintEngine.classifyPrinter(printer));
+    }
+    final narrow = device('SR588', 'SR588');
+    final wide = device('PSF-307', 'POS80ENG');
+    final installed = [wide, device('PSF-588', 'USB'), narrow];
+    expect(narrow.suggestedPreset, PrintPaperPreset.thermal58);
+    expect(PrinterLayout.thermal58.matches(wide), isFalse);
+    expect(PrinterLayout.thermal80.matches(narrow), isFalse);
+    expect(PrinterLayout.forQueue(device('USB printer', 'SR-588')), PrinterLayout.thermal58);
+    expect(PrintEngine.classifyPrinter(const Printer(url: 'pdf', name: 'Microsoft Print to PDF SR588')), PrinterCategory.virtualPdf);
+    expect(PrinterService.resolve(layout: PrinterLayout.thermal58,
+        defaults: const {}, installed: [wide, narrow]).endpoint, 'SR588');
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: PrintTestView(
+      loadCapabilities: () async => const PrintingInfo(canListPrinters: true),
+      loadPrinters: () async => installed,
+      initialLayout: PrinterLayout.a4Color,
+      loadProfiles: () async => const {
+        PrinterLayout.a4Color: PrinterProfile(
+          layout: PrinterLayout.a4Color, transport: PrinterTransport.systemQueue,
+          name: 'SR588', endpoint: 'SR588',
+        ),
+      },
+      loadUsbPrinters: () async => [],
+      hasBluetoothPermission: () async => false,
+    ))));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Selected: SR588'), findsOneWidget);
+    expect(tester.widget<ChoiceChip>(find.byKey(const ValueKey('print-preset-thermal58'))).selected, isTrue);
+    for (final item in [find.text('SR588').first, find.byKey(const ValueKey('print-preset-thermal58'))]) {
+      await tester.ensureVisible(item);
+      await tester.pumpAndSettle();
+      await tester.tap(item);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Selected: SR588'), findsOneWidget);
+      expect(tester.widget<ChoiceChip>(find.byKey(const ValueKey('print-preset-thermal58'))).selected, isTrue);
+    }
+  });
+
+  test('Thermal feed preserves defaults and controls blank lines on all rolls', () async {
+    SharedPreferences.setMockInitialValues({});
+    final legacy = ThermalMarginConfig.fromJson({'text_scale': 1.2});
+    expect(legacy.feedLines, isNull);
+    expect(legacy.copyWith(feedLines: -1).feedLines, 0);
+    expect(ThermalMarginConfig.fromJson({'feed_lines': 80}).feedLines, 12);
+    expect(ThermalMarginConfig.fromJson({'feed_lines': 'bad'}).feedLines, isNull);
+    for (final lines in [0, 1, 6, 12]) {
+      final config = legacy.copyWith(feedLines: lines).copyWith(leftMm58: 3);
+      await ThermalMarginStore.saveLocal(config);
+      final saved = await ThermalMarginStore.load();
+      expect(saved.feedLines, lines);
+      expect(saved.textScale, 1.2);
+      expect(saved.copyWith(resetFeed: true).feedLines, isNull);
+      expect(PrinterEscPosAdapter.trailerCommands(feedLines: lines),
+          [10, if (lines > 0) ...[27, 100, lines], 29, 86, 66, 0]);
+      expect(PrinterEscPosAdapter.trailerCommands(autoCut: false, feedLines: lines),
+          List.filled(lines + 1, 10));
+      for (final layout in PrinterLayout.values.where((l) => l.isThermal)) {
+        final before = BillPrinterConfig.thermalPageFormat(layout, legacy)!;
+        final after = BillPrinterConfig.thermalPageFormat(layout, saved)!;
+        expect(after.marginBottom, closeTo(before.marginBottom + 12 * lines, 0.001));
+      }
+      expect(BillPrinterConfig.thermalPageFormat(PrinterLayout.a4Color, saved), isNull);
+    }
+    final purchase = await PrinterLayoutRenderer.sample(
+      layout: PrinterLayout.thermal80, documentType: 'purchase',
+      includeTamil: false, includeColorStrip: false,
+    );
+    PrintEngine.validatePdf(purchase);
+    await ThermalMarginStore.saveLocal(legacy);
+  });
 
   test('Every regional script renders offline and saved names honor branch print mode', () async {
     const samples = {'ta':'பன்','hi':'बन','ml':'ബൺ','te':'బన్','kn':'ಬನ್','mr':'बन','bn':'বান'};
@@ -142,15 +254,12 @@ void main() {
     );
   });
 
-  test(
-    'Every English and Tamil combination prints on narrow and sheet layouts',
-    () async {
-      for (final english in ReceiptFont.values.where(
-        (font) => !font.isRegional,
-      )) {
-        for (final regional in ReceiptFont.values.where(
-          (font) => font.isRegional,
-        )) {
+  // Keep every layout assertion and report the exact font pair on failure.
+  for (final english in ReceiptFont.values.where((font) => !font.isRegional)) {
+    for (final regional in ReceiptFont.values.where((font) => font.isRegional)) {
+      test(
+        'Print ${english.name} + ${regional.name} on narrow and sheet layouts',
+        () async {
           for (final layout in [
             PrinterLayout.thermal58,
             PrinterLayout.thermal80,
@@ -171,10 +280,10 @@ void main() {
             );
             PrintEngine.validatePdf(pdf);
           }
-        }
-      }
-    },
-  );
+        },
+      );
+    }
+  }
 
   test('Branch typography serializes only small references and survives asset copies', () {
     final brand = ReceiptBranding(
@@ -552,6 +661,50 @@ void main() {
     );
   });
 
+  test('58mm restores stale 576 dots safely and accepts narrower profiles', () {
+    final profile = PrinterProfile.bluetooth(
+      layout: PrinterLayout.thermal58,
+      name: 'Compact',
+      address: '66:12:34:56:78:9A',
+    );
+    final wide = profile.copyWith(printableDots: 576);
+    expect(wide.validate, throwsArgumentError);
+    expect(PrinterProfile.fromJson(wide.toJson()).dots, 384);
+    expect(PrinterProfile.fromJson(profile.copyWith(printableDots: 360).toJson()).dots, 360);
+  });
+
+  test('Thermal bands preserve both edges and all rows across boundaries', () {
+    for (final dots in [384, 576]) {
+      const height = 259;
+      final pixels = Uint8List(dots * height * 4);
+      for (var y = 0; y < height; y++) {
+        pixels[y * dots * 4 + 3] = 255;
+        pixels[(y + 1) * dots * 4 - 1] = 255;
+      }
+      final bytes = PrinterEscPosAdapter.rasterCommands(
+        rgba: pixels, width: dots, height: height, dots: dots,
+      );
+      final stride = dots ~/ 8;
+      var offset = 0;
+      var rows = 0;
+      while (offset < bytes.length) {
+        expect(bytes.sublist(offset, offset + 6), [29, 118, 48, 0, stride, 0]);
+        final count = bytes[offset + 6] + 256 * bytes[offset + 7];
+        expect(count, inInclusiveRange(1, dots == 384 ? 16 : 128));
+        if (rows == 0) expect(count, dots == 384 ? 16 : 128);
+        offset += 8;
+        for (var i = 0; i < count; i++) {
+          expect(bytes[offset], 128);
+          expect(bytes[offset + stride - 1], 1);
+          offset += stride;
+        }
+        rows += count;
+      }
+      expect(rows, height);
+      expect(offset, bytes.length);
+    }
+  });
+
   test('ESC/POS raster packs opaque black, ignores transparent pixel', () {
     final pixels = Uint8List(128 * 4);
     for (var i = 0; i < 128; i++) {
@@ -638,6 +791,37 @@ void main() {
         () => PrinterEscPosAdapter.targetDpiForDots(560, paperWidthMm: 0),
         throwsArgumentError,
       );
+    },
+  );
+
+  testWidgets(
+    'Reopening a saved 58mm Bluetooth printer keeps the narrow layout',
+    (tester) async {
+      final bluetooth = PrinterProfile.bluetooth(
+        layout: PrinterLayout.thermal58,
+        name: 'Thermal BT',
+        address: '66:12:34:56:78:9A',
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: PrintTestView(
+              loadCapabilities: () async => PrintingInfo.unavailable,
+              loadPrinters: () async => [],
+              loadUsbPrinters: () async => [],
+              hasBluetoothPermission: () async => true,
+              loadBluetoothPrinters: () async => [],
+              loadProfiles: () async => {PrinterLayout.thermal58: bluetooth},
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final field = find.byKey(const ValueKey('printer-printable-dots'));
+      await tester.ensureVisible(field);
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextField>(field).controller!.text, '384');
+      expect(find.textContaining('Default: 384 dots'), findsOneWidget);
     },
   );
 
@@ -809,11 +993,19 @@ void main() {
     expect(find.text('POS-80 Thermal'), findsOneWidget);
     expect(find.text('Canon G3010 Color'), findsOneWidget);
     expect(find.text('Print to POS-80 Thermal'), findsOneWidget);
+    final feed = find.byKey(const ValueKey('thermal-feed-lines'));
+    expect(feed, findsOneWidget);
+    tester.widget<Slider>(feed).onChanged!(7);
+    await tester.pumpAndSettle();
+    expect(find.text('Blank lines after bill · 7'), findsOneWidget);
+    expect((await ThermalMarginStore.load()).feedLines, 7);
+    await ThermalMarginStore.saveLocal(const ThermalMarginConfig());
 
     await tester.tap(find.text('Canon G3010 Color'));
     await tester.pumpAndSettle();
 
     expect(find.text('Print to Canon G3010 Color'), findsOneWidget);
+    expect(feed, findsNothing);
   });
 
   testWidgets('PrintTestView shows connected Android USB OTG printer and grants selection', (tester) async {

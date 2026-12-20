@@ -145,9 +145,15 @@ class ModulePolicySnapshot {
   final bool hasCanonicalKeysSeeded;
   final String? accessError;
 
-  /// Role-name restrictions are disabled; access is governed strictly by
-  /// Admin-granted module and feature permissions (`can(canonicalKey)`).
-  bool get isSupervisor => true;
+  /// Feature grants still gate every action. A grant alone must not turn a
+  /// self-service account into an approver or expose another user's payroll.
+  bool get isSupervisor =>
+      actorUserId != null &&
+      !deviceLocked &&
+      moduleEnabled &&
+      accessError == null &&
+      const {'OWNER', 'ADMIN', 'MANAGER', 'SUPERVISOR'}
+          .contains(actorRoleCode.trim().toUpperCase());
 
   /// Strict fail-closed feature check — **even Primary Owner is blocked** if
   /// [canonicalKey] is explicitly disabled (`is_enabled = 0`) in local SQLite!

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart' show DragStartBehavior;
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -667,11 +668,9 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
     try {
       final sourceSale = widget.snapshot.bills
           .where((s) => s['sale_id'] == sourceId)
-          .firstOrNull;
-      final shortCode = sourceSale != null
-          ? SalesService.shortBillCode(sourceSale)
-          : '#$sourceId';
-      final customerId = sourceSale?['customer_id'] as int?;
+          .firstOrNull ?? await widget.service.billHeader(sourceId);
+      final shortCode = SalesService.shortBillCode(sourceSale);
+      final customerId = sourceSale['customer_id'] as int?;
       final savedLines = await widget.service.billLines(sourceId);
       final prices = customerId == null
           ? <int, ({int pricePaise, int version})>{}
@@ -683,7 +682,7 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
         _customerName = customerId == null
             ? null
             : (_customers[customerId] ??
-                  sourceSale?['customer_name']?.toString().trim());
+                  sourceSale['customer_name']?.toString().trim());
         _customerPrices = prices;
         _quickNewCustomer = false;
         _customerPricingError = null;
@@ -786,11 +785,9 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
     try {
       final sourceSale = widget.snapshot.bills
           .where((s) => s['sale_id'] == sourceId)
-          .firstOrNull;
-      final shortCode = sourceSale != null
-          ? SalesService.shortBillCode(sourceSale)
-          : '#$sourceId';
-      final customerId = sourceSale?['customer_id'] as int?;
+          .firstOrNull ?? await widget.service.billHeader(sourceId);
+      final shortCode = SalesService.shortBillCode(sourceSale);
+      final customerId = sourceSale['customer_id'] as int?;
       final savedLines = await widget.service.billLines(sourceId);
       final savedPayments = await widget.service.billPayments(sourceId);
       final paymentMethods = {
@@ -804,12 +801,12 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
           : await widget.service.customerPrices(customerId);
       if (!mounted || widget.editSaleId != sourceId) return;
       final postedMs = SalesService.integer(
-        sourceSale?['posted_at_ms'] ?? sourceSale?['created_at_ms'],
+        sourceSale['posted_at_ms'] ?? sourceSale['created_at_ms'],
       );
       final billDate = postedMs > 0
           ? DateTime.fromMillisecondsSinceEpoch(postedMs)
           : null;
-      final totalDisc = SalesService.integer(sourceSale?['discount_paise']);
+      final totalDisc = SalesService.integer(sourceSale['discount_paise']);
       var lineDiscSum = 0;
       var skipped = 0;
       setState(() {
@@ -817,7 +814,7 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
         _customerName = customerId == null
             ? null
             : (_customers[customerId] ??
-                  sourceSale?['customer_name']?.toString().trim());
+                  sourceSale['customer_name']?.toString().trim());
         _customerPrices = prices;
         _editPaymentMethods = paymentMethods;
         _quickNewCustomer = false;
@@ -1548,45 +1545,27 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
       // plus per-category counter slips for items with Auto-Print Slip ON.
       BillPrintOutcome? printOutcome;
       BillCategorySlipOutcome? slipOutcome;
+      // SQLite IDs can coincide on different devices. Show the persisted
+      // device-tagged number used by Bill History and the receipt.
+      Map<String, Object?>? header;
+      try {
+        header = await widget.service.billHeader(saleId);
+      } catch (_) {
+        // The write already succeeded. Never prompt the cashier to save again.
+      }
+      final billCode = SalesService.shortBillCode(header ?? {
+        'sale_id': saleId,
+        'status': post ? 'POSTED' : 'DRAFT',
+      });
       if (post) {
-        var billCode = SalesService.shortBillCode({
-          'sale_id': saleId,
-          'status': 'POSTED',
-        });
-        var savedTimestampMs = DateTime.now().millisecondsSinceEpoch;
-        var savedSubPaise = subtotalPaise;
-        var savedDiscPaise = discountPaise;
-        var savedTaxPaise = 0;
-        var savedTotalPaise = total;
-        try {
-          final db = await widget.service.database.open();
-          final rows = await db.query(
-            'pos_sales',
-            columns: [
-              'sale_id',
-              'sale_no',
-              'status',
-              'sub_total_paise',
-              'discount_paise',
-              'tax_paise',
-              'total_paise',
-              'posted_at_ms',
-            ],
-            where: 'sale_id=?',
-            whereArgs: [saleId],
-            limit: 1,
-          );
-          if (rows.isNotEmpty) {
-            final row = rows.single;
-            billCode = SalesService.shortBillCode(row);
-            savedSubPaise = SalesService.integer(row['sub_total_paise']);
-            savedDiscPaise = SalesService.integer(row['discount_paise']);
-            savedTaxPaise = SalesService.integer(row['tax_paise']);
-            savedTotalPaise = SalesService.integer(row['total_paise']);
-            final postedMs = SalesService.integer(row['posted_at_ms']);
-            if (postedMs > 0) savedTimestampMs = postedMs;
-          }
-        } catch (_) {}
+        final savedTimestamp = SalesService.integer(header?['posted_at_ms']);
+        final savedTimestampMs = savedTimestamp > 0
+            ? savedTimestamp
+            : DateTime.now().millisecondsSinceEpoch;
+        final savedSubPaise = SalesService.integer(header?['sub_total_paise'] ?? subtotalPaise);
+        final savedDiscPaise = SalesService.integer(header?['discount_paise'] ?? discountPaise);
+        final savedTaxPaise = SalesService.integer(header?['tax_paise']);
+        final savedTotalPaise = SalesService.integer(header?['total_paise'] ?? total);
 
         final savedLines = await widget.service.billLines(saleId);
         final slipItems = <BillSlipItem>[];
@@ -1697,12 +1676,12 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
           (effectiveCustomerName ?? _customers[effectiveCustomerId] ?? '')
               .trim();
       final baseSummary = switch (mode) {
-        'HOLD' => 'Bill #$saleId put on hold.',
-        'CASH' => 'Cash bill #$saleId posted (${SalesService.money(total)}).',
+        'HOLD' => 'Bill $billCode put on hold.',
+        'CASH' => 'Cash bill $billCode posted (${SalesService.money(total)}).',
         'UPI' =>
-          'UPI bill #$saleId posted (${SalesService.money(total)} · pending verification).',
+          'UPI bill $billCode posted (${SalesService.money(total)} · pending verification).',
         _ =>
-          'Credit bill #$saleId posted${customerLabel.isEmpty ? '' : ' to $customerLabel'} (${SalesService.money(total)}).',
+          'Credit bill $billCode posted${customerLabel.isEmpty ? '' : ' to $customerLabel'} (${SalesService.money(total)}).',
       };
       final parts = <String>[baseSummary];
       if (printOutcome != null) {
@@ -1749,30 +1728,136 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
     return LayoutBuilder(
       builder: (context, constraints) {
         final wide =
-            constraints.maxWidth >= 900 &&
-            constraints.maxWidth > constraints.maxHeight;
+            constraints.maxWidth >= 600 ||
+            (Platform.isWindows && constraints.maxWidth >= 480);
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             if (_busy || _restoring || _customerPricingLoading)
               const LinearProgressIndicator(minHeight: 2),
+            if (_error != null)
+              _BillNoticeBanner(
+                message: _error!,
+                onDismiss: () => setState(() => _error = null),
+              ),
+            if (_statusBanner != null)
+              _StatusSuccessBanner(
+                message: _statusBanner!,
+                onDismiss: () => setState(() => _statusBanner = null),
+              ),
             Expanded(
               child: _BillSplitWorkspace(
                 storageKey: '$_prefsPrefix.split.$_scopeKey',
-                minBillHeight:
-                    196 *
-                    (MediaQuery.textScalerOf(context).scale(13) / 13).clamp(
-                      1.0,
-                      2.5,
-                    ),
+                wide: wide,
+                tools: _billTools(context),
+                catalogTabs: wide ? _catalogTabs(context, wide: true) : null,
+                count: _lines.length,
+                reveal:
+                    widget.editSaleId ??
+                    widget.repeatSaleId ??
+                    widget.draftSaleId ??
+                    widget.initialQuotation,
                 bill: _buildBillPane(context, editable, wide: wide),
-                products: _buildCatalogPane(context, editable, quantities),
+                products: _buildCatalogPane(context, editable, quantities, wide: wide),
               ),
             ),
           ],
         );
       },
     );
+  }
+
+  List<Widget> _billTools(BuildContext context) {
+    final totalColor = Theme.of(context).brightness == Brightness.dark
+        ? Colors.green.shade300
+        : Colors.green.shade800;
+    return [
+      IconButton(
+        key: const ValueKey('bill-printer-config'),
+        tooltip: _printerSettings.autoPrintOnSave
+            ? 'Auto-print ON · ${_printerSettings.activePrinterSummary}'
+            : 'Bill printer setup (Auto-print OFF)',
+        visualDensity: VisualDensity.compact,
+        onPressed: _busy ? null : _openBillPrinterConfig,
+        icon: Stack(
+          clipBehavior: Clip.none,
+          children: [
+            Icon(
+              _printerSettings.autoPrintOnSave
+                  ? Icons.print
+                  : Icons.print_outlined,
+              color: _printerSettings.autoPrintOnSave ? totalColor : null,
+              size: 20,
+            ),
+            if (_printerSettings.autoPrintOnSave)
+              Positioned(
+                right: -2,
+                top: -2,
+                child: Container(
+                  width: 7,
+                  height: 7,
+                  decoration: BoxDecoration(
+                    color: totalColor,
+                    shape: BoxShape.circle,
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+      IconButton(
+        key: const ValueKey('bill-date-picker'),
+        tooltip: _selectedBillDate != null
+            ? 'Bill date: ${_shortDateLabel(_selectedBillDate!)} 23:59:59 (tap to change)'
+            : 'Select bill date (Today)',
+        visualDensity: VisualDensity.compact,
+        onPressed: _busy ? null : _pickBillDate,
+        icon: Stack(
+          clipBehavior: Clip.none,
+          children: [
+            Icon(
+              Icons.calendar_month,
+              color: _selectedBillDate != null ? totalColor : null,
+              size: 20,
+            ),
+            if (_selectedBillDate != null)
+              Positioned(
+                right: -2,
+                top: -2,
+                child: Container(
+                  width: 7,
+                  height: 7,
+                  decoration: BoxDecoration(
+                    color: totalColor,
+                    shape: BoxShape.circle,
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+      IconButton(
+        key: const ValueKey('bill-camera-input'),
+        tooltip: 'Scan barcode / QR',
+        visualDensity: VisualDensity.compact,
+        onPressed: _busy ? null : () => _scanBarcode(),
+        icon: const Icon(Icons.qr_code_scanner, size: 20),
+      ),
+      if (widget.onToggleFullscreen != null)
+        IconButton(
+          key: const ValueKey('bill-fullscreen-toggle'),
+          tooltip: widget.isFullscreen
+              ? 'Exit full screen'
+              : 'Full screen workspace',
+          visualDensity: VisualDensity.compact,
+          onPressed: widget.onToggleFullscreen,
+          icon: Icon(
+            widget.isFullscreen ? Icons.fullscreen_exit : Icons.fullscreen,
+            size: 21,
+          ),
+        ),
+      if (widget.onToggleFullscreen == null) const SizedBox.shrink(),
+    ];
   }
 
   Widget _buildTopWorkspaceStrip(BuildContext context) {
@@ -1793,7 +1878,7 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
           ),
         ),
         padding: const EdgeInsets.symmetric(horizontal: 8),
-        height: 46,
+        height: MediaQuery.textScalerOf(context).scale(38).clamp(38, 86),
         child: Row(
           children: [
             Expanded(
@@ -1887,92 +1972,6 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
                 ),
               ),
             ),
-            IconButton(
-              key: const ValueKey('bill-printer-config'),
-              tooltip: _printerSettings.autoPrintOnSave
-                  ? 'Auto-print ON · ${_printerSettings.activePrinterSummary}'
-                  : 'Bill printer setup (Auto-print OFF)',
-              visualDensity: VisualDensity.compact,
-              onPressed: _busy ? null : _openBillPrinterConfig,
-              icon: Stack(
-                clipBehavior: Clip.none,
-                children: [
-                  Icon(
-                    _printerSettings.autoPrintOnSave
-                        ? Icons.print
-                        : Icons.print_outlined,
-                    color: _printerSettings.autoPrintOnSave ? totalColor : null,
-                    size: 20,
-                  ),
-                  if (_printerSettings.autoPrintOnSave)
-                    Positioned(
-                      right: -2,
-                      top: -2,
-                      child: Container(
-                        width: 7,
-                        height: 7,
-                        decoration: BoxDecoration(
-                          color: totalColor,
-                          shape: BoxShape.circle,
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-            IconButton(
-              key: const ValueKey('bill-date-picker'),
-              tooltip: _selectedBillDate != null
-                  ? 'Bill date: ${_shortDateLabel(_selectedBillDate!)} 23:59:59 (tap to change)'
-                  : 'Select bill date (Today)',
-              visualDensity: VisualDensity.compact,
-              onPressed: _busy ? null : _pickBillDate,
-              icon: Stack(
-                clipBehavior: Clip.none,
-                children: [
-                  Icon(
-                    Icons.calendar_month,
-                    color: _selectedBillDate != null ? totalColor : null,
-                    size: 20,
-                  ),
-                  if (_selectedBillDate != null)
-                    Positioned(
-                      right: -2,
-                      top: -2,
-                      child: Container(
-                        width: 7,
-                        height: 7,
-                        decoration: BoxDecoration(
-                          color: totalColor,
-                          shape: BoxShape.circle,
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-            IconButton(
-              key: const ValueKey('bill-camera-input'),
-              tooltip: 'Scan barcode / QR',
-              visualDensity: VisualDensity.compact,
-              onPressed: _busy ? null : () => _scanBarcode(),
-              icon: const Icon(Icons.qr_code_scanner, size: 20),
-            ),
-            if (widget.onToggleFullscreen != null)
-              IconButton(
-                key: const ValueKey('bill-fullscreen-toggle'),
-                tooltip: widget.isFullscreen
-                    ? 'Exit full screen'
-                    : 'Full screen workspace',
-                visualDensity: VisualDensity.compact,
-                onPressed: widget.onToggleFullscreen,
-                icon: Icon(
-                  widget.isFullscreen
-                      ? Icons.fullscreen_exit
-                      : Icons.fullscreen,
-                  size: 21,
-                ),
-              ),
             const SizedBox(width: 4),
             Tooltip(
               message:
@@ -1996,7 +1995,7 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
                 child: Container(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 10,
-                    vertical: 5,
+                    vertical: 2,
                   ),
                   decoration: BoxDecoration(
                     color: totalBg,
@@ -2083,18 +2082,14 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
           color: Colors.white,
           child: Column(
             children: [
-              // Keep the top summary strip in the outer app theme right above the bill table.
+              // Keep the summary in the outer theme.
               Theme(
                 data: baseTheme,
                 child: Builder(builder: _buildTopWorkspaceStrip),
               ),
-              if (_error != null)
-                _BillNoticeBanner(
-                  message: _error!,
-                  onDismiss: () => setState(() => _error = null),
-                ),
               Expanded(
                 child: _ResizableBillTable(
+                  wide: wide,
                   storageKey: '$_prefsPrefix.columns.$_scopeKey',
                   rows: [
                     for (final line in _lines)
@@ -2102,11 +2097,6 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
                   ],
                 ),
               ),
-              if (_statusBanner != null)
-                _StatusSuccessBanner(
-                  message: _statusBanner!,
-                  onDismiss: () => setState(() => _statusBanner = null),
-                ),
               _BillActionsBar(
                 wide: wide,
                 customerControl: _BillCustomerDropdown(
@@ -2249,14 +2239,25 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
     ];
   }
 
+  Widget _catalogTabs(BuildContext context, {bool wide = false}) {
+    final width = MediaQuery.sizeOf(context).width;
+    final factor = _formFactorForWidth(width);
+    return _buildFrozenCatalogTabs(
+      context,
+      factor: factor,
+      wide: wide,
+      allowedCols: _columnOptionsForFactor(factor),
+      activeCols: _activeGridColumns(width),
+    );
+  }
+
   Widget _buildCatalogPane(
     BuildContext context,
     bool editable,
-    Map<int, String> quantities,
-  ) {
+    Map<int, String> quantities, {
+    required bool wide,
+  }) {
     final screenWidth = MediaQuery.sizeOf(context).width;
-    final factor = _formFactorForWidth(screenWidth);
-    final allowedCols = _columnOptionsForFactor(factor);
     final activeCols = _activeGridColumns(screenWidth);
 
     final selectedCategory = _categories
@@ -2274,12 +2275,7 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
 
     return Column(
       children: [
-        _buildFrozenCatalogTabs(
-          context,
-          factor: factor,
-          allowedCols: allowedCols,
-          activeCols: activeCols,
-        ),
+        if (!wide) _catalogTabs(context),
         if (_quickSelection != null) _buildQuickSelectionBar(context),
         Expanded(
           child: _tab == 'add'
@@ -2358,6 +2354,7 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
   Widget _buildFrozenCatalogTabs(
     BuildContext context, {
     required String factor,
+    required bool wide,
     required List<int> allowedCols,
     required int activeCols,
   }) {
@@ -2369,9 +2366,9 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
     };
 
     return Material(
-      color: colors.secondaryContainer.withValues(alpha: 0.45),
+      color: wide ? Colors.transparent : colors.secondaryContainer.withValues(alpha: 0.45),
       child: Container(
-        decoration: BoxDecoration(
+        decoration: wide ? null : BoxDecoration(
           border: Border(bottom: BorderSide(color: colors.outlineVariant)),
         ),
         child: Row(
@@ -2385,12 +2382,14 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
                     ('search', 'Search'),
                     ('add', 'Add'),
                   ];
+                  final showIcons = wide && size.maxWidth >=
+                      470 * MediaQuery.textScalerOf(context).scale(14) / 14;
                   final style =
                       (Theme.of(context).textTheme.labelLarge ??
                               const TextStyle())
                           .copyWith(
-                            fontSize: factor == 'mobile' ? 13 : 14,
-                            fontWeight: FontWeight.w500,
+                            fontSize: !wide && factor == 'mobile' ? 13 : 14,
+                            fontWeight: wide ? FontWeight.w600 : FontWeight.w500,
                             height: 1.2,
                           );
                   final widths = <double>[
@@ -2401,7 +2400,7 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
                           textDirection: Directionality.of(context),
                           textScaler: MediaQuery.textScalerOf(context),
                         )..layout();
-                        final w = (painter.width + 10).clamp(
+                        final w = (painter.width + (showIcons ? 52 : wide ? 18 : 10)).clamp(
                           36.0,
                           double.infinity,
                         );
@@ -2409,7 +2408,7 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
                         return w;
                       }(),
                   ];
-                  final extra =
+                  final extra = wide ? 0.0 :
                       (size.maxWidth - widths.fold<double>(0, (a, b) => a + b))
                           .clamp(0.0, double.infinity) /
                       (definitions.length - 1);
@@ -2432,33 +2431,59 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
                               setState(() => _tab = tab.$1);
                               _revealTab();
                             },
-                      style: TextButton.styleFrom(
-                        minimumSize: const Size(36, 40),
-                        padding: const EdgeInsets.symmetric(horizontal: 5),
-                        alignment: tab.$1 == 'quick'
-                            ? Alignment.centerLeft
-                            : tab.$1 == 'add'
-                            ? Alignment.centerRight
-                            : Alignment.center,
-                        textStyle: style,
-                        foregroundColor: active
-                            ? colors.primary
-                            : colors.onSurfaceVariant,
-                      ),
-                      child: Container(
-                        padding: const EdgeInsets.only(bottom: 3),
-                        decoration: BoxDecoration(
-                          border: Border(
-                            bottom: BorderSide(
-                              width: 2.2,
-                              color: active
+                      style: wide
+                          ? TextButton.styleFrom(
+                              minimumSize: const Size(36, 38),
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              padding: EdgeInsets.zero,
+                              textStyle: style,
+                              foregroundColor: active ? colors.onPrimary : colors.onSurfaceVariant,
+                              backgroundColor: active ? colors.primary : null,
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                            )
+                          : TextButton.styleFrom(
+                              minimumSize: const Size(36, 40),
+                              padding: const EdgeInsets.symmetric(horizontal: 5),
+                              alignment: tab.$1 == 'quick'
+                                  ? Alignment.centerLeft
+                                  : tab.$1 == 'add'
+                                  ? Alignment.centerRight
+                                  : Alignment.center,
+                              textStyle: style,
+                              foregroundColor: active
                                   ? colors.primary
-                                  : Colors.transparent,
+                                  : colors.onSurfaceVariant,
                             ),
-                          ),
-                        ),
-                        child: Text(tab.$2, maxLines: 1, softWrap: false),
-                      ),
+                      child: wide
+                          ? Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (showIcons) ...[
+                                  Icon(switch (tab.$1) {
+                                    'quick' => Icons.bolt_rounded,
+                                    'products' => Icons.inventory_2_outlined,
+                                    'search' => Icons.search_rounded,
+                                    _ => Icons.add_rounded,
+                                  }, size: 18),
+                                  const SizedBox(width: 6),
+                                ],
+                                Text(tab.$2, maxLines: 1, softWrap: false),
+                              ],
+                            )
+                          : Container(
+                              padding: const EdgeInsets.only(bottom: 3),
+                              decoration: BoxDecoration(
+                                border: Border(
+                                  bottom: BorderSide(
+                                    width: 2.2,
+                                    color: active
+                                        ? colors.primary
+                                        : Colors.transparent,
+                                  ),
+                                ),
+                              ),
+                              child: Text(tab.$2, maxLines: 1, softWrap: false),
+                            ),
                     );
                   }
 
@@ -2469,7 +2494,7 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
                       constraints: BoxConstraints(minWidth: size.maxWidth),
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        mainAxisAlignment: wide ? MainAxisAlignment.start : MainAxisAlignment.spaceBetween,
                         children: [
                           for (var i = 0; i < definitions.length; i++)
                             SizedBox(
@@ -3254,27 +3279,32 @@ class _BillSplitWorkspace extends StatefulWidget {
     required this.bill,
     required this.products,
     required this.storageKey,
-    this.minBillHeight = 140,
+    required this.wide,
+    required this.tools,
+    required this.catalogTabs,
+    required this.count,
+    required this.reveal,
   });
 
   final Widget bill;
   final Widget products;
   final String storageKey;
-  final double minBillHeight;
+  final bool wide;
+  final List<Widget> tools;
+  final Widget? catalogTabs;
+  final int count;
+  final Object? reveal;
 
   @override
   State<_BillSplitWorkspace> createState() => _BillSplitWorkspaceState();
 }
 
 class _BillSplitWorkspaceState extends State<_BillSplitWorkspace> {
-  static const double _minShare = 0.30;
-  static const double _maxShare = 0.70;
-  static const double _dividerSize = 10.0;
-
-  double _portrait = 0.36;
-  double _landscape = 0.38;
-  double _dragStart = 0.36;
-  double _dragOffset = 0.0;
+  double _portrait = .36;
+  double _landscape = .38;
+  double _start = 0;
+  double _offset = 0;
+  int _revision = 0;
 
   @override
   void initState() {
@@ -3286,25 +3316,37 @@ class _BillSplitWorkspaceState extends State<_BillSplitWorkspace> {
   void didUpdateWidget(covariant _BillSplitWorkspace oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.storageKey != widget.storageKey) {
+      _portrait = .36;
+      _landscape = .38;
       _load();
+    }
+    if (widget.reveal != null &&
+        widget.reveal != oldWidget.reveal &&
+        _share == 0) {
+      _resize(.36);
     }
   }
 
+  double get _share => widget.wide ? _landscape : _portrait;
+  double get _maximum => widget.wide ? .50 : .75;
+
   Future<void> _load() async {
+    final revision = ++_revision;
     try {
       final raw = await _readPrefString(widget.storageKey);
-      if (!mounted || raw == null || raw.isEmpty) return;
+      if (!mounted || revision != _revision || raw == null || raw.isEmpty)
+        return;
       final decoded = jsonDecode(raw);
+      double parse(Object? value, double fallback, double max) {
+        if (value is! num || !value.isFinite) return fallback;
+        if (value == 0) return widget.reveal == null ? 0 : fallback;
+        return value.toDouble().clamp(.25, max);
+      }
+
       if (decoded is Map) {
         setState(() {
-          final p = decoded['portrait'];
-          final l = decoded['landscape'];
-          if (p is num && p.isFinite) {
-            _portrait = p.toDouble().clamp(_minShare, _maxShare);
-          }
-          if (l is num && l.isFinite) {
-            _landscape = l.toDouble().clamp(_minShare, _maxShare);
-          }
+          _portrait = parse(decoded['portrait'], .36, .75);
+          _landscape = parse(decoded['landscape'], .38, .50);
         });
       }
     } catch (_) {}
@@ -3315,107 +3357,235 @@ class _BillSplitWorkspaceState extends State<_BillSplitWorkspace> {
     jsonEncode({'portrait': _portrait, 'landscape': _landscape}),
   );
 
-  void _resize(bool wide, double share) {
+  void _resize(double value) {
+    _revision++;
+    final next = value <= 0 ? 0.0 : value.clamp(.25, _maximum);
+    if (_share == next) return;
     setState(() {
-      final clamped = share.clamp(_minShare, _maxShare);
-      if (wide) {
-        _landscape = clamped;
+      if (widget.wide) {
+        _landscape = next;
       } else {
-        _portrait = clamped;
+        _portrait = next;
       }
     });
   }
 
-  @override
-  Widget build(BuildContext context) => LayoutBuilder(
-    builder: (context, size) {
-      final wide = size.maxWidth >= 900 && size.maxWidth > size.maxHeight;
-      final available = (wide ? size.maxWidth : size.maxHeight) - _dividerSize;
-      final minPortrait = !wide && available > 0
-          ? (widget.minBillHeight / available).clamp(_minShare, _maxShare)
-          : _minShare;
-      final preferred = wide ? _landscape : _portrait;
-      final billShare = (preferred < minPortrait ? minPortrait : preferred)
-          .clamp(_minShare, _maxShare);
-      final billFlex = (billShare * 1000).round();
+  void _set(double value) {
+    _resize(value);
+    unawaited(_save());
+  }
 
-      return Flex(
-        key: const ValueKey('bill-workspace'),
-        direction: wide ? Axis.horizontal : Axis.vertical,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Expanded(
-            key: ValueKey(wide ? 'products-pane' : 'bill-pane'),
-            flex: wide ? 1000 - billFlex : billFlex,
-            child: wide ? widget.products : widget.bill,
-          ),
-          SizedBox(
-            width: wide ? _dividerSize : null,
-            height: wide ? null : _dividerSize,
-            child: Semantics(
-              label: 'Bill size. Drag between 30 and 70 percent',
-              value: '${(billShare * 100).round()} percent',
-              increasedValue:
-                  '${((billShare + 0.05).clamp(_minShare, _maxShare) * 100).round()} percent',
-              decreasedValue:
-                  '${((billShare - 0.05).clamp(_minShare, _maxShare) * 100).round()} percent',
-              onIncrease: () {
-                _resize(wide, billShare + 0.05);
-                unawaited(_save());
-              },
-              onDecrease: () {
-                _resize(wide, billShare - 0.05);
-                unawaited(_save());
-              },
-              child: MouseRegion(
-                cursor: wide
-                    ? SystemMouseCursors.resizeLeftRight
-                    : SystemMouseCursors.resizeUpDown,
-                child: GestureDetector(
-                  key: const ValueKey('bill-resize-handle'),
-                  behavior: HitTestBehavior.opaque,
-                  onPanStart: (_) {
-                    _dragStart = billShare;
-                    _dragOffset = 0;
-                  },
-                  onPanUpdate: (details) {
-                    if (available <= 0) return;
-                    final delta = wide ? -details.delta.dx : details.delta.dy;
-                    _dragOffset += delta;
-                    _resize(wide, _dragStart + _dragOffset / available);
-                  },
-                  onPanEnd: (_) => unawaited(_save()),
-                  onPanCancel: () => unawaited(_save()),
-                  child: DecoratedBox(
-                    key: const ValueKey('bill-pane-separator'),
-                    decoration: BoxDecoration(
-                      color: Theme.of(context).colorScheme.surfaceContainerLow,
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withValues(alpha: 0.10),
-                          blurRadius: 3,
-                        ),
-                      ],
+  Widget _handle(double extent, {required bool top}) {
+    final wide = widget.wide;
+    final closed = _share == 0;
+    final colors = Theme.of(context).colorScheme;
+    final arrow = wide
+        ? (closed ? Icons.keyboard_arrow_left : Icons.keyboard_arrow_right)
+        : (closed ? Icons.keyboard_arrow_down : Icons.keyboard_arrow_up);
+    final percent = '${(_share * 100).round()}%';
+    return Semantics(
+      container: true,
+      button: true,
+      label: closed ? 'Show bill' : 'Collapse bill',
+      value: percent,
+      increasedValue: '${((_share + .05).clamp(.25, _maximum) * 100).round()}%',
+      decreasedValue:
+          '${_share <= .25 ? 0 : ((_share - .05).clamp(.25, _maximum) * 100).round()}%',
+      onIncrease: () => _set(_share + .05),
+      onDecrease: () => _set(_share <= .25 ? 0 : _share - .05),
+      child: MouseRegion(
+        cursor: wide
+            ? SystemMouseCursors.resizeLeftRight
+            : SystemMouseCursors.resizeUpDown,
+        child: GestureDetector(
+          dragStartBehavior: DragStartBehavior.down,
+          key: ValueKey(top ? 'bill-toggle' : 'bill-resize-handle'),
+          behavior: HitTestBehavior.opaque,
+          onTap: () => _set(closed ? .25 : 0),
+          onPanStart: (_) {
+            _start = _share;
+            _offset = 0;
+          },
+          onPanUpdate: (d) {
+            if (extent <= 0) return;
+            _offset += wide ? -d.delta.dx : d.delta.dy;
+            final raw = _start + _offset / extent;
+            _resize(_start == 0 ? raw : (raw < .125 ? 0 : raw));
+          },
+          onPanEnd: (_) => unawaited(_save()),
+          onPanCancel: () => _resize(_start),
+          child: Center(
+            child: top
+                ? Badge(
+                    isLabelVisible: closed && widget.count > 0,
+                    label: Text('${widget.count}'),
+                    child: CircleAvatar(
+                      backgroundColor: colors.primary,
+                      foregroundColor: colors.onPrimary,
+                      radius: 17,
+                      child: Icon(arrow, size: 28),
                     ),
-                    child: Center(
-                      child: Container(
-                        width: wide ? 2.5 : 26,
-                        height: wide ? 26 : 2.5,
-                        decoration: BoxDecoration(
-                          color: const Color(0xFF454545),
-                          borderRadius: BorderRadius.circular(2),
+                  )
+                : RotatedBox(
+                    quarterTurns: wide ? 3 : 0,
+                    child: DecoratedBox(
+                      key: const ValueKey('bill-pane-separator'),
+                      decoration: BoxDecoration(
+                        color: colors.secondaryContainer,
+                        borderRadius: BorderRadius.circular(20),
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 9,
+                          vertical: 2,
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(Icons.keyboard_arrow_up, size: 16),
+                            Text(
+                              percent,
+                              style: Theme.of(context).textTheme.labelSmall,
+                            ),
+                            const Icon(Icons.keyboard_arrow_down, size: 16),
+                          ],
                         ),
                       ),
                     ),
                   ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  // A keyboard or large text can leave less room than the fixed checkout
+  // controls need. Keep them reachable without changing the saved split.
+  Widget _scrollIfShort(Widget child, double minimum) => LayoutBuilder(
+    builder: (_, box) => box.maxHeight >= minimum
+        ? child
+        : SingleChildScrollView(
+            primary: false,
+            child: SizedBox(height: minimum, child: child),
+          ),
+  );
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, size) {
+      final wide = widget.wide;
+      final closed = _share == 0;
+      final extent = wide ? size.maxWidth : size.maxHeight - 46;
+      final flex = (_share * 1000).round();
+      final bill = _scrollIfShort(
+        widget.bill,
+        (wide ? 250 : 128) *
+            (MediaQuery.textScalerOf(context).scale(13) / 13).clamp(1.0, 2.5),
+      );
+      final products = _scrollIfShort(widget.products, 146);
+      final colors = Theme.of(context).colorScheme;
+      final actions = Row(
+        children: [
+          for (int i = 0; i < 5; i++)
+            Expanded(
+              child: i == 2
+                  ? _handle(extent, top: true)
+                  : Center(
+                      child: Material(
+                        shape: const CircleBorder(),
+                        color: wide ? Colors.transparent : colors.surface,
+                        child: widget.tools[i < 2 ? i : i - 1],
+                      ),
+                    ),
+            ),
+        ],
+      );
+      return Column(
+        children: [
+          if (widget.catalogTabs case final tabs?)
+            Material(
+              key: const ValueKey('billing-wide-toolbar'),
+              color: colors.surface,
+              child: Container(
+                height: 54,
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                decoration: BoxDecoration(
+                  border: Border(bottom: BorderSide(color: colors.outlineVariant)),
+                ),
+                child: Row(
+                  children: [
+                    Expanded(child: tabs),
+                    const SizedBox(width: 8),
+                    // A fixed anchor keeps all five controls under the pointer
+                    // as the cart opens, resizes or collapses.
+                    Material(
+                      color: colors.secondaryContainer.withValues(alpha: .32),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(22),
+                        side: BorderSide(color: colors.outlineVariant.withValues(alpha: .65)),
+                      ),
+                      child: SizedBox(
+                        width: (size.maxWidth * .24).clamp(216.0, 300.0),
+                        height: 42,
+                        child: actions,
+                      ),
+                    ),
+                  ],
                 ),
               ),
+            )
+          else
+            SizedBox(
+              height: 46,
+              child: Stack(
+                alignment: Alignment.center,
+                children: [
+                  const Positioned(left: 12, right: 12, child: Divider(height: 1)),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 420),
+                    child: actions,
+                  ),
+                ],
+              ),
             ),
-          ),
           Expanded(
-            key: ValueKey(wide ? 'bill-pane' : 'products-pane'),
-            flex: wide ? billFlex : 1000 - billFlex,
-            child: wide ? widget.bill : widget.products,
+            child: Flex(
+              key: const ValueKey('bill-workspace'),
+              direction: wide ? Axis.horizontal : Axis.vertical,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (!wide && !closed)
+                  Expanded(
+                    key: const ValueKey('bill-pane'),
+                    flex: flex,
+                    child: bill,
+                  ),
+                if (wide)
+                  Expanded(
+                    key: const ValueKey('products-pane'),
+                    flex: 1000 - flex,
+                    child: products,
+                  ),
+                if (!closed)
+                  SizedBox(
+                    width: wide ? 30 : null,
+                    height: wide ? null : 30,
+                    child: _handle(extent - 30, top: false),
+                  ),
+                if (wide && !closed)
+                  Expanded(
+                    key: const ValueKey('bill-pane'),
+                    flex: flex,
+                    child: bill,
+                  ),
+                if (!wide)
+                  Expanded(
+                    key: const ValueKey('products-pane'),
+                    flex: 1000 - flex,
+                    child: products,
+                  ),
+              ],
+            ),
           ),
         ],
       );
@@ -3429,10 +3599,12 @@ class _BillSplitWorkspaceState extends State<_BillSplitWorkspace> {
 
 class _ResizableBillTable extends StatefulWidget {
   const _ResizableBillTable({
+    required this.wide,
     required this.rows,
     required this.storageKey,
   });
 
+  final bool wide;
   final List<List<Widget>> rows;
   final String storageKey;
 
@@ -3510,8 +3682,14 @@ class _ResizableBillTableState extends State<_ResizableBillTable> {
   double get _scale =>
       (MediaQuery.textScalerOf(context).scale(13) / 13).clamp(1.0, 3.0);
 
-  void _resize(int col, double delta) {
+  void _resize(int col, double delta, List<double> displayed) {
     setState(() {
+      if (widget.wide && displayed.first < _widths.first * _scale &&
+          listEquals(_widths, _ResizableBillTable.defaultWidths)) {
+        for (var i = 0; i < _widths.length; i++) {
+          _widths[i] = displayed[i] / _scale;
+        }
+      }
       _widths[col] = (_widths[col] + delta / _scale).clamp(
         _ResizableBillTable.minWidths[col],
         640.0,
@@ -3589,7 +3767,7 @@ class _ResizableBillTableState extends State<_ResizableBillTable> {
                             key: ValueKey('bill-resize-$i'),
                             behavior: HitTestBehavior.opaque,
                             onHorizontalDragUpdate: (d) =>
-                                _resize(i, d.delta.dx),
+                                _resize(i, d.delta.dx, effectiveWidths),
                             onHorizontalDragEnd: (_) => unawaited(_save()),
                             onHorizontalDragCancel: () => unawaited(_save()),
                             child: const Icon(
@@ -3609,12 +3787,52 @@ class _ResizableBillTableState extends State<_ResizableBillTable> {
     ),
   );
 
+  Widget _emptyBill() {
+    const label = Text('No items',
+        style: TextStyle(fontSize: 15, color: Color(0xFF202124)));
+    if (!widget.wide) {
+      return const Align(
+        alignment: Alignment.centerLeft,
+        child: Padding(padding: EdgeInsets.all(10), child: label),
+      );
+    }
+    return const Center(
+      child: SingleChildScrollView(
+        padding: EdgeInsets.all(10),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.shopping_basket_outlined, size: 32, color: Color(0xFF858B95)),
+            SizedBox(height: 8),
+            label,
+            SizedBox(height: 4),
+            Text('Select a product to start a bill',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 12, color: Color(0xFF666C75))),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, viewport) {
       final scaled = [for (final w in _widths) w * _scale];
       final sum = scaled.fold<double>(0, (a, b) => a + b);
-      if (viewport.maxWidth.isFinite && viewport.maxWidth > sum) {
+      // Fit the default wide-screen table before falling back to horizontal
+      // scrolling. Preserve explicit column widths and phone behaviour.
+      final compact = widget.wide && viewport.maxWidth < sum &&
+          listEquals(_widths, _ResizableBillTable.defaultWidths);
+      if (compact) {
+        final minimum = _ResizableBillTable.minWidths;
+        final minSum = minimum.reduce((a, b) => a + b) * _scale;
+        final room = ((viewport.maxWidth - minSum) / (sum - minSum)).clamp(0.0, 1.0);
+        for (var i = 0; i < scaled.length; i++) {
+          final floor = minimum[i] * _scale;
+          scaled[i] = floor + (scaled[i] - floor) * room;
+        }
+      } else if (viewport.maxWidth.isFinite && viewport.maxWidth > sum) {
         scaled[0] += viewport.maxWidth - sum;
       }
       final totalWidth = scaled.fold<double>(0, (a, b) => a + b);
@@ -3630,30 +3848,18 @@ class _ResizableBillTableState extends State<_ResizableBillTable> {
               children: [
                 _buildRow(
                   context,
-                  const [
-                    Text('Product'),
-                    Text('Qty'),
-                    Text('Unit Price'),
-                    Text('Total Price'),
+                  [
+                    const Text('Product'),
+                    const Text('Qty'),
+                    Text(compact ? 'Rate' : 'Unit Price'),
+                    Text(compact ? 'Total' : 'Total Price'),
                   ],
                   scaled,
                   header: true,
                 ),
                 Expanded(
                   child: widget.rows.isEmpty
-                      ? const Align(
-                          alignment: Alignment.centerLeft,
-                          child: Padding(
-                            padding: EdgeInsets.all(10),
-                            child: Text(
-                              'No items',
-                              style: TextStyle(
-                                fontSize: 15,
-                                color: Color(0xFF202124),
-                              ),
-                            ),
-                          ),
-                        )
+                      ? _emptyBill()
                       : ListView.builder(
                           key: const ValueKey('bill-row-scroll'),
                           controller: _rowScroll,
@@ -3797,9 +4003,30 @@ class _BillActionsBar extends StatelessWidget {
           data: barTheme,
           child: LayoutBuilder(
             builder: (context, constraints) {
-              // On Windows/wide screens, justify-expand buttons up to 680px,
-              // then cap width and center neatly when the bill pane gets wider.
-              if (wide && constraints.maxWidth >= 360) {
+              // A narrow side pane still needs all four checkout actions.
+              final width = constraints.maxWidth;
+              if (wide && width >= 154 && width < 480) {
+                return Padding(
+                  padding: const EdgeInsets.all(6),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      customerControl,
+                      const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: [
+                          for (final action in actionButtons)
+                            SizedBox(width: (width - 18) / 2, child: action),
+                        ],
+                      ),
+                    ],
+                  ),
+                );
+              }
+              if (wide && width >= 480) {
                 return Padding(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 10,
@@ -3838,7 +4065,10 @@ class _BillActionsBar extends StatelessWidget {
                       children: [
                         Padding(
                           padding: const EdgeInsets.symmetric(horizontal: 2.5),
-                          child: customerControl,
+                          child: SizedBox(
+                            width: MediaQuery.textScalerOf(context).scale(152),
+                            child: customerControl,
+                          ),
                         ),
                         for (final child in actionButtons)
                           Padding(

@@ -356,9 +356,20 @@ enum PrinterLayout {
     thermal58 => 384, thermal80 => 576, thermal102 => 832,
     _ => throw StateError('Sheet paper has no ESC/POS dot width'),
   };
-  bool matches(DiscoveredPrinter device) => isThermal
-      ? device.category == PrinterCategory.thermal
-      : device.category == PrinterCategory.colorOrStandard;
+  bool matches(DiscoveredPrinter device) {
+    if (!isThermal) return device.category == PrinterCategory.colorOrStandard;
+    if (device.category != PrinterCategory.thermal) return false;
+    final roll = PrintEngine.knownRoll(device.printer);
+    return roll == null || roll == legacyPreset;
+  }
+
+  static PrinterLayout forQueue(DiscoveredPrinter device) =>
+      switch (device.suggestedPreset) {
+        PrintPaperPreset.thermal58 => thermal58,
+        PrintPaperPreset.thermal80 => thermal80,
+        PrintPaperPreset.a4Color => a4Color,
+        PrintPaperPreset.a5Color => a5Color,
+      };
 }
 
 enum PrinterTransport {
@@ -451,6 +462,9 @@ class PrinterProfile {
   }
 
   void validate() {
+    if (layout == PrinterLayout.thermal58 && dots > layout.defaultDots) {
+      throw ArgumentError('58mm printers support up to 384 dots in this profile');
+    }
     if (name.trim().isEmpty || name.length > 160 || endpoint.length > 1024) {
       throw ArgumentError('Invalid printer identity');
     }
@@ -481,13 +495,18 @@ class PrinterProfile {
     'auto_cut': autoCut,
   };
   factory PrinterProfile.fromJson(Map<String, dynamic> json) {
+    final layout = PrinterLayout.values.byName(json['layout'] as String);
+    final savedDots = json['printable_dots'] as int?;
+    // Recover older 58mm profiles saved with a wider printer's dot count.
+    final oversized = layout == PrinterLayout.thermal58 && savedDots != null &&
+        savedDots > layout.defaultDots && savedDots <= 1024 && savedDots % 8 == 0;
     final profile = PrinterProfile(
-      layout: PrinterLayout.values.byName(json['layout'] as String),
+      layout: layout,
       transport: PrinterTransport.values.byName(json['transport'] as String),
       name: json['name'] as String,
       endpoint: (json['endpoint'] as String?) ?? '',
       port: (json['port'] as int?) ?? 9100,
-      printableDots: json['printable_dots'] as int?,
+      printableDots: oversized ? layout.defaultDots : savedDots,
       autoCut: (json['auto_cut'] as bool?) ?? true,
     );
     profile.validate();

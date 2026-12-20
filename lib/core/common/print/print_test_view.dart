@@ -114,7 +114,59 @@ class _PrintTestViewState extends State<PrintTestView> {
     setState(() => _thermalMargins = loaded);
   }
 
-  void _updateThermalMargins({double? left, double? right, double? textScale}) {
+  Widget _feedSlider() {
+    final system = _selected.transport == PrinterTransport.systemDialog ||
+        _selected.transport == PrinterTransport.systemQueue;
+    final fallback = system ? 0 : (_autoCut ? 5 : 3);
+    final lines = _thermalMargins.feedLines ?? fallback;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text('Blank lines after bill · $lines',
+                  style: Theme.of(context).textTheme.titleSmall),
+            ),
+            if (_preset == PrinterLayout.thermal102)
+              TextButton(
+                onPressed: () {
+                  final next = _thermalMargins.copyWith(resetFeed: true);
+                  setState(() => _thermalMargins = next);
+                  unawaited(ThermalMarginStore.saveLocal(next));
+                },
+                child: const Text('Reset'),
+              ),
+          ],
+        ),
+        Row(
+          children: [
+            const Text('0'),
+            Expanded(
+              child: Slider(
+                key: const ValueKey('thermal-feed-lines'),
+                value: lines.toDouble(),
+                max: ThermalMarginConfig.maxFeedLines.toDouble(),
+                divisions: ThermalMarginConfig.maxFeedLines,
+                label: '$lines lines',
+                onChanged: (value) {
+                  final next = _thermalMargins.copyWith(feedLines: value.round());
+                  setState(() => _thermalMargins = next);
+                  unawaited(ThermalMarginStore.saveLocal(next));
+                },
+              ),
+            ),
+            Text('${ThermalMarginConfig.maxFeedLines}'),
+          ],
+        ),
+        Text('Default $fallback · 0 adds no extra lines. The cutter may still feed paper.',
+            style: Theme.of(context).textTheme.bodySmall),
+      ],
+    );
+  }
+
+  void _updateThermalMargins({double? left, double? right, double? textScale,
+      bool resetFeed = false}) {
     final is58 = _preset == PrinterLayout.thermal58;
     final paperMm = is58 ? 58.0 : 80.0;
     final maxMm = is58
@@ -149,11 +201,13 @@ class _PrintTestViewState extends State<PrintTestView> {
             leftMm58: nextLeft,
             rightMm58: nextRight,
             textScale: nextScale,
+            resetFeed: resetFeed,
           )
         : _thermalMargins.copyWith(
             leftMm80: nextLeft,
             rightMm80: nextRight,
             textScale: nextScale,
+            resetFeed: resetFeed,
           );
     setState(() => _thermalMargins = next);
     unawaited(ThermalMarginStore.saveLocal(next));
@@ -242,14 +296,36 @@ class _PrintTestViewState extends State<PrintTestView> {
         _btPermissionGranted = btPerm;
         _btPrinters = btPrinters;
         if (profiles != null) _defaults = Map.of(profiles);
+        if (_firstRefresh && widget.initialLayout == null &&
+            _defaults.length == 1 && _defaults.containsKey(PrinterLayout.thermal58)) {
+          _preset = PrinterLayout.thermal58;
+        }
         if (_firstRefresh && _defaults.isEmpty && widget.initialLayout == null) {
           final usable = printers.where((p) =>
               p.isAvailable && p.category != PrinterCategory.virtualPdf);
           if (usable.isNotEmpty) {
-            _preset = usable.first.category == PrinterCategory.thermal
-                ? PrinterLayout.thermal80 : PrinterLayout.a4Color;
+            _preset = PrinterLayout.forQueue(usable.first);
           } else if (usbPrinters.isNotEmpty || btPrinters.isNotEmpty) {
             _preset = PrinterLayout.thermal80;
+          }
+        }
+        // Older builds saved SR588 as A4. Keep the same physical endpoint
+        // when presenting its corrected layout, even before the next save.
+        final stored = _defaults[_preset];
+        if (_firstRefresh && stored?.transport == PrinterTransport.systemQueue) {
+          for (final p in printers) {
+            if (p.url == stored!.endpoint && p.isAvailable &&
+                p.category == PrinterCategory.thermal &&
+                PrintEngine.knownRoll(p.printer) == PrintPaperPreset.thermal58 &&
+                !_preset.matches(p)) {
+              _preset = PrinterLayout.thermal58;
+              _selected = PrinterProfile.queue(_preset, p);
+              _firstRefresh = false;
+              _autoCut = stored.autoCut;
+              _updateNetworkFields();
+              _loadingPrinters = false;
+              return;
+            }
           }
         }
         _firstRefresh = false;
@@ -381,9 +457,12 @@ class _PrintTestViewState extends State<PrintTestView> {
   });
 
   void _chooseLayout(PrinterLayout layout) {
+    final current = _selectedPrinter;
     setState(() {
       _preset = layout;
-      _selected = _resolve();
+      _selected = current != null && current.isAvailable && layout.matches(current)
+          ? PrinterProfile.queue(layout, current)
+          : _resolve();
       _autoCut = _selected.autoCut;
       _updateNetworkFields();
       _statusMessage = null;
@@ -405,8 +484,7 @@ class _PrintTestViewState extends State<PrintTestView> {
     }
     setState(() {
       if (!_preset.matches(printer)) {
-        _preset = printer.category == PrinterCategory.thermal
-            ? PrinterLayout.thermal80 : PrinterLayout.a4Color;
+        _preset = PrinterLayout.forQueue(printer);
       }
       _selected = PrinterProfile.queue(_preset, printer);
       _updateNetworkFields();
@@ -424,10 +502,12 @@ class _PrintTestViewState extends State<PrintTestView> {
       final message = await operation();
       if (mounted) setState(() => _statusMessage = message);
     } catch (e) {
-      if (mounted) setState(() {
-        _statusMessage = e.toString();
-        _statusIsError = true;
-      });
+      if (mounted) {
+        setState(() {
+          _statusMessage = e.toString();
+          _statusIsError = true;
+        });
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -868,7 +948,7 @@ class _PrintTestViewState extends State<PrintTestView> {
                           decoration: InputDecoration(
                             labelText: 'Printable width (dots)',
                             helperText: 'Default: ${_preset.defaultDots} dots for ${_preset.title}. '
-                                '128-1024, in multiples of 8. Used for direct Bluetooth/USB/LAN printing.',
+                                '128-${_preset == PrinterLayout.thermal58 ? 384 : 1024}, in multiples of 8. Used for direct Bluetooth/USB/LAN printing.',
                             helperMaxLines: 3,
                           ),
                         ),
@@ -1059,6 +1139,7 @@ class _PrintTestViewState extends State<PrintTestView> {
                                     left: is58 ? 2.0 : 2.5,
                                     right: is58 ? 2.0 : 2.5,
                                     textScale: 1.0,
+                                    resetFeed: true,
                                   ),
                                   icon: const Icon(Icons.restart_alt, size: 16),
                                   label: const Text('Reset'),
@@ -1143,6 +1224,8 @@ class _PrintTestViewState extends State<PrintTestView> {
                                 ),
                               ],
                             ),
+                            _feedSlider(),
+                            const SizedBox(height: 8),
                             Text(
                               'Saved automatically on this device only (Windows & Android stay separate). Applied to Test Print, Sales Bills, and Counter Slips.',
                               style: theme.textTheme.bodySmall?.copyWith(
@@ -1158,6 +1241,9 @@ class _PrintTestViewState extends State<PrintTestView> {
                 ),
                 const SizedBox(height: 14),
               ],
+
+              if (_preset == PrinterLayout.thermal102)
+                Padding(padding: const EdgeInsets.all(16), child: _feedSlider()),
 
               // Step 3: Action Buttons
               Card(

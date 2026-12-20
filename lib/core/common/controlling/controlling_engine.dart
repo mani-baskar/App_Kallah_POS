@@ -10,6 +10,7 @@ import 'package:sqflite_common/sqlite_api.dart';
 
 import 'package:http/http.dart' as http;
 
+import '../../../features/sales/sales_service.dart';
 import '../../../activation/activation_service.dart';
 import '../../../activation/secure_device_store.dart';
 import '../../database/app_database.dart';
@@ -122,7 +123,7 @@ class ControllingEngine {
     );
     if (Platform.isAndroid && androidBackgroundJobs) {
       _backgroundChannel.setMethodCallHandler((call) async {
-        if (call.method == 'run') return syncPendingInBackground();
+        if (call.method == 'run') return syncPendingInBackground(mode: call.arguments as String? ?? 'refresh');
         if (call.method == 'stop') { cancelBackgroundSync(); return null; }
         throw MissingPluginException();
       });
@@ -132,7 +133,10 @@ class ControllingEngine {
   final bool androidBackgroundJobs;
   static const _backgroundChannel = MethodChannel('kallah/pending_sync');
   Future<bool>? _backgroundRun;
+  Timer? _adminWake;
   int _backgroundGeneration = 0;
+  String? _lastStatus;
+  DateTime _lastStatusTime = DateTime.fromMillisecondsSinceEpoch(0);
 
   void _scheduleAndroidSync() {
     if (!Platform.isAndroid || !androidBackgroundJobs || _disposed) return;
@@ -144,7 +148,8 @@ class ControllingEngine {
   /// A bounded background sync pass independent of UI visibility; runs remote
   /// admin/device commands (DB snapshot, SQLite repair), pushes pending bills,
   /// and pulls latest peer changes even when the app is closed.
-  Future<bool> syncPendingInBackground() {
+  Future<bool> syncPendingInBackground({String mode = 'refresh'}) {
+    if (!const {'refresh', 'push', 'pull'}.contains(mode)) return Future.value(false);
     if (_disposed || _recordSyncInProgress) return Future.value(false);
     final running = _backgroundRun;
     if (running != null) return running;
@@ -190,12 +195,27 @@ class ControllingEngine {
           return false;
         }
         var pullsComplete = true;
-        await _business.enqueueLegacyInventory(infrastructure.serverDomains);
-        while (active() && await _business.run(active: active, push: true,
-            enabledDomains: infrastructure.serverDomains)) {}
+        if (mode != 'pull') {
+          try {
+            await _business.enqueueLegacyInventory(infrastructure.serverDomains);
+          } catch (_) {
+            pullsComplete = false;
+          }
+          try {
+            // Leave time for reads even when a branch has a large backlog.
+            for (var i = 0; i < 5 && active(); i++) {
+              if (!await _business.run(active: active, push: true,
+                  enabledDomains: infrastructure.serverDomains)) break;
+            }
+          } catch (error) {
+            if (error is BackendHttpError && error.status == 401 ||
+                error is ActivationException && error.requiresActivation) rethrow;
+            pullsComplete = false;
+          }
+        }
         // Pull latest peer updates & snapshots so the device stays fresh in
         // the background (best-effort; never drops local queued bills).
-        for (final stream in const ['general', 'page:sales']) {
+        for (final stream in (mode == 'push' ? const <String>[] : const ['general', 'page:sales'])) {
           if (!active()) break;
           try {
             while (active() && await _business.run(
@@ -210,9 +230,10 @@ class ControllingEngine {
           }
         }
         if (!active()) return false;
+        if (pullsComplete && mode != 'push') await _auditSales(active);
         await infrastructure.refreshCounts();
-        return pullsComplete && infrastructure.pendingCommands == 0 &&
-            infrastructure.pendingLegacyRows == 0;
+        return pullsComplete && (mode == 'pull' ||
+            (infrastructure.pendingCommands == 0 && infrastructure.pendingLegacyRows == 0));
       } catch (_) {
         // Network, permission, schema and receipt conflicts retain the queue.
         return false;
@@ -238,6 +259,18 @@ class ControllingEngine {
   final NotificationEngine? notifications;
   final SystemSyncEngine _system;
   final BusinessTransactionEngine _business;
+
+  Future<void> _auditSales(bool Function() active) async {
+    try {
+      await _business.reconcileSales(
+        active: active,
+        enabledDomains: infrastructure.serverDomains,
+        capture: SalesService(_business.database).captureSaleForSync,
+      );
+    } catch (error) {
+      developer.log('Sale audit deferred: ${error.runtimeType}', name: 'sync');
+    }
+  }
   final InfrastructureEngine infrastructure;
   final ValueNotifier<SyncHealthSnapshot> syncHealth =
       ValueNotifier<SyncHealthSnapshot>(const SyncHealthSnapshot());
@@ -245,6 +278,14 @@ class ControllingEngine {
   late final DeviceDataRequestEngine _requests;
   late final StreamSubscription<void> _subscription;
   final _pending = <SyncChannel>{};
+  final _businessRetries = <String, Timer>{};
+  void _clearBusinessRetries() {
+    for (final timer in _businessRetries.values) {
+      timer.cancel();
+    }
+    _businessRetries.clear();
+  }
+
   final _businessHolds = <String, String>{};
   Timer? _hourly, _pagePoll, _retry, _outboxWake, _network, _recoveryPoll;
   int _wakeGeneration = 0;
@@ -284,7 +325,7 @@ class ControllingEngine {
     }
     if (infrastructure.lastHold != null &&
         infrastructure.lastHold!.isNotEmpty) {
-      return 'Sync paused: ${infrastructure.lastHold}. Your data is saved.';
+      return 'Some updates are waiting for confirmation. Your data is saved.';
     }
     return 'Sync is pending. Saved changes will retry automatically when the connection and server are ready.';
   }
@@ -301,14 +342,13 @@ class ControllingEngine {
       final heldItems = items.where((i) => i.isHeld).toList(growable: false);
       final isOnline =
           infrastructure.readiness != ApiReadiness.unavailable &&
-          !_businessHolds.values.any(
-            (v) => v == 'network_unavailable' || v == 'network_timeout',
-          );
-      final lastSynced =
-          infrastructure.lastPageSync ??
-          infrastructure.lastGeneralRecovery ??
-          infrastructure.lastHeartbeat ??
-          syncHealth.value.lastSyncedAt;
+          !const {'network_unavailable', 'network_timeout'}.contains(_businessHolds['control']);
+      // A heartbeat confirms connectivity only. Wait for a successful pull.
+      final general = infrastructure.lastGeneralRecovery;
+      final page = infrastructure.lastPageSync;
+      final lastSynced = general == null || (page != null && page.isAfter(general))
+          ? page
+          : general;
       syncHealth.value = SyncHealthSnapshot(
         isSyncing: syncing ?? (_cycle != null),
         isOnline: isOnline,
@@ -316,9 +356,19 @@ class ControllingEngine {
         heldCount: heldItems.length,
         legacyPendingCount: infrastructure.unresolvedLegacyRows,
         lastSyncedAt: lastSynced,
-        lastHoldMessage: infrastructure.lastHold,
+        lastHoldMessage: infrastructure.lastHold ?? (_business.reconciliationReviews > 0
+            ? '${_business.reconciliationReviews} bill(s) need hosting review.' : null),
         items: items,
       );
+      if (Platform.isAndroid && androidBackgroundJobs) {
+        final health = syncHealth.value;
+        final description = '${health.headline} · ${health.pendingCount + health.legacyPendingCount} pending · ${health.heldCount} review';
+        if (_lastStatus != description || DateTime.now().difference(_lastStatusTime).inMinutes >= 1) {
+          _lastStatus = description;
+          _lastStatusTime = DateTime.now();
+          unawaited(_backgroundChannel.invokeMethod<void>('status', description).catchError((Object _) {}));
+        }
+      }
       await _scheduleNextOutboxWake();
       _syncAttentionNotification(heldItems);
     } catch (_) {
@@ -402,16 +452,18 @@ class ControllingEngine {
     return refreshAll();
   }
 
-  /// Discards a conflicted/rejected non-financial local command and pulls
-  /// Hosting's authoritative state immediately.
+  /// Record the user's decision and check the result of the subsequent pull.
   Future<String> resolveConflictUseHosting(String recordUid) async {
     if (!_active || _disposed) return 'Sync is paused. Open the app and retry.';
     final ok = await _business.resolveConflictUseHosting(recordUid);
     if (!ok) {
       return 'This record cannot be discarded automatically. Verify it from its screen or send an error report.';
     }
-    await refreshAll();
+    final refreshed = await refreshAll();
     await refreshSyncHealth(syncing: false);
+    if (!refreshed || !await _business.hostingDecisionApplied(recordUid)) {
+      return 'Hosting selected. Refresh pending. Check Sync before editing again.';
+    }
     return 'Cleared local conflict and refreshed from hosting.';
   }
 
@@ -480,6 +532,8 @@ class ControllingEngine {
   Future<void> dismissAll() => _system.dismissAll();
 
   void resume() {
+    _adminWake?.cancel();
+    _adminWake = null;
     if (_active || _disposed) return;
     _active = true;
     notifications?.resume();
@@ -520,7 +574,7 @@ class ControllingEngine {
         _retry?.cancel();
         _retry = null;
         _catchUp();
-      } else if (_retry?.isActive == true && _cycle == null) {
+      } else if ((_retry?.isActive == true || _businessRetries.keys.any((key) => key != 'control')) && _cycle == null) {
         // Internet recovery does not always change the LAN address. A public
         // health response only nudges authenticated negotiation; it grants no
         // business access and never acknowledges pending records.
@@ -565,12 +619,14 @@ class ControllingEngine {
   }
 
   void _catchUp() {
+    final retryControl = _businessRetries.containsKey('control');
+    _clearBusinessRetries();
     request({
       SyncChannel.health,
       SyncChannel.commands,
       SyncChannel.outbox,
       SyncChannel.page,
-      if (_system.due || infrastructure.readiness != ApiReadiness.ready)
+      if (retryControl || _system.due || infrastructure.readiness != ApiReadiness.ready)
         SyncChannel.system,
       SyncChannel.recovery,
     });
@@ -578,6 +634,7 @@ class ControllingEngine {
 
   void selectPage(String? page) {
     if (_page == page) return;
+    _businessRetries.remove('page:$_page')?.cancel();
     _businessHolds.removeWhere((key, _) => key.startsWith('page:'));
     infrastructure.lastHold = _businessHolds.isEmpty
         ? null
@@ -594,6 +651,7 @@ class ControllingEngine {
     if (!_active || _disposed) return false;
     _retry?.cancel();
     _retry = null;
+    _clearBusinessRetries();
     _pending.addAll(SyncChannel.values.toSet());
     while (true) {
       _startDrain();
@@ -862,6 +920,11 @@ class ControllingEngine {
     String? stream,
   }) async {
     final key = stream ?? 'outbox';
+    // Back off the failed stream only. A new local commit can always wake push.
+    if (stream != null && _businessRetries.containsKey(key) &&
+        !(_businessHolds[key]?.startsWith('snapshot_incomplete:') ?? false)) {
+      return false;
+    }
     try {
       final more = await _business.run(
         active: active,
@@ -869,6 +932,7 @@ class ControllingEngine {
         stream: stream,
         enabledDomains: infrastructure.serverDomains,
       );
+      _businessRetries.remove(key)?.cancel();
       _businessHolds.remove(key);
       infrastructure.lastHold = _businessHolds.isEmpty
           ? null
@@ -902,6 +966,10 @@ class ControllingEngine {
           ? 'invalid_projection'
           : 'local_apply_failed';
       if (!active()) return false;
+      if (!reason.startsWith('snapshot_incomplete:') &&
+          (_businessHolds[key]?.startsWith('snapshot_incomplete:') ?? false)) {
+        _businessRetries.remove(key)?.cancel();
+      }
       _businessHolds[key] = reason;
       infrastructure.lastHold = _businessHolds.entries
           .map((e) => e.key + ': ' + e.value)
@@ -921,18 +989,18 @@ class ControllingEngine {
               (error.status >= 500 ||
                   error.status == 408 ||
                   error.status == 429));
-      if (transient && active()) {
-        _pending.add(
-          stream == 'general'
-              ? SyncChannel.recovery
-              : stream == null
-              ? SyncChannel.outbox
-              : SyncChannel.page,
-        );
-        _retry ??= Timer(infrastructure.retryDelay(), () {
-          _retry = null;
-          request({});
-        });
+      // A partial snapshot has already committed independent records. Retry
+      // the gaps even on idle devices, without advancing the stream cursor.
+      final partial = reason.startsWith('snapshot_incomplete:');
+      if ((transient || partial) && active()) {
+        final channel = stream == 'general'
+            ? SyncChannel.recovery
+            : stream == null ? SyncChannel.outbox : SyncChannel.page;
+        _businessRetries.putIfAbsent(key, () => Timer(
+          partial ? const Duration(seconds: 30) : infrastructure.retryDelay(), () {
+          _businessRetries.remove(key);
+          if (active()) request({channel});
+        }));
       }
       // Preserve each checkpoint and continue unrelated active-page work.
       return false;
@@ -961,10 +1029,22 @@ class ControllingEngine {
             _businessHolds['control'] =
                 _system.lastFailure ?? 'system_sync_unavailable';
             infrastructure.lastHold = _businessHolds['control'];
+            // A healthy outbox can coexist with a failed catalog read.
+            // Retry only the control channel, never a denied session or certificate.
+            if (const {'network_unavailable', 'network_timeout', 'tls_protocol_alert'}
+                .contains(_system.lastFailure)) {
+              _businessRetries.putIfAbsent('control', () {
+                return Timer(infrastructure.retryDelay(), () {
+                  _businessRetries.remove('control');
+                  if (active()) request({SyncChannel.system});
+                });
+              });
+            }
             // Continue to authenticated capability negotiation below. If the
             // session/license was actually revoked, that endpoint will fail
             // closed and Business Sync will remain held.
           } else {
+            _businessRetries.remove('control')?.cancel();
             _businessHolds.remove('control');
           }
         }
@@ -1040,6 +1120,7 @@ class ControllingEngine {
                 _pending.add(SyncChannel.recovery);
               } else if (active() && !_businessHolds.containsKey('general')) {
                 infrastructure.lastGeneralRecovery = DateTime.now().toUtc();
+                await _auditSales(active);
               }
             }
           }
@@ -1088,7 +1169,13 @@ class ControllingEngine {
                 infrastructure.serverInstallation &&
             commandsDue) {
           _lastCommandsCheckAt = DateTime.now();
-          await _requests.check(active);
+          try {
+            await _requests.check(active);
+            _businessHolds.remove('device_commands');
+          } catch (error) {
+            if (error is ActivationException || error is BackendHttpError && error.status == 401) rethrow;
+            _businessHolds['device_commands'] = 'retry_pending';
+          }
         }
         // Best-effort offline-first media sync (original files only in R2;
         // never blocks business sync or puts core channels into retry hold).
@@ -1124,7 +1211,7 @@ class ControllingEngine {
             : _businessHolds.entries
                   .map((e) => '${e.key}: ${e.value}')
                   .join('; ');
-        if (_retry?.isActive != true) infrastructure.recovered();
+        if (_retry?.isActive != true && _businessRetries.isEmpty) infrastructure.recovered();
         await refreshSyncHealth(syncing: _pending.isNotEmpty);
       } catch (error) {
         if (error is ActivationException && error.requiresActivation) {
@@ -1198,10 +1285,23 @@ class ControllingEngine {
 
   void pause() {
     _scheduleAndroidSync();
+    _adminWake?.cancel();
+    _adminWake = null;
+    // While Android keeps the UI isolate alive, request a network-bound job
+    // even without outgoing bills. The persisted job covers process death.
+    if (!_disposed && Platform.isAndroid && androidBackgroundJobs &&
+        _requests.channel != null) {
+      _adminWake = Timer.periodic(const Duration(minutes: 1), (_) {
+        if (!_active && !_disposed && _backgroundRun == null) {
+          _scheduleAndroidSync();
+        }
+      });
+    }
     _active = false;
     notifications?.pause();
     _generation++;
     _pending.clear();
+    _clearBusinessRetries();
     _hourly?.cancel();
     _pagePoll?.cancel();
     _pagePoll = null;

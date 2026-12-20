@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
@@ -866,7 +867,7 @@ void main() {
   );
 
   test(
-    'ThermalMarginStore persists and replicates left/right thermal margins via branch_settings',
+    'Branch settings sync without overwriting device-local thermal calibration',
     () async {
       final (db, branchId, _, dir) = await _openTestDb();
       addTearDown(() async {
@@ -874,6 +875,8 @@ void main() {
         if (dir.existsSync()) dir.deleteSync(recursive: true);
       });
 
+      SharedPreferences.setMockInitialValues({});
+      addTearDown(() => SharedPreferences.setMockInitialValues({}));
       // Default margins before calibration
       final initial = await ThermalMarginStore.load(db);
       expect(initial.leftMm58, 2.0);
@@ -927,11 +930,27 @@ void main() {
           },
         ));
       });
-      final synced = await ThermalMarginStore.load(db);
-      expect(synced.leftMm58, 5.0);
-      expect(synced.rightMm58, 2.0);
-      expect(synced.leftMm80, 3.5);
-      expect(synced.rightMm80, 2.5);
+      // Preserve the peer data in SQLite for older clients, but do not
+      // replace the printer calibration stored on this physical device.
+      final branch = (await raw.query(
+        'app_settings',
+        columns: ['value_json', 'sync_status'],
+        where: 'scope_type=? AND scope_uid=? AND setting_key=?',
+        whereArgs: ['BRANCH', '11', 'ext.feature_config'],
+      )).single;
+      expect(branch['sync_status'], 'SYNCED');
+      final settings = jsonDecode(branch['value_json'] as String) as Map;
+      expect(settings['thermal_layout_margins'], {
+        'left_mm_58': 5.0,
+        'right_mm_58': 2.0,
+        'left_mm_80': 3.5,
+        'right_mm_80': 2.5,
+      });
+      final local = await ThermalMarginStore.load(db);
+      expect(local.leftMm58, calibrated.leftMm58);
+      expect(local.rightMm58, calibrated.rightMm58);
+      expect(local.leftMm80, calibrated.leftMm80);
+      expect(local.rightMm80, calibrated.rightMm80);
     },
   );
 }

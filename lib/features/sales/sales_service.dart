@@ -136,6 +136,7 @@ class SalesSnapshot {
     required this.policy,
     required this.products,
     required this.bills,
+    this.deviceLetter,
     this.categories = const [],
     this.quotations = const [],
     this.recurringSchedules = const [],
@@ -146,6 +147,17 @@ class SalesSnapshot {
   final ModulePolicySnapshot policy;
   final List<Map<String, Object?>> products;
   final List<Map<String, Object?>> bills;
+  final String? deviceLetter;
+
+  bool isLocalBill(Map<String, Object?> bill) {
+    final postedBy = bill['posting_device_id'];
+    if (postedBy != null) return SalesService.integer(postedBy) == policy.deviceId;
+    final tag = ModuleFoundation.parseDeviceTaggedCode(
+      bill['sale_no']?.toString(), prefixes: const ['POS'],
+    );
+    // Older installations have device-tagged numbers but no posting audit.
+    return deviceLetter == null || tag?.letter == deviceLetter;
+  }
   final List<Map<String, Object?>> categories;
   final List<Map<String, Object?>> quotations;
   final List<Map<String, Object?>> recurringSchedules;
@@ -365,6 +377,14 @@ class SalesService {
     return rows.single['branch_id'] as int;
   }
 
+  static const snapshotBillLimit = 500;
+
+  // An edit or a payment on a peer must not change who posted a bill.
+  static const _postingDevice =
+      "(SELECT a.device_id FROM sys_audit_events a WHERE a.entity_type='sales_document' "
+      "AND a.entity_uid=s.sale_uid AND a.branch_id=s.branch_id AND a.action='POST_SALE_BILL' "
+      "ORDER BY a.event_at_ms, a.audit_id LIMIT 1) AS posting_device_id, ";
+
   Future<SalesSnapshot> load() async {
     final policy = await foundation.loadPolicy();
     if (policy.deviceLocked ||
@@ -402,7 +422,7 @@ class SalesService {
         [policy.tenantUid],
       );
       final bills = await txn.rawQuery(
-        'SELECT s.sale_id, s.sale_uid, s.sale_no, s.customer_id, s.status, '
+        'SELECT s.sale_id, s.sale_uid, s.sale_no, s.customer_id, s.status, $_postingDevice'
         's.created_at_ms, s.posted_at_ms, s.total_paise, s.sub_total_paise, '
         's.discount_paise, s.tax_paise, '
         '(SELECT mp.party_name FROM mst_parties mp WHERE mp.party_id=s.customer_id) AS customer_name, '
@@ -416,7 +436,7 @@ class SalesService {
         'FROM pos_sales s '
         'WHERE s.branch_id=? AND s.deleted_at_ms IS NULL '
         "AND s.status IN ('DRAFT','POSTED') "
-        'ORDER BY s.created_at_ms DESC LIMIT 500',
+        'ORDER BY s.created_at_ms DESC LIMIT $snapshotBillLimit',
         [branchId],
       );
       final pendingPayments = await txn.rawQuery(
@@ -460,6 +480,7 @@ class SalesService {
         policy: policy,
         products: products,
         bills: bills,
+        deviceLetter: await foundation.deviceLetter(txn, branchId),
         categories: categories,
         quotations: quotations,
         recurringSchedules: recurringSchedules,
@@ -567,6 +588,13 @@ class SalesService {
     );
     return PartyBillingDetails.fromParty(rows.firstOrNull ?? const {});
   }
+
+  /// Filtered history can include bills outside the recent snapshot.
+  Future<Map<String, Object?>> billHeader(int saleId) =>
+      database.transaction((txn) async {
+        final branch = await _branchId(txn);
+        return _sale(txn, saleId, branch);
+      });
 
   Future<List<Map<String, Object?>>> billLines(int saleId) =>
       database.transaction((txn) async {
@@ -2420,15 +2448,15 @@ class SalesService {
   Future<String> syncBill(String uid) async {
     final engine = controller;
     if (engine == null) return 'Hosting sync is unavailable.';
-    return engine.syncRecord('sales_document', uid, (txn) => _captureSaleForSync(txn, uid));
+    return engine.syncRecord('sales_document', uid, (txn) => captureSaleForSync(txn, uid));
   }
 
   Future<({Object? hosting, Object device, Future<String> Function() apply})>
       previewBillRepair(String uid) =>
       controller!.previewRecordRepair('sales_document', uid,
-          (txn) => _captureSaleForSync(txn, uid));
+          (txn) => captureSaleForSync(txn, uid));
 
-  Future<Object> _captureSaleForSync(Transaction txn, String uid) async {
+  Future<Object> captureSaleForSync(Transaction txn, String uid) async {
     final policy = await foundation.loadPolicyInTransaction(txn);
     return _captureSaleGraph(txn, policy, saleUid: uid, includeCreatedTerms: true);
   }
@@ -2538,16 +2566,55 @@ class SalesService {
           'mst_customer_item_prices',
           '''branch_id=? AND source_sale_uid=? AND (deleted_at_ms IS NOT NULL OR
              (party_uid IN (SELECT party_uid FROM mst_parties
-                 WHERE party_id=? AND tenant_uid=? AND (branch_id=? OR branch_id IS NULL))
+                 WHERE party_id=${sale["customer_id"] == null ? "NULL" : "?"} AND tenant_uid=? AND (branch_id=? OR branch_id IS NULL))
               AND EXISTS (SELECT 1 FROM pos_sale_lines l
                  JOIN mst_items i ON i.item_id=l.item_id AND i.tenant_uid=?
                  WHERE l.sale_id=? AND l.deleted_at_ms IS NULL
                    AND i.item_uid=mst_customer_item_prices.item_uid
                    AND l.unit_price_paise=mst_customer_item_prices.unit_price_paise)))''',
-          [branch, uid, sale['customer_id'], policy.tenantUid, branch, policy.tenantUid, id],
+          [branch, uid, if (sale['customer_id'] != null) sale['customer_id'], policy.tenantUid, branch, policy.tenantUid, id],
         ),
     ];
   }
+
+  /// Local posted sale relationships for shared, dependent filter options.
+  /// Read all matching branch history rather than the 500-bill UI snapshot.
+  Future<List<Map<String, Object?>>> loadSalesFilterRows() =>
+      database.transaction((txn) async {
+        final policy = await foundation.loadPolicyInTransaction(txn);
+        if (!policy.canAny([
+          SalesFunctionKeys.overviewOpen,
+          SalesFunctionKeys.historyList,
+        ])) {
+          throw StateError('Sales filters are not enabled for this account.');
+        }
+        return txn.rawQuery(
+          'SELECT s.sale_id, COALESCE(s.posted_at_ms, s.created_at_ms) AS bill_time_ms, '
+          'COALESCE(s.customer_id, 0) AS customer_id, p.party_name AS customer_name, '
+          'p.phone AS customer_phone, s.total_paise, '
+          'l.item_id, COALESCE(i.item_name, l.item_name_snapshot) AS item_name, '
+          'COALESCE(i.category_id, 0) AS category_id, c.name AS category_name, '
+          '(SELECT GROUP_CONCAT(DISTINCT UPPER(fp.method)) FROM fin_payments fp '
+          "WHERE fp.sale_id=s.sale_id AND fp.branch_id=s.branch_id "
+          "AND fp.direction='IN' AND fp.deleted_at_ms IS NULL) AS payment_methods, "
+          '(SELECT COALESCE(SUM(fp.amount_paise),0) FROM fin_payments fp '
+          "WHERE fp.sale_id=s.sale_id AND fp.branch_id=s.branch_id "
+          "AND fp.direction='IN' AND fp.payment_status='CONFIRMED' "
+          'AND fp.deleted_at_ms IS NULL) AS paid_paise, '
+          '(SELECT COALESCE(SUM(fp.amount_paise),0) FROM fin_payments fp '
+          "WHERE fp.sale_id=s.sale_id AND fp.branch_id=s.branch_id "
+          "AND fp.direction='IN' AND fp.payment_status='PENDING' "
+          'AND fp.deleted_at_ms IS NULL) AS pending_paise '
+          'FROM pos_sales s '
+          'LEFT JOIN pos_sale_lines l ON l.sale_id=s.sale_id AND l.deleted_at_ms IS NULL '
+          'LEFT JOIN mst_items i ON i.item_id=l.item_id AND i.tenant_uid=? '
+          'LEFT JOIN mst_categories c ON c.category_id=i.category_id AND c.tenant_uid=? '
+          'LEFT JOIN mst_parties p ON p.party_id=s.customer_id AND p.tenant_uid=? '
+          'AND (p.branch_id=s.branch_id OR p.branch_id IS NULL) '
+          "WHERE s.branch_id=? AND s.status='POSTED' AND s.deleted_at_ms IS NULL",
+          [policy.tenantUid, policy.tenantUid, policy.tenantUid, policy.branchId],
+        );
+      });
 
   /// Queries dynamic Sales Overview analytics filtered by date range,
   /// products, categories, customers, and payment modes.
@@ -2557,6 +2624,7 @@ class SalesService {
     Set<int> itemIds = const {},
     Set<int> categoryIds = const {},
     Set<int> customerIds = const {},
+    bool historyOnly = false,
     Set<String> paymentModes = const {},
   }) => database.transaction((txn) async {
     final policy = await foundation.loadPolicyInTransaction(txn);
@@ -2577,14 +2645,36 @@ class SalesService {
     }
     if (customerIds.isNotEmpty) {
       final ph = List.filled(customerIds.length, '?').join(',');
-      where.add('s.customer_id IN ($ph)');
+      where.add('COALESCE(s.customer_id, 0) IN ($ph)');
       args.addAll(customerIds);
     }
 
+    // History needs headers only. Keep product/category matching on the
+    // same line and avoid binding one SQL parameter per historical sale.
+    if (historyOnly && (itemIds.isNotEmpty || categoryIds.isNotEmpty)) {
+      final conditions = ['l.sale_id=s.sale_id', 'l.deleted_at_ms IS NULL'];
+      if (itemIds.isNotEmpty) {
+        final slots = List.filled(itemIds.length, '?').join(',');
+        conditions.add('l.item_id IN ($slots)');
+        args.addAll(itemIds);
+      }
+      if (categoryIds.isNotEmpty) {
+        final slots = List.filled(categoryIds.length, '?').join(',');
+        conditions.add('COALESCE(i.category_id, 0) IN ($slots)');
+        args.addAll(categoryIds);
+      }
+      where.add(
+        'EXISTS (SELECT 1 FROM pos_sale_lines l '
+        'LEFT JOIN mst_items i ON i.item_id=l.item_id '
+        'WHERE ${conditions.join(' AND ')})',
+      );
+    }
+
     final billRows = await txn.rawQuery(
-      'SELECT s.sale_id, s.sale_uid, s.sale_no, s.customer_id, s.status, '
+      'SELECT s.sale_id, s.sale_uid, s.sale_no, s.customer_id, s.status, $_postingDevice'
       's.total_paise, s.created_at_ms, s.posted_at_ms, '
       '(SELECT mp.party_name FROM mst_parties mp WHERE mp.party_id=s.customer_id) AS customer_name, '
+      '(SELECT mp.address_json FROM mst_parties mp WHERE mp.party_id=s.customer_id) AS customer_address_json, '
       '(SELECT COALESCE(SUM(p.amount_paise),0) FROM fin_payments p '
       "WHERE p.sale_id=s.sale_id AND p.payment_status='CONFIRMED' "
       "AND p.direction='IN' AND p.deleted_at_ms IS NULL) AS paid_paise, "
@@ -2629,6 +2719,13 @@ class SalesService {
       return const SalesOverviewAnalytics();
     }
 
+    if (historyOnly) {
+      return SalesOverviewAnalytics(
+        billCount: filteredBills.length,
+        matchingBills: filteredBills,
+      );
+    }
+
     final saleIds = filteredBills.map((b) => integer(b['sale_id'])).toList();
     final phSales = List.filled(saleIds.length, '?').join(',');
     final lineWhere = <String>[
@@ -2643,7 +2740,7 @@ class SalesService {
     }
     if (categoryIds.isNotEmpty) {
       final ph = List.filled(categoryIds.length, '?').join(',');
-      lineWhere.add('i.category_id IN ($ph)');
+      lineWhere.add('COALESCE(i.category_id, 0) IN ($ph)');
       lineArgs.addAll(categoryIds);
     }
 

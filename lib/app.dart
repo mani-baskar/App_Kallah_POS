@@ -20,6 +20,7 @@ import 'Secret Page/secret_db_service.dart';
 import 'activation/activation_service.dart';
 import 'activation/secure_device_store.dart';
 import 'core/common/app_data_provider.dart';
+import 'core/config/release_channel.dart';
 import 'core/common/feedback/in_app_feedback_recorder.dart';
 import 'core/common/test_page.dart';
 import 'core/common/notification/notification_engine.dart';
@@ -368,6 +369,13 @@ Future<List<_Module>> _readModuleAssets(AppDataProvider provider) async {
 }
 
 class KallahApp extends StatefulWidget {
+  // Match the Android launcher label in Recents before activation as well.
+  static const appTitle = releaseChannel == 'dev'
+      ? 'KALLAH POS DEV'
+      : releaseChannel == 'tst'
+          ? 'KALLAH POS TST'
+          : 'KALLAH POS';
+
   // A minimized Windows process can continue syncing. Dashboard privacy
   // still locks independently, and detaching always stops the controller.
   static bool keepsSyncRunning(
@@ -458,6 +466,8 @@ class _KallahAppState extends State<KallahApp>
   bool _requestingSecretAccess = false;
   bool _checkingActivation = true;
   String? _activationError;
+  Timer? _deviceRetryTimer;
+  bool _awaitingDeviceCheck = false;
   List<_Module> _modules = <_Module>[];
   List<String> _shortcuts = List<String>.of(_defaultShortcuts);
   _ThemePreset _theme = _ThemePreset.coral;
@@ -544,6 +554,10 @@ class _KallahAppState extends State<KallahApp>
     } else {
       _controller?.pause();
     }
+    if (state == AppLifecycleState.resumed && _awaitingDeviceCheck) {
+      _retryDeviceCheck();
+      return;
+    }
     if (state == AppLifecycleState.resumed &&
         !widget._skipActivation &&
         _activationSession != null) {
@@ -587,6 +601,13 @@ class _KallahAppState extends State<KallahApp>
               // An interrupted prompt must fail closed instead of retrying later.
               persistAcrossBackgrounding: false,
             );
+    } on LocalAuthException catch (error) {
+      // local_auth_windows maps Windows Hello NotConfiguredForUser to
+      // noBiometricsEnrolled. Keep cancellation, policy and device errors locked.
+      // Dashboard role and plan access remain enforced by DashboardPage.
+      authenticated = !kIsWeb &&
+          defaultTargetPlatform == TargetPlatform.windows &&
+          error.code == LocalAuthExceptionCode.noBiometricsEnrolled;
     } catch (_) {
       authenticated = false;
     }
@@ -817,7 +838,9 @@ class _KallahAppState extends State<KallahApp>
     _controller = worker;
     worker.selectPage(_selectedId);
     final state = WidgetsBinding.instance.lifecycleState;
-    if (state == null || state == AppLifecycleState.resumed) worker.resume();
+    if (state == null || KallahApp.keepsSyncRunning(state, defaultTargetPlatform)) {
+      worker.resume();
+    }
   }
 
   void _showPendingNativeDrawer() {
@@ -882,6 +905,68 @@ class _KallahAppState extends State<KallahApp>
     transport?.close();
   }
 
+  void _retryDeviceCheck() {
+    if (!mounted || _checkingActivation || !_awaitingDeviceCheck) return;
+    _deviceRetryTimer?.cancel();
+    setState(() {
+      _awaitingDeviceCheck = false;
+      _checkingActivation = true;
+    });
+    unawaited(_restoreActivation());
+  }
+
+  void _showDeviceCheckError(Object error) {
+    _deviceRetryTimer?.cancel();
+    setState(() {
+      _checkingActivation = false;
+      _activationError = error.toString();
+      _awaitingDeviceCheck = error is ActivationException && error.retryDeviceCheck;
+    });
+    if (_awaitingDeviceCheck) {
+      _deviceRetryTimer = Timer(const Duration(seconds: 30), () {
+        if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
+          _retryDeviceCheck();
+        }
+      });
+    }
+  }
+
+  Widget _deviceCheckPage() => Scaffold(
+    body: SafeArea(
+      child: Center(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.cloud_off_outlined, size: 36),
+              const SizedBox(height: 12),
+              const Text('Connect to verify this device'),
+              const SizedBox(height: 8),
+              const Text(
+                'Checking your saved sign-in again in 30 seconds.',
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 16),
+              FilledButton.icon(
+                onPressed: _retryDeviceCheck,
+                icon: const Icon(Icons.refresh),
+                label: const Text('Retry now'),
+              ),
+              TextButton(
+                onPressed: () {
+                  _deviceRetryTimer?.cancel();
+                  setState(() => _awaitingDeviceCheck = false);
+                },
+                child: const Text('Use activation details'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
+
   Future<void> _restoreActivation() async {
     AppDatabase? database;
     try {
@@ -915,10 +1000,7 @@ class _KallahAppState extends State<KallahApp>
       await _cancelUnscopedNativeNotifications();
       await database?.close();
       if (!mounted) return;
-      setState(() {
-        _checkingActivation = false;
-        _activationError = error.toString();
-      });
+      _showDeviceCheckError(error);
     }
   }
 
@@ -999,13 +1081,10 @@ class _KallahAppState extends State<KallahApp>
       _database = null;
       await database?.close();
       if (!mounted) return;
-      setState(() {
-        _activationSession = null;
-        _currentUserRoleCode = null;
-        _activationError = error.toString();
-        _checkingActivation = false;
-        _loading = true;
-      });
+      _activationSession = null;
+      _currentUserRoleCode = null;
+      _loading = true;
+      _showDeviceCheckError(error);
     } finally {
       _activationCheckInProgress = false;
     }
@@ -1014,6 +1093,7 @@ class _KallahAppState extends State<KallahApp>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _deviceRetryTimer?.cancel();
     _dashboardPrivacyIdleTimer?.cancel();
     _activationExpiryTimer?.cancel();
     _secretAccessTapResetTimer?.cancel();
@@ -2422,10 +2502,10 @@ class _KallahAppState extends State<KallahApp>
         context: dialogContext,
         barrierDismissible: !notice.isForceUpdate,
         builder: (ctx) => AlertDialog(
-          title: Text('Update & Restart (${notice.title})'),
+          title: Text('Install update (${notice.title})'),
           content: const Text(
             'KALLAH POS will download the verified Windows installer, close '
-            'briefly to apply the update, and automatically reopen.\n\n'
+            'to apply the update. Reopen it from the Windows Start menu when setup finishes.\n\n'
             'Your encrypted database and device activation will remain intact.',
           ),
           actions: [
@@ -2437,7 +2517,7 @@ class _KallahAppState extends State<KallahApp>
             FilledButton.icon(
               onPressed: () => Navigator.of(ctx).pop(true),
               icon: const Icon(Icons.system_update_alt_rounded, size: 18),
-              label: const Text('Update & Restart'),
+              label: const Text('Install update'),
             ),
           ],
         ),
@@ -2675,39 +2755,43 @@ class _KallahAppState extends State<KallahApp>
                                   : (!snap.isOnline && snap.totalUnsynced > 0)
                                   ? Icons.cloud_off_outlined
                                   : Icons.sync;
-                              return GestureDetector(
-                                onLongPress: () => showSyncCenterSheet(
-                                  context,
-                                  controller: _controller!,
-                                  triggerSyncOnOpen: false,
-                                ),
-                                child: IconButton(
-                                  key: const ValueKey('sync-button'),
-                                  tooltip: snap.headline,
-                                  icon: Badge(
-                                    isLabelVisible: showBadge,
-                                    backgroundColor: badgeColor,
-                                    textColor: Colors.white,
-                                    label: Text(badgeText),
-                                    child: RotationTransition(
-                                      turns: _syncRotationController,
-                                      child: Icon(iconData, color: p.onPrimary),
-                                    ),
+                              return Tooltip(
+                                message: snap.headline,
+                                // Leave long press to the sync details sheet.
+                                triggerMode: TooltipTriggerMode.manual,
+                                child: GestureDetector(
+                                  onLongPress: () => showSyncCenterSheet(
+                                    context,
+                                    controller: _controller!,
+                                    triggerSyncOnOpen: false,
                                   ),
-                                  onPressed: _manualSyncInProgress
-                                      ? null
-                                      : () {
-                                          if (snap.hasAttention ||
-                                              snap.totalUnsynced > 0) {
-                                            showSyncCenterSheet(
-                                              context,
-                                              controller: _controller!,
-                                              triggerSyncOnOpen: true,
-                                            );
-                                          } else {
-                                            _runManualSync();
-                                          }
-                                        },
+                                  child: IconButton(
+                                    key: const ValueKey('sync-button'),
+                                    icon: Badge(
+                                      isLabelVisible: showBadge,
+                                      backgroundColor: badgeColor,
+                                      textColor: Colors.white,
+                                      label: Text(badgeText),
+                                      child: RotationTransition(
+                                        turns: _syncRotationController,
+                                        child: Icon(iconData, color: p.onPrimary),
+                                      ),
+                                    ),
+                                    onPressed: _manualSyncInProgress
+                                        ? null
+                                        : () {
+                                            if (snap.hasAttention ||
+                                                snap.totalUnsynced > 0) {
+                                              showSyncCenterSheet(
+                                                context,
+                                                controller: _controller!,
+                                                triggerSyncOnOpen: true,
+                                              );
+                                            } else {
+                                              _runManualSync();
+                                            }
+                                          },
+                                  ),
                                 ),
                               );
                             },
@@ -2947,7 +3031,7 @@ class _KallahAppState extends State<KallahApp>
           ),
           const SizedBox(height: 18),
           const Text(
-            'KALLAH POS',
+            KallahApp.appTitle,
             style: TextStyle(
               color: Color(0xFF08265F),
               fontSize: 21,
@@ -2971,7 +3055,7 @@ class _KallahAppState extends State<KallahApp>
 
   @override
   Widget build(BuildContext context) => MaterialApp(
-    title: 'KALLAH POS',
+    title: KallahApp.appTitle,
     navigatorKey: _navigatorKey,
     scaffoldMessengerKey: _scaffoldMessengerKey,
     debugShowCheckedModeBanner: false,
@@ -2998,6 +3082,8 @@ class _KallahAppState extends State<KallahApp>
               : _workspace())
         : _checkingActivation
         ? _startupSplash()
+        : _awaitingDeviceCheck
+        ? _deviceCheckPage()
         : _activationSession == null
         ? ActivationPage(
             service: _activationService,

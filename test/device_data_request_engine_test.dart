@@ -2,6 +2,9 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+
 import 'package:app_kallah_pos/activation/secure_device_store.dart';
 import 'package:app_kallah_pos/core/common/device_data_access/device_data_access_policy.dart';
 import 'package:app_kallah_pos/core/common/device_data_access/device_data_request_engine.dart';
@@ -38,6 +41,8 @@ class _Inbox implements DeviceCommandChannel {
     Map<String, Object?> result,
   ) async => this.result = result;
 
+  int attempts = 0;
+  Uint8List? interrupted;
   final Map<String, List<int>> uploadedBlobs = {};
 
   @override
@@ -61,11 +66,97 @@ class _Inbox implements DeviceCommandChannel {
     Uint8List bytes,
     String contentType,
   ) async {
+    attempts++;
+    if (uploadUrl.endsWith('/backup')) {
+      if (interrupted == null) {
+        interrupted = bytes;
+        throw const SocketException('connection reset');
+      }
+      expect(bytes, same(interrupted));
+    }
     uploadedBlobs[uploadUrl] = List<int>.from(bytes);
   }
 }
 
+class _R2Offline extends HttpDeviceCommandChannel {
+  _R2Offline(http.Client client) : super(
+    transport: BackendTransport(client: client),
+    proof: (_, _, _) async => {'X-Proof': 'fixture'},
+    installation: 'install-A',
+    verifyEnvelope: (data) async => data,
+    checkGrant: (_, _) async => true,
+  );
+
+  int puts = 0;
+  Uint8List? first;
+
+  @override
+  Future<void> uploadBytesToPresignedUrl(String url, Uint8List bytes, String type) async {
+    puts++;
+    first ??= bytes;
+    expect(bytes, same(first));
+    throw const SocketException('R2 offline');
+  }
+}
+
 void main() {
+  test('Signed JSON backup accepts a delayed receipt without replay', () async {
+    final session = ActivationSession(
+      username: 'owner', licenseKey: 'fixture', deviceKey: 'fixture',
+      databaseKey: 'fixture', expiresAt: DateTime.now().add(const Duration(days: 1)),
+      tenantUid: 'T', branchUid: 'B', deviceUid: '41', accessToken: 'fixture',
+    );
+    var sent = 0;
+    Object? offset;
+    final channel = HttpDeviceCommandChannel(
+      transport: BackendTransport(client: MockClient((request) async {
+        sent++;
+        offset = jsonDecode(request.body)['offset'];
+        await Future<void>.delayed(const Duration(seconds: 18));
+        return http.Response(jsonEncode({'success': true, 'data': {
+          'backup_r2_key': 'scoped-key', 'sha256': 'hash', 'size_bytes': 3,
+        }}), 200);
+      })),
+      proof: (_, _, _) async => {'X-Proof': 'fixture'},
+      installation: 'inst', verifyEnvelope: (data) async => data, checkGrant: (_, _) async => true,
+    );
+    final result = channel.relayBackup(session, 'test-id', 'req',
+        Uint8List.fromList([1, 2, 3]), 'hash', 'scoped-key', partBytes: 524288);
+    await result;
+    expect(offset, 0);
+    expect(sent, 1);
+  });
+
+  test('Backup relay pins origin, exact bytes, command path and receipt', () async {
+    final session = ActivationSession(
+      username: 'owner', licenseKey: 'fixture', deviceKey: 'fixture',
+      databaseKey: 'fixture', expiresAt: DateTime.now().add(const Duration(days: 1)),
+      tenantUid: 'T', branchUid: 'B', deviceUid: '41', accessToken: 'fixture',
+    );
+    final blob = Uint8List.fromList([0, 255, 2]);
+    final channel = HttpDeviceCommandChannel(
+      transport: BackendTransport(client: MockClient((request) async {
+        expect(request.url.host, 'api.kallah.in');
+        expect(request.url.path, endsWith('/devices/commands/test-id/snapshot-backup'));
+        expect(request.followRedirects, isFalse);
+        expect(request.bodyBytes, blob);
+        expect(request.headers['x-snapshot-installation'], 'inst');
+        expect(request.headers['x-snapshot-request'], 'req');
+        return http.Response(jsonEncode({'success': true, 'data': {
+          'backup_r2_key': 'scoped-key', 'sha256': 'hash', 'size_bytes': 3,
+        }}), 200);
+      })),
+      proof: (_, _, bytes) async {
+        expect(bytes, blob);
+        return {'X-Proof': 'fixture'};
+      },
+      installation: 'inst', verifyEnvelope: (data) async => data, checkGrant: (_, _) async => true,
+    );
+    await channel.relayBackup(session, 'test-id', 'req', blob, 'hash', 'scoped-key');
+    await expectLater(channel.relayBackup(session, 'test-id', 'req', blob, 'hash', 'wrong'),
+        throwsFormatException);
+  });
+
   test('Scoped device diagnostic is read-only and rejects expired or unapproved commands', () async {
     SharedPreferencesAsyncPlatform.instance =
         InMemorySharedPreferencesAsync.empty();
@@ -540,7 +631,7 @@ void main() {
     // 5. Silent DB & Backup snapshot exports both encrypted .db and portable .kallahbackup to R2.
     inbox.result = null;
     inbox.uploadedBlobs.clear();
-    inbox.pending = {
+    final snapshot = <String, Object?>{
       'request_uid': 'req-snap-1',
       'command_uid': 'cmd-snap-1',
       'installation_uid': 'install-A',
@@ -561,10 +652,12 @@ void main() {
       'created_ms': now - 1000,
       'expires_ms': now + 3600 * 1000,
     };
+    inbox.pending = snapshot;
     await engine.check(() => true);
     expect(inbox.result?['status'], 'COMPLETED');
     final snapRow = (inbox.result?['rows'] as List).single as Map;
     expect(snapRow['ok'], isTrue);
+    expect(inbox.attempts, 3); // DB once, same backup twice.
     expect(snapRow['bucket'], 'kallah-dev');
     expect((snapRow['db_size_bytes'] as int) > 0, isTrue);
     expect((snapRow['backup_size_bytes'] as int) > 0, isTrue);
@@ -583,5 +676,57 @@ void main() {
     final manifestJson = jsonDecode(await unpackedManifest.readAsString()) as Map;
     expect(unpacked.dbFileName, manifestJson['file_name']);
     expect(await File('${unpackDir.path}/${manifestJson['file_name']}').exists(), isTrue);
+
+    // The Admin command requests only the portable backup. The device API
+    // must receive the exact bytes tried directly, never a signed R2 URL.
+    late final _R2Offline relay;
+    int posted = 0;
+    final received = BytesBuilder();
+    Map? submitted;
+    final receipts = <String>[];
+    relay = _R2Offline(MockClient((request) async {
+      final path = request.url.path;
+      Map response;
+      if (path.endsWith('/commands')) {
+        response = {'commands': [{
+          ...snapshot, 'command_uid': 'cmd-snap-2', 'request_uid': 'req-snap-2',
+          'parameters': {'include_raw_db': false, 'include_backup': true, 'reason': 'Console analyse branch'},
+        }]};
+      } else if (path.endsWith('/snapshot-upload-urls')) {
+        response = {
+          ...await inbox.requestSnapshotUploadUrls(session, 'cmd-snap-2', {}),
+          'backup_relay_max_bytes': 8388608, 'backup_part_bytes': 524288,
+        };
+      } else if (path.endsWith('/snapshot-backup')) {
+        posted++;
+        final part = jsonDecode(request.body) as Map;
+        expect(request.bodyBytes.length, lessThan(1024 * 1024));
+        expect(part['offset'], received.length);
+        expect(part['installation_uid'], 'install-A');
+        expect(part['request_uid'], 'req-snap-2');
+        expect(part['size_bytes'], relay.first!.length);
+        received.add(base64Decode(part['data'] as String));
+        response = received.length < relay.first!.length
+          ? {'next_offset': received.length, 'sha256': part['sha256']}
+          : {'backup_r2_key': snapRow['backup_r2_key'],
+             'sha256': KallahCrypto.sha256Hex(received.toBytes()), 'size_bytes': received.length};
+      } else {
+        expect(path, endsWith('/result'));
+        receipts.add(request.body);
+        if (receipts.length == 1) throw const SocketException('lost result acknowledgement');
+        submitted = jsonDecode(request.body) as Map;
+        response = {'accepted': true, 'request_uid': 'req-snap-2',
+          'command_uid': 'cmd-snap-2', 'installation_uid': 'install-A'};
+      }
+      return http.Response(jsonEncode({'success': true, 'data': response}), 200);
+    }));
+    await DeviceDataRequestEngine(database, () async => session, channel: relay).check(() => true);
+    expect(relay.puts, 1);
+    expect(receipts, hasLength(2));
+    expect(receipts.last, receipts.first);
+    expect(posted, (relay.first!.length + 524287) ~/ 524288);
+    expect(received.toBytes(), relay.first);
+    expect(submitted?['rows'].single['ok'], isTrue);
+    expect(submitted?['rows'].single['db_r2_key'], isNull);
   });
 }

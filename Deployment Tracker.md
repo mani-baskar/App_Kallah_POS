@@ -150,3 +150,6 @@ Android release is pending. A concurrent external production publisher was detec
 ### PROM-20261218-SYNC-PRD
 
 Tst_v01@4204b0e to Prd_v01 base 80c4de4 target SELF:PROM-20261218-SYNC-PRD. Owner confirmed TST deployment and three-device tests. Sync-only promotion. Recover interrupted peer edits, retry after reconnect and keep minimized Windows sync running. 61 SQLite and billing tests plus one Windows lifecycle test passed. Android ARM64 and Windows debug builds passed with existing local version overrides excluded from commit. PRD API 2d3a292 deployed per owner output, 34 stage tests and API DB R2 smoke passed. Update method JSON postcheck incomplete. PRD device verification pending. No schema or release change.
+
+### PRD-V02-pos-01 / migration only / release HOLD
+Tst_v02@fd21b94e8737aa95a00ab708e81ef0d3437a10b6 -> Prd_v02 from 40f7636ce476fef18d1538805d950a106418be14. Owner approved migration after B49 snapshots on four devices with zero differences. Conflict recovery and backup retries, sales, printing and background sync. Test devices used mixed builds. Stock and cross-branch live tests deferred. No public release or schema change. Rollback target 40f7636ce476fef18d1538805d950a106418be14.

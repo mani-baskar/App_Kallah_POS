@@ -92,7 +92,7 @@ class DiscoveredPrinter {
   String? get location => printer.location;
 
   PrintPaperPreset get suggestedPreset => switch (category) {
-    PrinterCategory.thermal => PrintPaperPreset.thermal80,
+    PrinterCategory.thermal => PrintEngine.knownRoll(printer) ?? PrintPaperPreset.thermal80,
     PrinterCategory.colorOrStandard => PrintPaperPreset.a4Color,
     PrinterCategory.virtualPdf => PrintPaperPreset.a4Color,
   };
@@ -225,13 +225,30 @@ abstract final class PrintEngine {
     caseSensitive: false,
   );
 
+  static final _roll58 = RegExp(
+    r'\b(?:(?:sr|psf)[ _-]*588|pos[ _-]*58|58\s*mm)\b',
+    caseSensitive: false,
+  );
+  static final _roll80 = RegExp(
+    r'\b(?:(?:kp|psf)[ _-]*307|pos[ _-]*80(?:eng)?|80\s*mm)\b',
+    caseSensitive: false,
+  );
+
+  static PrintPaperPreset? knownRoll(Printer printer) {
+    for (final label in [printer.name, printer.model ?? '']) {
+      if (_roll58.hasMatch(label)) return PrintPaperPreset.thermal58;
+      if (_roll80.hasMatch(label)) return PrintPaperPreset.thermal80;
+    }
+    return null;
+  }
+
   static PrinterCategory classifyPrinter(Printer printer) {
     final haystack =
         '${printer.name} ${printer.model ?? ''} ${printer.comment ?? ''}';
     if (_virtualHint.hasMatch(haystack)) {
       return PrinterCategory.virtualPdf;
     }
-    if (_thermalHint.hasMatch(haystack)) {
+    if (knownRoll(printer) != null || _thermalHint.hasMatch(haystack)) {
       return PrinterCategory.thermal;
     }
     return PrinterCategory.colorOrStandard;

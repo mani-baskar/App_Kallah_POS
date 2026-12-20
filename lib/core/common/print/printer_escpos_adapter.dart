@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'package:pdf/pdf.dart';
 import 'package:printing/printing.dart';
+import '../feature_json_store.dart';
 import 'print_engine.dart';
 import 'printer_bluetooth_android.dart';
 import 'printer_models.dart';
@@ -16,14 +17,18 @@ import 'printer_usb_android.dart';
 /// Appends feed + ESC/POS partial cut when [PrinterProfile.autoCut] is enabled
 /// (safely ignored by cutterless handheld printers). No drawer pulse or retry.
 abstract final class PrinterEscPosAdapter {
-  /// End-of-receipt line flush, feed, and optional ESC/POS cut sequence.
-  /// Leading `LF` flushes any active raster line buffer; `ESC d 5` advances
-  /// paper cleanly past the cutter bar; `GS V 66 0` (Function B feed-and-cut)
-  /// triggers reliable partial/auto cut across Shreyans KP-307, Epson, TVS,
-  /// Rugtek, Xprinter, Everycom, and Posiflex thermal printers.
-  static Uint8List trailerCommands({bool autoCut = true}) => autoCut
-      ? Uint8List.fromList(const [0x0a, 0x1b, 0x64, 0x05, 0x1d, 0x56, 0x42, 0x00])
-      : Uint8List.fromList(const [0x0a, 0x0a, 0x0a, 0x0a]);
+  /// Flush the raster once, then feed the selected lines before partial cut.
+  static Uint8List trailerCommands({bool autoCut = true, int? feedLines}) {
+    final lines = ThermalMarginConfig.boundedFeed(feedLines) ?? (autoCut ? 5 : 3);
+    return Uint8List.fromList([
+      0x0a,
+      if (autoCut) ...[
+        if (lines > 0) ...[0x1b, 0x64, lines],
+        0x1d, 0x56, 0x42, 0x00,
+      ] else
+        ...List.filled(lines, 0x0a),
+    ]);
+  }
 
   /// Header emitted at the start of every ESC/POS thermal job:
   /// - `ESC @` initializes printer state.
@@ -132,8 +137,10 @@ abstract final class PrinterEscPosAdapter {
     if (lastInk < 0) return Uint8List(0);
     final rows = (lastInk + 9).clamp(1, scaledHeight).toInt();
     final output = BytesBuilder(copy: false);
-    for (var y = 0; y < rows; y += 128) {
-      final count = (rows - y).clamp(1, 128).toInt();
+    // Keep a 384-dot GS v 0 command under 1 KiB on compact printers.
+    final bandRows = dots <= 384 ? 16 : 128;
+    for (var y = 0; y < rows; y += bandRows) {
+      final count = math.min(rows - y, bandRows);
       output.add([
         0x1d, 0x76, 0x30, 0,
         stride & 255, stride >> 8,
@@ -168,7 +175,9 @@ abstract final class PrinterEscPosAdapter {
     if (pages == 0 || output.length == headerCommands.length) {
       throw StateError('No printable content');
     }
-    output.add(trailerCommands(autoCut: autoCut));
+    // Rasterization trims white rows. Feed once at the end of the job.
+    final margins = await ThermalMarginStore.load();
+    output.add(trailerCommands(autoCut: autoCut, feedLines: margins.feedLines));
     return output.takeBytes();
   }
 
@@ -192,12 +201,14 @@ abstract final class PrinterEscPosAdapter {
     );
     var closedCleanly = false;
     try {
-      const chunkSize = 2048;
+      final compact = profile.layout == PrinterLayout.thermal58;
+      final chunkSize = compact ? 256 : 2048;
       for (var offset = 0; offset < bytes.length; offset += chunkSize) {
         final end = math.min(offset + chunkSize, bytes.length);
         socket.add(Uint8List.sublistView(bytes, offset, end));
         if (end < bytes.length) {
-          await Future<void>.delayed(const Duration(milliseconds: 12));
+          if (compact) await socket.flush().timeout(const Duration(seconds: 5));
+          await Future<void>.delayed(Duration(milliseconds: compact ? 16 : 12));
         }
       }
       await socket.flush().timeout(const Duration(seconds: 20));
@@ -234,6 +245,7 @@ abstract final class PrinterEscPosAdapter {
     await AndroidUsbPrinter.writeBytes(
       endpoint: profile.endpoint,
       bytes: bytes,
+      compact: profile.layout == PrinterLayout.thermal58,
     );
   }
 
@@ -259,6 +271,7 @@ abstract final class PrinterEscPosAdapter {
     await AndroidBluetoothPrinter.writeBytes(
       address: profile.endpoint,
       bytes: bytes,
+      compact: profile.layout == PrinterLayout.thermal58,
     );
   }
 }

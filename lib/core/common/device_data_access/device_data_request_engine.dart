@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
+import 'package:flutter/services.dart' show MethodChannel;
 
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
@@ -144,21 +146,97 @@ class HttpDeviceCommandChannel implements DeviceCommandChannel {
     );
   }
 
+  Future<void> relayBackup(
+    ActivationSession session, String commandUid, String requestUid,
+    Uint8List bytes, String digest, String expectedKey, {
+    int? partBytes,
+    bool Function()? canUpload,
+  }) async {
+    final path = '/api/v1/devices/commands/${Uri.encodeComponent(commandUid)}/snapshot-backup';
+    if (bytes.isEmpty || bytes.length > 8 * 1024 * 1024 ||
+        (partBytes != null && partBytes != 512 * 1024)) {
+      throw const FormatException('Invalid backup size');
+    }
+    late Map<String, Object?> result;
+    if (partBytes == null) {
+      // Compatibility with API versions that only advertise a binary relay.
+      result = await transport.exchange(
+        session, 'POST', path, proof: proof,
+        backup: (bytes: bytes, requestUid: requestUid, installation: installation, sha256: digest),
+      );
+    } else {
+      // Each signed JSON request fits the hosting gateway. A retry starts
+      // from zero and reuses the original encrypted bytes and command.
+      for (var start = 0; start < bytes.length; start += partBytes) {
+        if (canUpload?.call() == false) throw StateError('Snapshot request expired');
+        final end = (start + partBytes).clamp(0, bytes.length);
+        result = await transport.exchange(
+          session, 'POST', path, proof: proof, maxBytes: 1024 * 1024,
+          payload: {
+            'request_uid': requestUid, 'installation_uid': installation,
+            'sha256': digest, 'offset': start, 'size_bytes': bytes.length,
+            'data': base64Encode(Uint8List.sublistView(bytes, start, end)),
+          },
+        );
+        if (end < bytes.length &&
+            (result['next_offset'] != end || result['sha256'] != digest)) {
+          throw const FormatException('Backup part receipt mismatch');
+        }
+      }
+    }
+    if (result['backup_r2_key'] != expectedKey || result['sha256'] != digest ||
+        result['size_bytes'] != bytes.length) {
+      throw const FormatException('Backup receipt mismatch');
+    }
+  }
+
   @override
   Future<void> uploadBytesToPresignedUrl(
     String uploadUrl,
     Uint8List bytes,
     String contentType,
-  ) async {
-    final response = await http
-        .put(
-          Uri.parse(uploadUrl),
-          headers: {'Content-Type': contentType},
-          body: bytes,
-        )
-        .timeout(DeviceDataAccessPolicy.snapshotTimeout);
-    if (response.statusCode < 200 || response.statusCode >= 300) {
-      throw StateError('R2 upload failed (HTTP ${response.statusCode})');
+  ) => _putSnapshot(uploadUrl, bytes, contentType, useRelayOnTimeout: false);
+
+  Future<void> _putSnapshot(
+    String uploadUrl, Uint8List bytes, String contentType, {
+    required bool useRelayOnTimeout,
+  }) async {
+    final uri = Uri.parse(uploadUrl);
+    final client = http.Client();
+    int status;
+    try {
+      final request = http.Request('PUT', uri)
+        ..followRedirects = false
+        ..headers['Content-Type'] = contentType
+        ..bodyBytes = bytes;
+      // Leave time in the background job for the authenticated chunk relay
+      // and completion receipt if the direct Android TLS connection stalls.
+      final response = await client.send(request).timeout(
+        useRelayOnTimeout ? const Duration(seconds: 18) : DeviceDataAccessPolicy.snapshotTimeout,
+      );
+      status = response.statusCode;
+    } catch (error) {
+      if (error is! HandshakeException && error is! SocketException &&
+          error is! http.ClientException && error is! TimeoutException) {
+        rethrow;
+      }
+      // The same URL and bytes can be PUT again after a socket reset.
+      client.close();
+      if (useRelayOnTimeout || !Platform.isAndroid || uri.scheme != 'https' ||
+          !uri.host.endsWith('.r2.cloudflarestorage.com') ||
+          !uri.path.contains('/device-db-snapshots/')) rethrow;
+      status = await const MethodChannel('kallah/snapshot_tls')
+          .invokeMethod<int>('put', {'url': uploadUrl, 'bytes': bytes, 'type': contentType})
+          .timeout(DeviceDataAccessPolicy.snapshotTimeout) ?? -1;
+    } finally {
+      client.close();
+    }
+    if (status == -1) throw const SocketException('Snapshot connection failed');
+    if (status == 408 || status == 429 || status >= 500) {
+      throw BackendHttpError(status);
+    }
+    if (status < 200 || status >= 300) {
+      throw StateError('R2 upload failed (HTTP $status)');
     }
   }
 }
@@ -202,6 +280,11 @@ class DeviceDataRequestEngine {
     return true;
   }
 
+  // Keep only the completion metadata in memory. If connectivity drops
+  // after upload, the next poll can deliver the same signed-request receipt
+  // without claiming another export or repeating a repair.
+  ({Map<String, Object?> result, int expiry})? _snapshotReceipt;
+
   Future<void> check(bool Function() active) async {
     final transport = channel;
     if (transport == null || !active()) return;
@@ -216,6 +299,28 @@ class DeviceDataRequestEngine {
         transport.installation.isEmpty ||
         !active()) {
       return;
+    }
+    final pending = _snapshotReceipt;
+    if (pending != null) {
+      final result = pending.result;
+      if (pending.expiry <= DateTime.now().millisecondsSinceEpoch ||
+          result['installation_uid'] != transport.installation ||
+          result['tenant_uid'] != session.tenantUid ||
+          result['branch_uid'] != session.branchUid ||
+          result['device_uid'] != session.deviceUid) {
+        _snapshotReceipt = null;
+      } else {
+        try {
+          await transport.submit(session, result);
+          if (identical(_snapshotReceipt?.result, result)) _snapshotReceipt = null;
+        } catch (error) {
+          if (_interrupted(error) ||
+              (error is BackendHttpError && error.status == 401)) rethrow;
+          if (identical(_snapshotReceipt?.result, result)) _snapshotReceipt = null;
+          rethrow;
+        }
+        if (!active()) return;
+      }
     }
     final claim = await transport.claim(session);
     if (claim == null || !active()) return;
@@ -416,6 +521,9 @@ class DeviceDataRequestEngine {
           transport: transport,
           commandUid: command,
           requestUid: request,
+          canUpload: () => active() &&
+              DateTime.now().millisecondsSinceEpoch < expires &&
+              session.expiresAt.isAfter(DateTime.now()),
           includeRawDb: params['include_raw_db'] != false,
           includeBackup: params['include_backup'] != false,
         );
@@ -426,14 +534,15 @@ class DeviceDataRequestEngine {
         return;
     }
     final finished = DateTime.now().millisecondsSinceEpoch;
-    if (!active()) return;
+    final snapshot = spec.id == DeviceDataAccessPolicy.dbSnapshotQuery;
+    if (!active() && !snapshot) return;
     if (finished >= expires ||
         !session.expiresAt.isAfter(DateTime.now()) ||
         utf8.encode(jsonEncode(rows)).length > spec.maxBytes) {
       await reject();
       return;
     }
-    await transport.submit(session, {
+    final result = <String, Object?>{
       ...envelope,
       'status': 'COMPLETED',
       'query_id': spec.id,
@@ -444,7 +553,26 @@ class DeviceDataRequestEngine {
       'row_count': rows.length,
       'truncated': truncated,
       'rows': rows,
-    });
+    };
+    if (snapshot) _snapshotReceipt = (result: result, expiry: expires);
+    // Hosting accepts repeat receipts for the same scoped command. Retry
+    // only the receipt, never the export, repair SQL or original command.
+    for (var attempt = 0; ; attempt++) {
+      if (!active() || DateTime.now().millisecondsSinceEpoch >= expires) return;
+      try {
+        await transport.submit(session, result);
+        if (identical(_snapshotReceipt?.result, result)) _snapshotReceipt = null;
+        break;
+      } catch (error) {
+        if (!_interrupted(error)) {
+          if (!(error is BackendHttpError && error.status == 401) &&
+              identical(_snapshotReceipt?.result, result)) _snapshotReceipt = null;
+          rethrow;
+        }
+        if (attempt >= 2) rethrow;
+        await Future<void>.delayed(Duration(seconds: 1 << attempt));
+      }
+    }
     if (spec.id == DeviceDataAccessPolicy.sqliteRepairQuery &&
         params['trigger_sync'] != false &&
         rows.isNotEmpty &&
@@ -453,11 +581,18 @@ class DeviceDataRequestEngine {
     }
   }
 
+  static bool _interrupted(Object error) =>
+      error is SocketException || error is TimeoutException ||
+      error is http.ClientException || error is HandshakeException ||
+      (error is BackendHttpError &&
+          (error.status == 408 || error.status == 429 || error.status >= 500));
+
   Future<Map<String, Object?>> _executeSilentDbSnapshotUpload({
     required ActivationSession session,
     required DeviceCommandChannel transport,
     required String commandUid,
     required String requestUid,
+    required bool Function() canUpload,
     required bool includeRawDb,
     required bool includeBackup,
   }) async {
@@ -515,7 +650,24 @@ class DeviceDataRequestEngine {
         backupSha = KallahCrypto.sha256Hex(backupBytes);
       }
 
-      final urls = await transport.requestSnapshotUploadUrls(
+      // Retry just the interrupted step. Never regenerate an export, replay
+      // the device command or create a new object after an ambiguous PUT.
+      Future<T> transfer<T>(Future<T> Function() send, {bool relayAvailable = false}) async {
+        for (var attempt = 0; ; attempt++) {
+          if (!canUpload()) throw StateError('Snapshot request expired');
+          try {
+            return await send();
+          } catch (e) {
+            // Do not spend the claim lifetime repeating failed DNS/TLS
+            // connections when the authenticated API can carry this backup.
+            if (!_interrupted(e) || attempt >= 2 ||
+                (relayAvailable && e is! BackendHttpError)) rethrow;
+            await Future<void>.delayed(Duration(seconds: 1 << attempt));
+          }
+        }
+      }
+
+      final urls = await transfer(() => transport.requestSnapshotUploadUrls(
         session,
         commandUid,
         {
@@ -524,7 +676,7 @@ class DeviceDataRequestEngine {
           if (rawDbBytes != null) 'db_size_bytes': rawDbBytes.length,
           if (backupBytes != null) 'backup_size_bytes': backupBytes.length,
         },
-      );
+      ));
       final contentType =
           (urls['content_type'] as String?) ?? 'application/octet-stream';
 
@@ -533,22 +685,46 @@ class DeviceDataRequestEngine {
         if (dbUploadUrl == null || dbUploadUrl.isEmpty) {
           throw StateError('Missing db_upload_url');
         }
-        await transport.uploadBytesToPresignedUrl(
+        final payload = rawDbBytes;
+        await transfer(() => transport.uploadBytesToPresignedUrl(
           dbUploadUrl,
-          rawDbBytes,
+          payload,
           contentType,
-        );
+        ));
       }
       if (backupBytes != null) {
         final backupUploadUrl = urls['backup_upload_url'] as String?;
         if (backupUploadUrl == null || backupUploadUrl.isEmpty) {
           throw StateError('Missing backup_upload_url');
         }
-        await transport.uploadBytesToPresignedUrl(
-          backupUploadUrl,
-          backupBytes,
-          contentType,
-        );
+        final payload = backupBytes;
+        final limit = urls['backup_relay_max_bytes'];
+        final key = urls['backup_r2_key'];
+        final canRelay = transport is HttpDeviceCommandChannel &&
+            limit is int && payload.length <= limit && key is String && backupSha != null;
+        try {
+          final chunked = canRelay && urls['backup_part_bytes'] == 512 * 1024;
+          if (chunked && Platform.isAndroid) {
+            if (!canUpload()) throw StateError('Snapshot request expired');
+            await transport._putSnapshot(backupUploadUrl, payload, contentType,
+                useRelayOnTimeout: true);
+          } else {
+            await transfer(() => transport.uploadBytesToPresignedUrl(
+              backupUploadUrl, payload, contentType,
+            ), relayAvailable: chunked);
+          }
+        } catch (error) {
+          // Older APIs do not advertise a relay. Never forward a signed URL
+          // or a raw DB. A refused/expired direct PUT must remain a failure.
+          if (!_interrupted(error) || !canRelay) {
+            rethrow;
+          }
+          final digest = backupSha;
+          await transfer(() => transport.relayBackup(
+            session, commandUid, requestUid, payload, digest, key,
+            partBytes: urls['backup_part_bytes'] as int?, canUpload: canUpload,
+          ));
+        }
       }
 
       return {
@@ -566,7 +742,7 @@ class DeviceDataRequestEngine {
     } catch (error) {
       return {
         'ok': false,
-        'error': error.toString(),
+        'error': 'Snapshot failed (${error.runtimeType})',
       };
     } finally {
       try {

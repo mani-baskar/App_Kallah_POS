@@ -81,7 +81,7 @@ def main():
     if args.self_test:
         self_test()
         return 0
-    if git("branch", "--show-current") != "Dev_v01":
+    if git("branch", "--show-current") != "Dev_v02":
         parser.error("This runner is DEV-only. No other branch/environment is authorized.")
     catalogue = json.loads((HERE / "cases.json").read_text(encoding="utf-8"))
     all_suites = sorted({s for case in catalogue["cases"] for s in case["existing_suites"]})

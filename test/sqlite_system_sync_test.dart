@@ -473,6 +473,16 @@ void main() {
     expect(find.text('Close'), findsOneWidget);
   });
 
+  test('Startup and active sync never claim that an empty queue is caught up', () {
+    const startup = SyncHealthSnapshot();
+    expect(startup.headline, 'Waiting for sync confirmation');
+    final checked = startup.copyWith(lastSyncedAt: DateTime.utc(2026));
+    expect(checked.isAllSynced, isTrue);
+    expect(checked.copyWith(isSyncing: true).isAllSynced, isFalse);
+    expect(checked.copyWith(pendingCount: 5).isAllSynced, isFalse);
+    expect(checked.copyWith(lastHoldMessage: 'held').isAllSynced, isFalse);
+  });
+
   test('A held pull never reports all synced even with an empty queue', () {
     const held = SyncHealthSnapshot(lastHoldMessage: 'general: missing_predecessor');
     expect(held.isAllSynced, isFalse);
@@ -558,12 +568,93 @@ void main() {
     expect(replica.sent.where((id) => id == 'background-2'), hasLength(2));
     expect((await db.query('syn_replica_commands', where: 'record_uid=?', whereArgs: ['background-2'])).single['state'], 'APPLIED');
 
+    await queue(4);
+    final sentBefore = replica.sent.length;
+    expect(await controller.syncPendingInBackground(mode: 'pull'), isTrue);
+    expect(replica.sent, hasLength(sentBefore));
+    replica.lostReceipt = true;
+    final pullsBefore = replica.pulls.length;
+    expect(await controller.syncPendingInBackground(), isFalse);
+    expect(replica.pulls.skip(pullsBefore), ['general', 'page:sales']);
+    replica.lostReceipt = false;
+    final afterFailure = replica.pulls.length;
+    expect(await controller.syncPendingInBackground(mode: 'push'), isTrue);
+    expect(replica.pulls, hasLength(afterFailure));
+    expect(replica.sent.last, 'background-4');
+
+    await queue(5);
+    await queue(6);
+    replica.beforeReceipt = () async {
+      if (replica.sent.last == 'background-5') throw const BackendHttpError(413);
+    };
+    expect(await controller.syncPendingInBackground(), isFalse);
+    final hold = (await db.query('syn_replica_commands', where: "record_uid='background-5'")).single;
+    expect(hold['state'], 'PENDING');
+    expect(hold['next_attempt_ms'] as int,
+        lessThanOrEqualTo(DateTime.now().millisecondsSinceEpoch + 5000));
+    expect((await db.query('syn_replica_commands', where: "record_uid='background-6'")).single['state'], 'APPLIED');
+    replica.beforeReceipt = null;
+
     // Another installation's queue is never pushed or falsely marked complete.
     await queue(3, installation: 'another-installation');
     expect(await controller.syncPendingInBackground(), isFalse);
     expect(replica.sent, isNot(contains('background-3')));
     expect((await db.query('syn_replica_commands', where: 'record_uid=?', whereArgs: ['background-3'])).single['state'], 'PENDING');
   });
+
+  for (final domain in ['sales_document', 'inv_unit']) {
+    test('Resequenced $domain retries follow revision order and respect holds', () async {
+      final folder = Directory.systemTemp.createTempSync('kallah_record_push_');
+      final database = await _createDatabase(folder);
+      addTearDown(() async {
+        await database.close();
+        folder.deleteSync(recursive: true);
+      });
+      final db = await database.open();
+      final branch = (await db.query('org_branches')).single['branch_id'] as int;
+      for (final (seq, uid) in [(1, 'second'), (2, 'first'), (3, 'held'), (4, 'blocked')]) {
+        await db.insert('syn_replica_commands', {
+          'branch_id': branch,
+          'record_uid': 'operation-$uid',
+          'installation_uid': 'installation',
+          'local_seq': seq,
+          'aggregate_kind': domain,
+          'aggregate_uid': seq <= 2 ? 'edited' : 'review',
+          'base_revision': seq == 1 || seq == 4 ? 1 : 0,
+          'actor_uid': '101',
+          'policy_revision': 'policy',
+          'function_key': 'sales.billing.post_bill',
+          'command_body': '{}',
+          'request_hash': KallahCrypto.sha256Hex(utf8.encode('{}')),
+          'state': seq == 3 ? 'CONFLICT' : 'PENDING', 'next_attempt_ms': seq,
+          'modified_at_ms': seq,
+        });
+      }
+      final _TestReplica replica = domain == 'sales_document'
+          ? _SalesReceiptReplica() : _TypedReceiptReplica();
+      replica.lostReceipt = false;
+      final engine = BusinessTransactionEngine(
+        database,
+        () async => ActivationSession(
+          username: 'fixture', licenseKey: 'fixture', deviceKey: 'fixture',
+          databaseKey: 'fixture', tenantUid: 'test-tenant', branchUid: 'test-branch',
+          deviceUid: '42', accessToken: 'fixture',
+          expiresAt: DateTime.now().add(const Duration(days: 1)),
+        ),
+        replica: replica,
+      );
+      // The original first command moved to seq 2 after a sequence collision.
+      expect(await engine.nextScheduledOutboxAttemptMs(), 2);
+      for (final expected in ['operation-first', 'operation-second']) {
+        await engine.run(active: () => true, push: true, record: (domain: domain, uid: 'edited'));
+        expect(replica.sent.last, expected);
+      }
+      expect(replica.sent, ['operation-first', 'operation-second']);
+      expect(await engine.nextScheduledOutboxAttemptMs(), isNull);
+      expect((await db.query('syn_replica_commands', orderBy: 'local_seq')).map((r) => r['state']),
+          ['APPLIED', 'APPLIED', 'CONFLICT', 'PENDING']);
+    });
+  }
 
   test('Targeted outbox push leaves other records queued', () async {
     final folder = Directory.systemTemp.createTempSync('kallah_record_push_');
@@ -626,6 +717,32 @@ void main() {
     ), 'Verified with hosting');
     expect(recheck.replayed, ['operation-selected']);
     expect(recheck.comparisons, 2);
+    SharedPreferences.setMockInitialValues({});
+    for (final uid in ['selected', 'other', 'broken']) {
+      await db.insert('pos_sales', {
+        'branch_id': branch, 'sale_uid': uid, 'sale_no': uid, 'status': 'POSTED',
+        'created_at_ms': 1, 'posted_at_ms': 1, 'sync_status': 'SYNCED',
+      });
+    }
+    // Simulate legacy acceptance for the already-acknowledged fixture bill.
+    await db.update('syn_queue', {'status': 'SYNCED'},
+        where: "direction='PUSH' AND record_uid='selected'");
+    recheck.replayed.clear();
+    final checked = <String>{};
+    Future<void> audit() => recovery.reconcileSales(
+      active: () => true, enabledDomains: {'sales_document'},
+      capture: (_, uid) async {
+        checked.add(uid);
+        if (uid == 'broken') throw const FormatException();
+        return <Object>[];
+      },
+    );
+    await audit();
+    await audit();
+    expect(checked, {'selected', 'broken'});
+    expect(recheck.replayed, ['operation-selected']);
+    expect(recheck.comparisons, 4);
+    expect(await recovery.resolveConflictUseHosting('operation-other'), isFalse);
     expect(
       (await db.query('syn_replica_commands', orderBy: 'local_seq'))
           .map((row) => row['state']),
@@ -982,6 +1099,14 @@ void main() {
         controller.infrastructure.lastHold,
         contains('page:inventory: network_timeout'),
       );
+      // A page-specific timeout cannot block unrelated peer recovery.
+      final priorGeneral = replica.pulls.where((s) => s == 'general').length;
+      controller.request({SyncChannel.recovery});
+      for (var attempt = 0; attempt < 30 &&
+          replica.pulls.where((s) => s == 'general').length == priorGeneral; attempt++) {
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
+      expect(replica.pulls.where((s) => s == 'general').length, greaterThan(priorGeneral));
       replica.pageStreams.add('page:sales');
       controller.selectPage('sales');
       for (
@@ -1935,6 +2060,45 @@ void main() {
     },
   );
 
+  test('TLS version alert retries bounded bursts with identical signed bytes and no redirects', () async {
+    final session = ActivationSession(
+      username: 'fixture', licenseKey: 'fixture', deviceKey: 'fixture',
+      databaseKey: 'fixture', tenantUid: 'test-tenant', branchUid: 'test-branch',
+      deviceUid: '42', accessToken: 'fixture',
+      expiresAt: DateTime.now().add(const Duration(days: 1)),
+    );
+    for (final failure in ['transient', 'burst', 'persistent', 'certificate', 'timeout']) {
+      final sent = <http.Request>[];
+      final transport = BackendTransport(client: MockClient((request) async {
+        sent.add(request);
+        if (failure == 'certificate') throw HandshakeException('CERTIFICATE_VERIFY_FAILED');
+        if (failure == 'timeout') throw TimeoutException('unknown delivery');
+        if (sent.length == 1 || failure == 'persistent' || (failure == 'burst' && sent.length == 2)) {
+          throw HandshakeException('TLSV1_ALERT_PROTOCOL_VERSION');
+        }
+        return http.Response('{"success":true,"data":{"ok":true}}', 200);
+      }));
+      final result = transport.exchange(session, 'POST', '/api/v1/sync/v2/push',
+          payload: {'id': 'same-operation'}, proof: (_, _, _) async => {'X-Proof': 'proof'});
+      if (failure == 'transient' || failure == 'burst') {
+        expect((await result)['ok'], true);
+      } else if (failure == 'timeout') {
+        await expectLater(result, throwsA(isA<TimeoutException>()));
+      } else {
+        await expectLater(result, throwsA(isA<HandshakeException>()));
+      }
+      expect(sent.length, switch (failure) {
+        'certificate' || 'timeout' => 1,
+        'transient' => 2,
+        _ => 3,
+      });
+      expect(sent.last.url, sent.first.url);
+      expect(sent.last.bodyBytes, sent.first.bodyBytes);
+      expect(sent.last.headers['X-Proof'], 'proof');
+      expect(sent.last.followRedirects, false);
+    }
+  });
+
   test('Compatibility reports schema mismatch and clears stale negotiation',() async {
     final folder=Directory.systemTemp.createTempSync('kallah_capability_guard_');
     final database=await _createDatabase(folder);
@@ -2476,11 +2640,17 @@ void main() {
       'modules':_modules,'features':[],'branch_devices':_devices,'branch_users':_users,
       'plan_limits':{'items':-1},
     };
+    var catalogReads = 0;
     final worker=SystemSyncEngine(database:db,initialSession:session,sessionProvider:()async=>session,
       provider:AppDataProvider()..bindDatabase(db),onState:(_,_) {},onCatalogChanged:() async {},
       onSessionRejected:() {},platformOverride:TargetPlatform.windows,
       installedVersionOverride:'1.0',installedBuildNumberOverride:3,
-      client:MockClient((_) async=>http.Response(jsonEncode({'success':true,'data':data}),200)));
+      client:MockClient((request) async {
+        if (request.url.path.endsWith('/devices/system-sync') && ++catalogReads == 2) {
+          throw const HandshakeException('TLSV1_ALERT_PROTOCOL_VERSION');
+        }
+        return http.Response(jsonEncode({'success':true,'data':data}),200);
+      }));
     addTearDown(worker.dispose);
     worker.activate();
     expect(await worker.syncNow(),isFalse);
@@ -2488,6 +2658,8 @@ void main() {
     expect(await db.hasSystemCatalog(),isFalse);
     data['plan_limits']={'items':10};
     expect(await worker.syncNow(),isTrue);
+    expect(catalogReads, 3);
+    expect(worker.lastFailure, isNull);
     expect(await db.hasSystemRoster(),isTrue);
     expect(await db.hasSystemCatalog(),isTrue);
     expect(await db.pendingPush(),isEmpty);
@@ -3123,11 +3295,17 @@ void main() {
     var downloadedBytes = fakeApkBytes;
     var reportedHash = fakeSha256;
     var failInstaller = false;
+    var apiFailures = 0, storageFailures = 0;
+    const issuer = 'CERTIFICATE_VERIFY_FAILED: unable to get local issuer certificate';
     String? installedApkPath;
     String? installedSha256;
 
     final mockClient = MockClient((request) async {
       if (request.url.path == '/api/v1/app-updates/latest') {
+        if (apiFailures > 0) {
+          apiFailures--;
+          throw const HandshakeException(issuer);
+        }
         return http.Response(
           jsonEncode({
             'success': true,
@@ -3151,6 +3329,11 @@ void main() {
         );
       }
       if (request.url.host == 'r2.example.invalid') {
+        expect(request.headers.containsKey('authorization'), isFalse);
+        if (storageFailures > 0) {
+          storageFailures--;
+          throw const HandshakeException('TLSV1_ALERT_PROTOCOL_VERSION');
+        }
         downloadCount++;
         return http.Response.bytes(
           downloadedBytes,
@@ -3228,7 +3411,23 @@ void main() {
       expect(notice.isR2Update, isTrue);
       expect(notice.title, contains('v1.0'));
 
+      apiFailures = 4;
+      expect(await worker.installUpdate(notice), isFalse);
+      expect(apiFailures, 1);
+      expect(worker.updateError, contains('Update API: certificate'));
+      expect(downloadCount, 0);
+      expect(installCount, 0);
+      apiFailures = 0;
+      storageFailures = 4;
+      expect(await worker.installUpdate(notice), isFalse);
+      expect(storageFailures, 1);
+      expect(worker.updateError, contains('Installer download: secure'));
+      expect(installCount, 0);
+      apiFailures = 1;
+      storageFailures = 1;
       final updateTriggered = await worker.installUpdate(notice);
+      expect(apiFailures, 0);
+      expect(storageFailures, 0);
       expect(updateTriggered, isTrue);
       expect(installedSha256, fakeSha256);
       expect(installedApkPath, isNotNull);

@@ -57,6 +57,7 @@ abstract final class AndroidBluetoothPrinter {
   static Future<void> writeBytes({
     required String address,
     required Uint8List bytes,
+    bool compact = false,
   }) async {
     if (!isSupported) {
       throw UnsupportedError('Direct Bluetooth printing is only available on Android');
@@ -67,6 +68,7 @@ abstract final class AndroidBluetoothPrinter {
     await _channel.invokeMethod<void>('writeBytes', {
       'address': address.trim().toUpperCase(),
       'bytes': bytes,
+      'compact': compact,
     });
   }
 }

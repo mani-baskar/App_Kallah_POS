@@ -8,10 +8,10 @@ function Get-KallahReleaseChannel {
     $branch = (& $git.Source -C $RepoRoot branch --show-current | Out-String).Trim()
     if ($LASTEXITCODE -ne 0) { throw 'Could not determine the POS Git branch.' }
     $environment = switch -CaseSensitive ($branch) {
-        'Dev_v01' { 'dev' }
-        'Tst_v01' { 'tst' }
-        'Prd_v01' { 'prd' }
-        default { throw "Build from Dev_v01, Tst_v01, or Prd_v01 (current: '$branch')." }
+        'Dev_v02' { 'dev' }
+        'Tst_v02' { 'tst' }
+        'Prd_v02' { 'prd' }
+        default { throw "Build from Dev_v02, Tst_v02, or Prd_v02 (current: '$branch')." }
     }
     if ($RequestedEnvironment -and $RequestedEnvironment -ne $environment) {
         throw "$branch can only build and publish the $environment environment."
@@ -44,6 +44,15 @@ function Get-KallahReleaseMount {
         throw "The release path for this branch must be $mount."
     }
     return $mount
+}
+
+function Assert-KallahRemoteHash {
+    param([string]$Rclone, [string]$Remote, [string]$Expected)
+    $result = & $Rclone hashsum sha256 $Remote --download --s3-no-check-bucket --timeout 90s --retries 2
+    if ($LASTEXITCODE -ne 0 -or @($result).Count -ne 1 -or
+        $Expected -notmatch '^[a-f0-9]{64}$' -or ($result -split '\s+')[0] -ne $Expected) {
+        throw "Unable to verify R2 SHA-256 for $Remote. Check connectivity and release status."
+    }
 }
 
 function Get-KallahLeaseDefine {

@@ -405,6 +405,38 @@ void main() {
     await expectLater(cash.exportDailyCashBookCsv(), throwsStateError);
   });
 
+  test('Employee cash grants are rechecked after owner revocation', () async {
+    final fx = await _seedCashFixture(actorUserId: 2, actorRole: 'employee');
+    final cash = CashService(fx.db);
+    await cash.openRegister(openingPaise: 200000);
+    final before = (await cash.load()).drawerBalancePaise;
+    for (final key in [
+      CashFunctionKeys.manualCashIn,
+      CashFunctionKeys.recordSalaryCashPayment,
+      CashFunctionKeys.makeSupplierPayment,
+      CashFunctionKeys.emergencyReassignment,
+      CashFunctionKeys.varianceApproval,
+      CashFunctionKeys.transferApproval,
+    ]) {
+      expect((await cash.load()).policy.allowsCashAction(key), isTrue);
+      expect(await fx.raw.update('app_features', {'enabled': 0},
+          where: 'feature_key=?', whereArgs: [key]), 1);
+      expect((await cash.load()).policy.allowsCashAction(key), isFalse);
+    }
+    await expectLater(cash.postCashEntry(direction: 'OUT', entryKind: 'CASH_OUT',
+        amountPaise: 100, notes: 'Revoked'), throwsStateError);
+    for (final category in ['SALARY_PAYMENT', 'SUPPLIER_PAYMENT']) {
+      await expectLater(cash.postOperationalCash(category: category,
+          amountPaise: 100, notes: 'Revoked'), throwsStateError);
+    }
+    await expectLater(cash.emergencyReassignShift(newCustodianName: 'Other',
+        reason: 'Revoked'), throwsStateError);
+    expect((await cash.load()).drawerBalancePaise, before);
+    await cash.postOperationalCash(category: 'PETTY_CASH',
+        amountPaise: 100, notes: 'Still allowed');
+    expect((await cash.load()).drawerBalancePaise, before - 100);
+  });
+
   test('Employee with granted cash permissions is not blocked by role name', () async {
     final fx = await _seedCashFixture(actorUserId: 2, actorRole: 'employee');
     final cash = CashService(fx.db);

@@ -19,6 +19,13 @@ typedef InstallationProof = Future<Map<String, String>> Function(
   List<int> body,
 );
 
+typedef SnapshotBackup = ({
+  List<int> bytes,
+  String requestUid,
+  String installation,
+  String sha256,
+});
+
 class BackendTransport {
   BackendTransport({
     http.Client? client,
@@ -41,6 +48,7 @@ class BackendTransport {
     Map<String, String>? query,
     Map<String, Object?>? payload,
     InstallationProof? proof,
+    SnapshotBackup? backup,
     int maxBytes = 16384,
   }) async {
     var current = await sessionProvider?.call() ?? session;
@@ -64,6 +72,7 @@ class BackendTransport {
         query: query,
         payload: payload,
         proof: proof,
+        backup: backup,
         maxBytes: maxBytes,
       );
     } on BackendHttpError catch (error) {
@@ -79,6 +88,7 @@ class BackendTransport {
         query: query,
         payload: payload,
         proof: proof,
+        backup: backup,
         maxBytes: maxBytes,
       );
     }
@@ -91,6 +101,7 @@ class BackendTransport {
     Map<String, String>? query,
     Map<String, Object?>? payload,
     InstallationProof? proof,
+    SnapshotBackup? backup,
     required int maxBytes,
   }) async {
     final base = _baseOverride ?? AppEnvironment.sessionBase(session);
@@ -103,8 +114,14 @@ class BackendTransport {
         maxBytes > 1024 * 1024) {
       throw StateError('Invalid authenticated exchange');
     }
-    final bytes = payload == null ? <int>[] : utf8.encode(jsonEncode(payload));
-    if (bytes.length > maxBytes) {
+    if (backup != null &&
+        (method != 'POST' || payload != null || query != null || proof == null ||
+         !RegExp(r'^/api/v1/devices/commands/[a-zA-Z0-9_-]+/snapshot-backup$').hasMatch(path) ||
+         backup.bytes.isEmpty || backup.bytes.length > 8 * 1024 * 1024)) {
+      throw const FormatException('Invalid backup transfer');
+    }
+    final bytes = backup?.bytes ?? (payload == null ? <int>[] : utf8.encode(jsonEncode(payload)));
+    if (backup == null && bytes.length > maxBytes) {
       throw const FormatException('Request too large');
     }
     final request = http.Request(method, uri)..followRedirects = false;
@@ -119,19 +136,33 @@ class BackendTransport {
       'Authorization': 'Bearer ${session.accessToken}',
       ...AppEnvironment.sessionHeaders(session),
     });
-    if (payload != null) {
+    if (backup != null) {
+      request.headers.addAll({
+        'Content-Type': 'application/octet-stream',
+        'X-Snapshot-Request': backup.requestUid,
+        'X-Snapshot-Installation': backup.installation,
+        'X-Snapshot-SHA256': backup.sha256,
+      });
+      request.bodyBytes = bytes;
+    } else if (payload != null) {
       request.headers['Content-Type'] = 'application/json';
       request.bodyBytes = bytes;
     }
     final isSnapshot = path.startsWith('/api/v1/sync/v2/snapshot');
     final isPull = path.startsWith('/api/v1/sync/v2/pull');
-    final timeout = isSnapshot
+    // Chunked backups use signed JSON, so backup is null even for a 512 KiB
+    // part. Allow the same transfer budget as binary backups, including the
+    // last part which waits for R2. Keep regular sync on its shorter timeout.
+    final isDeviceBackup = method == 'POST' && proof != null &&
+        RegExp(r'^/api/v1/devices/commands/[a-zA-Z0-9_-]+/snapshot-(backup|upload-urls)$')
+            .hasMatch(path);
+    final timeout = isSnapshot || isDeviceBackup || backup != null
         ? const Duration(seconds: 60)
         : isPull
         ? const Duration(seconds: 30)
         : const Duration(seconds: 12);
     final effectiveMaxBytes = isSnapshot ? 16 * 1024 * 1024 : maxBytes;
-    final response = await _client.send(request).timeout(timeout);
+    final response = await AppEnvironment.sendSyncRequest(_client, request).timeout(timeout);
     final received = <int>[];
     final elapsed = Stopwatch()..start();
     await for (final chunk in response.stream.timeout(timeout)) {
@@ -239,7 +270,7 @@ class InfrastructureEngine {
   }
 
   Duration retryDelay() {
-    final seconds = min(300, 5 * (1 << min(_failures, 6)));
+    final seconds = min(48, 5 * (1 << min(_failures, 6)));
     _failures = min(6, _failures + 1);
     return Duration(seconds: seconds + _random.nextInt(seconds ~/ 4 + 1));
   }

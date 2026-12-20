@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
+import '../feature_json_store.dart';
 import 'print_engine.dart';
 import 'printer_models.dart';
 
@@ -66,22 +67,51 @@ abstract final class PrinterLayoutRenderer {
           ? data.fields['business']!.trim()
           : template.title),
     );
-    doc.addPage(pw.MultiPage(pageFormat: format, maxPages: 100,
-      header: brandHeader == null ? null : (_) => pw.Padding(
-        padding: const pw.EdgeInsets.only(bottom: 8), child: brandHeader),
-      footer: brandFooter == null ? null : (_) => brandFooter,
-      build: (_) => [
-      title, ...header, pw.SizedBox(height: 5),
-      pw.Table(
+    pw.Table table(List<pw.TableRow> lines) => pw.Table(
         border: pw.TableBorder.all(width: 0.4),
         columnWidths: {
           for (var i = 0; i < columns.length; i++)
             i: pw.FlexColumnWidth(columns[i].weight),
         },
-        children: rows,
-      ),
-      pw.SizedBox(height: 5), ...footer,
-    ]));
+        children: lines,
+      );
+    final feed = layout.isThermal ? (await ThermalMarginStore.load()).feedLines : null;
+    final top = brandHeader == null ? null : pw.Padding(
+        padding: const pw.EdgeInsets.only(bottom: 8), child: brandHeader);
+    if (feed != null) {
+      // Fit each roll segment to content and feed only after the last one.
+      const batch = 80;
+      for (var start = 0; start <= data.rows.length; start += batch) {
+        final first = start == 0;
+        final last = start + batch >= data.rows.length;
+        final lines = [rows.first, ...rows.skip(start + 1).take(batch)];
+        doc.addPage(pw.Page(
+          pageFormat: format.copyWith(
+            height: double.infinity,
+            marginBottom: format.marginBottom + (last ? feed * 12.0 : 0),
+          ),
+          build: (_) => pw.Column(
+            mainAxisSize: pw.MainAxisSize.min,
+            crossAxisAlignment: pw.CrossAxisAlignment.stretch,
+            children: [
+              if (first) ...[?top, title, ...header, pw.SizedBox(height: 5)],
+              table(lines),
+              if (last) ...[pw.SizedBox(height: 5), ...footer, ?brandFooter],
+            ],
+          ),
+        ));
+        if (last) break;
+      }
+    } else {
+      doc.addPage(pw.MultiPage(pageFormat: format, maxPages: 100,
+        header: top == null ? null : (_) => top,
+        footer: brandFooter == null ? null : (_) => brandFooter,
+        build: (_) => [
+          title, ...header, pw.SizedBox(height: 5), table(rows),
+          pw.SizedBox(height: 5), ...footer,
+        ],
+      ));
+    }
     return doc.save();
   });
 

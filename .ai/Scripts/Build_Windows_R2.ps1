@@ -8,6 +8,7 @@
 param(
     [switch]$SkipFlutterBuild,
     [switch]$PublishToR2,
+    [switch]$CheckOnly,
     [ValidateSet('prd', 'dev', 'tst')]
     [string]$Environment,
     [switch]$NoAutoBump,
@@ -18,6 +19,7 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+if ($CheckOnly -and (-not $PublishToR2 -or $NoAutoBump)) { throw 'Use -CheckOnly with -PublishToR2 and automatic versioning.' }
 
 $repoRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
 $previousLocation = (Get-Location).Path
@@ -50,11 +52,9 @@ try {
             if (-not (Test-Path -LiteralPath $r2BucketRoot -PathType Container)) {
                 throw "R2 bucket folder not found: $r2BucketRoot. Mount KALLAH R2 (R:) first and retry."
             }
-            if (-not (Test-Path -LiteralPath $R2WindowsDir -PathType Container)) {
+            if (-not $CheckOnly -and -not (Test-Path -LiteralPath $R2WindowsDir -PathType Container)) {
                 New-Item -ItemType Directory -Path $R2WindowsDir -Force | Out-Null
             }
-        } elseif ((Test-Path -LiteralPath $r2BucketRoot -PathType Container) -and -not (Test-Path -LiteralPath $R2WindowsDir -PathType Container)) {
-            New-Item -ItemType Directory -Path $R2WindowsDir -Force | Out-Null
         }
     }
     Set-Location -LiteralPath $repoRoot
@@ -90,10 +90,10 @@ try {
         $r2VerKey = -1
         $r2Build = 0
         $r2Display = $null
-        $r2ManifestFile = Join-Path $R2WindowsDir 'latest.json'
+        $r2ManifestFile = [IO.Path]::Combine($R2WindowsDir, 'latest.json')
         $remoteManifest = $null
         if ($hasRclone) {
-            $rcloneOut = & $rcloneExe cat "$r2Remote/latest.json" --s3-no-check-bucket 2>$null
+            $rcloneOut = & $rcloneExe cat "$r2Remote/latest.json" --s3-no-check-bucket --timeout 30s --retries 2
             if ($LASTEXITCODE -eq 0 -and $rcloneOut) {
                 $remoteManifest = ($rcloneOut -join [Environment]::NewLine)
             } elseif ($LASTEXITCODE -notin @(0, 3, 4)) {
@@ -105,6 +105,12 @@ try {
         if ($remoteManifest) {
             try {
                 $r2Json = ($remoteManifest -join [Environment]::NewLine) | ConvertFrom-Json
+                if ($r2Json.PSObject.Properties['environment']) {
+                    if ($r2Json.environment -cne $releaseEnvironment) { throw 'Incorrect release environment.' }
+                } elseif ($releaseEnvironment -ne 'prd') { throw 'Missing release environment.' }
+                if ("$($r2Json.version)" -notmatch '^\d+\.\d+(\.\d+)?$' -or [int]$r2Json.version_code -lt 1) {
+                    throw 'Invalid version metadata.'
+                }
                 if ($null -ne $r2Json.version -and "$($r2Json.version)" -match '^(\d+)\.(\d+)(?:\.(\d+))?') {
                     $r2Patch = if ($Matches[3]) { [int]$Matches[3] } else { 0 }
                     $r2VerKey = ([int]$Matches[1] * 100) + ([int]$Matches[2] * 10) + $r2Patch
@@ -114,7 +120,7 @@ try {
                     $r2Build = [int]$r2Json.version_code
                 }
             } catch {
-                Write-Warning "Could not parse existing R2 latest.json ($r2ManifestFile); falling back to pubspec.yaml version."
+                throw "Invalid $releaseEnvironment windows latest.json. $($_.Exception.Message)"
             }
         }
 
@@ -129,6 +135,10 @@ try {
 
         $versionName = "$nextMajor.$nextMinor.$nextPatch"
         $buildNumber = $baseBuild + 1
+        if ($CheckOnly) {
+            Write-Host "CHECK ONLY $($channel.Branch) $r2Remote x64 next $versionName+$buildNumber (no build or upload)"
+            return
+        }
         $updatedPubspec = [regex]::Replace(
             $pubspec,
             '(?m)^(\s*version:\s*)\d+\.\d+\.\d+\+[1-9]\d*(\r?\n?)$',
@@ -247,6 +257,9 @@ try {
     if ($builtProduct -cne $channel.WindowsProduct) {
         throw "Expected Windows product '$($channel.WindowsProduct)' but built '$builtProduct'."
     }
+    if ((Get-Item -LiteralPath (Join-Path $releaseDir 'KALLAH_POS.exe')).VersionInfo.ProductVersion -ne "$versionName+$buildNumber") {
+        throw 'Windows executable version does not match the update manifest.'
+    }
     if (-not (Test-Path -LiteralPath (Join-Path $releaseDir 'data') -PathType Container)) {
         throw 'Windows Release data directory missing; installer cannot be packaged.'
     }
@@ -316,22 +329,19 @@ try {
         $r2ManifestRemoteDest = "$r2Remote/latest.json"
 
         Write-Host "  1/2 Uploading installer -> $r2ExeRemoteDest ($sizeMb MB)" -ForegroundColor Yellow
-        & $rcloneExe copyto $readyArtifact $r2ExeRemoteDest --s3-no-check-bucket --stats-one-line -P
+        & $rcloneExe copyto $readyArtifact $r2ExeRemoteDest --immutable --s3-upload-cutoff 16M --s3-chunk-size 8M --s3-upload-concurrency 2 --s3-no-check-bucket --stats-one-line -P
         if ($LASTEXITCODE -ne 0) {
             throw "Installer upload failed for $r2ExeRemoteDest (rclone exit $LASTEXITCODE)."
         }
-        $expectedBytes = (Get-Item -LiteralPath $readyArtifact).Length
-        $remoteSizeRaw = (& $rcloneExe lsf $r2ExeRemoteDest --format 's' --s3-no-check-bucket | Out-String).Trim()
-        if ($LASTEXITCODE -ne 0 -or $remoteSizeRaw -ne "$expectedBytes") {
-            throw "R2 size verification failed for $r2ExeRemoteDest (expected $expectedBytes bytes, got '$remoteSizeRaw'). Aborting latest.json update."
-        }
+        Assert-KallahRemoteHash $rcloneExe $r2ExeRemoteDest $readyHash
 
         Write-Host "  2/2 Uploading manifest -> $r2ManifestRemoteDest" -ForegroundColor Yellow
-        & $rcloneExe copyto $manifestPath $r2ManifestRemoteDest --s3-no-check-bucket
+        & $rcloneExe copyto $manifestPath $r2ManifestRemoteDest --ignore-times --s3-no-check-bucket
         if ($LASTEXITCODE -ne 0) {
             throw "Manifest upload failed for $r2ManifestRemoteDest (rclone exit $LASTEXITCODE)."
         }
         $publishSucceeded = $true
+        Assert-KallahRemoteHash $rcloneExe $r2ManifestRemoteDest (Get-FileHash -LiteralPath $manifestPath -Algorithm SHA256).Hash
 
         Write-Host ''
         Write-Host "PUBLISHED TO R2 BUCKET ($($releaseEnvironment.ToUpperInvariant()) - WINDOWS)" -ForegroundColor Green

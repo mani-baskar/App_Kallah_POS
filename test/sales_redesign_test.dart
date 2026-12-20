@@ -6,6 +6,10 @@ import 'package:app_kallah_pos/features/returns/returns_service.dart';
 import 'package:app_kallah_pos/features/sales/sales_new_bill_page.dart';
 import 'package:app_kallah_pos/features/sales/sales_quotation_builder_page.dart';
 import 'package:app_kallah_pos/features/sales/sales_service.dart';
+import 'package:app_kallah_pos/features/sales/sales_filter.dart';
+import 'package:app_kallah_pos/features/sales/sales_history_page.dart';
+import 'package:app_kallah_pos/features/sales/sales_overview_page.dart';
+import 'package:app_kallah_pos/ui_kit/analytics_filter.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
@@ -29,10 +33,29 @@ class _PricingSalesService extends SalesService {
 class _EditPaymentSalesService extends _PricingSalesService {
   int editRequests = 0;
   String? requestedMethod;
+  int? requestedHeader;
+
+  @override
+  Future<Map<String, Object?>> billHeader(int saleId) async {
+    requestedHeader = saleId;
+    return {
+      'sale_id': saleId,
+      'sale_no': 'POS-A0501-fixture',
+      'customer_id': 7,
+      'status': 'POSTED',
+      'discount_paise': 0,
+      'posted_at_ms': DateTime.now().millisecondsSinceEpoch,
+    };
+  }
 
   @override
   Future<List<Map<String, Object?>>> billLines(int saleId) async => [
-    {'item_id': 1, 'qty_milli': 1000, 'unit_price_paise': 1500, 'discount_paise': 0},
+    {
+      'item_id': 1,
+      'qty_milli': 1000,
+      'unit_price_paise': 1500,
+      'discount_paise': 0,
+    },
   ];
 
   @override
@@ -57,6 +80,93 @@ class _EditPaymentSalesService extends _PricingSalesService {
 }
 
 SalesService _fakeSalesService() => _PricingSalesService();
+
+Future<void> _selectFilterGroup(WidgetTester tester, String key) async {
+  await tester.pumpAndSettle();
+  final target = find.byKey(ValueKey('filter-group-$key'));
+  final scrollable = find.descendant(
+    of: find.byKey(const ValueKey('analytics-filter-groups')),
+    matching: find.byType(Scrollable),
+  );
+  await tester.scrollUntilVisible(
+    target,
+    key == 'product' ? -150 : 150,
+    scrollable: scrollable,
+  );
+  await tester.pumpAndSettle();
+  await tester.tap(target);
+  await tester.pumpAndSettle();
+}
+
+List<Map<String, Object?>> _filterFacts() {
+  final now = DateTime.now().millisecondsSinceEpoch;
+  return [
+    for (final row in [
+      (11, 'Butter Bun', 1, 'Bakery', 7, 'Ravi', 'CASH'),
+      (12, 'Tea', 2, 'Drinks', 8, 'Meena', 'UPI'),
+      (13, 'Bread', 1, 'Bakery', 8, 'Meena', 'CASH'),
+    ])
+      {
+        'item_id': row.$1,
+        'item_name': row.$2,
+        'category_id': row.$3,
+        'category_name': row.$4,
+        'customer_id': row.$5,
+        'customer_name': row.$6,
+        'payment_methods': row.$7,
+        'total_paise': 2000,
+        'paid_paise': 2000,
+        'pending_paise': 0,
+        'bill_time_ms': now,
+      },
+  ];
+}
+
+class _FilterSalesService extends _PricingSalesService {
+  Set<int> requestedCustomers = {};
+  int? requestedFromMs;
+  int? requestedToMs;
+  bool failQuery = false;
+
+  List<Map<String, Object?>> get testBills => [
+    for (var i = 1; i <= 30; i++)
+      {
+        'sale_id': i,
+        'sale_no': 'POS-A${i.toString().padLeft(4, '0')}-fixture',
+        'status': 'POSTED',
+        'customer_id': i == 1 ? 7 : 8,
+        'customer_name': i == 1 ? 'Ravi' : 'Meena',
+        'total_paise': 2000,
+        'paid_paise': 2000,
+        'pending_paise': 0,
+        'posted_at_ms': DateTime.now().millisecondsSinceEpoch,
+      },
+  ];
+
+  @override
+  Future<List<Map<String, Object?>>> loadSalesFilterRows() async =>
+      _filterFacts();
+
+  @override
+  Future<SalesOverviewAnalytics> queryOverviewAnalytics({
+    int? fromMs,
+    int? toMs,
+    Set<int> itemIds = const {},
+    Set<int> categoryIds = const {},
+    Set<int> customerIds = const {},
+    bool historyOnly = false,
+    Set<String> paymentModes = const {},
+  }) async {
+    requestedCustomers = customerIds;
+    requestedFromMs = fromMs;
+    requestedToMs = toMs;
+    if (failQuery) throw StateError('Synthetic read failure');
+    return SalesOverviewAnalytics(
+      billCount: customerIds.contains(7) ? 1 : 30,
+      matchingBills: customerIds.contains(7) ? [testBills.first] : testBills,
+    );
+  }
+}
 
 ModulePolicySnapshot _allowAllSalesPolicy() => ModulePolicySnapshot(
   moduleCode: 'sales',
@@ -84,6 +194,329 @@ ModulePolicySnapshot _allowAllSalesPolicy() => ModulePolicySnapshot(
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('Shared filters narrow category products and customer descendants', () {
+    final data = SalesFilterData.fromRows(_filterFacts());
+    AnalyticsFilterGroup group(String key) =>
+        data.groups.singleWhere((group) => group.key == key);
+    const selection = AnalyticsFilterSelection(
+      selectedByGroup: {
+        'category': {'1'},
+      },
+    );
+    expect(data.optionsFor(group('product'), selection).map((o) => o.id), [
+      '13',
+      '11',
+    ]);
+    final normalized = data.normalize(
+      selection.copyWith(
+        selectedByGroup: {
+          'category': {'1'},
+          'product': {'11'},
+          'customer': {'8'},
+        },
+      ),
+    );
+    expect(normalized.selectedFor('product'), isEmpty);
+    expect(normalized.selectedFor('category'), {'1'});
+    expect(data.optionsFor(group('product'), normalized).map((o) => o.id), [
+      '13',
+    ]);
+    final ravi = data.normalize(
+      selection.copyWith(
+        selectedByGroup: {
+          'customer': {'7'},
+          'category': {'2'},
+          'product': {'12'},
+          'payment': {'UPI'},
+        },
+      ),
+    );
+    expect(ravi.selectedFor('category'), isEmpty);
+    expect(ravi.selectedFor('product'), isEmpty);
+    expect(ravi.selectedFor('payment'), isEmpty);
+    expect(data.optionsFor(group('category'), ravi).map((o) => o.id), ['1']);
+  });
+
+  test(
+    'Page configuration omits groups and filters period without losing data',
+    () {
+      final rows = _filterFacts();
+      rows.last['bill_time_ms'] = DateTime.now()
+          .add(const Duration(days: 2))
+          .millisecondsSinceEpoch;
+      final data = SalesFilterData.fromRows(
+        rows,
+        visibleGroups: {'category', 'product'},
+      );
+      expect(data.groups.map((g) => g.key), ['product', 'category']);
+      final selection = data.normalize(
+        const AnalyticsFilterSelection(
+          selectedByGroup: {
+            'customer': {'7'},
+            'product': {'13'},
+          },
+        ),
+      );
+      expect(selection.selectedByGroup, isEmpty);
+      final all = data.normalize(
+        const AnalyticsFilterSelection(
+          datePreset: AnalyticsDatePreset.allTime,
+          selectedByGroup: {
+            'product': {'13'},
+          },
+        ),
+      );
+      expect(all.selectedFor('product'), {'13'});
+      expect(
+        all.activeCount(defaultDatePreset: AnalyticsDatePreset.allTime),
+        1,
+      );
+    },
+  );
+
+  testWidgets('Shared filter UI prunes product when customer changes', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final data = SalesFilterData.fromRows(_filterFacts());
+    await tester.pumpWidget(
+      MaterialApp(
+        home: AnalyticsFilterPage(
+          title: 'Sales Filters',
+          groups: data.groups,
+          records: data.records,
+          initial: const AnalyticsFilterSelection(),
+        ),
+      ),
+    );
+    await tester.tap(find.byKey(const ValueKey('filter-group-category')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('filter-option-category-1')));
+    await tester.tap(find.byKey(const ValueKey('filter-group-product')));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('filter-option-product-12')),
+      findsNothing,
+    );
+    await tester.tap(find.byKey(const ValueKey('filter-option-product-11')));
+    await _selectFilterGroup(tester, 'customer');
+    await tester.tap(find.byKey(const ValueKey('filter-option-customer-8')));
+    await _selectFilterGroup(tester, 'product');
+    expect(
+      find.byKey(const ValueKey('filter-option-product-11')),
+      findsNothing,
+    );
+    expect(
+      find.byKey(const ValueKey('filter-option-product-13')),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final size in [const Size(390, 844), const Size(1280, 800)]) {
+    testWidgets(
+      'Bill History pinned filter and existing status controls at $size',
+      (tester) async {
+        await tester.binding.setSurfaceSize(size);
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+        final service = _FilterSalesService();
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: SalesHistoryPage(
+                service: service,
+                snapshot: SalesSnapshot(
+                  policy: _allowAllSalesPolicy(),
+                  products: const [],
+                  deviceLetter: 'A',
+                  bills: [
+                    ...service.testBills,
+                    {...service.testBills.first, 'sale_id': 99, 'sale_no': 'POS-B0001-test'},
+                    {...service.testBills.first, 'sale_id': 100, 'sale_no': 'POS-A0100-test', 'posting_device_id': 2},
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('BA0001'), findsOneWidget);
+        await tester.tap(find.text('Other Devices'));
+        await tester.pumpAndSettle();
+        expect(find.text('BB0001'), findsOneWidget);
+        expect(find.text('BA0100'), findsOneWidget);
+        expect(find.text('BA0001'), findsNothing);
+        await tester.tap(find.text('This Device'));
+        await tester.pumpAndSettle();
+        final action = find.byKey(const ValueKey('sales-history-filter-btn'));
+        final before = tester.getRect(action);
+        await tester.drag(find.byType(ListView).last, const Offset(0, -700));
+        await tester.pumpAndSettle();
+        expect(tester.getRect(action), before);
+        await tester.tap(action);
+        await tester.pumpAndSettle();
+        await _selectFilterGroup(tester, 'customer');
+        await tester.tap(
+          find.byKey(const ValueKey('filter-option-customer-7')),
+        );
+        await tester.tap(find.byKey(const ValueKey('analytics-filter-submit')));
+        await tester.pumpAndSettle();
+        expect(service.requestedCustomers, {7});
+        expect(service.requestedFromMs, isNull);
+        expect(service.requestedToMs, isNull);
+        expect(find.text('BA0001'), findsOneWidget);
+        expect(find.text('BA0002'), findsNothing);
+        expect(find.widgetWithText(ChoiceChip, 'Paid'), findsOneWidget);
+        expect(find.byTooltip('Compact list'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
+  testWidgets('History reset restores All Time and read failures show Retry', (
+    tester,
+  ) async {
+    final service = _FilterSalesService();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SalesHistoryPage(
+            service: service,
+            snapshot: SalesSnapshot(
+              policy: _allowAllSalesPolicy(),
+              products: const [],
+              bills: service.testBills,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('sales-history-filter-btn')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('filter-date-today')));
+    await tester.tap(find.byKey(const ValueKey('analytics-filter-reset')));
+    service.failQuery = true;
+    await tester.tap(find.byKey(const ValueKey('analytics-filter-submit')));
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Could not load matching bills. Please retry.'),
+      findsOneWidget,
+    );
+    expect(find.text('BA0001'), findsNothing);
+    service.failQuery = false;
+    await tester.tap(find.widgetWithText(TextButton, 'Retry'));
+    await tester.pumpAndSettle();
+    expect(service.requestedFromMs, isNull);
+    expect(service.requestedToMs, isNull);
+    expect(find.text('Filters'), findsOneWidget);
+  });
+
+  testWidgets('Overview opens the shared dependent filter page', (
+    tester,
+  ) async {
+    final service = _FilterSalesService();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SalesOverviewPage(
+            service: service,
+            snapshot: SalesSnapshot(
+              policy: _allowAllSalesPolicy(),
+              products: const [],
+              bills: const [],
+            ),
+            onOpen: (_) {},
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('sales-overview-filter-btn')));
+    await tester.pumpAndSettle();
+    expect(find.byType(AnalyticsFilterPage), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('filter-group-category')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('filter-option-category-2')));
+    await tester.tap(find.byKey(const ValueKey('filter-group-product')));
+    await tester.pumpAndSettle();
+    expect(find.text('Tea'), findsOneWidget);
+    expect(find.text('Butter Bun'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Page parameters can hide product and date filters', (
+    tester,
+  ) async {
+    final data = SalesFilterData.fromRows(
+      _filterFacts(),
+      visibleGroups: {'customer'},
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: AnalyticsFilterPage(
+          title: 'Customer Filters',
+          groups: data.groups,
+          records: data.records,
+          initial: const AnalyticsFilterSelection(),
+          showDatePresets: false,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('filter-group-customer')), findsOneWidget);
+    expect(find.byKey(const ValueKey('filter-group-product')), findsNothing);
+    expect(find.byKey(const ValueKey('filter-group-category')), findsNothing);
+    expect(find.text('Period'), findsNothing);
+    expect(find.text('Ravi'), findsOneWidget);
+  });
+
+  testWidgets('Editing an older filtered bill reloads its saved customer', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(1100, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final service = _EditPaymentSalesService();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SalesNewBillPage(
+            service: service,
+            editSaleId: 501,
+            onSaved: () {},
+            snapshot: SalesSnapshot(
+              policy: _allowAllSalesPolicy(),
+              bills: const [],
+              customers: const [
+                {'party_id': 7, 'party_name': 'Ravi'},
+              ],
+              products: const [
+                {
+                  'item_id': 1,
+                  'item_uid': 'bun',
+                  'item_name': 'Butter Bun',
+                  'item_code': 'BUN',
+                  'item_type': 'PRODUCT',
+                  'unit_code': 'PCS',
+                  'selling_price_paise': 1500,
+                  'is_available': 1,
+                  'stock_milli': 10000,
+                  'branch_item_id': 1,
+                  'decimal_precision': 0,
+                },
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(service.requestedHeader, 501);
+    expect(find.text('Ravi'), findsWidgets);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets(
     'Customer pricing long press updates totals and clears on walk-in',
@@ -209,6 +642,14 @@ void main() {
     await tester.pumpAndSettle();
     expect(service.editRequests, 1);
     expect(service.requestedMethod, 'UPI');
+  });
+
+  test('same local sale id retains distinct originating bill codes', () {
+    for (final letter in ['C', 'F', 'G']) {
+      final row = {'sale_id': 34, 'sale_no': 'POS-${letter}0010-abcdef'};
+      expect(SalesService.shortBillCode(row), 'B${letter}0010');
+      expect(SalesService.shortBillCode(row, draft: true), 'H${letter}0010');
+    }
   });
 
   test('shortBillCode & shortDocCode always return memorable max-5-char codes', () {
