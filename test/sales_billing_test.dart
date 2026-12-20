@@ -288,6 +288,27 @@ void main() {
       expect(find.text('1.000 Qty'), findsOneWidget);
       expect(find.text('₹ 211.00'), findsOneWidget);
 
+      final toggle = find.byKey(const ValueKey('bill-toggle'));
+      final pane = find.byKey(const ValueKey('bill-pane'));
+      final handle = find.byKey(const ValueKey('bill-resize-handle'));
+      final printer = find.byKey(const ValueKey('bill-printer-config'));
+      final anchor = tester.getCenter(printer);
+      await tester.drag(handle, const Offset(0, -700));
+      await tester.pumpAndSettle();
+      expect(pane, findsNothing);
+      await tester.drag(toggle, const Offset(0, 80));
+      await tester.pumpAndSettle();
+      expect(tester.getSize(pane).height, closeTo((844 - 76) * .25, 1));
+      expect(find.text('1 Items'), findsOneWidget);
+      await tester.drag(handle, const Offset(0, 700));
+      await tester.pumpAndSettle();
+      expect(tester.getSize(pane).height, closeTo((844 - 76) * .75, 1));
+      expect(tester.getCenter(printer), anchor);
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+
       // Open Grid Column Selector on mobile (<600px) -> max 4 columns
       await tester.tap(find.byKey(const ValueKey('picker-grid-columns')));
       await tester.pumpAndSettle();
@@ -342,6 +363,28 @@ void main() {
           ),
         ),
       );
+      await tester.pumpAndSettle();
+
+      final pane = find.byKey(const ValueKey('bill-pane'));
+      final handle = find.byKey(const ValueKey('bill-resize-handle'));
+      await tester.drag(handle, const Offset(700, 0));
+      await tester.pumpAndSettle();
+      expect(pane, findsNothing);
+      await tester.drag(find.byKey(const ValueKey('bill-toggle')), const Offset(-80, 0));
+      await tester.pumpAndSettle();
+      expect(tester.getSize(pane).width, closeTo(1250 * .25, 1));
+      await tester.drag(handle, const Offset(-740, 0));
+      await tester.pumpAndSettle();
+      expect(tester.getSize(pane).width, closeTo(1250 * .5, 1));
+      tester.view.physicalSize = const Size(760, 1024);
+      await tester.pumpAndSettle();
+      expect(tester.getSize(pane).width, closeTo(730 * .5, 1));
+      expect(tester.getTopLeft(pane).dx, greaterThan(370));
+      await tester.drag(handle, const Offset(220, 0));
+      await tester.pumpAndSettle();
+      expect(tester.getSize(pane).width, closeTo(730 * .25, 1));
+      expect(tester.takeException(), isNull);
+      tester.view.physicalSize = const Size(1280, 800);
       await tester.pumpAndSettle();
 
       await tester.tap(find.byKey(const ValueKey('picker-grid-columns')));
@@ -1004,6 +1047,13 @@ void main() {
     expect(filteredHistory.matchingBills, isNotEmpty);
     expect(filteredHistory.matchingBills.every((r) => r['customer_id'] == customerId), isTrue);
     expect(filteredHistory.matchingBills.first, contains('customer_address_json'));
+    final filteredHeaders = await salesService.queryOverviewAnalytics(
+      historyOnly: true,
+      customerIds: {customerId},
+      itemIds: {itemId},
+    );
+    expect(filteredHeaders.matchingBills, filteredHistory.matchingBills);
+    expect(filteredHeaders.matchingBills.first, contains('posting_device_id'));
     final walkIns = await salesService.queryOverviewAnalytics(customerIds: {0});
     expect(walkIns.matchingBills, isNotEmpty);
     expect(walkIns.matchingBills.every((r) => r['customer_id'] == null), isTrue);

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart' show DragStartBehavior;
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -1745,22 +1746,34 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
     return LayoutBuilder(
       builder: (context, constraints) {
         final wide =
-            constraints.maxWidth >= 900 &&
-            constraints.maxWidth > constraints.maxHeight;
+            constraints.maxWidth >= 600 ||
+            (Platform.isWindows && constraints.maxWidth >= 480);
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             if (_busy || _restoring || _customerPricingLoading)
               const LinearProgressIndicator(minHeight: 2),
+            if (_error != null)
+              _BillNoticeBanner(
+                message: _error!,
+                onDismiss: () => setState(() => _error = null),
+              ),
+            if (_statusBanner != null)
+              _StatusSuccessBanner(
+                message: _statusBanner!,
+                onDismiss: () => setState(() => _statusBanner = null),
+              ),
             Expanded(
               child: _BillSplitWorkspace(
                 storageKey: '$_prefsPrefix.split.$_scopeKey',
-                minBillHeight:
-                    196 *
-                    (MediaQuery.textScalerOf(context).scale(13) / 13).clamp(
-                      1.0,
-                      2.5,
-                    ),
+                wide: wide,
+                tools: _billTools(context),
+                count: _lines.length,
+                reveal:
+                    widget.editSaleId ??
+                    widget.repeatSaleId ??
+                    widget.draftSaleId ??
+                    widget.initialQuotation,
                 bill: _buildBillPane(context, editable, wide: wide),
                 products: _buildCatalogPane(context, editable, quantities),
               ),
@@ -1769,6 +1782,99 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
         );
       },
     );
+  }
+
+  List<Widget> _billTools(BuildContext context) {
+    final totalColor = Theme.of(context).brightness == Brightness.dark
+        ? Colors.green.shade300
+        : Colors.green.shade800;
+    return [
+      IconButton(
+        key: const ValueKey('bill-printer-config'),
+        tooltip: _printerSettings.autoPrintOnSave
+            ? 'Auto-print ON · ${_printerSettings.activePrinterSummary}'
+            : 'Bill printer setup (Auto-print OFF)',
+        visualDensity: VisualDensity.compact,
+        onPressed: _busy ? null : _openBillPrinterConfig,
+        icon: Stack(
+          clipBehavior: Clip.none,
+          children: [
+            Icon(
+              _printerSettings.autoPrintOnSave
+                  ? Icons.print
+                  : Icons.print_outlined,
+              color: _printerSettings.autoPrintOnSave ? totalColor : null,
+              size: 20,
+            ),
+            if (_printerSettings.autoPrintOnSave)
+              Positioned(
+                right: -2,
+                top: -2,
+                child: Container(
+                  width: 7,
+                  height: 7,
+                  decoration: BoxDecoration(
+                    color: totalColor,
+                    shape: BoxShape.circle,
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+      IconButton(
+        key: const ValueKey('bill-date-picker'),
+        tooltip: _selectedBillDate != null
+            ? 'Bill date: ${_shortDateLabel(_selectedBillDate!)} 23:59:59 (tap to change)'
+            : 'Select bill date (Today)',
+        visualDensity: VisualDensity.compact,
+        onPressed: _busy ? null : _pickBillDate,
+        icon: Stack(
+          clipBehavior: Clip.none,
+          children: [
+            Icon(
+              Icons.calendar_month,
+              color: _selectedBillDate != null ? totalColor : null,
+              size: 20,
+            ),
+            if (_selectedBillDate != null)
+              Positioned(
+                right: -2,
+                top: -2,
+                child: Container(
+                  width: 7,
+                  height: 7,
+                  decoration: BoxDecoration(
+                    color: totalColor,
+                    shape: BoxShape.circle,
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+      IconButton(
+        key: const ValueKey('bill-camera-input'),
+        tooltip: 'Scan barcode / QR',
+        visualDensity: VisualDensity.compact,
+        onPressed: _busy ? null : () => _scanBarcode(),
+        icon: const Icon(Icons.qr_code_scanner, size: 20),
+      ),
+      if (widget.onToggleFullscreen != null)
+        IconButton(
+          key: const ValueKey('bill-fullscreen-toggle'),
+          tooltip: widget.isFullscreen
+              ? 'Exit full screen'
+              : 'Full screen workspace',
+          visualDensity: VisualDensity.compact,
+          onPressed: widget.onToggleFullscreen,
+          icon: Icon(
+            widget.isFullscreen ? Icons.fullscreen_exit : Icons.fullscreen,
+            size: 21,
+          ),
+        ),
+      if (widget.onToggleFullscreen == null) const SizedBox.shrink(),
+    ];
   }
 
   Widget _buildTopWorkspaceStrip(BuildContext context) {
@@ -1789,7 +1895,7 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
           ),
         ),
         padding: const EdgeInsets.symmetric(horizontal: 8),
-        height: 46,
+        height: MediaQuery.textScalerOf(context).scale(38).clamp(38, 86),
         child: Row(
           children: [
             Expanded(
@@ -1883,92 +1989,6 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
                 ),
               ),
             ),
-            IconButton(
-              key: const ValueKey('bill-printer-config'),
-              tooltip: _printerSettings.autoPrintOnSave
-                  ? 'Auto-print ON · ${_printerSettings.activePrinterSummary}'
-                  : 'Bill printer setup (Auto-print OFF)',
-              visualDensity: VisualDensity.compact,
-              onPressed: _busy ? null : _openBillPrinterConfig,
-              icon: Stack(
-                clipBehavior: Clip.none,
-                children: [
-                  Icon(
-                    _printerSettings.autoPrintOnSave
-                        ? Icons.print
-                        : Icons.print_outlined,
-                    color: _printerSettings.autoPrintOnSave ? totalColor : null,
-                    size: 20,
-                  ),
-                  if (_printerSettings.autoPrintOnSave)
-                    Positioned(
-                      right: -2,
-                      top: -2,
-                      child: Container(
-                        width: 7,
-                        height: 7,
-                        decoration: BoxDecoration(
-                          color: totalColor,
-                          shape: BoxShape.circle,
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-            IconButton(
-              key: const ValueKey('bill-date-picker'),
-              tooltip: _selectedBillDate != null
-                  ? 'Bill date: ${_shortDateLabel(_selectedBillDate!)} 23:59:59 (tap to change)'
-                  : 'Select bill date (Today)',
-              visualDensity: VisualDensity.compact,
-              onPressed: _busy ? null : _pickBillDate,
-              icon: Stack(
-                clipBehavior: Clip.none,
-                children: [
-                  Icon(
-                    Icons.calendar_month,
-                    color: _selectedBillDate != null ? totalColor : null,
-                    size: 20,
-                  ),
-                  if (_selectedBillDate != null)
-                    Positioned(
-                      right: -2,
-                      top: -2,
-                      child: Container(
-                        width: 7,
-                        height: 7,
-                        decoration: BoxDecoration(
-                          color: totalColor,
-                          shape: BoxShape.circle,
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-            IconButton(
-              key: const ValueKey('bill-camera-input'),
-              tooltip: 'Scan barcode / QR',
-              visualDensity: VisualDensity.compact,
-              onPressed: _busy ? null : () => _scanBarcode(),
-              icon: const Icon(Icons.qr_code_scanner, size: 20),
-            ),
-            if (widget.onToggleFullscreen != null)
-              IconButton(
-                key: const ValueKey('bill-fullscreen-toggle'),
-                tooltip: widget.isFullscreen
-                    ? 'Exit full screen'
-                    : 'Full screen workspace',
-                visualDensity: VisualDensity.compact,
-                onPressed: widget.onToggleFullscreen,
-                icon: Icon(
-                  widget.isFullscreen
-                      ? Icons.fullscreen_exit
-                      : Icons.fullscreen,
-                  size: 21,
-                ),
-              ),
             const SizedBox(width: 4),
             Tooltip(
               message:
@@ -1992,7 +2012,7 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
                 child: Container(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 10,
-                    vertical: 5,
+                    vertical: 2,
                   ),
                   decoration: BoxDecoration(
                     color: totalBg,
@@ -2079,16 +2099,11 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
           color: Colors.white,
           child: Column(
             children: [
-              // Keep the top summary strip in the outer app theme right above the bill table.
+              // Keep the summary in the outer theme.
               Theme(
                 data: baseTheme,
                 child: Builder(builder: _buildTopWorkspaceStrip),
               ),
-              if (_error != null)
-                _BillNoticeBanner(
-                  message: _error!,
-                  onDismiss: () => setState(() => _error = null),
-                ),
               Expanded(
                 child: _ResizableBillTable(
                   storageKey: '$_prefsPrefix.columns.$_scopeKey',
@@ -2098,11 +2113,6 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
                   ],
                 ),
               ),
-              if (_statusBanner != null)
-                _StatusSuccessBanner(
-                  message: _statusBanner!,
-                  onDismiss: () => setState(() => _statusBanner = null),
-                ),
               _BillActionsBar(
                 wide: wide,
                 customerControl: _BillCustomerDropdown(
@@ -3250,27 +3260,30 @@ class _BillSplitWorkspace extends StatefulWidget {
     required this.bill,
     required this.products,
     required this.storageKey,
-    this.minBillHeight = 140,
+    required this.wide,
+    required this.tools,
+    required this.count,
+    required this.reveal,
   });
 
   final Widget bill;
   final Widget products;
   final String storageKey;
-  final double minBillHeight;
+  final bool wide;
+  final List<Widget> tools;
+  final int count;
+  final Object? reveal;
 
   @override
   State<_BillSplitWorkspace> createState() => _BillSplitWorkspaceState();
 }
 
 class _BillSplitWorkspaceState extends State<_BillSplitWorkspace> {
-  static const double _minShare = 0.30;
-  static const double _maxShare = 0.70;
-  static const double _dividerSize = 10.0;
-
-  double _portrait = 0.36;
-  double _landscape = 0.38;
-  double _dragStart = 0.36;
-  double _dragOffset = 0.0;
+  double _portrait = .36;
+  double _landscape = .38;
+  double _start = 0;
+  double _offset = 0;
+  int _revision = 0;
 
   @override
   void initState() {
@@ -3282,25 +3295,37 @@ class _BillSplitWorkspaceState extends State<_BillSplitWorkspace> {
   void didUpdateWidget(covariant _BillSplitWorkspace oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.storageKey != widget.storageKey) {
+      _portrait = .36;
+      _landscape = .38;
       _load();
+    }
+    if (widget.reveal != null &&
+        widget.reveal != oldWidget.reveal &&
+        _share == 0) {
+      _resize(.36);
     }
   }
 
+  double get _share => widget.wide ? _landscape : _portrait;
+  double get _maximum => widget.wide ? .50 : .75;
+
   Future<void> _load() async {
+    final revision = ++_revision;
     try {
       final raw = await _readPrefString(widget.storageKey);
-      if (!mounted || raw == null || raw.isEmpty) return;
+      if (!mounted || revision != _revision || raw == null || raw.isEmpty)
+        return;
       final decoded = jsonDecode(raw);
+      double parse(Object? value, double fallback, double max) {
+        if (value is! num || !value.isFinite) return fallback;
+        if (value == 0) return widget.reveal == null ? 0 : fallback;
+        return value.toDouble().clamp(.25, max);
+      }
+
       if (decoded is Map) {
         setState(() {
-          final p = decoded['portrait'];
-          final l = decoded['landscape'];
-          if (p is num && p.isFinite) {
-            _portrait = p.toDouble().clamp(_minShare, _maxShare);
-          }
-          if (l is num && l.isFinite) {
-            _landscape = l.toDouble().clamp(_minShare, _maxShare);
-          }
+          _portrait = parse(decoded['portrait'], .36, .75);
+          _landscape = parse(decoded['landscape'], .38, .50);
         });
       }
     } catch (_) {}
@@ -3311,107 +3336,206 @@ class _BillSplitWorkspaceState extends State<_BillSplitWorkspace> {
     jsonEncode({'portrait': _portrait, 'landscape': _landscape}),
   );
 
-  void _resize(bool wide, double share) {
+  void _resize(double value) {
+    _revision++;
+    final next = value <= 0 ? 0.0 : value.clamp(.25, _maximum);
+    if (_share == next) return;
     setState(() {
-      final clamped = share.clamp(_minShare, _maxShare);
-      if (wide) {
-        _landscape = clamped;
+      if (widget.wide) {
+        _landscape = next;
       } else {
-        _portrait = clamped;
+        _portrait = next;
       }
     });
   }
 
-  @override
-  Widget build(BuildContext context) => LayoutBuilder(
-    builder: (context, size) {
-      final wide = size.maxWidth >= 900 && size.maxWidth > size.maxHeight;
-      final available = (wide ? size.maxWidth : size.maxHeight) - _dividerSize;
-      final minPortrait = !wide && available > 0
-          ? (widget.minBillHeight / available).clamp(_minShare, _maxShare)
-          : _minShare;
-      final preferred = wide ? _landscape : _portrait;
-      final billShare = (preferred < minPortrait ? minPortrait : preferred)
-          .clamp(_minShare, _maxShare);
-      final billFlex = (billShare * 1000).round();
+  void _set(double value) {
+    _resize(value);
+    unawaited(_save());
+  }
 
-      return Flex(
-        key: const ValueKey('bill-workspace'),
-        direction: wide ? Axis.horizontal : Axis.vertical,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Expanded(
-            key: ValueKey(wide ? 'products-pane' : 'bill-pane'),
-            flex: wide ? 1000 - billFlex : billFlex,
-            child: wide ? widget.products : widget.bill,
-          ),
-          SizedBox(
-            width: wide ? _dividerSize : null,
-            height: wide ? null : _dividerSize,
-            child: Semantics(
-              label: 'Bill size. Drag between 30 and 70 percent',
-              value: '${(billShare * 100).round()} percent',
-              increasedValue:
-                  '${((billShare + 0.05).clamp(_minShare, _maxShare) * 100).round()} percent',
-              decreasedValue:
-                  '${((billShare - 0.05).clamp(_minShare, _maxShare) * 100).round()} percent',
-              onIncrease: () {
-                _resize(wide, billShare + 0.05);
-                unawaited(_save());
-              },
-              onDecrease: () {
-                _resize(wide, billShare - 0.05);
-                unawaited(_save());
-              },
-              child: MouseRegion(
-                cursor: wide
-                    ? SystemMouseCursors.resizeLeftRight
-                    : SystemMouseCursors.resizeUpDown,
-                child: GestureDetector(
-                  key: const ValueKey('bill-resize-handle'),
-                  behavior: HitTestBehavior.opaque,
-                  onPanStart: (_) {
-                    _dragStart = billShare;
-                    _dragOffset = 0;
-                  },
-                  onPanUpdate: (details) {
-                    if (available <= 0) return;
-                    final delta = wide ? -details.delta.dx : details.delta.dy;
-                    _dragOffset += delta;
-                    _resize(wide, _dragStart + _dragOffset / available);
-                  },
-                  onPanEnd: (_) => unawaited(_save()),
-                  onPanCancel: () => unawaited(_save()),
-                  child: DecoratedBox(
-                    key: const ValueKey('bill-pane-separator'),
-                    decoration: BoxDecoration(
-                      color: Theme.of(context).colorScheme.surfaceContainerLow,
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withValues(alpha: 0.10),
-                          blurRadius: 3,
-                        ),
-                      ],
+  Widget _handle(double extent, {required bool top}) {
+    final wide = widget.wide;
+    final closed = _share == 0;
+    final colors = Theme.of(context).colorScheme;
+    final arrow = wide
+        ? (closed ? Icons.keyboard_arrow_left : Icons.keyboard_arrow_right)
+        : (closed ? Icons.keyboard_arrow_down : Icons.keyboard_arrow_up);
+    final percent = '${(_share * 100).round()}%';
+    return Semantics(
+      container: true,
+      button: true,
+      label: closed ? 'Show bill' : 'Collapse bill',
+      value: percent,
+      increasedValue: '${((_share + .05).clamp(.25, _maximum) * 100).round()}%',
+      decreasedValue:
+          '${_share <= .25 ? 0 : ((_share - .05).clamp(.25, _maximum) * 100).round()}%',
+      onIncrease: () => _set(_share + .05),
+      onDecrease: () => _set(_share <= .25 ? 0 : _share - .05),
+      child: MouseRegion(
+        cursor: wide
+            ? SystemMouseCursors.resizeLeftRight
+            : SystemMouseCursors.resizeUpDown,
+        child: GestureDetector(
+          dragStartBehavior: DragStartBehavior.down,
+          key: ValueKey(top ? 'bill-toggle' : 'bill-resize-handle'),
+          behavior: HitTestBehavior.opaque,
+          onTap: () => _set(closed ? .25 : 0),
+          onPanStart: (_) {
+            _start = _share;
+            _offset = 0;
+          },
+          onPanUpdate: (d) {
+            if (extent <= 0) return;
+            _offset += wide ? -d.delta.dx : d.delta.dy;
+            final raw = _start + _offset / extent;
+            _resize(_start == 0 ? raw : (raw < .125 ? 0 : raw));
+          },
+          onPanEnd: (_) => unawaited(_save()),
+          onPanCancel: () => _resize(_start),
+          child: Center(
+            child: top
+                ? Badge(
+                    isLabelVisible: closed && widget.count > 0,
+                    label: Text('${widget.count}'),
+                    child: CircleAvatar(
+                      backgroundColor: colors.primary,
+                      foregroundColor: colors.onPrimary,
+                      radius: 17,
+                      child: Icon(arrow, size: 28),
                     ),
-                    child: Center(
-                      child: Container(
-                        width: wide ? 2.5 : 26,
-                        height: wide ? 26 : 2.5,
-                        decoration: BoxDecoration(
-                          color: const Color(0xFF454545),
-                          borderRadius: BorderRadius.circular(2),
+                  )
+                : RotatedBox(
+                    quarterTurns: wide ? 3 : 0,
+                    child: DecoratedBox(
+                      key: const ValueKey('bill-pane-separator'),
+                      decoration: BoxDecoration(
+                        color: colors.secondaryContainer,
+                        borderRadius: BorderRadius.circular(20),
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 9,
+                          vertical: 2,
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(Icons.keyboard_arrow_up, size: 16),
+                            Text(
+                              percent,
+                              style: Theme.of(context).textTheme.labelSmall,
+                            ),
+                            const Icon(Icons.keyboard_arrow_down, size: 16),
+                          ],
                         ),
                       ),
                     ),
                   ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  // A keyboard or large text can leave less room than the fixed checkout
+  // controls need. Keep them reachable without changing the saved split.
+  Widget _scrollIfShort(Widget child, double minimum) => LayoutBuilder(
+    builder: (_, box) => box.maxHeight >= minimum
+        ? child
+        : SingleChildScrollView(
+            primary: false,
+            child: SizedBox(height: minimum, child: child),
+          ),
+  );
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, size) {
+      final wide = widget.wide;
+      final closed = _share == 0;
+      final extent = wide ? size.maxWidth : size.maxHeight - 46;
+      final flex = (_share * 1000).round();
+      final bill = _scrollIfShort(
+        widget.bill,
+        (wide ? 250 : 128) *
+            (MediaQuery.textScalerOf(context).scale(13) / 13).clamp(1.0, 2.5),
+      );
+      final products = _scrollIfShort(widget.products, 146);
+      return Column(
+        children: [
+          SizedBox(
+            height: 46,
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                const Positioned(
+                  left: 12,
+                  right: 12,
+                  child: Divider(height: 1),
                 ),
-              ),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 420),
+                  child: Row(
+                    children: [
+                      for (int i = 0; i < 5; i++)
+                        Expanded(
+                          child: i == 2
+                              ? _handle(extent, top: true)
+                              : Center(
+                                  child: Material(
+                                    shape: const CircleBorder(),
+                                    color: Theme.of(context)
+                                        .colorScheme
+                                        .surface,
+                                    child: widget.tools[i < 2 ? i : i - 1],
+                                  ),
+                                ),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
             ),
           ),
           Expanded(
-            key: ValueKey(wide ? 'bill-pane' : 'products-pane'),
-            flex: wide ? billFlex : 1000 - billFlex,
-            child: wide ? widget.bill : widget.products,
+            child: Flex(
+              key: const ValueKey('bill-workspace'),
+              direction: wide ? Axis.horizontal : Axis.vertical,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (!wide && !closed)
+                  Expanded(
+                    key: const ValueKey('bill-pane'),
+                    flex: flex,
+                    child: bill,
+                  ),
+                if (wide)
+                  Expanded(
+                    key: const ValueKey('products-pane'),
+                    flex: 1000 - flex,
+                    child: products,
+                  ),
+                if (!closed)
+                  SizedBox(
+                    width: wide ? 30 : null,
+                    height: wide ? null : 30,
+                    child: _handle(extent - 30, top: false),
+                  ),
+                if (wide && !closed)
+                  Expanded(
+                    key: const ValueKey('bill-pane'),
+                    flex: flex,
+                    child: bill,
+                  ),
+                if (!wide)
+                  Expanded(
+                    key: const ValueKey('products-pane'),
+                    flex: 1000 - flex,
+                    child: products,
+                  ),
+              ],
+            ),
           ),
         ],
       );
@@ -3793,9 +3917,30 @@ class _BillActionsBar extends StatelessWidget {
           data: barTheme,
           child: LayoutBuilder(
             builder: (context, constraints) {
-              // On Windows/wide screens, justify-expand buttons up to 680px,
-              // then cap width and center neatly when the bill pane gets wider.
-              if (wide && constraints.maxWidth >= 360) {
+              // A narrow side pane still needs all four checkout actions.
+              final width = constraints.maxWidth;
+              if (wide && width >= 154 && width < 480) {
+                return Padding(
+                  padding: const EdgeInsets.all(6),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      customerControl,
+                      const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: [
+                          for (final action in actionButtons)
+                            SizedBox(width: (width - 18) / 2, child: action),
+                        ],
+                      ),
+                    ],
+                  ),
+                );
+              }
+              if (wide && width >= 480) {
                 return Padding(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 10,
@@ -3834,7 +3979,10 @@ class _BillActionsBar extends StatelessWidget {
                       children: [
                         Padding(
                           padding: const EdgeInsets.symmetric(horizontal: 2.5),
-                          child: customerControl,
+                          child: SizedBox(
+                            width: MediaQuery.textScalerOf(context).scale(152),
+                            child: customerControl,
+                          ),
                         ),
                         for (final child in actionButtons)
                           Padding(

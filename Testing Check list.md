@@ -129,3 +129,7 @@ POS 165 and API 111 local tests PASS. Owner approved source promotion with DEV l
 ### 2026-12-20 08:15 IST | Tst_v02 112c273 | PASS automatic Android pull
 - Emulator 5554 posted BF0004 (BADAM MILK x1, INR 25 cash) at 08:10 while RMX3360 was awake with no POS process. Android job 93543 started headless at 08:15:05 and finished at 08:15:23 without retry or manual trigger.
 - Before opening POS, disconnected phone data and Wi-Fi. Offline Sales showed one bill BF0004 and INR 25. Restored both within 22 seconds. This covers normal process death, not Android Force stop or instant delivery.
+
+### 2026-12-20 | Tst_v02 | Billing and recovery | HOLD
+- POS 452/452 and API ecb0cd3 122/122 isolated tests passed. Bill origin, filters, phone 25?75%, tablet/Windows 25?50%, checkout, expired lease retry and explicit rejection covered. Hosting rollout pending.
+- Android and Windows debug built. Installed on three Android devices without clearing data. B49 Request sync at 09:17 IST returned Caught up with pending/review 0/0 on GT, Manager Emulator and Manager PC. Employee tablet startup ANR, then invalid session. HOLD for live conflict resolution, employee grant/revoke, second branch, stock/cash reconciliation, snapshots and physical print.

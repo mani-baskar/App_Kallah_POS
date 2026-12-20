@@ -13,11 +13,15 @@ class ActivationException implements Exception {
     this.message, {
     this.statusCode,
     this.requiresActivation = true,
+    this.retryDeviceCheck = false,
   });
 
   final String message;
   final int? statusCode;
   final bool requiresActivation;
+
+  // Access remains locked. Only retry a failed online check, never a revocation.
+  final bool retryDeviceCheck;
 
   @override
   String toString() => message;
@@ -609,6 +613,7 @@ class ActivationService {
     throw const ActivationException(
       'Internet இல்லை அல்லது offline lease காலாவதியாகிவிட்டது. '
       'Internet இணைத்து device status சரிபார்க்கவும்.',
+      retryDeviceCheck: true,
     );
   }
 

@@ -154,6 +154,7 @@ class _FilterSalesService extends _PricingSalesService {
     Set<int> itemIds = const {},
     Set<int> categoryIds = const {},
     Set<int> customerIds = const {},
+    bool historyOnly = false,
     Set<String> paymentModes = const {},
   }) async {
     requestedCustomers = customerIds;
@@ -329,12 +330,25 @@ void main() {
                 snapshot: SalesSnapshot(
                   policy: _allowAllSalesPolicy(),
                   products: const [],
-                  bills: service.testBills,
+                  deviceLetter: 'A',
+                  bills: [
+                    ...service.testBills,
+                    {...service.testBills.first, 'sale_id': 99, 'sale_no': 'POS-B0001-test'},
+                    {...service.testBills.first, 'sale_id': 100, 'sale_no': 'POS-A0100-test', 'posting_device_id': 2},
+                  ],
                 ),
               ),
             ),
           ),
         );
+        await tester.pumpAndSettle();
+        expect(find.text('BA0001'), findsOneWidget);
+        await tester.tap(find.text('Other Devices'));
+        await tester.pumpAndSettle();
+        expect(find.text('BB0001'), findsOneWidget);
+        expect(find.text('BA0100'), findsOneWidget);
+        expect(find.text('BA0001'), findsNothing);
+        await tester.tap(find.text('This Device'));
         await tester.pumpAndSettle();
         final action = find.byKey(const ValueKey('sales-history-filter-btn'));
         final before = tester.getRect(action);
