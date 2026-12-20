@@ -100,14 +100,7 @@ try {
         }
         if ($releaseEnvironment -eq 'prd') {
             if ($buildTarget -ne 'Phone') { throw 'PRD R2 requires the ARM64 Phone target.' }
-            foreach ($key in 'KEYSTORE_PATH','STORE_PASSWORD','KEY_ALIAS','KEY_PASSWORD') {
-                if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable("KALLAH_RELEASE_$key"))) {
-                    throw 'PRD requires the existing production signing credentials. Debug fallback blocked.'
-                }
-            }
-            if (-not (Test-Path -LiteralPath $env:KALLAH_RELEASE_KEYSTORE_PATH -PathType Leaf)) {
-                throw 'PRD signing keystore missing.'
-            }
+            Protect-KallahPrdApk -CheckOnly
         }
         $r2BucketRoot = "R:\$r2Bucket"
         if (-not $hasRclone) {
@@ -318,7 +311,9 @@ try {
     if ($buildTarget -eq 'PlayStore' -and $setCount -ne 4) {
         throw 'Google Play Store AAB requires all four KALLAH_RELEASE_* variables and the production release keystore.'
     }
-    if ($setCount -eq 0) {
+    if ($PublishToR2 -and $releaseEnvironment -eq 'prd') {
+        Write-Host 'PRD APK will be signed and verified with the registered Android key lineage after compilation.'
+    } elseif ($setCount -eq 0) {
         Write-Warning 'This local/test build will use the existing DEBUG signing fallback. It is not suitable for public production release.'
         Write-Warning 'An already-installed app upgrades only with the SAME signing certificate.'
     } else {
@@ -367,6 +362,11 @@ try {
 
     if ($PublishToR2) {
         if (-not $sdkRoot) { throw 'Android SDK is required to verify the APK package before publishing.' }
+        if ($releaseEnvironment -eq 'prd') {
+            $rotationSigner = Join-Path $sdkRoot 'build-tools\36.0.0\apksigner.bat'
+            if (!(Test-Path -LiteralPath $rotationSigner)) { throw 'Android SDK Build Tools 36.0.0 required.' }
+            $sourceArtifact = Protect-KallahPrdApk -SourceApk $sourceArtifact -Signer $rotationSigner
+        }
         $aapt = Get-ChildItem -Path (Join-Path $sdkRoot 'build-tools/*/aapt.exe') -File |
             Select-Object -First 1 -ExpandProperty FullName
         if (-not $aapt) { throw 'Android SDK build-tools aapt.exe is required to verify the APK package.' }

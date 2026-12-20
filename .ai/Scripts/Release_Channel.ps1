@@ -77,3 +77,47 @@ function Get-KallahLeaseDefine {
     }
     return "--dart-define=$define=$PublicKeyHex"
 }
+
+function Protect-KallahPrdApk {
+    param([string]$SourceApk, [string]$Signer, [switch]$CheckOnly)
+    $vault = Join-Path $env:USERPROFILE '.kallah-signing'
+    $old = Join-Path $vault 'previous.p12'
+    $new = Join-Path $vault 'production.p12'
+    $lineage = Join-Path $vault 'rotation.bin'
+    $legacyHash = 'cc9b086feb614a9046d1bddf3e86e956226cb919442730749f12450187c0fdf6'
+    $releaseHash = '2b07d08d1cc1479893ddccedbb9399b369627bd677db1eb21b067b00f9d4ec68'
+    foreach ($file in $old, $new, $lineage) {
+        if (!(Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing signing material: $file" }
+    }
+    $secret = Get-Content -LiteralPath (Join-Path $vault 'password.dpapi') | ConvertTo-SecureString
+    $previous = $env:KALLAH_SIGNING_SESSION
+    $java = $env:JAVA_HOME
+    try {
+        if (Test-Path 'C:\Program Files\Android\Android Studio\jbr\bin\java.exe') {
+            $env:JAVA_HOME = 'C:\Program Files\Android\Android Studio\jbr'
+        }
+        $env:KALLAH_SIGNING_SESSION = [System.Net.NetworkCredential]::new('', $secret).Password
+        foreach ($pair in @(@($old,$legacyHash), @($new,$releaseHash))) {
+            $cert = & "$env:JAVA_HOME\bin\keytool.exe" -list -v -keystore $pair[0] -storepass:env KALLAH_SIGNING_SESSION
+            if ($LASTEXITCODE -ne 0 -or !(($cert -join '' -replace ':','').ToLowerInvariant().Contains($pair[1]))) {
+                throw 'Signing certificate mismatch'
+            }
+        }
+        if ($CheckOnly) { return }
+        $target = Join-Path (Split-Path $SourceApk -Parent) 'app-rotated.apk'
+        & $Signer sign --out $target --rotation-min-sdk-version 33 --lineage $lineage --ks $old --ks-pass env:KALLAH_SIGNING_SESSION --next-signer --ks $new --ks-pass env:KALLAH_SIGNING_SESSION $SourceApk
+        if ($LASTEXITCODE -ne 0) { throw 'APK rotation failed' }
+        foreach ($sdk in 24,28,32,33,35,37) {
+            $expected = if ($sdk -lt 33) { $legacyHash } else { $releaseHash }
+            $report = & $Signer verify --min-sdk-version $sdk --max-sdk-version $sdk --print-certs $target
+            if ($LASTEXITCODE -ne 0 -or !($report -match "^Signer (#1|\(minSdkVersion=33, maxSdkVersion=2147483647\)) certificate SHA-256 digest: $expected$")) {
+                throw "Unexpected APK signer on API $sdk"
+            }
+        }
+        return $target
+    } finally {
+        $env:KALLAH_SIGNING_SESSION = $previous
+        $env:JAVA_HOME = $java
+        $secret.Dispose()
+    }
+}
