@@ -113,3 +113,6 @@ Tracker-ID: DOC-QA-V2-20261209-POS-DEV; base Dev_v01@9e4465c44c383f68cdf1376776b
 
 ### SR588-DEV-B25
 Dev_v02@673cc65952b460f4de645aa8fdb3a1a9fd66e644 -> Dev_v02 base 673cc65952b460f4de645aa8fdb3a1a9fd66e644, SELF:SR588-DEV-B25. Owner requested both channels. Retain SR588 on 58 mm, fit 48 mm head and trim bottom feed. Back up zeroed Windows preferences. Validate v02 release scripts and upload hashes. Local 1.4.9+25, Run-ID SR588-DEV-B25 HOLD. No API, schema or PRD changes. Roll back via reviewed revert.
+
+### SESSION-DEV-B27
+Dev_v02@3616dca64bd8318b9153baba3e5b6d690f8c40f1 -> Dev_v02 base 3616dca64bd8318b9153baba3e5b6d690f8c40f1, SELF:SESSION-DEV-B27. Serialize session renewal, reuse refresh operation after interrupted updates, verify newer sign-in after a late rejection. Reopen from Start after setup. Local 1.5.1+27, Run-ID SESSION-DEV-B27 HOLD. No API, schema or PRD changes. Roll back via reviewed revert.

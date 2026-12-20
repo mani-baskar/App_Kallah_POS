@@ -180,3 +180,8 @@ POS 9340e3a / API 2265510. API sync 76 PASS, POS session/recovery 15 PASS. Andro
 - Installed Windows Start shortcut and matched app.so. Installer SHA256 dd6e090a839ad0720592a63fb6561c85fcfc002b21894ddee9d34b2d912c9236.
 - 5554 + 5556 installed local debug-signed Combined APK and verified SHA256 51c26a1ca434a46d484d00290701183a2fa148b933db3ef6ef7765d6f441c3d6. Windows restart returned inactive session. Auth recovery needs live verification.
 - Previous R2 release 1.4.7+23 only. Final live FL-01..40, stock purchase/sale/refund, offline and another branch remain unverified on this pair.
+
+### Run-ID SESSION-DEV-B27 / 2026-12-20 / Dev_v02 1.5.1+27 / G6 HOLD
+- Flutter 463/463 on +26 with session fix. Final installer and text changes source only, TST-only testing requested.
+- No DEV activation retest after owner rotation. Previously revoked sign-in remains invalid.
+- Previous R2 release 1.4.7+23 only. Final live FL-01..40, stock purchase/sale/refund, offline and another branch remain unverified on this pair.

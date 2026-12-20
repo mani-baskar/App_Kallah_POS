@@ -630,7 +630,7 @@ class SystemSyncEngine {
 
       _updateProgress = 1.0;
       _updateStatus = isWindows
-          ? 'Applying update & restarting...'
+          ? 'Applying update. Reopen from Start after setup.'
           : 'Verifying & opening installer...';
       _emit(_inFlight);
 
@@ -1155,7 +1155,7 @@ class SystemNoticeBar extends StatelessWidget {
                               !kIsWeb &&
                                       defaultTargetPlatform ==
                                           TargetPlatform.windows
-                                  ? 'Update & Restart'
+                                  ? 'Install update'
                                   : 'Update',
                               style: const TextStyle(
                                 fontSize: 11,

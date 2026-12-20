@@ -225,7 +225,7 @@ class _SystemMaintenancePageState extends State<SystemMaintenancePage> {
   /// VS Code-style Windows in-place update:
   /// Downloads the single KALLAH POS Setup .exe, verifies SHA-256 via Windows
   /// certutil, closes encrypted SQLite cleanly, launches the silent installer
-  /// detached, and exits so KALLAH POS auto-reopens on the new version.
+  /// detached, and exits before the user reopens the installed version.
   Future<void> _installWindowsUpdate(SystemNotice notice) async {
     final url = _windowsDownloadUrl(notice);
     if (url == null) {
@@ -243,10 +243,10 @@ class _SystemMaintenancePageState extends State<SystemMaintenancePage> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: Text('Update & Restart (${notice.title})'),
+        title: Text('Install update (${notice.title})'),
         content: const Text(
           'KALLAH POS will download the verified Windows installer, close '
-          'briefly to apply the update, and automatically reopen.\n\n'
+          'to apply the update. Reopen it from the Windows Start menu when setup finishes.\n\n'
           'Your encrypted database and device activation will remain intact.',
         ),
         actions: [
@@ -257,7 +257,7 @@ class _SystemMaintenancePageState extends State<SystemMaintenancePage> {
           FilledButton.icon(
             onPressed: () => Navigator.of(ctx).pop(true),
             icon: const Icon(Icons.system_update_alt_rounded, size: 18),
-            label: const Text('Update & Restart'),
+            label: const Text('Install update'),
           ),
         ],
       ),
@@ -314,7 +314,7 @@ class _SystemMaintenancePageState extends State<SystemMaintenancePage> {
       }
 
       if (mounted) {
-        setState(() => _message = 'Applying update & restarting KALLAH POS...');
+        setState(() => _message = 'Applying update. Reopen KALLAH POS from Start after setup.');
       }
       await widget.database?.close();
       await Process.start(
@@ -600,7 +600,7 @@ class _SystemMaintenancePageState extends State<SystemMaintenancePage> {
                                               : widget.onInstallUpdate!(n)),
                               child: Text(
                                 Platform.isWindows
-                                    ? 'Update & Restart'
+                                    ? 'Install update'
                                     : 'Update',
                               ),
                             )

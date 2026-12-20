@@ -79,7 +79,8 @@ class ActivationService {
         path,
         query: query,
       );
-  Future<void> _sessionOperation = Future<void>.value();
+  // All services in the same isolate share one activation store.
+  static Future<void> _sessionOperation = Future<void>.value();
   HostedBranchDetails? _verifiedBranchDetails;
 
   // A status response contains the credentials it started with. Serialize all
@@ -403,13 +404,20 @@ class ActivationService {
     if (preferStoredSession) {
       try {
         final stored = await _secureStore.readActivation();
-        if (stored != null &&
-            AppEnvironment.sameRoute(stored, session) &&
-            stored.databaseKey == session.databaseKey) {
-          latest = stored;
+        if (stored == null ||
+            !AppEnvironment.sameRoute(stored, session) ||
+            stored.databaseKey != session.databaseKey) {
+          throw const ActivationException('Saved device identity changed.');
         }
+        latest = stored;
+      } on ActivationException {
+        rethrow;
       } catch (_) {
-        // Fall back to caller-provided session if secure storage read fails.
+        // Never rotate a possibly obsolete in-memory token over newer storage.
+        throw const ActivationException(
+          'Saved sign-in is unavailable. Retrying device verification.',
+          retryDeviceCheck: true,
+        );
       }
     }
     try {
@@ -542,6 +550,18 @@ class ActivationService {
         offlineLease: lease,
         offlineLeaseExpiresAt: leaseExpiry,
       );
+      if (preferStoredSession) {
+        final saved = await _secureStore.readActivation();
+        if (saved != null && (saved.refreshToken != current.refreshToken ||
+            saved.pendingRefreshRequestId != current.pendingRefreshRequestId)) {
+          // Another worker completed a refresh during the status request.
+          // Do not write the old credentials back over its result.
+          throw const ActivationException(
+            'Sign-in changed during verification. Retrying.',
+            retryDeviceCheck: true,
+          );
+        }
+      }
       await _secureStore.saveActivation(verified);
       AppEnvironment.showSession(verified);
       return verified;
@@ -617,6 +637,22 @@ class ActivationService {
     );
   }
 
+  // Hosting already supports replay of the exact same refresh operation.
+  // A rollback of the local pending write, or two workers reading the same
+  // token, must still choose the same id. Never reuse it for the next token.
+  Future<String> _rotationId(String token, String installation) async {
+    final mac = await Hmac.sha256().calculateMac(
+      utf8.encode('kallah-refresh-request-v1:$installation'),
+      secretKey: SecretKey(utf8.encode(token)),
+    );
+    final bytes = mac.bytes.take(16).toList();
+    bytes[6] = (bytes[6] & 15) | 0x80;
+    bytes[8] = (bytes[8] & 63) | 0x80;
+    final hex = bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+    return '${hex.substring(0, 8)}-${hex.substring(8, 12)}-'
+        '${hex.substring(12, 16)}-${hex.substring(16, 20)}-${hex.substring(20)}';
+  }
+
   Future<ActivationSession> _refreshAccessToken(
     ActivationSession session,
   ) async {
@@ -629,9 +665,9 @@ class ActivationService {
       );
     }
 
-    final requestId =
-        session.pendingRefreshRequestId ?? SecureDeviceStore.generateUuidV4();
     final installation = await _secureStore.getOrCreateInstallationInstanceId();
+    final requestId = session.pendingRefreshRequestId ??
+        await _rotationId(refreshToken, installation);
     if (session.pendingRefreshRequestId == null) {
       // Persist before sending: a timeout/process exit after server commit must
       // retry the same rotation, including across an app restart.
@@ -674,6 +710,45 @@ class ActivationService {
         'license_proof': await keyProof(session.licenseKey),
       }),
     ).timeout(const Duration(seconds: 15));
+    if (response.statusCode == 401) {
+      final saved = await _secureStore.readActivation();
+      if (saved != null &&
+          saved.refreshToken != null &&
+          saved.refreshToken != refreshToken &&
+          saved.accessToken != null &&
+          saved.accessToken != session.accessToken &&
+          saved.deviceUid == session.deviceUid &&
+          saved.tenantUid == session.tenantUid &&
+          saved.branchUid == session.branchUid &&
+          saved.userId == session.userId &&
+          saved.deviceKey == session.deviceKey &&
+          saved.licenseKey == session.licenseKey &&
+          saved.databaseKey == session.databaseKey &&
+          AppEnvironment.sameRoute(saved, session)) {
+        // A late 401 is not proof of access. Check the newer login online.
+        try {
+          final status = _responseData(
+            await _getDeviceStatus(saved),
+            'Device status',
+          );
+          _requireBoundEnvironment(saved, status);
+          if (status['activated'] == true &&
+              _readId(status, const ['device_id']) == saved.deviceUid &&
+              _readId(status, const ['tenant_id', 'tenant_uid']) == saved.tenantUid &&
+              _readId(status, const ['branch_id', 'branch_uid']) == saved.branchUid &&
+              _readPositiveInt(_currentUser(status)['user_id']) == saved.userId) {
+            return saved;
+          }
+        } catch (error) {
+          if (error is ActivationException && error.requiresActivation) rethrow;
+          // Once explicitly rejected, do not fall back to the old offline lease.
+          throw const ActivationException(
+            'Connect to verify the updated sign-in.',
+            retryDeviceCheck: true,
+          );
+        }
+      }
+    }
     final data = _responseData(response, 'Session refresh');
     final responseDeviceId = _readId(data, const ['device_id']);
     final accessToken = _readString(data, const [

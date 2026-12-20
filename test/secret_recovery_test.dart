@@ -223,6 +223,107 @@ void main() {
     },
   );
 
+  test('Update rolls back the pending write after hosting rotated once', () async {
+    final original = _liveSession();
+    final store = _SavedDeviceStore()..saved = original;
+    final ids = <String>[];
+    final client = MockClient((request) async {
+      if (request.url.path.endsWith('/status')) return _activeStatus();
+      final body = jsonDecode(request.body) as Map;
+      final id = body['refresh_request_id'] as String;
+      ids.add(id);
+      if (ids.length == 1) throw TimeoutException('reply lost');
+      if (ids.length == 2 && ids.first != id) {
+        return http.Response('{"error":{"code":"INVALID_SESSION"}}', 401);
+      }
+      return http.Response(jsonEncode({'data': {
+        'device_id': 501, 'refresh_protocol': 2, 'refresh_request_id': id,
+        'access_token': 'access-${ids.length}', 'expires_in': 900,
+        'refresh_token': 'next-${ids.length}',
+      }}), 200);
+    });
+    final before = ActivationService(secureStore: store, client: client);
+    await expectLater(before.sessionForSync(), throwsA(isA<TimeoutException>()));
+    store.saved = original;
+    final after = ActivationService(secureStore: store, client: client);
+    addTearDown(after.dispose);
+    final resumed = await after.validateDeviceSession(original);
+    expect(ids.length, 2);
+    expect(ids.first, ids.last);
+    expect(resumed.refreshToken, 'next-2');
+    expect(resumed.pendingRefreshRequestId, isNull);
+    await after.refreshSessionAfterRejection(resumed);
+    expect(ids.last, isNot(ids.first));
+  });
+
+  test('Cold start verifies a newer same-device login after late 401', () async {
+    final old = _liveSession();
+    final store = _SavedDeviceStore()..saved = old;
+    final service = ActivationService(secureStore: store, client: MockClient((r) async {
+      if (r.url.path.endsWith('/status')) {
+        expect(r.headers['Authorization'], 'Bearer current');
+        return _activeStatus();
+      }
+      store.saved = old.copyWith(
+        accessToken: 'current', refreshToken: 'current-refresh',
+        accessTokenExpiresAt: DateTime.now().toUtc().add(const Duration(minutes: 15)),
+      );
+      return http.Response('{"error":{"code":"INVALID_SESSION"}}', 401);
+    }));
+    addTearDown(service.dispose);
+    expect((await service.validateDeviceSession(old)).refreshToken, 'current-refresh');
+  });
+
+  test('Late 401 must not substitute a different branch or revive revoked access', () async {
+    for (final foreign in [true, false]) {
+      final old = _liveSession();
+      final store = _SavedDeviceStore()..saved = old;
+      final service = ActivationService(secureStore: store, client: MockClient((r) async {
+        if (r.url.path.endsWith('/status')) {
+          expect(foreign, isFalse);
+        } else {
+          store.saved = old.copyWith(branchUid: foreign ? 'other' : old.branchUid,
+              accessToken: 'another', refreshToken: 'another-refresh');
+        }
+        return http.Response('{"error":{"code":"INVALID_SESSION"}}', 401);
+      }));
+      addTearDown(service.dispose);
+      await expectLater(service.validateDeviceSession(old), throwsA(isA<ActivationException>()));
+      expect(store.saved!.refreshToken, 'another-refresh');
+    }
+  });
+
+  test('A late status response cannot overwrite a rotated refresh token', () async {
+    final old = _liveSession().copyWith(
+      accessTokenExpiresAt: DateTime.now().toUtc().add(const Duration(minutes: 15)),
+    );
+    final store = _SavedDeviceStore()..saved = old;
+    final service = ActivationService(secureStore: store, client: MockClient((r) async {
+      store.saved = old.copyWith(refreshToken: 'newer');
+      return _activeStatus();
+    }));
+    addTearDown(service.dispose);
+    await expectLater(service.validateDeviceSession(old), throwsA(
+      isA<ActivationException>().having((e) => e.retryDeviceCheck, 'retry', true),
+    ));
+    expect(store.saved!.refreshToken, 'newer');
+  });
+
+  test('A rejected login stays locked if checking the newer login times out', () async {
+    final old = _liveSession();
+    final store = _SavedDeviceStore()..saved = old;
+    final service = ActivationService(secureStore: store, client: MockClient((r) async {
+      if (r.url.path.endsWith('/status')) throw TimeoutException('offline');
+      store.saved = old.copyWith(accessToken: 'current', refreshToken: 'newer');
+      return http.Response('{"error":{"code":"INVALID_SESSION"}}', 401);
+    }));
+    addTearDown(service.dispose);
+    await expectLater(service.validateDeviceSession(old), throwsA(
+      isA<ActivationException>().having((e) => e.retryDeviceCheck, 'retry', true),
+    ));
+    expect(store.saved!.refreshToken, 'newer');
+  });
+
   test('Concurrent sync readers share one token rotation', () async {
     final store = _SavedDeviceStore()..saved = _liveSession();
     var rotations = 0;
