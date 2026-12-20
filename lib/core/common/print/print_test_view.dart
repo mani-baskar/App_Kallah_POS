@@ -304,10 +304,28 @@ class _PrintTestViewState extends State<PrintTestView> {
           final usable = printers.where((p) =>
               p.isAvailable && p.category != PrinterCategory.virtualPdf);
           if (usable.isNotEmpty) {
-            _preset = usable.first.category == PrinterCategory.thermal
-                ? PrinterLayout.thermal80 : PrinterLayout.a4Color;
+            _preset = PrinterLayout.forQueue(usable.first);
           } else if (usbPrinters.isNotEmpty || btPrinters.isNotEmpty) {
             _preset = PrinterLayout.thermal80;
+          }
+        }
+        // Older builds saved SR588 as A4. Keep the same physical endpoint
+        // when presenting its corrected layout, even before the next save.
+        final stored = _defaults[_preset];
+        if (_firstRefresh && stored?.transport == PrinterTransport.systemQueue) {
+          for (final p in printers) {
+            if (p.url == stored!.endpoint && p.isAvailable &&
+                p.category == PrinterCategory.thermal &&
+                PrintEngine.knownRoll(p.printer) == PrintPaperPreset.thermal58 &&
+                !_preset.matches(p)) {
+              _preset = PrinterLayout.thermal58;
+              _selected = PrinterProfile.queue(_preset, p);
+              _firstRefresh = false;
+              _autoCut = stored.autoCut;
+              _updateNetworkFields();
+              _loadingPrinters = false;
+              return;
+            }
           }
         }
         _firstRefresh = false;
@@ -439,9 +457,12 @@ class _PrintTestViewState extends State<PrintTestView> {
   });
 
   void _chooseLayout(PrinterLayout layout) {
+    final current = _selectedPrinter;
     setState(() {
       _preset = layout;
-      _selected = _resolve();
+      _selected = current != null && current.isAvailable && layout.matches(current)
+          ? PrinterProfile.queue(layout, current)
+          : _resolve();
       _autoCut = _selected.autoCut;
       _updateNetworkFields();
       _statusMessage = null;
@@ -463,8 +484,7 @@ class _PrintTestViewState extends State<PrintTestView> {
     }
     setState(() {
       if (!_preset.matches(printer)) {
-        _preset = printer.category == PrinterCategory.thermal
-            ? PrinterLayout.thermal80 : PrinterLayout.a4Color;
+        _preset = PrinterLayout.forQueue(printer);
       }
       _selected = PrinterProfile.queue(_preset, printer);
       _updateNetworkFields();

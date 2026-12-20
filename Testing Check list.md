@@ -174,3 +174,9 @@ POS 9340e3a / API 2265510. API sync 76 PASS, POS session/recovery 15 PASS. Andro
 - All four retained activation and showed 10 bills / INR 453 today. B49 confirmed 40 distinct posted IDs / INR 3578. Windows cash sales INR 2813, four customer dues INR 520. Expenses, orders and inventory overviews opened. Stock ledger empty.
 - Admin Analyse on TST completed for GT, Windows, tablet and phone emulator in 10/31/52/81 seconds. Each returned pending 0 and review 0. At 14:10:24 Admin reported 0 differences for these four (bill details and other entity revisions). Owner Primary Mobile and kalai manager Device did not respond, so branch coverage is partial.
 - G6 open. Repeat the full live FL-01..40 matrix on the exact final pair. Earlier offline, collision, background and old-client tests are prior evidence. Stock-tracked purchase through sale and refund, non-sales workflows and cross-branch isolation lack final live evidence. Employee permissions tested automatically only as agreed. Owner handles physical print. No PRD or R2 publication.
+
+### Run-ID SR588-DEV-B25 / 2026-12-20 / Dev_v02 1.4.9+25 / G6 HOLD
+- PASS Flutter 458/458, changed Dart analysis, Android + Windows BAT --check. Covers SR588 selection, amount edge, 0/5/12 feed and zeroed preference backup.
+- Installed Windows Start shortcut and matched app.so. Installer SHA256 dd6e090a839ad0720592a63fb6561c85fcfc002b21894ddee9d34b2d912c9236.
+- 5554 + 5556 installed local debug-signed Combined APK and verified SHA256 51c26a1ca434a46d484d00290701183a2fa148b933db3ef6ef7765d6f441c3d6. Windows restart returned inactive session. Auth recovery needs live verification.
+- Previous R2 release 1.4.7+23 only. Final live FL-01..40, stock purchase/sale/refund, offline and another branch remain unverified on this pair.

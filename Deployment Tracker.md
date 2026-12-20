@@ -110,3 +110,6 @@ The stale generated CMake install prefix was reset without changing source/depen
 ### 2026-12-09 - Short checklist and reusable test plan
 
 Tracker-ID: DOC-QA-V2-20261209-POS-DEV; base Dev_v01@9e4465c44c383f68cdf1376776b0646c091c712a; SELF:DOC-QA-V2-20261209-POS-DEV. Owner authorized documentation/data updates in all three POS checkouts. Added exact-candidate DEV/TST/PRD/R2 policy, short main checklist, preserved prior catalogue/history, first-level 40-case definitions and runner/device/offline design. Verified documentation only; runner, script enforcement, live tests and deployment NOT_IMPLEMENTED/NOT_STARTED as applicable.
+
+### SR588-DEV-B25
+Dev_v02@673cc65952b460f4de645aa8fdb3a1a9fd66e644 -> Dev_v02 base 673cc65952b460f4de645aa8fdb3a1a9fd66e644, SELF:SR588-DEV-B25. Owner requested both channels. Retain SR588 on 58 mm, fit 48 mm head and trim bottom feed. Back up zeroed Windows preferences. Validate v02 release scripts and upload hashes. Local 1.4.9+25, Run-ID SR588-DEV-B25 HOLD. No API, schema or PRD changes. Roll back via reviewed revert.

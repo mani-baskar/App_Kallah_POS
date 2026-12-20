@@ -26,6 +26,13 @@ import 'core/config/app_environment.dart';
 // Windows-ல் Flutter window இயல்பாகவே திறக்கும்; native fullscreen தனியாக தேவை.
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  if (!kIsWeb && Platform.isWindows) {
+    try {
+      await preserveZeroedPreferences(await getApplicationSupportDirectory());
+    } on FileSystemException {
+      debugPrint('Windows preferences could not be checked.');
+    }
+  }
   await _initializeEnvironment();
   if (!kIsWeb && Platform.isAndroid) {
     // Do not race a cold background job refreshing the same saved session.
@@ -33,6 +40,20 @@ Future<void> main() async {
     await SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
   }
   runApp(const KallahApp());
+}
+
+// A power interruption can leave the Windows preferences file filled with NULs.
+// Preserve the original before the plugin reads it. Never reset partial JSON.
+Future<void> preserveZeroedPreferences(Directory support) async {
+  final file = File(path.join(support.path, 'shared_preferences.json'));
+  if (await FileSystemEntity.type(file.path, followLinks: false) !=
+      FileSystemEntityType.file) {
+    return;
+  }
+  final bytes = await file.readAsBytes();
+  if (bytes.isEmpty || bytes.any((byte) => byte != 0)) return;
+  final backup = '${file.path}.zeroed-${DateTime.now().microsecondsSinceEpoch}.bak';
+  if (!await File(backup).exists()) await file.rename(backup);
 }
 
 Future<void> _initializeEnvironment() async {
@@ -91,7 +112,7 @@ Future<void> kallahPendingBillsMain() async {
       );
       controller = ControllingEngine(database: database, initialSession: session,
         sessionProvider: activation.sessionForSync, provider: provider,
-        onState: (_, __) {}, onCatalogChanged: () async {}, onSessionRejected: () {},
+        onState: (_, _) {}, onCatalogChanged: () async {}, onSessionRejected: () {},
         androidBackgroundJobs: false,
         infrastructureTransport: transport,
         commandChannel: commandChannel,

@@ -8,6 +8,7 @@ param(
     [ValidateSet('', 'Phone', 'Emulator', 'Combined', 'PlayStore')]
     [string]$Target = '',
     [switch]$PublishToR2,
+    [switch]$CheckOnly,
     [ValidateSet('prd', 'dev', 'tst')]
     [string]$Environment,
     [switch]$NoAutoBump,
@@ -19,6 +20,7 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+if ($CheckOnly -and (-not $PublishToR2 -or $NoAutoBump)) { throw 'Use -CheckOnly with -PublishToR2 and automatic versioning.' }
 $repoRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
 $previousLocation = (Get-Location).Path
 $pubspecPath = Join-Path $repoRoot 'pubspec.yaml'
@@ -93,19 +95,28 @@ try {
         if ($buildTarget -notin @('Phone', 'Combined')) {
             throw '-PublishToR2 is supported only with Phone (ARM64) or Combined (ARM64 + x86_64) APK builds.'
         }
-        if ($buildTarget -eq 'Phone' -and $releaseEnvironment -in @('dev', 'tst')) {
-            Write-Warning "Publishing an ARM64-only (-Target Phone) APK to $releaseEnvironment R2 will crash x86_64 emulators on in-app update. Use Combined (default) for DEV/TST."
+        if ($releaseEnvironment -in @('dev', 'tst') -and $buildTarget -ne 'Combined') {
+            throw "Use Combined for $releaseEnvironment R2 to support phones and x86_64 emulators."
+        }
+        if ($releaseEnvironment -eq 'prd') {
+            if ($buildTarget -ne 'Phone') { throw 'PRD R2 requires the ARM64 Phone target.' }
+            foreach ($key in 'KEYSTORE_PATH','STORE_PASSWORD','KEY_ALIAS','KEY_PASSWORD') {
+                if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable("KALLAH_RELEASE_$key"))) {
+                    throw 'PRD requires the existing production signing credentials. Debug fallback blocked.'
+                }
+            }
+            if (-not (Test-Path -LiteralPath $env:KALLAH_RELEASE_KEYSTORE_PATH -PathType Leaf)) {
+                throw 'PRD signing keystore missing.'
+            }
         }
         $r2BucketRoot = "R:\$r2Bucket"
         if (-not $hasRclone) {
             if (-not (Test-Path -LiteralPath $r2BucketRoot -PathType Container)) {
                 throw "R2 bucket folder not found: $r2BucketRoot. Mount KALLAH R2 (R:) first and retry."
             }
-            if (-not (Test-Path -LiteralPath $R2AndroidDir -PathType Container)) {
+            if (-not $CheckOnly -and -not (Test-Path -LiteralPath $R2AndroidDir -PathType Container)) {
                 New-Item -ItemType Directory -Path $R2AndroidDir -Force | Out-Null
             }
-        } elseif ((Test-Path -LiteralPath $r2BucketRoot -PathType Container) -and -not (Test-Path -LiteralPath $R2AndroidDir -PathType Container)) {
-            New-Item -ItemType Directory -Path $R2AndroidDir -Force | Out-Null
         }
     }
 
@@ -154,10 +165,10 @@ try {
         $r2VerKey = -1
         $r2Build = 0
         $r2Display = $null
-        $r2ManifestFile = Join-Path $R2AndroidDir 'latest.json'
+        $r2ManifestFile = [IO.Path]::Combine($R2AndroidDir, 'latest.json')
         $remoteManifest = $null
         if ($hasRclone) {
-            $rcloneOut = & $rcloneExe cat "$r2Remote/latest.json" --s3-no-check-bucket 2>$null
+            $rcloneOut = & $rcloneExe cat "$r2Remote/latest.json" --s3-no-check-bucket --timeout 30s --retries 2
             if ($LASTEXITCODE -eq 0 -and $rcloneOut) {
                 $remoteManifest = ($rcloneOut -join [Environment]::NewLine)
             } elseif ($LASTEXITCODE -notin @(0, 3, 4)) {
@@ -169,6 +180,12 @@ try {
         if ($remoteManifest) {
             try {
                 $r2Json = ($remoteManifest -join [Environment]::NewLine) | ConvertFrom-Json
+                if ($r2Json.PSObject.Properties['environment']) {
+                    if ($r2Json.environment -cne $releaseEnvironment) { throw 'Incorrect release environment.' }
+                } elseif ($releaseEnvironment -ne 'prd') { throw 'Missing release environment.' }
+                if ("$($r2Json.version)" -notmatch '^\d+\.\d+(\.\d+)?$' -or [int]$r2Json.version_code -lt 1) {
+                    throw 'Invalid version metadata.'
+                }
                 if ($null -ne $r2Json.version -and "$($r2Json.version)" -match '^(\d+)\.(\d+)(?:\.(\d+))?') {
                     $r2Patch = if ($Matches[3]) { [int]$Matches[3] } else { 0 }
                     $r2VerKey = ([int]$Matches[1] * 100) + ([int]$Matches[2] * 10) + $r2Patch
@@ -178,7 +195,7 @@ try {
                     $r2Build = [int]$r2Json.version_code
                 }
             } catch {
-                Write-Warning "Could not parse existing R2 latest.json ($r2ManifestFile); falling back to pubspec.yaml version."
+                throw "Invalid $releaseEnvironment android latest.json. $($_.Exception.Message)"
             }
         }
 
@@ -193,6 +210,10 @@ try {
 
         $versionName = "$nextMajor.$nextMinor.$nextPatch"
         $buildNumber = $baseBuild + 1
+        if ($CheckOnly) {
+            Write-Host "CHECK ONLY $($channel.Branch) $r2Remote $buildTarget next $versionName+$buildNumber (no build or upload)"
+            return
+        }
         $updatedPubspec = [regex]::Replace(
             $pubspec,
             '(?m)^(\s*version:\s*)\d+\.\d+\.\d+\+[1-9]\d*(\r?\n?)$',
@@ -292,7 +313,7 @@ try {
         throw 'Incomplete KALLAH_RELEASE_* signing configuration. Provide all four variables or none.'
     }
     if ($buildTarget -eq 'PlayStore' -and $releaseEnvironment -ne 'prd') {
-        throw 'Google Play release must be built from Prd_v01.'
+        throw 'Google Play release must be built from Prd_v02.'
     }
     if ($buildTarget -eq 'PlayStore' -and $setCount -ne 4) {
         throw 'Google Play Store AAB requires all four KALLAH_RELEASE_* variables and the production release keystore.'
@@ -354,6 +375,19 @@ try {
         if ($LASTEXITCODE -ne 0 -or -not ($badging -match $packageLine)) {
             throw "Built APK does not identify as $($channel.AndroidPackage)."
         }
+        if (-not ($badging -match ("^package: .*versionCode='$buildNumber' versionName='" + [regex]::Escape($versionName) + "'"))) {
+            throw 'APK version does not match the update manifest.'
+        }
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        $archive = [IO.Compression.ZipFile]::OpenRead($sourceArtifact)
+        try {
+            $abis = if ($buildTarget -eq 'Combined') { 'arm64-v8a','x86_64' } else { 'arm64-v8a' }
+            foreach ($abi in $abis) {
+                foreach ($lib in 'libapp.so','libflutter.so') {
+                    if (-not $archive.GetEntry("lib/$abi/$lib")) { throw "APK missing $abi/$lib." }
+                }
+            }
+        } finally { $archive.Dispose() }
     }
     if ((Get-Item -LiteralPath $sourceArtifact).Length -le 0) {
         throw 'Build artifact is empty.'
@@ -456,22 +490,19 @@ try {
             $r2ManifestRemoteDest = "$r2Remote/latest.json"
 
             Write-Host "  1/2 Uploading APK -> $r2ApkRemoteDest" -ForegroundColor Yellow
-            & $rcloneExe copyto $readyArtifact $r2ApkRemoteDest --s3-no-check-bucket --stats-one-line -P
+            & $rcloneExe copyto $readyArtifact $r2ApkRemoteDest --immutable --s3-upload-cutoff 16M --s3-chunk-size 8M --s3-upload-concurrency 2 --s3-no-check-bucket --stats-one-line -P
             if ($LASTEXITCODE -ne 0) {
                 throw "APK upload failed for $r2ApkRemoteDest (rclone exit $LASTEXITCODE)."
             }
-            $expectedBytes = (Get-Item -LiteralPath $readyArtifact).Length
-            $remoteSizeRaw = (& $rcloneExe lsf $r2ApkRemoteDest --format 's' --s3-no-check-bucket | Out-String).Trim()
-            if ($LASTEXITCODE -ne 0 -or $remoteSizeRaw -ne "$expectedBytes") {
-                throw "R2 size verification failed for $r2ApkRemoteDest (expected $expectedBytes bytes, got '$remoteSizeRaw'). Aborting latest.json update."
-            }
+            Assert-KallahRemoteHash $rcloneExe $r2ApkRemoteDest $readyHash
 
             Write-Host "  2/2 Uploading manifest -> $r2ManifestRemoteDest" -ForegroundColor Yellow
-            & $rcloneExe copyto $manifestPath $r2ManifestRemoteDest --s3-no-check-bucket
+            & $rcloneExe copyto $manifestPath $r2ManifestRemoteDest --ignore-times --s3-no-check-bucket
             if ($LASTEXITCODE -ne 0) {
                 throw "Manifest upload failed for $r2ManifestRemoteDest (rclone exit $LASTEXITCODE)."
             }
             $publishSucceeded = $true
+            Assert-KallahRemoteHash $rcloneExe $r2ManifestRemoteDest (Get-FileHash -LiteralPath $manifestPath -Algorithm SHA256).Hash
 
             Write-Host ''
             Write-Host "PUBLISHED TO R2 BUCKET ($($releaseEnvironment.ToUpperInvariant()) - ANDROID)" -ForegroundColor Green
