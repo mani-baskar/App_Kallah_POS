@@ -116,8 +116,11 @@ class _BillInventoryTransport extends BackendTransport {
     if (local is Map) {
       final ids = local['posted_uids'] as List;
       sizes.add(ids.length);
-      return {...reply, 'status':'inventory', 'missing_uids':ids.where((id) =>
-        ['broken', 'bb0517'].contains(id) && !inserted.contains(id)).toList()};
+      expect((local['bill_hints'] as Map).keys, orderedEquals(ids));
+      return {...reply, 'status':'inventory',
+        'review_uids':ids.where((id) => id == 'posted-1').toList(),
+        'missing_uids':ids.where((id) =>
+          ['broken', 'posted-1', 'bb0517'].contains(id) && !inserted.contains(id)).toList()};
     }
     if (reply['repair'] == 'preview_missing') {
       return {...reply,'hosting':null,'repair_token':'preview'};
@@ -817,7 +820,8 @@ void main() {
     await scan();
     expect(transport.sizes,[200,1,200,1]);
     expect(transport.inserted,['bb0517']);
-    expect(engine.reconciliationReviews,1);
+    expect(engine.reconciliationReviews,2);
+    expect(engine.previousSeriesReviews,1);
     expect((await db.query('syn_replica_identity',where:"entity_uid='bb0517'")).length,1);
     transport.wrongScope=true;
     await expectLater(scan(),throwsFormatException);
