@@ -1,5 +1,7 @@
+import 'dart:async' show TimeoutException;
 import 'dart:convert';
 import 'dart:developer' as developer;
+import 'dart:io' show HttpException, SocketException, TlsException;
 
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_common/sqlite_api.dart';
