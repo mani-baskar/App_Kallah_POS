@@ -100,8 +100,39 @@ Future<AppDatabase> _createDatabase(Directory folder, {int? userId}) async {
   return db;
 }
 
+class _BillInventoryTransport extends BackendTransport {
+  final inserted = <String>[];
+  final sizes = <int>[];
+  bool wrongScope = false;
+
+  @override
+  Future<Map<String, Object?>> exchange(ActivationSession session, String method, String path,
+      {Map<String,String>? query, Map<String,Object?>? payload, InstallationProof? proof,
+      SnapshotBackup? backup, int maxBytes = 16384}) async {
+    final reply = Map<String,Object?>.of(payload!);
+    if (wrongScope) reply['branch_uid'] = 'wrong';
+    final uid = reply['aggregate_uid'] as String;
+    final local = reply['local'];
+    if (local is Map) {
+      final ids = local['posted_uids'] as List;
+      sizes.add(ids.length);
+      return {...reply, 'status':'inventory', 'missing_uids':ids.where((id) =>
+        ['broken', 'bb0517'].contains(id) && !inserted.contains(id)).toList()};
+    }
+    if (reply['repair'] == 'preview_missing') {
+      return {...reply,'hosting':null,'repair_token':'preview'};
+    }
+    if (reply['repair'] == 'insert_missing' && reply['repair_token'] == 'preview') {
+      inserted.add(uid);
+      return {...reply,'status':'repaired','revision':1};
+    }
+    return {...reply,'status':'match','revision':1};
+  }
+}
+
 class _RecordRecheckReplica extends HttpBusinessReplica {
-  _RecordRecheckReplica(BackendTransport transport)
+  final bool inventory;
+  _RecordRecheckReplica(BackendTransport transport, {this.inventory = false})
     : super(
         transport: transport, proof: (_, __, ___) async => {},
         installation: 'installation', epoch: 'epoch-1', filterVersion: 1,
@@ -123,6 +154,7 @@ class _RecordRecheckReplica extends HttpBusinessReplica {
   Future<Map<String, Object?>> verifyRecord(
     ActivationSession session, String domain, String uid, Object local,
   ) async {
+    if (inventory) return super.verifyRecord(session,domain,uid,local);
     comparisons++;
     return replayed.isEmpty ? {'status': 'missing', 'revision': 0} : {'status': 'match'};
   }
@@ -748,6 +780,47 @@ void main() {
           .map((row) => row['state']),
       ['PENDING', 'APPLIED', 'APPLIED'],
     );
+  });
+
+  test('Refresh All finds historical missing sales across pages and isolates failures', () async {
+    final folder = Directory.systemTemp.createTempSync('kallah_inventory_');
+    final database = await _createDatabase(folder);
+    SharedPreferences.setMockInitialValues({});
+    final transport = _BillInventoryTransport();
+    addTearDown(() async {
+      transport.close();
+      await database.close();
+      folder.deleteSync(recursive: true);
+    });
+    final db = await database.open();
+    final branch = (await db.query('org_branches')).single['branch_id'];
+    await db.transaction((txn) async {
+      for (final uid in ['broken',for(var i=0;i<199;i++) 'posted-$i','bb0517','draft']) {
+        await txn.insert('pos_sales', {
+          'branch_id':branch,'sale_uid':uid,'sale_no':uid,'status':uid=='draft'?'DRAFT':'POSTED',
+          'created_at_ms':1,'posted_at_ms':uid=='draft'?null:1,'sync_status':'SYNCED',
+        });
+      }
+      await txn.update('syn_queue',{'status':'SYNCED'},where:"direction='PUSH'");
+    });
+    final engine = BusinessTransactionEngine(database, () async => ActivationSession(
+      username:'fixture',licenseKey:'fixture',deviceKey:'fixture',databaseKey:'fixture',
+      tenantUid:'test-tenant',branchUid:'test-branch',deviceUid:'42',accessToken:'fixture',
+      expiresAt:DateTime.now().add(const Duration(days:1))),
+      replica:_RecordRecheckReplica(transport, inventory:true));
+    Future<void> scan() => engine.recoverMissingSales(active:()=>true,enabledDomains:{'sales_document'},
+      capture:(_,uid) async {
+        if (uid=='broken') throw const FormatException();
+        return [{'table':'pos_sales','uid_val':uid,'row':{'status':'POSTED'}}];
+      });
+    await scan();
+    await scan();
+    expect(transport.sizes,[200,1,200,1]);
+    expect(transport.inserted,['bb0517']);
+    expect(engine.reconciliationReviews,1);
+    expect((await db.query('syn_replica_identity',where:"entity_uid='bb0517'")).length,1);
+    transport.wrongScope=true;
+    await expectLater(scan(),throwsFormatException);
   });
 
   test('APPLIED graph receipts clear only unchanged owned bill rows', () async {
