@@ -1545,45 +1545,27 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
       // plus per-category counter slips for items with Auto-Print Slip ON.
       BillPrintOutcome? printOutcome;
       BillCategorySlipOutcome? slipOutcome;
+      // SQLite IDs can coincide on different devices. Show the persisted
+      // device-tagged number used by Bill History and the receipt.
+      Map<String, Object?>? header;
+      try {
+        header = await widget.service.billHeader(saleId);
+      } catch (_) {
+        // The write already succeeded. Never prompt the cashier to save again.
+      }
+      final billCode = SalesService.shortBillCode(header ?? {
+        'sale_id': saleId,
+        'status': post ? 'POSTED' : 'DRAFT',
+      });
       if (post) {
-        var billCode = SalesService.shortBillCode({
-          'sale_id': saleId,
-          'status': 'POSTED',
-        });
-        var savedTimestampMs = DateTime.now().millisecondsSinceEpoch;
-        var savedSubPaise = subtotalPaise;
-        var savedDiscPaise = discountPaise;
-        var savedTaxPaise = 0;
-        var savedTotalPaise = total;
-        try {
-          final db = await widget.service.database.open();
-          final rows = await db.query(
-            'pos_sales',
-            columns: [
-              'sale_id',
-              'sale_no',
-              'status',
-              'sub_total_paise',
-              'discount_paise',
-              'tax_paise',
-              'total_paise',
-              'posted_at_ms',
-            ],
-            where: 'sale_id=?',
-            whereArgs: [saleId],
-            limit: 1,
-          );
-          if (rows.isNotEmpty) {
-            final row = rows.single;
-            billCode = SalesService.shortBillCode(row);
-            savedSubPaise = SalesService.integer(row['sub_total_paise']);
-            savedDiscPaise = SalesService.integer(row['discount_paise']);
-            savedTaxPaise = SalesService.integer(row['tax_paise']);
-            savedTotalPaise = SalesService.integer(row['total_paise']);
-            final postedMs = SalesService.integer(row['posted_at_ms']);
-            if (postedMs > 0) savedTimestampMs = postedMs;
-          }
-        } catch (_) {}
+        final savedTimestamp = SalesService.integer(header?['posted_at_ms']);
+        final savedTimestampMs = savedTimestamp > 0
+            ? savedTimestamp
+            : DateTime.now().millisecondsSinceEpoch;
+        final savedSubPaise = SalesService.integer(header?['sub_total_paise'] ?? subtotalPaise);
+        final savedDiscPaise = SalesService.integer(header?['discount_paise'] ?? discountPaise);
+        final savedTaxPaise = SalesService.integer(header?['tax_paise']);
+        final savedTotalPaise = SalesService.integer(header?['total_paise'] ?? total);
 
         final savedLines = await widget.service.billLines(saleId);
         final slipItems = <BillSlipItem>[];
@@ -1694,12 +1676,12 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
           (effectiveCustomerName ?? _customers[effectiveCustomerId] ?? '')
               .trim();
       final baseSummary = switch (mode) {
-        'HOLD' => 'Bill #$saleId put on hold.',
-        'CASH' => 'Cash bill #$saleId posted (${SalesService.money(total)}).',
+        'HOLD' => 'Bill $billCode put on hold.',
+        'CASH' => 'Cash bill $billCode posted (${SalesService.money(total)}).',
         'UPI' =>
-          'UPI bill #$saleId posted (${SalesService.money(total)} · pending verification).',
+          'UPI bill $billCode posted (${SalesService.money(total)} · pending verification).',
         _ =>
-          'Credit bill #$saleId posted${customerLabel.isEmpty ? '' : ' to $customerLabel'} (${SalesService.money(total)}).',
+          'Credit bill $billCode posted${customerLabel.isEmpty ? '' : ' to $customerLabel'} (${SalesService.money(total)}).',
       };
       final parts = <String>[baseSummary];
       if (printOutcome != null) {
