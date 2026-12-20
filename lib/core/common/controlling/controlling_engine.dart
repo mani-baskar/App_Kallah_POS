@@ -260,7 +260,24 @@ class ControllingEngine {
   final SystemSyncEngine _system;
   final BusinessTransactionEngine _business;
 
+  bool _checkMissingSales = false;
+  bool _saleCheckFailed = false;
+
   Future<void> _auditSales(bool Function() active) async {
+    if (_checkMissingSales && active()) {
+      _checkMissingSales = false;
+      try {
+        await _business.recoverMissingSales(
+          active: active,
+          enabledDomains: infrastructure.serverDomains,
+          capture: SalesService(_business.database).captureSaleForSync,
+        );
+        _saleCheckFailed = false;
+      } catch (error) {
+        _saleCheckFailed = true;
+        developer.log('Bill inventory deferred: ${error.runtimeType}', name: 'sync');
+      }
+    }
     try {
       await _business.reconcileSales(
         active: active,
@@ -310,6 +327,10 @@ class ControllingEngine {
   String? get replicaInstallationUid => _business.replica?.installation;
 
   String get syncStatusMessage {
+    if (_saleCheckFailed) return 'Bill verification incomplete. Retry Refresh All.';
+    if (_business.reconciliationReviews > 0) {
+      return '${_business.reconciliationReviews} bill(s) need hosting review.';
+    }
     final snap = syncHealth.value;
     final heldItem = snap.items.where((i) => i.isHeld).firstOrNull;
     if (heldItem != null && (heldItem.errorMessage?.isNotEmpty ?? false)) {
@@ -356,7 +377,9 @@ class ControllingEngine {
         heldCount: heldItems.length,
         legacyPendingCount: infrastructure.unresolvedLegacyRows,
         lastSyncedAt: lastSynced,
-        lastHoldMessage: infrastructure.lastHold ?? (_business.reconciliationReviews > 0
+        lastHoldMessage: infrastructure.lastHold ?? (_saleCheckFailed
+            ? 'Bill verification incomplete. Retry Refresh All.'
+            : _business.reconciliationReviews > 0
             ? '${_business.reconciliationReviews} bill(s) need hosting review.' : null),
         items: items,
       );
@@ -449,7 +472,7 @@ class ControllingEngine {
   Future<bool> retryAllFailedNow({String? recordUid}) async {
     if (!_active || _disposed) return false;
     await _business.clearBackoffForRetry(recordUid: recordUid);
-    return refreshAll();
+    return refreshAll(checkMissingSales: recordUid == null);
   }
 
   /// Record the user's decision and check the result of the subsequent pull.
@@ -647,8 +670,9 @@ class ControllingEngine {
   }
 
   /// Waits for the queued refresh channels, or for work to be handed to retry.
-  Future<bool> refreshAll() async {
+  Future<bool> refreshAll({bool checkMissingSales = true}) async {
     if (!_active || _disposed) return false;
+    if (checkMissingSales) _checkMissingSales = true;
     _retry?.cancel();
     _retry = null;
     _clearBusinessRetries();
@@ -663,7 +687,8 @@ class ControllingEngine {
       _resetPagePoll();
       _provider.notifyCatalogChanged();
     }
-    return _pending.isEmpty &&
+    return !_checkMissingSales && !_saleCheckFailed && _business.reconciliationReviews == 0 &&
+        _pending.isEmpty &&
         _retry?.isActive != true &&
         _businessHolds.isEmpty &&
         infrastructure.unresolvedLegacyRows == 0 &&

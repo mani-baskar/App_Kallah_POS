@@ -324,6 +324,7 @@ class BusinessTransactionEngine with _Outbox {
     required String uid,
     required Future<Object> Function(Transaction) capture,
     required Future<String> Function(Future<String> Function() apply) runApply,
+    bool insertMissingOnly = false,
   }) async {
     final adapter = replica;
     if (adapter is! HttpBusinessReplica) throw StateError('Hosting unavailable');
@@ -333,7 +334,10 @@ class BusinessTransactionEngine with _Outbox {
     final device = await db.transaction(capture);
     final saved = jsonEncode(device);
     final preview = await adapter._exchangeRecord(session, domain, uid, device,
-        repair: 'preview');
+        repair: insertMissingOnly ? 'preview_missing' : 'preview');
+    if (insertMissingOnly && (!preview.containsKey('hosting') || preview['hosting'] != null)) {
+      throw const FormatException('Bill already exists on hosting');
+    }
     final token = preview['repair_token'];
     if (token is! String || token.isEmpty) {
       throw const FormatException('Hosting repair preview is unavailable');
@@ -353,7 +357,7 @@ class BusinessTransactionEngine with _Outbox {
         return 'This device changed the record. Open a fresh preview.';
       }
       final reply = await adapter._exchangeRecord(session, domain, uid, device,
-          repair: 'apply', repairToken: token);
+          repair: insertMissingOnly ? 'insert_missing' : 'apply', repairToken: token);
       final revision = reply['revision'];
       if (reply['status'] != 'repaired' || revision is! int || revision < 1) {
         throw const FormatException('Repair receipt is unavailable');
@@ -367,13 +371,15 @@ class BusinessTransactionEngine with _Outbox {
         final now = DateTime.now().millisecondsSinceEpoch;
         // Retain superseded command history. Other installations' work remains
         // available for review, and older feed revisions cannot undo this repair.
-        await txn.update(
-          'syn_replica_commands',
-          {'deleted_at_ms': now, 'modified_at_ms': now},
-          where: "branch_id=? AND installation_uid=? AND aggregate_kind=? "
-              "AND aggregate_uid=? AND state!='APPLIED' AND deleted_at_ms IS NULL",
-          whereArgs: [branch, adapter.installation, domain, uid],
-        );
+        if (!insertMissingOnly) {
+          await txn.update(
+            'syn_replica_commands',
+            {'deleted_at_ms': now, 'modified_at_ms': now},
+            where: "branch_id=? AND installation_uid=? AND aggregate_kind=? "
+                "AND aggregate_uid=? AND state!='APPLIED' AND deleted_at_ms IS NULL",
+            whereArgs: [branch, adapter.installation, domain, uid],
+          );
+        }
         if (domain == 'sales_document') {
           await ModuleDomainAdapter.acknowledgeCommand(
             txn,
