@@ -146,6 +146,21 @@ class HttpDeviceCommandChannel implements DeviceCommandChannel {
     );
   }
 
+  Future<void> relayBackup(
+    ActivationSession session, String commandUid, String requestUid,
+    Uint8List bytes, String digest, String expectedKey,
+  ) async {
+    final result = await transport.exchange(
+      session, 'POST', '/api/v1/devices/commands/${Uri.encodeComponent(commandUid)}/snapshot-backup',
+      proof: proof,
+      backup: (bytes: bytes, requestUid: requestUid, installation: installation, sha256: digest),
+    );
+    if (result['backup_r2_key'] != expectedKey || result['sha256'] != digest ||
+        result['size_bytes'] != bytes.length) {
+      throw const FormatException('Backup receipt mismatch');
+    }
+  }
+
   @override
   Future<void> uploadBytesToPresignedUrl(
     String uploadUrl,
@@ -593,11 +608,28 @@ class DeviceDataRequestEngine {
           throw StateError('Missing backup_upload_url');
         }
         final payload = backupBytes;
-        await transfer(() => transport.uploadBytesToPresignedUrl(
-          backupUploadUrl,
-          payload,
-          contentType,
-        ));
+        try {
+          await transfer(() => transport.uploadBytesToPresignedUrl(
+            backupUploadUrl,
+            payload,
+            contentType,
+          ));
+        } catch (error) {
+          // Older APIs do not advertise a relay. Never forward a signed URL
+          // or a raw DB. A refused/expired direct PUT must remain a failure.
+          final limit = urls['backup_relay_max_bytes'];
+          final key = urls['backup_r2_key'];
+          if ((error is! SocketException && error is! TimeoutException &&
+                  error is! HandshakeException && error is! http.ClientException) ||
+              transport is! HttpDeviceCommandChannel || limit is! int ||
+              payload.length > limit || key is! String || backupSha == null) {
+            rethrow;
+          }
+          final digest = backupSha;
+          await transfer(() => transport.relayBackup(
+            session, commandUid, requestUid, payload, digest, key,
+          ));
+        }
       }
 
       return {

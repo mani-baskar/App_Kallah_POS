@@ -141,8 +141,13 @@ POS 9340e3a / API 2265510. API sync 76 PASS, POS session/recovery 15 PASS. Andro
 - Desktop/Android live results below are TST only. DEV API f25df53 and TST API 637eda5 smoke passed. Each API 73 isolated tests. Android debug built and 58 targeted tests passed per environment.
 
 ### 2026-12-20 | Dev_v02 | Billing and recovery | HOLD
-- POS 452/452 and API ee0f5f2 122/122 isolated tests passed. Bill origin, filters, phone 25?75%, tablet/Windows 25?50%, checkout, expired lease retry and explicit rejection covered. Hosting rollout pending.
+- POS 452/452 and API ee0f5f2 122/122 isolated tests passed. Bill origin, filters, phone 25-75%, tablet/Windows 25-50%, checkout, expired lease retry and explicit rejection covered. Hosting rollout pending.
 
 ### 2026-12-20 | Snapshot retry | HOLD
 - Both v02 POS 452/452, API 124/124 passed. Test simulates a lost socket on the second PUT and verifies identical backup bytes on retry. No key resets.
 - Live TST B49 only, before API rollout. 31 posted bills INR 3150, per-bill mismatches 0. Cash 2385 (1065 linked to open drawer, 1320 outside), pending UPI 245, open credit 520. All 36 lines have tracking off. PC and GT backups show 31 bills, 0 open commands, template revision 6 under legacy/current aliases. Emulator 5554 retry verification open due to DNS failure. Tablet 5556 invalid session. Earlier live holds remain.
+
+### 2026-12-20 | R2 TLS fallback | HOLD
+- TST emulator 5554 had All synced but failed three R2 TLS attempts. 5556 session rejected. No activation change.
+- Both v02 Flutter suites passed 453/453. Simulated three failed PUTs followed by one authenticated portable backup POST with identical bytes. Wrong receipt rejected. TST Android debug built.
+- API Dev_v02 401efe7 and Tst_v02 b49eb42 needed for live relay (max 8 MiB). Pending deployment, device confirmation, Windows rebuild and earlier live holds.

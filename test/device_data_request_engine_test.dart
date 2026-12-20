@@ -2,6 +2,9 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+
 import 'package:app_kallah_pos/activation/secure_device_store.dart';
 import 'package:app_kallah_pos/core/common/device_data_access/device_data_access_policy.dart';
 import 'package:app_kallah_pos/core/common/device_data_access/device_data_request_engine.dart';
@@ -75,7 +78,58 @@ class _Inbox implements DeviceCommandChannel {
   }
 }
 
+class _R2Offline extends HttpDeviceCommandChannel {
+  _R2Offline(http.Client client) : super(
+    transport: BackendTransport(client: client),
+    proof: (_, _, _) async => {'X-Proof': 'fixture'},
+    installation: 'install-A',
+    verifyEnvelope: (data) async => data,
+    checkGrant: (_, _) async => true,
+  );
+
+  int puts = 0;
+  Uint8List? first;
+
+  @override
+  Future<void> uploadBytesToPresignedUrl(String url, Uint8List bytes, String type) async {
+    puts++;
+    first ??= bytes;
+    expect(bytes, same(first));
+    throw const SocketException('R2 offline');
+  }
+}
+
 void main() {
+  test('Backup relay pins origin, exact bytes, command path and receipt', () async {
+    final session = ActivationSession(
+      username: 'owner', licenseKey: 'fixture', deviceKey: 'fixture',
+      databaseKey: 'fixture', expiresAt: DateTime.now().add(const Duration(days: 1)),
+      tenantUid: 'T', branchUid: 'B', deviceUid: '41', accessToken: 'fixture',
+    );
+    final blob = Uint8List.fromList([0, 255, 2]);
+    final channel = HttpDeviceCommandChannel(
+      transport: BackendTransport(client: MockClient((request) async {
+        expect(request.url.host, 'api.kallah.in');
+        expect(request.url.path, endsWith('/devices/commands/test-id/snapshot-backup'));
+        expect(request.followRedirects, isFalse);
+        expect(request.bodyBytes, blob);
+        expect(request.headers['x-snapshot-installation'], 'inst');
+        expect(request.headers['x-snapshot-request'], 'req');
+        return http.Response(jsonEncode({'success': true, 'data': {
+          'backup_r2_key': 'scoped-key', 'sha256': 'hash', 'size_bytes': 3,
+        }}), 200);
+      })),
+      proof: (_, _, bytes) async {
+        expect(bytes, blob);
+        return {'X-Proof': 'fixture'};
+      },
+      installation: 'inst', verifyEnvelope: (data) async => data, checkGrant: (_, _) async => true,
+    );
+    await channel.relayBackup(session, 'test-id', 'req', blob, 'hash', 'scoped-key');
+    await expectLater(channel.relayBackup(session, 'test-id', 'req', blob, 'hash', 'wrong'),
+        throwsFormatException);
+  });
+
   test('Scoped device diagnostic is read-only and rejects expired or unapproved commands', () async {
     SharedPreferencesAsyncPlatform.instance =
         InMemorySharedPreferencesAsync.empty();
@@ -550,7 +604,7 @@ void main() {
     // 5. Silent DB & Backup snapshot exports both encrypted .db and portable .kallahbackup to R2.
     inbox.result = null;
     inbox.uploadedBlobs.clear();
-    inbox.pending = {
+    final snapshot = <String, Object?>{
       'request_uid': 'req-snap-1',
       'command_uid': 'cmd-snap-1',
       'installation_uid': 'install-A',
@@ -571,6 +625,7 @@ void main() {
       'created_ms': now - 1000,
       'expires_ms': now + 3600 * 1000,
     };
+    inbox.pending = snapshot;
     await engine.check(() => true);
     expect(inbox.result?['status'], 'COMPLETED');
     final snapRow = (inbox.result?['rows'] as List).single as Map;
@@ -594,5 +649,43 @@ void main() {
     final manifestJson = jsonDecode(await unpackedManifest.readAsString()) as Map;
     expect(unpacked.dbFileName, manifestJson['file_name']);
     expect(await File('${unpackDir.path}/${manifestJson['file_name']}').exists(), isTrue);
+
+    // The Admin command requests only the portable backup. The device API
+    // must receive the exact bytes tried directly, never a signed R2 URL.
+    late final _R2Offline relay;
+    int posted = 0;
+    Map? submitted;
+    relay = _R2Offline(MockClient((request) async {
+      final path = request.url.path;
+      Map response;
+      if (path.endsWith('/commands')) {
+        response = {'commands': [{
+          ...snapshot, 'command_uid': 'cmd-snap-2', 'request_uid': 'req-snap-2',
+          'parameters': {'include_raw_db': false, 'include_backup': true, 'reason': 'Console analyse branch'},
+        }]};
+      } else if (path.endsWith('/snapshot-upload-urls')) {
+        response = {
+          ...await inbox.requestSnapshotUploadUrls(session, 'cmd-snap-2', {}),
+          'backup_relay_max_bytes': 8388608,
+        };
+      } else if (path.endsWith('/snapshot-backup')) {
+        posted++;
+        expect(request.bodyBytes, relay.first);
+        expect(request.headers['x-snapshot-sha256'], KallahCrypto.sha256Hex(request.bodyBytes));
+        response = {'backup_r2_key': snapRow['backup_r2_key'],
+          'sha256': request.headers['x-snapshot-sha256'], 'size_bytes': request.bodyBytes.length};
+      } else {
+        expect(path, endsWith('/result'));
+        submitted = jsonDecode(request.body) as Map;
+        response = {'accepted': true, 'request_uid': 'req-snap-2',
+          'command_uid': 'cmd-snap-2', 'installation_uid': 'install-A'};
+      }
+      return http.Response(jsonEncode({'success': true, 'data': response}), 200);
+    }));
+    await DeviceDataRequestEngine(database, () async => session, channel: relay).check(() => true);
+    expect(relay.puts, 3);
+    expect(posted, 1);
+    expect(submitted?['rows'].single['ok'], isTrue);
+    expect(submitted?['rows'].single['db_r2_key'], isNull);
   });
 }
