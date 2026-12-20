@@ -51,7 +51,19 @@ internal object PendingBillJobs {
                         } finally {
                             conn.disconnect()
                         }
-                    } catch (_: Exception) { -1 }
+                    } catch (error: Exception) {
+                        // Never log a signed URL, path, payload or exception message.
+                        val kind = when (error) {
+                            is java.net.UnknownHostException -> "DNS"
+                            is javax.net.ssl.SSLException -> "TLS"
+                            is java.net.SocketTimeoutException -> "TIMEOUT"
+                            is java.net.ConnectException -> "CONNECT"
+                            is java.net.SocketException -> "SOCKET"
+                            else -> "IO"
+                        }
+                        android.util.Log.w("KallahSnapshot", "Upload interrupted: $kind")
+                        -1
+                    }
                     Handler(Looper.getMainLooper()).post { result.success(code) }
                 }.start()
             }
