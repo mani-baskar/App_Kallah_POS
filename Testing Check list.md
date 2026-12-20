@@ -125,3 +125,7 @@ POS 165 and API 111 local tests PASS. Owner approved source promotion with DEV l
 
 ### 2026-12-20 Tst_v02 Android background refresh
 - Desktop/Android live results below are TST only. DEV API f25df53 and TST API 637eda5 smoke passed. Each API 73 isolated tests. Android debug built and 58 targeted tests passed per environment. TST B49 Check status 3 replies. Request sync PC and emulator caught up. Android headless job completed with manual scheduler trigger. Snapshot phone + PC received, emulator upload failed. G0005 old phone to hosting to newer emulator passed. 30 posted bills INR 3125 reconciled payments and credit. HOLD for tablet session, snapshot TLS, conflict, employee, isolation, stock/cash ledger, physical print and automatic idle recovery.
+
+### 2026-12-20 08:15 IST | Tst_v02 112c273 | PASS automatic Android pull
+- Emulator 5554 posted BF0004 (BADAM MILK x1, INR 25 cash) at 08:10 while RMX3360 was awake with no POS process. Android job 93543 started headless at 08:15:05 and finished at 08:15:23 without retry or manual trigger.
+- Before opening POS, disconnected phone data and Wi-Fi. Offline Sales showed one bill BF0004 and INR 25. Restored both within 22 seconds. This covers normal process death, not Android Force stop or instant delivery.
