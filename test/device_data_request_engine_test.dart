@@ -683,6 +683,7 @@ void main() {
     int posted = 0;
     final received = BytesBuilder();
     Map? submitted;
+    final receipts = <String>[];
     relay = _R2Offline(MockClient((request) async {
       final path = request.url.path;
       Map response;
@@ -711,6 +712,8 @@ void main() {
              'sha256': KallahCrypto.sha256Hex(received.toBytes()), 'size_bytes': received.length};
       } else {
         expect(path, endsWith('/result'));
+        receipts.add(request.body);
+        if (receipts.length == 1) throw const SocketException('lost result acknowledgement');
         submitted = jsonDecode(request.body) as Map;
         response = {'accepted': true, 'request_uid': 'req-snap-2',
           'command_uid': 'cmd-snap-2', 'installation_uid': 'install-A'};
@@ -719,6 +722,8 @@ void main() {
     }));
     await DeviceDataRequestEngine(database, () async => session, channel: relay).check(() => true);
     expect(relay.puts, 1);
+    expect(receipts, hasLength(2));
+    expect(receipts.last, receipts.first);
     expect(posted, (relay.first!.length + 524287) ~/ 524288);
     expect(received.toBytes(), relay.first);
     expect(submitted?['rows'].single['ok'], isTrue);

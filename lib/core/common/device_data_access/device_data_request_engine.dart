@@ -505,7 +505,7 @@ class DeviceDataRequestEngine {
       await reject();
       return;
     }
-    await transport.submit(session, {
+    final result = <String, Object?>{
       ...envelope,
       'status': 'COMPLETED',
       'query_id': spec.id,
@@ -516,7 +516,19 @@ class DeviceDataRequestEngine {
       'row_count': rows.length,
       'truncated': truncated,
       'rows': rows,
-    });
+    };
+    // Hosting accepts repeat receipts for the same scoped command. Retry
+    // only the receipt, never the export, repair SQL or original command.
+    for (var attempt = 0; ; attempt++) {
+      if (!active() || DateTime.now().millisecondsSinceEpoch >= expires) return;
+      try {
+        await transport.submit(session, result);
+        break;
+      } catch (error) {
+        if (!_interrupted(error) || attempt >= 2) rethrow;
+        await Future<void>.delayed(Duration(seconds: 1 << attempt));
+      }
+    }
     if (spec.id == DeviceDataAccessPolicy.sqliteRepairQuery &&
         params['trigger_sync'] != false &&
         rows.isNotEmpty &&
@@ -524,6 +536,12 @@ class DeviceDataRequestEngine {
       await onRepairCommitted?.call();
     }
   }
+
+  static bool _interrupted(Object error) =>
+      error is SocketException || error is TimeoutException ||
+      error is http.ClientException || error is HandshakeException ||
+      (error is BackendHttpError &&
+          (error.status == 408 || error.status == 429 || error.status >= 500));
 
   Future<Map<String, Object?>> _executeSilentDbSnapshotUpload({
     required ActivationSession session,
@@ -596,13 +614,9 @@ class DeviceDataRequestEngine {
           try {
             return await send();
           } catch (e) {
-            final transient = e is SocketException || e is TimeoutException ||
-                e is http.ClientException || e is HandshakeException ||
-                (e is BackendHttpError &&
-                    (e.status == 408 || e.status == 429 || e.status >= 500));
             // Do not spend the claim lifetime repeating failed DNS/TLS
             // connections when the authenticated API can carry this backup.
-            if (!transient || attempt >= 2 ||
+            if (!_interrupted(e) || attempt >= 2 ||
                 (relayAvailable && e is! BackendHttpError)) rethrow;
             await Future<void>.delayed(Duration(seconds: 1 << attempt));
           }
