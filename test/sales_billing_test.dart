@@ -377,9 +377,13 @@ void main() {
         expect(tools.right, greaterThan(tester.view.physicalSize.width - 60));
       }
       checkWideHeader();
+      final anchor = tester.getCenter(find.byKey(const ValueKey('bill-toggle')));
+      expect(find.byIcon(Icons.bolt_rounded), findsWidgets);
       await tester.drag(handle, const Offset(700, 0));
       await tester.pumpAndSettle();
       expect(pane, findsNothing);
+      checkWideHeader();
+      expect(tester.getCenter(find.byKey(const ValueKey('bill-toggle'))), anchor);
       await tester.drag(find.byKey(const ValueKey('bill-toggle')), const Offset(-80, 0));
       await tester.pumpAndSettle();
       expect(tester.getSize(pane).width, closeTo(1250 * .25, 1));

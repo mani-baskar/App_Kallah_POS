@@ -166,3 +166,6 @@ Dev_v02@4aa50f6da604355052073e32acb8587ed1f78a86 -> Tst_v02 base 56e13dc5 SELF:U
 
 ### POS-LABEL-20261219
 Dev_v02@fd3c965383e05d06be8be298d300151d57a8f8fc -> Tst_v02 base b34ba507 SELF:POS-LABEL-20261219. Owner requested both. Channel label in Recents and splash. No release, API or schema change.
+
+### BILL-RELAY-02
+Dev_v02@1bc1e836a7be64c2394952b7d779b27e90297bb5 -> Tst_v02 base 6bbc3addb3ff50c9a1841ef12788a46dc7268371 SELF:BILL-RELAY-02. Group tablet/desktop billing controls and route encrypted fallback backups in signed JSON parts. TST API a422093. Flutter 453/453. Live release HOLD. Rollback by reviewed revert.
