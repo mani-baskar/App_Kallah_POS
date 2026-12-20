@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -161,7 +162,13 @@ class HttpDeviceCommandChannel implements DeviceCommandChannel {
         ..bodyBytes = bytes;
       final response = await client.send(request).timeout(DeviceDataAccessPolicy.snapshotTimeout);
       status = response.statusCode;
-    } on HandshakeException {
+    } catch (error) {
+      if (error is! HandshakeException && error is! SocketException &&
+          error is! http.ClientException && error is! TimeoutException) {
+        rethrow;
+      }
+      // The same URL and bytes can be PUT again after a socket reset.
+      client.close();
       if (!Platform.isAndroid || uri.scheme != 'https' ||
           !uri.host.endsWith('.r2.cloudflarestorage.com') ||
           !uri.path.contains('/device-db-snapshots/')) rethrow;
@@ -170,6 +177,10 @@ class HttpDeviceCommandChannel implements DeviceCommandChannel {
           .timeout(DeviceDataAccessPolicy.snapshotTimeout) ?? -1;
     } finally {
       client.close();
+    }
+    if (status == -1) throw const SocketException('Snapshot connection failed');
+    if (status == 408 || status == 429 || status >= 500) {
+      throw BackendHttpError(status);
     }
     if (status < 200 || status >= 300) {
       throw StateError('R2 upload failed (HTTP $status)');
@@ -430,6 +441,9 @@ class DeviceDataRequestEngine {
           transport: transport,
           commandUid: command,
           requestUid: request,
+          canUpload: () => active() &&
+              DateTime.now().millisecondsSinceEpoch < expires &&
+              session.expiresAt.isAfter(DateTime.now()),
           includeRawDb: params['include_raw_db'] != false,
           includeBackup: params['include_backup'] != false,
         );
@@ -472,6 +486,7 @@ class DeviceDataRequestEngine {
     required DeviceCommandChannel transport,
     required String commandUid,
     required String requestUid,
+    required bool Function() canUpload,
     required bool includeRawDb,
     required bool includeBackup,
   }) async {
@@ -529,7 +544,25 @@ class DeviceDataRequestEngine {
         backupSha = KallahCrypto.sha256Hex(backupBytes);
       }
 
-      final urls = await transport.requestSnapshotUploadUrls(
+      // Retry just the interrupted step. Never regenerate an export, replay
+      // the device command or create a new object after an ambiguous PUT.
+      Future<T> transfer<T>(Future<T> Function() send) async {
+        for (var attempt = 0; ; attempt++) {
+          if (!canUpload()) throw StateError('Snapshot request expired');
+          try {
+            return await send();
+          } catch (e) {
+            final transient = e is SocketException || e is TimeoutException ||
+                e is http.ClientException || e is HandshakeException ||
+                (e is BackendHttpError &&
+                    (e.status == 408 || e.status == 429 || e.status >= 500));
+            if (!transient || attempt >= 2) rethrow;
+            await Future<void>.delayed(Duration(seconds: 1 << attempt));
+          }
+        }
+      }
+
+      final urls = await transfer(() => transport.requestSnapshotUploadUrls(
         session,
         commandUid,
         {
@@ -538,7 +571,7 @@ class DeviceDataRequestEngine {
           if (rawDbBytes != null) 'db_size_bytes': rawDbBytes.length,
           if (backupBytes != null) 'backup_size_bytes': backupBytes.length,
         },
-      );
+      ));
       final contentType =
           (urls['content_type'] as String?) ?? 'application/octet-stream';
 
@@ -547,22 +580,24 @@ class DeviceDataRequestEngine {
         if (dbUploadUrl == null || dbUploadUrl.isEmpty) {
           throw StateError('Missing db_upload_url');
         }
-        await transport.uploadBytesToPresignedUrl(
+        final payload = rawDbBytes;
+        await transfer(() => transport.uploadBytesToPresignedUrl(
           dbUploadUrl,
-          rawDbBytes,
+          payload,
           contentType,
-        );
+        ));
       }
       if (backupBytes != null) {
         final backupUploadUrl = urls['backup_upload_url'] as String?;
         if (backupUploadUrl == null || backupUploadUrl.isEmpty) {
           throw StateError('Missing backup_upload_url');
         }
-        await transport.uploadBytesToPresignedUrl(
+        final payload = backupBytes;
+        await transfer(() => transport.uploadBytesToPresignedUrl(
           backupUploadUrl,
-          backupBytes,
+          payload,
           contentType,
-        );
+        ));
       }
 
       return {

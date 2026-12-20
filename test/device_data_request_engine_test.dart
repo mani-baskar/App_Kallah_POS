@@ -38,6 +38,8 @@ class _Inbox implements DeviceCommandChannel {
     Map<String, Object?> result,
   ) async => this.result = result;
 
+  int attempts = 0;
+  Uint8List? interrupted;
   final Map<String, List<int>> uploadedBlobs = {};
 
   @override
@@ -61,6 +63,14 @@ class _Inbox implements DeviceCommandChannel {
     Uint8List bytes,
     String contentType,
   ) async {
+    attempts++;
+    if (uploadUrl.endsWith('/backup')) {
+      if (interrupted == null) {
+        interrupted = bytes;
+        throw const SocketException('connection reset');
+      }
+      expect(bytes, same(interrupted));
+    }
     uploadedBlobs[uploadUrl] = List<int>.from(bytes);
   }
 }
@@ -565,6 +575,7 @@ void main() {
     expect(inbox.result?['status'], 'COMPLETED');
     final snapRow = (inbox.result?['rows'] as List).single as Map;
     expect(snapRow['ok'], isTrue);
+    expect(inbox.attempts, 3); // DB once, same backup twice.
     expect(snapRow['bucket'], 'kallah-dev');
     expect((snapRow['db_size_bytes'] as int) > 0, isTrue);
     expect((snapRow['backup_size_bytes'] as int) > 0, isTrue);
