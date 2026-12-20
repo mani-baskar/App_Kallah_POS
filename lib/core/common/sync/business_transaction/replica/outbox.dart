@@ -363,6 +363,28 @@ mixin _Outbox {
   /// Resolves a conflicted/rejected non-financial command by discarding this
   /// device's superseded local edit (`deleted_at_ms = now`) so Hosting's
   /// authoritative state can sync cleanly.
+  // The command archive records the decision, not successful reconciliation.
+  // Only a committed newer projection proves a conflicting sale was replaced.
+  Future<bool> hostingDecisionApplied(String recordUid) async {
+    final adapter = replica;
+    if (adapter == null) return false;
+    final db = await database.open();
+    final branch = await _branch(db);
+    final result = await db.rawQuery(
+      "SELECT c.aggregate_kind, c.base_revision, i.server_revision "
+      "FROM syn_replica_commands c LEFT JOIN syn_replica_identity i "
+      "ON i.branch_id=c.branch_id AND i.entity_kind=c.aggregate_kind "
+      "AND i.entity_uid=c.aggregate_uid "
+      "WHERE c.branch_id=? AND c.installation_uid=? AND c.record_uid=? "
+      "AND c.deleted_at_ms IS NOT NULL",
+      [branch, adapter.installation, recordUid],
+    );
+    if (result.length != 1) return false;
+    final row = result.single;
+    return row['aggregate_kind'] != 'sales_document' ||
+        (row['server_revision'] as int? ?? 0) > (row['base_revision'] as int);
+  }
+
   Future<bool> resolveConflictUseHosting(String recordUid) async {
     final adapter = replica;
     if (adapter == null) return false;
