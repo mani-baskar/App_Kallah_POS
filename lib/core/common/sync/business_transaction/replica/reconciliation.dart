@@ -26,12 +26,14 @@ extension SaleReconciliation on BusinessTransactionEngine {
       adapter.installation,
     ]);
     final review = (prefs.getStringList('$key.review') ?? []).toSet();
+    final previous = (prefs.getStringList('$key.series') ?? []).toSet();
+    previousSeriesReviews = previous.intersection(review).length;
     reconciliationReviews = review.length;
     var last = 0;
     while (active()) {
       final rows = await db.rawQuery(
         '''
-        SELECT sale_id, sale_uid FROM pos_sales WHERE branch_id=? AND sale_id>?
+        SELECT sale_id, sale_uid, sale_no, created_at_ms FROM pos_sales WHERE branch_id=? AND sale_id>?
           AND status='POSTED' AND deleted_at_ms IS NULL
         ORDER BY sale_id LIMIT 200
       ''',
@@ -42,14 +44,30 @@ extension SaleReconciliation on BusinessTransactionEngine {
       final ids = rows.map((r) => r['sale_uid'] as String).toList();
       final result = await adapter.verifyRecord(session, domain, ids.first, {
         'posted_uids': ids,
+        'bill_hints': {
+          for (final r in rows)
+            r['sale_uid'] as String: [r['sale_no'], r['created_at_ms']],
+        },
       });
       final missing = result['missing_uids'];
+      final held = result['review_uids'];
       if (result['status'] != 'inventory' ||
           missing is! List ||
+          held is! List ||
+          !held.every((id) => id is String && missing.contains(id)) ||
           !missing.every((id) => id is String && ids.contains(id))) {
         throw const FormatException('Missing bill inventory unavailable');
       }
-      for (final uid in missing.cast<String>().toSet()) {
+      // Older imported copies may belong to a previous numbering series.
+      // Keep them visible for review without issuing one repair per old bill.
+      final blocked = held.cast<String>().toSet();
+      previous..removeAll(ids)..addAll(blocked);
+      review.addAll(blocked);
+      previousSeriesReviews = previous.intersection(review).length;
+      reconciliationReviews = review.length;
+      await prefs.setStringList('$key.series', previous.toList());
+      await prefs.setStringList('$key.review', review.toList());
+      for (final uid in missing.cast<String>().toSet().difference(blocked)) {
         if (!active()) throw const ReplicaHold('sync_paused');
         final current = await sessionProvider();
         if (current.tenantUid != session.tenantUid ||
@@ -104,7 +122,7 @@ extension SaleReconciliation on BusinessTransactionEngine {
             verified = await preview.apply() == 'Verified with hosting';
         } catch (error) {
           developer.log(
-            'Missing bill requires verification: ${error.runtimeType}',
+            'Missing bill requires verification: ${error is BackendHttpError ? error.code : error.runtimeType}',
             name: 'sync',
           );
         }
@@ -149,6 +167,8 @@ extension SaleReconciliation on BusinessTransactionEngine {
     final prefs = await SharedPreferences.getInstance();
     await prefs.reload();
     final review = (prefs.getStringList('$key.review') ?? []).toSet();
+    final previous = (prefs.getStringList('$key.series') ?? []).toSet();
+    previousSeriesReviews = previous.intersection(review).length;
     reconciliationReviews = review.length;
     final now = DateTime.now().millisecondsSinceEpoch;
     final elapsed = now - (prefs.getInt('$key.time') ?? 0);
@@ -173,8 +193,9 @@ extension SaleReconciliation on BusinessTransactionEngine {
     // Recheck one previously flagged bill without displacing the normal
     // audit window. A repaired conflict should not wait a full branch scan.
     Map<String, Object?>? priority;
-    if (review.isNotEmpty && limit > 0) {
-      final uid = review.first;
+    final retryable = review.difference(previous);
+    if (retryable.isNotEmpty && limit > 0) {
+      final uid = retryable.first;
       if (!rows.any((row) => row['sale_uid'] == uid)) {
         priority = (await db.rawQuery(
           "SELECT sale_id,sale_uid FROM pos_sales WHERE branch_id=? AND sale_uid=? "
@@ -192,6 +213,10 @@ extension SaleReconciliation on BusinessTransactionEngine {
     for (final row in [if (priority != null) priority, ...rows]) {
       if (!active()) break;
       final uid = row['sale_uid'] as String;
+      if (previous.contains(uid)) {
+        if (!identical(row, priority)) await prefs.setInt(key, row['sale_id'] as int);
+        continue;
+      }
       try {
         await syncRecord(
           domain: domain,
