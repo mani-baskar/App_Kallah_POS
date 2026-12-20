@@ -1,6 +1,12 @@
 part of '../business_transaction_engine.dart';
 
 extension SaleReconciliation on BusinessTransactionEngine {
+  static bool transientCheck(Object error) =>
+      error is TimeoutException || error is SocketException ||
+      error is HttpException || error is TlsException ||
+      (error is BackendHttpError &&
+          (error.status == 408 || error.status == 429 || error.status >= 500));
+
   // Explicit refresh checks all posted UIDs even if the device has an up-to-date
   // feed cursor. Only missing bills need a full graph or a signed preview.
   Future<void> recoverMissingSales({
@@ -30,6 +36,7 @@ extension SaleReconciliation on BusinessTransactionEngine {
     previousSeriesReviews = previous.intersection(review).length;
     reconciliationReviews = review.length;
     var last = 0;
+    Object? interrupted;
     while (active()) {
       final rows = await db.rawQuery(
         '''
@@ -39,16 +46,29 @@ extension SaleReconciliation on BusinessTransactionEngine {
       ''',
         [branch, last],
       );
-      if (rows.isEmpty) return;
+      if (rows.isEmpty) break;
       last = rows.last['sale_id'] as int;
       final ids = rows.map((r) => r['sale_uid'] as String).toList();
-      final result = await adapter.verifyRecord(session, domain, ids.first, {
+      final inventory = {
         'posted_uids': ids,
         'bill_hints': {
           for (final r in rows)
             r['sale_uid'] as String: [r['sale_no'], r['created_at_ms']],
         },
-      });
+      };
+      // Only retry the read. If an insert loses its response, the next
+      // inventory check must establish whether hosting committed it.
+      late final Map<String, Object?> result;
+      for (var attempt = 0; ; attempt++) {
+        if (!active()) throw const ReplicaHold('sync_paused');
+        try {
+          result = await adapter.verifyRecord(session, domain, ids.first, inventory);
+          break;
+        } catch (error) {
+          if (attempt == 2 || !transientCheck(error) || error is BackendHttpError) rethrow;
+          await Future<void>.delayed(Duration(milliseconds: attempt == 0 ? 450 : 1400));
+        }
+      }
       final missing = result['missing_uids'];
       final held = result['review_uids'];
       if (result['status'] != 'inventory' ||
@@ -121,6 +141,10 @@ extension SaleReconciliation on BusinessTransactionEngine {
           if (active())
             verified = await preview.apply() == 'Verified with hosting';
         } catch (error) {
+          if (transientCheck(error)) {
+            interrupted = error;
+            continue;
+          }
           developer.log(
             'Missing bill requires verification: ${error is BackendHttpError ? error.code : error.runtimeType}',
             name: 'sync',
@@ -135,9 +159,10 @@ extension SaleReconciliation on BusinessTransactionEngine {
         reconciliationReviews = review.length;
         await prefs.setStringList('$key.review', review.toList());
       }
-      if (rows.length < 200) return;
+      if (rows.length < 200) break;
     }
-    throw const ReplicaHold('sync_paused');
+    if (interrupted != null) throw interrupted;
+    if (!active()) throw const ReplicaHold('sync_paused');
   }
 
   // Walk a bounded window independently of the normal stream checkpoint.

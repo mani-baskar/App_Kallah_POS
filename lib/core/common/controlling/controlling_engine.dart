@@ -262,10 +262,13 @@ class ControllingEngine {
 
   bool _checkMissingSales = false;
   bool _saleCheckFailed = false;
+  DateTime? _nextBillCheck;
 
   Future<void> _auditSales(bool Function() active) async {
-    if (_checkMissingSales && active()) {
+    final retry = _nextBillCheck;
+    if ((_checkMissingSales || (retry != null && !DateTime.now().isBefore(retry))) && active()) {
       _checkMissingSales = false;
+      _nextBillCheck = null;
       try {
         await _business.recoverMissingSales(
           active: active,
@@ -275,6 +278,9 @@ class ControllingEngine {
         _saleCheckFailed = false;
       } catch (error) {
         _saleCheckFailed = true;
+        if (SaleReconciliation.transientCheck(error)) {
+          _nextBillCheck = DateTime.now().add(const Duration(minutes: 1));
+        }
         developer.log('Bill inventory deferred: ${error.runtimeType}', name: 'sync');
       }
     }
@@ -327,7 +333,7 @@ class ControllingEngine {
   String? get replicaInstallationUid => _business.replica?.installation;
 
   String get syncStatusMessage {
-    if (_saleCheckFailed) return 'Bill verification incomplete. Retry Refresh All.';
+    if (_saleCheckFailed) return _billCheckMessage;
     if (_business.reconciliationReviews > 0) {
       return _business.billReviewMessage;
     }
@@ -378,7 +384,7 @@ class ControllingEngine {
         legacyPendingCount: infrastructure.unresolvedLegacyRows,
         lastSyncedAt: lastSynced,
         lastHoldMessage: infrastructure.lastHold ?? (_saleCheckFailed
-            ? 'Bill verification incomplete. Retry Refresh All.'
+            ? _billCheckMessage
             : _business.reconciliationReviews > 0
             ? _business.billReviewMessage : null),
         items: items,
@@ -668,6 +674,10 @@ class ControllingEngine {
     _resetPagePoll();
     if (page != null) request({SyncChannel.page});
   }
+
+  String get _billCheckMessage => _nextBillCheck == null
+      ? 'Bill verification incomplete. Retry Refresh All.'
+      : 'Bill verification interrupted. Automatic retry scheduled.';
 
   /// Waits for the queued refresh channels, or for work to be handed to retry.
   Future<bool> refreshAll({bool checkMissingSales = true}) async {

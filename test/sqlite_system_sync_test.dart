@@ -103,6 +103,7 @@ Future<AppDatabase> _createDatabase(Directory folder, {int? userId}) async {
 class _BillInventoryTransport extends BackendTransport {
   final inserted = <String>[];
   final sizes = <int>[];
+  int networkFailures = 0;
   bool wrongScope = false;
 
   @override
@@ -115,6 +116,10 @@ class _BillInventoryTransport extends BackendTransport {
     final local = reply['local'];
     if (local is Map) {
       final ids = local['posted_uids'] as List;
+      if (ids.length == 1 && networkFailures > 0) {
+        networkFailures--;
+        throw HandshakeException('interrupted inventory');
+      }
       sizes.add(ids.length);
       expect((local['bill_hints'] as Map).keys, orderedEquals(ids));
       return {...reply, 'status':'inventory',
@@ -816,7 +821,9 @@ void main() {
         if (uid=='broken') throw const FormatException();
         return [{'table':'pos_sales','uid_val':uid,'row':{'status':'POSTED'}}];
       });
+    transport.networkFailures = 1;
     await scan();
+    expect(transport.networkFailures, 0);
     await scan();
     expect(transport.sizes,[200,1,200,1]);
     expect(transport.inserted,['bb0517']);
