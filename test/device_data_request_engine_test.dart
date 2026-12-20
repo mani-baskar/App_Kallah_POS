@@ -654,6 +654,7 @@ void main() {
     // must receive the exact bytes tried directly, never a signed R2 URL.
     late final _R2Offline relay;
     int posted = 0;
+    final received = BytesBuilder();
     Map? submitted;
     relay = _R2Offline(MockClient((request) async {
       final path = request.url.path;
@@ -666,14 +667,21 @@ void main() {
       } else if (path.endsWith('/snapshot-upload-urls')) {
         response = {
           ...await inbox.requestSnapshotUploadUrls(session, 'cmd-snap-2', {}),
-          'backup_relay_max_bytes': 8388608,
+          'backup_relay_max_bytes': 8388608, 'backup_part_bytes': 524288,
         };
       } else if (path.endsWith('/snapshot-backup')) {
         posted++;
-        expect(request.bodyBytes, relay.first);
-        expect(request.headers['x-snapshot-sha256'], KallahCrypto.sha256Hex(request.bodyBytes));
-        response = {'backup_r2_key': snapRow['backup_r2_key'],
-          'sha256': request.headers['x-snapshot-sha256'], 'size_bytes': request.bodyBytes.length};
+        final part = jsonDecode(request.body) as Map;
+        expect(request.bodyBytes.length, lessThan(1024 * 1024));
+        expect(part['offset'], received.length);
+        expect(part['installation_uid'], 'install-A');
+        expect(part['request_uid'], 'req-snap-2');
+        expect(part['size_bytes'], relay.first!.length);
+        received.add(base64Decode(part['data'] as String));
+        response = received.length < relay.first!.length
+          ? {'next_offset': received.length, 'sha256': part['sha256']}
+          : {'backup_r2_key': snapRow['backup_r2_key'],
+             'sha256': KallahCrypto.sha256Hex(received.toBytes()), 'size_bytes': received.length};
       } else {
         expect(path, endsWith('/result'));
         submitted = jsonDecode(request.body) as Map;
@@ -683,8 +691,9 @@ void main() {
       return http.Response(jsonEncode({'success': true, 'data': response}), 200);
     }));
     await DeviceDataRequestEngine(database, () async => session, channel: relay).check(() => true);
-    expect(relay.puts, 3);
-    expect(posted, 1);
+    expect(relay.puts, 1);
+    expect(posted, (relay.first!.length + 524287) ~/ 524288);
+    expect(received.toBytes(), relay.first);
     expect(submitted?['rows'].single['ok'], isTrue);
     expect(submitted?['rows'].single['db_r2_key'], isNull);
   });

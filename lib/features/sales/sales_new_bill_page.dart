@@ -1768,7 +1768,7 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
                 storageKey: '$_prefsPrefix.split.$_scopeKey',
                 wide: wide,
                 tools: _billTools(context),
-                catalogTabs: wide ? _catalogTabs(context) : null,
+                catalogTabs: wide ? _catalogTabs(context, wide: true) : null,
                 count: _lines.length,
                 reveal:
                     widget.editSaleId ??
@@ -2257,12 +2257,13 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
     ];
   }
 
-  Widget _catalogTabs(BuildContext context) {
+  Widget _catalogTabs(BuildContext context, {bool wide = false}) {
     final width = MediaQuery.sizeOf(context).width;
     final factor = _formFactorForWidth(width);
     return _buildFrozenCatalogTabs(
       context,
       factor: factor,
+      wide: wide,
       allowedCols: _columnOptionsForFactor(factor),
       activeCols: _activeGridColumns(width),
     );
@@ -2371,6 +2372,7 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
   Widget _buildFrozenCatalogTabs(
     BuildContext context, {
     required String factor,
+    required bool wide,
     required List<int> allowedCols,
     required int activeCols,
   }) {
@@ -2382,9 +2384,9 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
     };
 
     return Material(
-      color: colors.secondaryContainer.withValues(alpha: 0.45),
+      color: wide ? Colors.transparent : colors.secondaryContainer.withValues(alpha: 0.45),
       child: Container(
-        decoration: BoxDecoration(
+        decoration: wide ? null : BoxDecoration(
           border: Border(bottom: BorderSide(color: colors.outlineVariant)),
         ),
         child: Row(
@@ -2398,12 +2400,14 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
                     ('search', 'Search'),
                     ('add', 'Add'),
                   ];
+                  final showIcons = wide && size.maxWidth >=
+                      470 * MediaQuery.textScalerOf(context).scale(14) / 14;
                   final style =
                       (Theme.of(context).textTheme.labelLarge ??
                               const TextStyle())
                           .copyWith(
-                            fontSize: factor == 'mobile' ? 13 : 14,
-                            fontWeight: FontWeight.w500,
+                            fontSize: !wide && factor == 'mobile' ? 13 : 14,
+                            fontWeight: wide ? FontWeight.w600 : FontWeight.w500,
                             height: 1.2,
                           );
                   final widths = <double>[
@@ -2414,7 +2418,7 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
                           textDirection: Directionality.of(context),
                           textScaler: MediaQuery.textScalerOf(context),
                         )..layout();
-                        final w = (painter.width + 10).clamp(
+                        final w = (painter.width + (showIcons ? 52 : wide ? 18 : 10)).clamp(
                           36.0,
                           double.infinity,
                         );
@@ -2422,7 +2426,7 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
                         return w;
                       }(),
                   ];
-                  final extra =
+                  final extra = wide ? 0.0 :
                       (size.maxWidth - widths.fold<double>(0, (a, b) => a + b))
                           .clamp(0.0, double.infinity) /
                       (definitions.length - 1);
@@ -2445,33 +2449,59 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
                               setState(() => _tab = tab.$1);
                               _revealTab();
                             },
-                      style: TextButton.styleFrom(
-                        minimumSize: const Size(36, 40),
-                        padding: const EdgeInsets.symmetric(horizontal: 5),
-                        alignment: tab.$1 == 'quick'
-                            ? Alignment.centerLeft
-                            : tab.$1 == 'add'
-                            ? Alignment.centerRight
-                            : Alignment.center,
-                        textStyle: style,
-                        foregroundColor: active
-                            ? colors.primary
-                            : colors.onSurfaceVariant,
-                      ),
-                      child: Container(
-                        padding: const EdgeInsets.only(bottom: 3),
-                        decoration: BoxDecoration(
-                          border: Border(
-                            bottom: BorderSide(
-                              width: 2.2,
-                              color: active
+                      style: wide
+                          ? TextButton.styleFrom(
+                              minimumSize: const Size(36, 38),
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              padding: EdgeInsets.zero,
+                              textStyle: style,
+                              foregroundColor: active ? colors.onPrimary : colors.onSurfaceVariant,
+                              backgroundColor: active ? colors.primary : null,
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                            )
+                          : TextButton.styleFrom(
+                              minimumSize: const Size(36, 40),
+                              padding: const EdgeInsets.symmetric(horizontal: 5),
+                              alignment: tab.$1 == 'quick'
+                                  ? Alignment.centerLeft
+                                  : tab.$1 == 'add'
+                                  ? Alignment.centerRight
+                                  : Alignment.center,
+                              textStyle: style,
+                              foregroundColor: active
                                   ? colors.primary
-                                  : Colors.transparent,
+                                  : colors.onSurfaceVariant,
                             ),
-                          ),
-                        ),
-                        child: Text(tab.$2, maxLines: 1, softWrap: false),
-                      ),
+                      child: wide
+                          ? Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (showIcons) ...[
+                                  Icon(switch (tab.$1) {
+                                    'quick' => Icons.bolt_rounded,
+                                    'products' => Icons.inventory_2_outlined,
+                                    'search' => Icons.search_rounded,
+                                    _ => Icons.add_rounded,
+                                  }, size: 18),
+                                  const SizedBox(width: 6),
+                                ],
+                                Text(tab.$2, maxLines: 1, softWrap: false),
+                              ],
+                            )
+                          : Container(
+                              padding: const EdgeInsets.only(bottom: 3),
+                              decoration: BoxDecoration(
+                                border: Border(
+                                  bottom: BorderSide(
+                                    width: 2.2,
+                                    color: active
+                                        ? colors.primary
+                                        : Colors.transparent,
+                                  ),
+                                ),
+                              ),
+                              child: Text(tab.$2, maxLines: 1, softWrap: false),
+                            ),
                     );
                   }
 
@@ -2482,7 +2512,7 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
                       constraints: BoxConstraints(minWidth: size.maxWidth),
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        mainAxisAlignment: wide ? MainAxisAlignment.start : MainAxisAlignment.spaceBetween,
                         children: [
                           for (var i = 0; i < definitions.length; i++)
                             SizedBox(
@@ -3471,57 +3501,71 @@ class _BillSplitWorkspaceState extends State<_BillSplitWorkspace> {
             (MediaQuery.textScalerOf(context).scale(13) / 13).clamp(1.0, 2.5),
       );
       final products = _scrollIfShort(widget.products, 146);
-      final actions = SizedBox(
-        height: 46,
-        child: Stack(
-          alignment: Alignment.center,
-          children: [
-            const Positioned(
-              left: 12,
-              right: 12,
-              child: Divider(height: 1),
-            ),
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 420),
-              child: Row(
-                children: [
-                  for (int i = 0; i < 5; i++)
-                    Expanded(
-                      child: i == 2
-                          ? _handle(extent, top: true)
-                          : Center(
-                              child: Material(
-                                shape: const CircleBorder(),
-                                color: Theme.of(context)
-                                    .colorScheme
-                                    .surface,
-                                child: widget.tools[i < 2 ? i : i - 1],
-                              ),
-                            ),
+      final colors = Theme.of(context).colorScheme;
+      final actions = Row(
+        children: [
+          for (int i = 0; i < 5; i++)
+            Expanded(
+              child: i == 2
+                  ? _handle(extent, top: true)
+                  : Center(
+                      child: Material(
+                        shape: const CircleBorder(),
+                        color: wide ? Colors.transparent : colors.surface,
+                        child: widget.tools[i < 2 ? i : i - 1],
+                      ),
                     ),
-                ],
-              ),
             ),
-          ],
-        ),
+        ],
       );
       return Column(
         children: [
           if (widget.catalogTabs case final tabs?)
             Material(
-              color: Theme.of(context).colorScheme.surface,
-              child: Row(
+              key: const ValueKey('billing-wide-toolbar'),
+              color: colors.surface,
+              child: Container(
+                height: 54,
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                decoration: BoxDecoration(
+                  border: Border(bottom: BorderSide(color: colors.outlineVariant)),
+                ),
+                child: Row(
+                  children: [
+                    Expanded(child: tabs),
+                    const SizedBox(width: 8),
+                    // A fixed anchor keeps all five controls under the pointer
+                    // as the cart opens, resizes or collapses.
+                    Material(
+                      color: colors.secondaryContainer.withValues(alpha: .32),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(22),
+                        side: BorderSide(color: colors.outlineVariant.withValues(alpha: .65)),
+                      ),
+                      child: SizedBox(
+                        width: (size.maxWidth * .24).clamp(216.0, 300.0),
+                        height: 42,
+                        child: actions,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            )
+          else
+            SizedBox(
+              height: 46,
+              child: Stack(
+                alignment: Alignment.center,
                 children: [
-                  Expanded(child: tabs),
-                  SizedBox(
-                    width: (size.maxWidth * .25).clamp(210.0, 420.0),
+                  const Positioned(left: 12, right: 12, child: Divider(height: 1)),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 420),
                     child: actions,
                   ),
                 ],
               ),
-            )
-          else
-            actions,
+            ),
           Expanded(
             child: Flex(
               key: const ValueKey('bill-workspace'),
@@ -3761,6 +3805,34 @@ class _ResizableBillTableState extends State<_ResizableBillTable> {
     ),
   );
 
+  Widget _emptyBill() {
+    const label = Text('No items',
+        style: TextStyle(fontSize: 15, color: Color(0xFF202124)));
+    if (!widget.wide) {
+      return const Align(
+        alignment: Alignment.centerLeft,
+        child: Padding(padding: EdgeInsets.all(10), child: label),
+      );
+    }
+    return const Center(
+      child: SingleChildScrollView(
+        padding: EdgeInsets.all(10),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.shopping_basket_outlined, size: 32, color: Color(0xFF858B95)),
+            SizedBox(height: 8),
+            label,
+            SizedBox(height: 4),
+            Text('Select a product to start a bill',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 12, color: Color(0xFF666C75))),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, viewport) {
@@ -3805,19 +3877,7 @@ class _ResizableBillTableState extends State<_ResizableBillTable> {
                 ),
                 Expanded(
                   child: widget.rows.isEmpty
-                      ? const Align(
-                          alignment: Alignment.centerLeft,
-                          child: Padding(
-                            padding: EdgeInsets.all(10),
-                            child: Text(
-                              'No items',
-                              style: TextStyle(
-                                fontSize: 15,
-                                color: Color(0xFF202124),
-                              ),
-                            ),
-                          ),
-                        )
+                      ? _emptyBill()
                       : ListView.builder(
                           key: const ValueKey('bill-row-scroll'),
                           controller: _rowScroll,

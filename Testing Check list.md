@@ -1,6 +1,6 @@
 # Testing Check list
 
-**DEV / Dev_v01** - Quick guide
+**DEV / Dev_v02** - Quick guide
 
 1. **Deploy panna pora exact code/API/build test pass aaganum.** Old commit PASS podhathu.
 2. **A + B emulators, W Windows app** compulsory. Missing-na entha device/app open pannanum-nu solli WAITING_DEVICE record pannu.
@@ -15,7 +15,7 @@
 | TST -> PRD | Exact TST candidate ACCEPTED Run-ID + owner production approval |
 | PRD -> R2 | PRD A/B/W + offline/API tests accepted; publish SAME tested artifacts |
 
-**Now:** DEV local runner ready; latest full baseline **379 PASS**. Live A/B/W + offline acceptance pending. R2 BAT lock **NOT_IMPLEMENTED**; DEV -> TST remains **BLOCKED**.
+**Now** See latest run below. Automated checks passed. Production acceptance is on hold.
 
 [Runner/device/offline details](<Deployment Testing/README.md>) - [Deployment Tracker](<Deployment Tracker.md>) - [Previous definitions](<Deployment Testing/Previous Checklist.md>)
 
@@ -155,3 +155,8 @@ POS 9340e3a / API 2265510. API sync 76 PASS, POS session/recovery 15 PASS. Andro
 ### 2026-12-20 | Tablet and Windows billing | HOLD
 - Both v02 billing suites 26/26 PASS. TST tablet and Windows verified the single-row toolbar and fitted default amount columns. Employee cash grant/revoke automated PASS. B49 tablet has an active Manager assignment, unchanged.
 - Live backup verification still open. DEV storage checks passed, but the public binary relay returned HTTP 403 and the shared gateway caps requests at 2 MiB.
+
+### 2026-12-20 | BILL-RELAY-02 | HOLD
+- Both v02 Flutter suites 453/453 PASS. API regression 102/102 per branch. DEV 45dccc1 and TST a422093 deployed in order with scoped checks. No gateway, schema or role changes.
+- TST B49 four test backups verified, pending/review 0/0 and 0 differences among replies. Two other active devices did not reply. Encrypted relay uses 512 KiB signed JSON parts up to 8 MiB. First comparison preceded the faster fallback.
+- TST Windows and tablet verified the grouped billing toolbar. Windows collapsed and dragged to 28%, tablet 38%. TST debug used local 1.5.3+29. Release needs reproducible builds, live conflicting edits, tracked stock, paper checks and final acceptance.
