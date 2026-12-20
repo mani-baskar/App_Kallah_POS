@@ -1768,6 +1768,7 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
                 storageKey: '$_prefsPrefix.split.$_scopeKey',
                 wide: wide,
                 tools: _billTools(context),
+                catalogTabs: wide ? _catalogTabs(context) : null,
                 count: _lines.length,
                 reveal:
                     widget.editSaleId ??
@@ -1775,7 +1776,7 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
                     widget.draftSaleId ??
                     widget.initialQuotation,
                 bill: _buildBillPane(context, editable, wide: wide),
-                products: _buildCatalogPane(context, editable, quantities),
+                products: _buildCatalogPane(context, editable, quantities, wide: wide),
               ),
             ),
           ],
@@ -2106,6 +2107,7 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
               ),
               Expanded(
                 child: _ResizableBillTable(
+                  wide: wide,
                   storageKey: '$_prefsPrefix.columns.$_scopeKey',
                   rows: [
                     for (final line in _lines)
@@ -2255,14 +2257,24 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
     ];
   }
 
+  Widget _catalogTabs(BuildContext context) {
+    final width = MediaQuery.sizeOf(context).width;
+    final factor = _formFactorForWidth(width);
+    return _buildFrozenCatalogTabs(
+      context,
+      factor: factor,
+      allowedCols: _columnOptionsForFactor(factor),
+      activeCols: _activeGridColumns(width),
+    );
+  }
+
   Widget _buildCatalogPane(
     BuildContext context,
     bool editable,
-    Map<int, String> quantities,
-  ) {
+    Map<int, String> quantities, {
+    required bool wide,
+  }) {
     final screenWidth = MediaQuery.sizeOf(context).width;
-    final factor = _formFactorForWidth(screenWidth);
-    final allowedCols = _columnOptionsForFactor(factor);
     final activeCols = _activeGridColumns(screenWidth);
 
     final selectedCategory = _categories
@@ -2280,12 +2292,7 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
 
     return Column(
       children: [
-        _buildFrozenCatalogTabs(
-          context,
-          factor: factor,
-          allowedCols: allowedCols,
-          activeCols: activeCols,
-        ),
+        if (!wide) _catalogTabs(context),
         if (_quickSelection != null) _buildQuickSelectionBar(context),
         Expanded(
           child: _tab == 'add'
@@ -3262,6 +3269,7 @@ class _BillSplitWorkspace extends StatefulWidget {
     required this.storageKey,
     required this.wide,
     required this.tools,
+    required this.catalogTabs,
     required this.count,
     required this.reveal,
   });
@@ -3271,6 +3279,7 @@ class _BillSplitWorkspace extends StatefulWidget {
   final String storageKey;
   final bool wide;
   final List<Widget> tools;
+  final Widget? catalogTabs;
   final int count;
   final Object? reveal;
 
@@ -3462,42 +3471,57 @@ class _BillSplitWorkspaceState extends State<_BillSplitWorkspace> {
             (MediaQuery.textScalerOf(context).scale(13) / 13).clamp(1.0, 2.5),
       );
       final products = _scrollIfShort(widget.products, 146);
+      final actions = SizedBox(
+        height: 46,
+        child: Stack(
+          alignment: Alignment.center,
+          children: [
+            const Positioned(
+              left: 12,
+              right: 12,
+              child: Divider(height: 1),
+            ),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 420),
+              child: Row(
+                children: [
+                  for (int i = 0; i < 5; i++)
+                    Expanded(
+                      child: i == 2
+                          ? _handle(extent, top: true)
+                          : Center(
+                              child: Material(
+                                shape: const CircleBorder(),
+                                color: Theme.of(context)
+                                    .colorScheme
+                                    .surface,
+                                child: widget.tools[i < 2 ? i : i - 1],
+                              ),
+                            ),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      );
       return Column(
         children: [
-          SizedBox(
-            height: 46,
-            child: Stack(
-              alignment: Alignment.center,
-              children: [
-                const Positioned(
-                  left: 12,
-                  right: 12,
-                  child: Divider(height: 1),
-                ),
-                ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 420),
-                  child: Row(
-                    children: [
-                      for (int i = 0; i < 5; i++)
-                        Expanded(
-                          child: i == 2
-                              ? _handle(extent, top: true)
-                              : Center(
-                                  child: Material(
-                                    shape: const CircleBorder(),
-                                    color: Theme.of(context)
-                                        .colorScheme
-                                        .surface,
-                                    child: widget.tools[i < 2 ? i : i - 1],
-                                  ),
-                                ),
-                        ),
-                    ],
+          if (widget.catalogTabs case final tabs?)
+            Material(
+              color: Theme.of(context).colorScheme.surface,
+              child: Row(
+                children: [
+                  Expanded(child: tabs),
+                  SizedBox(
+                    width: (size.maxWidth * .25).clamp(210.0, 420.0),
+                    child: actions,
                   ),
-                ),
-              ],
-            ),
-          ),
+                ],
+              ),
+            )
+          else
+            actions,
           Expanded(
             child: Flex(
               key: const ValueKey('bill-workspace'),
@@ -3549,10 +3573,12 @@ class _BillSplitWorkspaceState extends State<_BillSplitWorkspace> {
 
 class _ResizableBillTable extends StatefulWidget {
   const _ResizableBillTable({
+    required this.wide,
     required this.rows,
     required this.storageKey,
   });
 
+  final bool wide;
   final List<List<Widget>> rows;
   final String storageKey;
 
@@ -3630,8 +3656,14 @@ class _ResizableBillTableState extends State<_ResizableBillTable> {
   double get _scale =>
       (MediaQuery.textScalerOf(context).scale(13) / 13).clamp(1.0, 3.0);
 
-  void _resize(int col, double delta) {
+  void _resize(int col, double delta, List<double> displayed) {
     setState(() {
+      if (widget.wide && displayed.first < _widths.first * _scale &&
+          listEquals(_widths, _ResizableBillTable.defaultWidths)) {
+        for (var i = 0; i < _widths.length; i++) {
+          _widths[i] = displayed[i] / _scale;
+        }
+      }
       _widths[col] = (_widths[col] + delta / _scale).clamp(
         _ResizableBillTable.minWidths[col],
         640.0,
@@ -3709,7 +3741,7 @@ class _ResizableBillTableState extends State<_ResizableBillTable> {
                             key: ValueKey('bill-resize-$i'),
                             behavior: HitTestBehavior.opaque,
                             onHorizontalDragUpdate: (d) =>
-                                _resize(i, d.delta.dx),
+                                _resize(i, d.delta.dx, effectiveWidths),
                             onHorizontalDragEnd: (_) => unawaited(_save()),
                             onHorizontalDragCancel: () => unawaited(_save()),
                             child: const Icon(
@@ -3734,7 +3766,19 @@ class _ResizableBillTableState extends State<_ResizableBillTable> {
     builder: (context, viewport) {
       final scaled = [for (final w in _widths) w * _scale];
       final sum = scaled.fold<double>(0, (a, b) => a + b);
-      if (viewport.maxWidth.isFinite && viewport.maxWidth > sum) {
+      // Fit the default wide-screen table before falling back to horizontal
+      // scrolling. Preserve explicit column widths and phone behaviour.
+      final compact = widget.wide && viewport.maxWidth < sum &&
+          listEquals(_widths, _ResizableBillTable.defaultWidths);
+      if (compact) {
+        final minimum = _ResizableBillTable.minWidths;
+        final minSum = minimum.reduce((a, b) => a + b) * _scale;
+        final room = ((viewport.maxWidth - minSum) / (sum - minSum)).clamp(0.0, 1.0);
+        for (var i = 0; i < scaled.length; i++) {
+          final floor = minimum[i] * _scale;
+          scaled[i] = floor + (scaled[i] - floor) * room;
+        }
+      } else if (viewport.maxWidth.isFinite && viewport.maxWidth > sum) {
         scaled[0] += viewport.maxWidth - sum;
       }
       final totalWidth = scaled.fold<double>(0, (a, b) => a + b);
@@ -3750,11 +3794,11 @@ class _ResizableBillTableState extends State<_ResizableBillTable> {
               children: [
                 _buildRow(
                   context,
-                  const [
-                    Text('Product'),
-                    Text('Qty'),
-                    Text('Unit Price'),
-                    Text('Total Price'),
+                  [
+                    const Text('Product'),
+                    const Text('Qty'),
+                    Text(compact ? 'Rate' : 'Unit Price'),
+                    Text(compact ? 'Total' : 'Total Price'),
                   ],
                   scaled,
                   header: true,
