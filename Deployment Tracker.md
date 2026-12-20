@@ -169,3 +169,6 @@ Dev_v02@fd3c965383e05d06be8be298d300151d57a8f8fc -> Tst_v02 base b34ba507 SELF:P
 
 ### BILL-RELAY-02
 Dev_v02@1bc1e836a7be64c2394952b7d779b27e90297bb5 -> Tst_v02 base 6bbc3addb3ff50c9a1841ef12788a46dc7268371 SELF:BILL-RELAY-02. Group tablet/desktop billing controls and route encrypted fallback backups in signed JSON parts. TST API a422093. Flutter 453/453. Live release HOLD. Rollback by reviewed revert.
+
+### SR588-TST-B32
+Dev_v02@3616dca64bd8318b9153baba3e5b6d690f8c40f1 -> Tst_v02 base add4aa305815dd9b777f863fc3a4d0431d7db2a4, SELF:SR588-TST-B32. Owner requested both channels. Retain SR588 on 58 mm, fit 48 mm head and trim bottom feed. Back up zeroed Windows preferences. Validate v02 release scripts and upload hashes. Local 1.5.6+32, Run-ID SR588-TST-B32 HOLD. No API, schema or PRD changes. Roll back via reviewed revert.

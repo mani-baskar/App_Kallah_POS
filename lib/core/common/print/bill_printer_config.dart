@@ -351,7 +351,10 @@ abstract final class BillPrinterConfig {
     final font = await loadReceiptFont(database, requested);
     if ((requested.logoUid == null || logo != null) &&
         (requested.customFontUid == null || font != null)) {
-      await prefs.setString(cacheKey, jsonEncode(raw));
+      final encoded = jsonEncode(raw);
+      if (prefs.getString(cacheKey) != encoded) {
+        await prefs.setString(cacheKey, encoded);
+      }
       return requested.withLogoBytes(logo).withFontBytes(font);
     }
     // Keep the complete previous design while its replacement media is pending.

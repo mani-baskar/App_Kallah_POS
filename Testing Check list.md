@@ -165,3 +165,9 @@ POS 165 and API 111 local tests PASS. Owner approved source promotion with DEV l
 - All four retained activation and showed 10 bills / INR 453 today. B49 confirmed 40 distinct posted IDs / INR 3578. Windows cash sales INR 2813, four customer dues INR 520. Expenses, orders and inventory overviews opened. Stock ledger empty.
 - Admin Analyse on TST completed for GT, Windows, tablet and phone emulator in 10/31/52/81 seconds. Each returned pending 0 and review 0. At 14:10:24 Admin reported 0 differences for these four (bill details and other entity revisions). Owner Primary Mobile and kalai manager Device did not respond, so branch coverage is partial.
 - G6 open. Repeat the full live FL-01..40 matrix on the exact final pair. Earlier offline, collision, background and old-client tests are prior evidence. Stock-tracked purchase through sale and refund, non-sales workflows and cross-branch isolation lack final live evidence. Employee permissions tested automatically only as agreed. Owner handles physical print. No PRD or R2 publication.
+
+### Run-ID SR588-TST-B32 / 2026-12-20 / Tst_v02 1.5.6+32 / G6 HOLD
+- PASS Flutter 458/458, changed Dart analysis, Android + Windows BAT --check. Covers SR588 selection, amount edge, 0/5/12 feed and zeroed preference backup.
+- Installed Windows Start shortcut and matched app.so. Installer SHA256 ab83feaf5960bd8266a32ffb51847175fc8cbdd67a2f24d78107efe1ecdcf735.
+- 5554 + 5556 verified debug-signed APK SHA256 d3c405e4ce9b87c8196a902c92b4eae590be1417788da41e1af97054cbc15688. After manual sign-in, Quick Access loaded, B49 READY with zero pending, failed or conflicts. SR588 USB002 58 mm / 100% / 0 lines physical sample PASS confirmed by owner. Inactive session on upgrade remains open.
+- Previous R2 release 1.5.4+30 only. Final live FL-01..40, stock purchase/sale/refund, offline and another branch remain unverified on this pair.

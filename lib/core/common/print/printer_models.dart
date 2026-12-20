@@ -356,9 +356,20 @@ enum PrinterLayout {
     thermal58 => 384, thermal80 => 576, thermal102 => 832,
     _ => throw StateError('Sheet paper has no ESC/POS dot width'),
   };
-  bool matches(DiscoveredPrinter device) => isThermal
-      ? device.category == PrinterCategory.thermal
-      : device.category == PrinterCategory.colorOrStandard;
+  bool matches(DiscoveredPrinter device) {
+    if (!isThermal) return device.category == PrinterCategory.colorOrStandard;
+    if (device.category != PrinterCategory.thermal) return false;
+    final roll = PrintEngine.knownRoll(device.printer);
+    return roll == null || roll == legacyPreset;
+  }
+
+  static PrinterLayout forQueue(DiscoveredPrinter device) =>
+      switch (device.suggestedPreset) {
+        PrintPaperPreset.thermal58 => thermal58,
+        PrintPaperPreset.thermal80 => thermal80,
+        PrintPaperPreset.a4Color => a4Color,
+        PrintPaperPreset.a5Color => a5Color,
+      };
 }
 
 enum PrinterTransport {
