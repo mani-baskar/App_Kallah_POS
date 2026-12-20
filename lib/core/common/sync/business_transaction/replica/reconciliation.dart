@@ -1,6 +1,127 @@
 part of '../business_transaction_engine.dart';
 
 extension SaleReconciliation on BusinessTransactionEngine {
+  // Explicit refresh checks all posted UIDs even if the device has an up-to-date
+  // feed cursor. Only missing bills need a full graph or a signed preview.
+  Future<void> recoverMissingSales({
+    required bool Function() active,
+    required Set<String> enabledDomains,
+    required Future<Object> Function(Transaction, String) capture,
+  }) async {
+    const domain = 'sales_document';
+    final adapter = replica;
+    if (adapter is! HttpBusinessReplica || !enabledDomains.contains(domain))
+      return;
+    final session = await sessionProvider();
+    final db = await database.open();
+    final branch = await _branch(db);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.reload();
+    final key = jsonEncode([
+      'saleAudit1',
+      session.environment,
+      session.tenantUid,
+      session.branchUid,
+      branch,
+      adapter.installation,
+    ]);
+    final review = (prefs.getStringList('$key.review') ?? []).toSet();
+    reconciliationReviews = review.length;
+    var last = 0;
+    while (active()) {
+      final rows = await db.rawQuery(
+        '''
+        SELECT sale_id, sale_uid FROM pos_sales WHERE branch_id=? AND sale_id>?
+          AND status='POSTED' AND deleted_at_ms IS NULL
+        ORDER BY sale_id LIMIT 200
+      ''',
+        [branch, last],
+      );
+      if (rows.isEmpty) return;
+      last = rows.last['sale_id'] as int;
+      final ids = rows.map((r) => r['sale_uid'] as String).toList();
+      final result = await adapter.verifyRecord(session, domain, ids.first, {
+        'posted_uids': ids,
+      });
+      final missing = result['missing_uids'];
+      if (result['status'] != 'inventory' ||
+          missing is! List ||
+          !missing.every((id) => id is String && ids.contains(id))) {
+        throw const FormatException('Missing bill inventory unavailable');
+      }
+      for (final uid in missing.cast<String>().toSet()) {
+        if (!active()) throw const ReplicaHold('sync_paused');
+        final current = await sessionProvider();
+        if (current.tenantUid != session.tenantUid ||
+            current.branchUid != session.branchUid ||
+            current.deviceUid != session.deviceUid ||
+            current.userId != session.userId ||
+            !AppEnvironment.sameRoute(current, session))
+          throw const ReplicaHold('session_changed');
+        var verified = false;
+        try {
+          Future<Object> guarded(Transaction txn) async {
+            if (!active()) throw const ReplicaHold('sync_paused');
+            final graph = await capture(txn, uid);
+            if (graph is! List ||
+                !graph.any(
+                  (e) =>
+                      e is Map &&
+                      e['table'] == 'pos_sales' &&
+                      e['uid_val'] == uid &&
+                      e['row'] is Map &&
+                      e['row']['status'] == 'POSTED',
+                )) {
+              throw const ReplicaHold('bill_changed');
+            }
+            final roots = [
+              uid,
+              for (final e in graph)
+                if (e is Map && e['table'] == 'fin_payments') e['uid_val'],
+            ];
+            final slots = List.filled(roots.length, '?').join(',');
+            final pending = await txn.rawQuery(
+              '''
+              SELECT 1 FROM syn_replica_commands WHERE branch_id=? AND aggregate_kind=?
+                AND aggregate_uid IN ($slots) AND state!='APPLIED' AND deleted_at_ms IS NULL
+              UNION ALL SELECT 1 FROM syn_queue WHERE branch_uid=? AND direction='PUSH'
+                AND status!='SYNCED' AND record_uid IN ($slots) LIMIT 1
+            ''',
+              [branch, domain, ...roots, session.branchUid, ...roots],
+            );
+            if (pending.isNotEmpty) throw const ReplicaHold('bill_pending');
+            return graph;
+          }
+
+          final preview = await previewRecordRepair(
+            domain: domain,
+            uid: uid,
+            capture: guarded,
+            insertMissingOnly: true,
+            runApply: (apply) => apply(),
+          );
+          if (active())
+            verified = await preview.apply() == 'Verified with hosting';
+        } catch (error) {
+          developer.log(
+            'Missing bill requires verification: ${error.runtimeType}',
+            name: 'sync',
+          );
+        }
+        if (verified) {
+          review.remove(uid);
+        } else {
+          if (review.add(uid))
+            await _reportHeld(session, domain, uid, 'missing');
+        }
+        reconciliationReviews = review.length;
+        await prefs.setStringList('$key.review', review.toList());
+      }
+      if (rows.length < 200) return;
+    }
+    throw const ReplicaHold('sync_paused');
+  }
+
   // Walk a bounded window independently of the normal stream checkpoint.
   Future<void> reconcileSales({
     required bool Function() active,
@@ -62,7 +183,9 @@ extension SaleReconciliation on BusinessTransactionEngine {
         )).firstOrNull;
       }
       if (review.length > 1) {
-        review..remove(uid)..add(uid);
+        review
+          ..remove(uid)
+          ..add(uid);
         await prefs.setStringList('$key.review', review.toList());
       }
     }
