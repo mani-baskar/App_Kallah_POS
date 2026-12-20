@@ -37,8 +37,8 @@ const _graphReferences = <String, (String, String, String)>{
 /// Applies canonical aggregate payloads straight into their physical SQLite
 /// tables idempotently during Device B pull or snapshot recovery.
 abstract final class ModuleDomainAdapter {
-  /// Older clients stamped retired lines at pull time. Only reconcile clocks
-  /// for rows already retired on both sides. Never touch live lines or money.
+  /// Restore absent peer history and correct retirement timestamps
+  /// only for retired rows. Never overwrite live lines or money.
   static Future<bool> restoreRetirementTimes(
     Transaction txn, int branch, String saleUid, Object? aggregate,
   ) async {
@@ -48,6 +48,16 @@ abstract final class ModuleDomainAdapter {
     final entries = (graph['rows'] as List).whereType<Map>();
     final roots = entries.where((e) => e['table'] == 'pos_sales');
     if (roots.length != 1 || roots.single['uid_val'] != saleUid) return false;
+    // Admin rebase can ACK our edit at the peer revision before the pull.
+    // Import only absent tombstones, never an active line or a payment.
+    if (entries.length > maxGraphRows) return false;
+    final scope = (await txn.rawQuery(
+      "SELECT s.sale_id,b.tenant_uid,b.branch_uid FROM pos_sales s "
+      "JOIN org_branches b ON b.branch_id=s.branch_id "
+      "WHERE s.branch_id=? AND s.sale_uid=? AND s.status='POSTED' "
+      "AND s.deleted_at_ms IS NULL",
+      [branch, saleUid],
+    )).firstOrNull;
     var changed = 0;
     for (final e in entries) {
       if (e['table'] != 'pos_sale_lines' || e['deleted'] != true) continue;
@@ -56,6 +66,32 @@ abstract final class ModuleDomainAdapter {
           row['sale_line_uid'] != e['uid_val'] || e['uid_val'] is! String) continue;
       final stamp = row['deleted_at_ms'];
       if (stamp is! int || stamp <= 0) continue;
+      if (scope != null && graph['version'] == 1 &&
+          e['uid_col'] == 'sale_line_uid' && row['line_no'] is int &&
+          (e['uid_val'] as String).isNotEmpty) {
+        final lineUid = e['uid_val'] as String;
+        final blocked = await txn.rawQuery(
+          "SELECT 1 FROM pos_sale_lines WHERE sale_line_uid=? OR (sale_id=? AND line_no=?) "
+          "UNION ALL SELECT 1 FROM syn_queue WHERE branch_uid=? AND direction='PUSH' "
+          "AND status!='SYNCED' AND record_uid=? "
+          "UNION ALL SELECT 1 FROM syn_replica_commands WHERE branch_id=? "
+          "AND state!='APPLIED' AND deleted_at_ms IS NULL "
+          "AND (aggregate_uid=? OR instr(command_body,?)>0) LIMIT 1",
+          [lineUid, scope['sale_id'], row['line_no'], scope['branch_uid'],
+            lineUid, branch, saleUid, lineUid],
+        );
+        if (blocked.isEmpty) {
+          await _applyOperational(txn, branch, (
+            sequence: 0, domain: 'sales_document', aggregateUid: lineUid,
+            tenantUid: scope['tenant_uid'] as String,
+            branchUid: scope['branch_uid'] as String,
+            baseRevision: 0, revision: 1,
+            aggregate: Map<String, Object?>.from(e),
+          ));
+          changed++;
+          continue;
+        }
+      }
       changed += await txn.rawUpdate(
         'UPDATE pos_sale_lines SET deleted_at_ms=? WHERE sale_line_uid=? '
         'AND deleted_at_ms IS NOT NULL AND deleted_at_ms<>? '

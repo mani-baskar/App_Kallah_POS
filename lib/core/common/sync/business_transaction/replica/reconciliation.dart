@@ -49,7 +49,24 @@ extension SaleReconciliation on BusinessTransactionEngine {
     if (rows.isEmpty && cursor != null) rows = await batch(null);
     if (!active()) return;
     await prefs.setInt('$key.time', now);
-    for (final row in rows) {
+    // Recheck one previously flagged bill without displacing the normal
+    // audit window. A repaired conflict should not wait a full branch scan.
+    Map<String, Object?>? priority;
+    if (review.isNotEmpty && limit > 0) {
+      final uid = review.first;
+      if (!rows.any((row) => row['sale_uid'] == uid)) {
+        priority = (await db.rawQuery(
+          "SELECT sale_id,sale_uid FROM pos_sales WHERE branch_id=? AND sale_uid=? "
+          "AND status IN ('POSTED','VOID') AND deleted_at_ms IS NULL LIMIT 1",
+          [branch, uid],
+        )).firstOrNull;
+      }
+      if (review.length > 1) {
+        review..remove(uid)..add(uid);
+        await prefs.setStringList('$key.review', review.toList());
+      }
+    }
+    for (final row in [if (priority != null) priority, ...rows]) {
       if (!active()) break;
       final uid = row['sale_uid'] as String;
       try {
@@ -75,7 +92,9 @@ extension SaleReconciliation on BusinessTransactionEngine {
           name: 'sync',
         );
       }
-      if (active()) await prefs.setInt(key, row['sale_id'] as int);
+      if (active() && !identical(row, priority)) {
+        await prefs.setInt(key, row['sale_id'] as int);
+      }
     }
   }
 }

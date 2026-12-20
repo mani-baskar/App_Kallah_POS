@@ -150,7 +150,13 @@ class BackendTransport {
     }
     final isSnapshot = path.startsWith('/api/v1/sync/v2/snapshot');
     final isPull = path.startsWith('/api/v1/sync/v2/pull');
-    final timeout = isSnapshot || backup != null
+    // Chunked backups use signed JSON, so backup is null even for a 512 KiB
+    // part. Allow the same transfer budget as binary backups, including the
+    // last part which waits for R2. Keep regular sync on its shorter timeout.
+    final isDeviceBackup = method == 'POST' && proof != null &&
+        RegExp(r'^/api/v1/devices/commands/[a-zA-Z0-9_-]+/snapshot-(backup|upload-urls)$')
+            .hasMatch(path);
+    final timeout = isSnapshot || isDeviceBackup || backup != null
         ? const Duration(seconds: 60)
         : isPull
         ? const Duration(seconds: 30)

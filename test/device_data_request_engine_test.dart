@@ -100,6 +100,33 @@ class _R2Offline extends HttpDeviceCommandChannel {
 }
 
 void main() {
+  test('Signed JSON backup accepts a delayed receipt without replay', () async {
+    final session = ActivationSession(
+      username: 'owner', licenseKey: 'fixture', deviceKey: 'fixture',
+      databaseKey: 'fixture', expiresAt: DateTime.now().add(const Duration(days: 1)),
+      tenantUid: 'T', branchUid: 'B', deviceUid: '41', accessToken: 'fixture',
+    );
+    var sent = 0;
+    Object? offset;
+    final channel = HttpDeviceCommandChannel(
+      transport: BackendTransport(client: MockClient((request) async {
+        sent++;
+        offset = jsonDecode(request.body)['offset'];
+        await Future<void>.delayed(const Duration(seconds: 18));
+        return http.Response(jsonEncode({'success': true, 'data': {
+          'backup_r2_key': 'scoped-key', 'sha256': 'hash', 'size_bytes': 3,
+        }}), 200);
+      })),
+      proof: (_, _, _) async => {'X-Proof': 'fixture'},
+      installation: 'inst', verifyEnvelope: (data) async => data, checkGrant: (_, _) async => true,
+    );
+    final result = channel.relayBackup(session, 'test-id', 'req',
+        Uint8List.fromList([1, 2, 3]), 'hash', 'scoped-key', partBytes: 524288);
+    await result;
+    expect(offset, 0);
+    expect(sent, 1);
+  });
+
   test('Backup relay pins origin, exact bytes, command path and receipt', () async {
     final session = ActivationSession(
       username: 'owner', licenseKey: 'fixture', deviceKey: 'fixture',

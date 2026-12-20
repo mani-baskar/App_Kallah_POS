@@ -2755,39 +2755,43 @@ class _KallahAppState extends State<KallahApp>
                                   : (!snap.isOnline && snap.totalUnsynced > 0)
                                   ? Icons.cloud_off_outlined
                                   : Icons.sync;
-                              return GestureDetector(
-                                onLongPress: () => showSyncCenterSheet(
-                                  context,
-                                  controller: _controller!,
-                                  triggerSyncOnOpen: false,
-                                ),
-                                child: IconButton(
-                                  key: const ValueKey('sync-button'),
-                                  tooltip: snap.headline,
-                                  icon: Badge(
-                                    isLabelVisible: showBadge,
-                                    backgroundColor: badgeColor,
-                                    textColor: Colors.white,
-                                    label: Text(badgeText),
-                                    child: RotationTransition(
-                                      turns: _syncRotationController,
-                                      child: Icon(iconData, color: p.onPrimary),
-                                    ),
+                              return Tooltip(
+                                message: snap.headline,
+                                // Leave long press to the sync details sheet.
+                                triggerMode: TooltipTriggerMode.manual,
+                                child: GestureDetector(
+                                  onLongPress: () => showSyncCenterSheet(
+                                    context,
+                                    controller: _controller!,
+                                    triggerSyncOnOpen: false,
                                   ),
-                                  onPressed: _manualSyncInProgress
-                                      ? null
-                                      : () {
-                                          if (snap.hasAttention ||
-                                              snap.totalUnsynced > 0) {
-                                            showSyncCenterSheet(
-                                              context,
-                                              controller: _controller!,
-                                              triggerSyncOnOpen: true,
-                                            );
-                                          } else {
-                                            _runManualSync();
-                                          }
-                                        },
+                                  child: IconButton(
+                                    key: const ValueKey('sync-button'),
+                                    icon: Badge(
+                                      isLabelVisible: showBadge,
+                                      backgroundColor: badgeColor,
+                                      textColor: Colors.white,
+                                      label: Text(badgeText),
+                                      child: RotationTransition(
+                                        turns: _syncRotationController,
+                                        child: Icon(iconData, color: p.onPrimary),
+                                      ),
+                                    ),
+                                    onPressed: _manualSyncInProgress
+                                        ? null
+                                        : () {
+                                            if (snap.hasAttention ||
+                                                snap.totalUnsynced > 0) {
+                                              showSyncCenterSheet(
+                                                context,
+                                                controller: _controller!,
+                                                triggerSyncOnOpen: true,
+                                              );
+                                            } else {
+                                              _runManualSync();
+                                            }
+                                          },
+                                  ),
                                 ),
                               );
                             },

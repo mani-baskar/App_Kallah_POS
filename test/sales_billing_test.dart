@@ -1165,6 +1165,22 @@ void main() {
       expect(await restore(branch + 1), false);
       expect(await restore(branch), true);
       expect(await restore(branch), false);
+      final missing = Map<String, dynamic>.from(removed)
+        ..['uid_col'] = 'sale_line_uid'
+        ..['uid_val'] = 'peer-retired'
+        ..['row'] = {...removed['row'] as Map, 'line_no': 99, 'sale_line_uid': 'peer-retired'};
+      final archive = {'canonical_graph': {'version': 1, 'rows': [...replacement, missing]}};
+      Future<bool> recover(int b) =>
+          ModuleDomainAdapter.restoreRetirementTimes(txn, b, 'peer-bill', archive);
+      expect(await recover(branch + 1), false);
+      expect(await recover(branch), true);
+      expect(await recover(branch), false);
+      final restored = (await txn.query('pos_sale_lines',
+          where: "sale_line_uid='peer-retired'")).single;
+      expect(restored['sale_id'], peerId);
+      expect(restored['deleted_at_ms'], stamp);
+      expect(restored['sync_status'], 'SYNCED');
+      expect(await txn.query('syn_queue', where: "record_uid='peer-retired'"), isEmpty);
       await txn.delete('syn_queue', where: "event_uid='repair-check'");
     });
     expect(await retiredStamp(), stamp);
