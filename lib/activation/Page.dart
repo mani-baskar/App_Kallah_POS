@@ -363,7 +363,9 @@ class _ActivationPageState extends State<ActivationPage> {
       );
     } catch (error) {
       if (!mounted) return;
-      setState(() => _error = error.toString());
+      setState(() => _error = error is HandshakeException
+          ? 'Secure connection failed. Check your network and device time, then retry. Your device keys are unchanged.'
+          : error.toString());
     } finally {
       if (mounted) setState(() => _requestingSecretRecovery = false);
     }
@@ -396,7 +398,9 @@ class _ActivationPageState extends State<ActivationPage> {
       await widget.onActivated(session);
     } catch (error) {
       if (!mounted) return;
-      setState(() => _error = error.toString());
+      setState(() => _error = error is HandshakeException
+          ? 'Secure connection failed. Check your network and device time, then retry. Your device keys are unchanged.'
+          : error.toString());
     } finally {
       if (mounted) setState(() => _loading = false);
     }
