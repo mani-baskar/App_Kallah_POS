@@ -329,7 +329,7 @@ class ControllingEngine {
   String get syncStatusMessage {
     if (_saleCheckFailed) return 'Bill verification incomplete. Retry Refresh All.';
     if (_business.reconciliationReviews > 0) {
-      return '${_business.reconciliationReviews} bill(s) need hosting review.';
+      return _business.billReviewMessage;
     }
     final snap = syncHealth.value;
     final heldItem = snap.items.where((i) => i.isHeld).firstOrNull;
@@ -380,7 +380,7 @@ class ControllingEngine {
         lastHoldMessage: infrastructure.lastHold ?? (_saleCheckFailed
             ? 'Bill verification incomplete. Retry Refresh All.'
             : _business.reconciliationReviews > 0
-            ? '${_business.reconciliationReviews} bill(s) need hosting review.' : null),
+            ? _business.billReviewMessage : null),
         items: items,
       );
       if (Platform.isAndroid && androidBackgroundJobs) {

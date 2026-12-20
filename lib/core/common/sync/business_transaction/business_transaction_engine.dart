@@ -421,6 +421,10 @@ class BusinessTransactionEngine with _Outbox {
   }
 
   int reconciliationReviews = 0;
+  int previousSeriesReviews = 0;
+  String get billReviewMessage => previousSeriesReviews > 0
+      ? '$reconciliationReviews bill(s) need review. $previousSeriesReviews older or reused bill numbers kept on device.'
+      : '$reconciliationReviews bill(s) need hosting review.';
 
   Future<String> syncRecord({
     Future<void> Function(String)? onAutomaticResult,
