@@ -195,7 +195,12 @@ class HttpDeviceCommandChannel implements DeviceCommandChannel {
     String uploadUrl,
     Uint8List bytes,
     String contentType,
-  ) async {
+  ) => _putSnapshot(uploadUrl, bytes, contentType, useRelayOnTimeout: false);
+
+  Future<void> _putSnapshot(
+    String uploadUrl, Uint8List bytes, String contentType, {
+    required bool useRelayOnTimeout,
+  }) async {
     final uri = Uri.parse(uploadUrl);
     final client = http.Client();
     int status;
@@ -204,7 +209,11 @@ class HttpDeviceCommandChannel implements DeviceCommandChannel {
         ..followRedirects = false
         ..headers['Content-Type'] = contentType
         ..bodyBytes = bytes;
-      final response = await client.send(request).timeout(DeviceDataAccessPolicy.snapshotTimeout);
+      // Leave time in the background job for the authenticated chunk relay
+      // and completion receipt if the direct Android TLS connection stalls.
+      final response = await client.send(request).timeout(
+        useRelayOnTimeout ? const Duration(seconds: 18) : DeviceDataAccessPolicy.snapshotTimeout,
+      );
       status = response.statusCode;
     } catch (error) {
       if (error is! HandshakeException && error is! SocketException &&
@@ -213,7 +222,7 @@ class HttpDeviceCommandChannel implements DeviceCommandChannel {
       }
       // The same URL and bytes can be PUT again after a socket reset.
       client.close();
-      if (!Platform.isAndroid || uri.scheme != 'https' ||
+      if (useRelayOnTimeout || !Platform.isAndroid || uri.scheme != 'https' ||
           !uri.host.endsWith('.r2.cloudflarestorage.com') ||
           !uri.path.contains('/device-db-snapshots/')) rethrow;
       status = await const MethodChannel('kallah/snapshot_tls')
@@ -271,6 +280,11 @@ class DeviceDataRequestEngine {
     return true;
   }
 
+  // Keep only the completion metadata in memory. If connectivity drops
+  // after upload, the next poll can deliver the same signed-request receipt
+  // without claiming another export or repeating a repair.
+  ({Map<String, Object?> result, int expiry})? _snapshotReceipt;
+
   Future<void> check(bool Function() active) async {
     final transport = channel;
     if (transport == null || !active()) return;
@@ -285,6 +299,28 @@ class DeviceDataRequestEngine {
         transport.installation.isEmpty ||
         !active()) {
       return;
+    }
+    final pending = _snapshotReceipt;
+    if (pending != null) {
+      final result = pending.result;
+      if (pending.expiry <= DateTime.now().millisecondsSinceEpoch ||
+          result['installation_uid'] != transport.installation ||
+          result['tenant_uid'] != session.tenantUid ||
+          result['branch_uid'] != session.branchUid ||
+          result['device_uid'] != session.deviceUid) {
+        _snapshotReceipt = null;
+      } else {
+        try {
+          await transport.submit(session, result);
+          if (identical(_snapshotReceipt?.result, result)) _snapshotReceipt = null;
+        } catch (error) {
+          if (_interrupted(error) ||
+              (error is BackendHttpError && error.status == 401)) rethrow;
+          if (identical(_snapshotReceipt?.result, result)) _snapshotReceipt = null;
+          rethrow;
+        }
+        if (!active()) return;
+      }
     }
     final claim = await transport.claim(session);
     if (claim == null || !active()) return;
@@ -498,7 +534,8 @@ class DeviceDataRequestEngine {
         return;
     }
     final finished = DateTime.now().millisecondsSinceEpoch;
-    if (!active()) return;
+    final snapshot = spec.id == DeviceDataAccessPolicy.dbSnapshotQuery;
+    if (!active() && !snapshot) return;
     if (finished >= expires ||
         !session.expiresAt.isAfter(DateTime.now()) ||
         utf8.encode(jsonEncode(rows)).length > spec.maxBytes) {
@@ -517,15 +554,22 @@ class DeviceDataRequestEngine {
       'truncated': truncated,
       'rows': rows,
     };
+    if (snapshot) _snapshotReceipt = (result: result, expiry: expires);
     // Hosting accepts repeat receipts for the same scoped command. Retry
     // only the receipt, never the export, repair SQL or original command.
     for (var attempt = 0; ; attempt++) {
       if (!active() || DateTime.now().millisecondsSinceEpoch >= expires) return;
       try {
         await transport.submit(session, result);
+        if (identical(_snapshotReceipt?.result, result)) _snapshotReceipt = null;
         break;
       } catch (error) {
-        if (!_interrupted(error) || attempt >= 2) rethrow;
+        if (!_interrupted(error)) {
+          if (!(error is BackendHttpError && error.status == 401) &&
+              identical(_snapshotReceipt?.result, result)) _snapshotReceipt = null;
+          rethrow;
+        }
+        if (attempt >= 2) rethrow;
         await Future<void>.delayed(Duration(seconds: 1 << attempt));
       }
     }
@@ -659,17 +703,20 @@ class DeviceDataRequestEngine {
         final canRelay = transport is HttpDeviceCommandChannel &&
             limit is int && payload.length <= limit && key is String && backupSha != null;
         try {
-          await transfer(() => transport.uploadBytesToPresignedUrl(
-            backupUploadUrl,
-            payload,
-            contentType,
-          ), relayAvailable: canRelay && urls['backup_part_bytes'] == 512 * 1024);
+          final chunked = canRelay && urls['backup_part_bytes'] == 512 * 1024;
+          if (chunked && Platform.isAndroid) {
+            if (!canUpload()) throw StateError('Snapshot request expired');
+            await transport._putSnapshot(backupUploadUrl, payload, contentType,
+                useRelayOnTimeout: true);
+          } else {
+            await transfer(() => transport.uploadBytesToPresignedUrl(
+              backupUploadUrl, payload, contentType,
+            ), relayAvailable: chunked);
+          }
         } catch (error) {
           // Older APIs do not advertise a relay. Never forward a signed URL
           // or a raw DB. A refused/expired direct PUT must remain a failure.
-          if ((error is! SocketException && error is! TimeoutException &&
-                  error is! HandshakeException && error is! http.ClientException) ||
-              !canRelay) {
+          if (!_interrupted(error) || !canRelay) {
             rethrow;
           }
           final digest = backupSha;

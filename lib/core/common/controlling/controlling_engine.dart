@@ -452,16 +452,18 @@ class ControllingEngine {
     return refreshAll();
   }
 
-  /// Discards a conflicted/rejected non-financial local command and pulls
-  /// Hosting's authoritative state immediately.
+  /// Record the user's decision and check the result of the subsequent pull.
   Future<String> resolveConflictUseHosting(String recordUid) async {
     if (!_active || _disposed) return 'Sync is paused. Open the app and retry.';
     final ok = await _business.resolveConflictUseHosting(recordUid);
     if (!ok) {
       return 'This record cannot be discarded automatically. Verify it from its screen or send an error report.';
     }
-    await refreshAll();
+    final refreshed = await refreshAll();
     await refreshSyncHealth(syncing: false);
+    if (!refreshed || !await _business.hostingDecisionApplied(recordUid)) {
+      return 'Hosting selected. Refresh pending. Check Sync before editing again.';
+    }
     return 'Cleared local conflict and refreshed from hosting.';
   }
 
@@ -919,7 +921,10 @@ class ControllingEngine {
   }) async {
     final key = stream ?? 'outbox';
     // Back off the failed stream only. A new local commit can always wake push.
-    if (stream != null && _businessRetries.containsKey(key)) return false;
+    if (stream != null && _businessRetries.containsKey(key) &&
+        !(_businessHolds[key]?.startsWith('snapshot_incomplete:') ?? false)) {
+      return false;
+    }
     try {
       final more = await _business.run(
         active: active,
@@ -961,6 +966,10 @@ class ControllingEngine {
           ? 'invalid_projection'
           : 'local_apply_failed';
       if (!active()) return false;
+      if (!reason.startsWith('snapshot_incomplete:') &&
+          (_businessHolds[key]?.startsWith('snapshot_incomplete:') ?? false)) {
+        _businessRetries.remove(key)?.cancel();
+      }
       _businessHolds[key] = reason;
       infrastructure.lastHold = _businessHolds.entries
           .map((e) => e.key + ': ' + e.value)
@@ -980,11 +989,15 @@ class ControllingEngine {
               (error.status >= 500 ||
                   error.status == 408 ||
                   error.status == 429));
-      if (transient && active()) {
+      // A partial snapshot has already committed independent records. Retry
+      // the gaps even on idle devices, without advancing the stream cursor.
+      final partial = reason.startsWith('snapshot_incomplete:');
+      if ((transient || partial) && active()) {
         final channel = stream == 'general'
             ? SyncChannel.recovery
             : stream == null ? SyncChannel.outbox : SyncChannel.page;
-        _businessRetries.putIfAbsent(key, () => Timer(infrastructure.retryDelay(), () {
+        _businessRetries.putIfAbsent(key, () => Timer(
+          partial ? const Duration(seconds: 30) : infrastructure.retryDelay(), () {
           _businessRetries.remove(key);
           if (active()) request({channel});
         }));

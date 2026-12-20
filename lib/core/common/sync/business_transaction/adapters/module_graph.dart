@@ -642,49 +642,65 @@ abstract final class ModuleDomainAdapter {
 
     // "Use Hosting" can leave local replacement UIDs occupying the same
     // (sale_id,line_no) as the accepted edit. Keep the archived command and
-    // local PK. Adopt a peer UID only for an identical unreferenced line.
+    // local PK. Compare local facts to the abandoned proposal, not the
+    // winning edit. Only unreferenced lines can be replaced in this transaction.
     final existing = await txn.rawQuery(
       'SELECT l.*,i.item_uid FROM pos_sale_lines l LEFT JOIN mst_items i ON i.item_id=l.item_id '
       'WHERE l.sale_id=? AND l.deleted_at_ms IS NULL', [sale['sale_id']],
     );
-    Set<String>? discarded;
+    Map<String, Map>? discarded;
+    var verifiedArchive = false;
     for (final old in existing) {
       final line = lines[old['line_no']];
       if (line == null) throw const ReplicaHold('incomplete_invoice_projection');
       final uid = old['sale_line_uid'];
       if (uid == line['sale_line_uid']) continue;
       if (discarded == null) {
-        discarded = <String>{};
+        discarded = <String, Map>{};
         final archived = await txn.query('syn_replica_commands',
-          columns: ['command_body'],
+          columns: ['command_body', 'request_hash'],
           where: "branch_id=? AND aggregate_kind='sales_document' AND aggregate_uid=? "
               "AND state='CONFLICT' AND deleted_at_ms IS NOT NULL AND base_revision<?",
           whereArgs: [branch, change.aggregateUid, change.revision],
           orderBy: 'local_seq DESC', limit: 1,
         );
         if (archived.isNotEmpty) {
-          final body = jsonDecode(archived.single['command_body'] as String);
+          final encoded = archived.single['command_body'] as String;
+          verifiedArchive = KallahCrypto.sha256Hex(utf8.encode(encoded)) ==
+              archived.single['request_hash'];
+          final body = jsonDecode(encoded);
           if (body['action'] == 'EDIT_POSTED_BILL') {
             for (final e in body['canonical_graph']['rows'] as List) {
               if (e['table'] == 'pos_sale_lines' && e['deleted'] == false &&
                   e['row']['sale_uid'] == change.aggregateUid) {
-                discarded.add(e['uid_val'] as String);
+                discarded[e['uid_val'] as String] = e['row'] as Map;
               }
             }
           }
         }
       }
-      if (!discarded.contains(uid) || localRows.contains('pos_sale_lines:$uid') ||
+      final proposal = discarded[uid];
+      const facts = ['item_uid', 'qty_milli', 'unit_price_paise', 'discount_paise',
+        'tax_paise', 'line_total_paise', 'tax_rate_milli_pct'];
+      if (proposal == null || proposal['sale_line_uid'] != uid ||
+          proposal['line_no'] != old['line_no'] ||
+          line['item_uid'] != old['item_uid'] ||
+          localRows.contains('pos_sale_lines:$uid') ||
           line['deleted_at_ms'] != null || old['sync_status'] != 'NOT_SYNCED' ||
-          const ['item_uid', 'qty_milli', 'unit_price_paise', 'discount_paise',
-            'tax_paise', 'line_total_paise', 'tax_rate_milli_pct'].any((k) => old[k] != line[k])) {
+          facts.any((k) => old[k] != proposal[k]) ||
+          (!verifiedArchive && facts.any((k) => old[k] != line[k]))) {
         throw const ReplicaHold('sale_line_conflict');
       }
       final count = await txn.rawUpdate(
-        'UPDATE pos_sale_lines SET sale_line_uid=? WHERE sale_line_id=? AND sale_line_uid=? '
+        'UPDATE pos_sale_lines SET sale_line_uid=?, qty_milli=?, unit_price_paise=?, '
+        'discount_paise=?, tax_paise=?, line_total_paise=?, tax_rate_milli_pct=? '
+        'WHERE sale_line_id=? AND sale_line_uid=? '
         'AND NOT EXISTS (SELECT 1 FROM inv_stock_movements WHERE sale_line_id=?) '
         'AND NOT EXISTS (SELECT 1 FROM pos_return_lines WHERE sale_line_id=?)',
-        [line['sale_line_uid'], old['sale_line_id'], uid, old['sale_line_id'], old['sale_line_id']],
+        [line['sale_line_uid'], line['qty_milli'], line['unit_price_paise'],
+         line['discount_paise'], line['tax_paise'], line['line_total_paise'],
+         line['tax_rate_milli_pct'], old['sale_line_id'], uid,
+         old['sale_line_id'], old['sale_line_id']],
       );
       if (count != 1) throw const ReplicaHold('sale_line_conflict');
     }
