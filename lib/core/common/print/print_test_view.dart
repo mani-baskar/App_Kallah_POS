@@ -460,7 +460,7 @@ class _PrintTestViewState extends State<PrintTestView> {
     final current = _selectedPrinter;
     setState(() {
       _preset = layout;
-      _selected = current != null && current.isAvailable && layout.matches(current)
+      _selected = current != null && current.isAvailable && layout.supportsQueue(current)
           ? PrinterProfile.queue(layout, current)
           : _resolve();
       _autoCut = _selected.autoCut;
@@ -483,7 +483,7 @@ class _PrintTestViewState extends State<PrintTestView> {
       return;
     }
     setState(() {
-      if (!_preset.matches(printer)) {
+      if (!_preset.supportsQueue(printer)) {
         _preset = PrinterLayout.forQueue(printer);
       }
       _selected = PrinterProfile.queue(_preset, printer);

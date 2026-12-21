@@ -3271,7 +3271,7 @@ class _BranchPriceDialogState extends State<_BranchPriceDialog> {
 }
 
 // =============================================================================
-// 30% to 70% Draggable Split Workspace
+// Bill split: 25-50% wide, 25-75% portrait.
 // =============================================================================
 
 class _BillSplitWorkspace extends StatefulWidget {
@@ -3383,10 +3383,33 @@ class _BillSplitWorkspaceState extends State<_BillSplitWorkspace> {
         ? (closed ? Icons.keyboard_arrow_left : Icons.keyboard_arrow_right)
         : (closed ? Icons.keyboard_arrow_down : Icons.keyboard_arrow_up);
     final percent = '${(_share * 100).round()}%';
+    final resizeOnly = wide && !top;
+    void start(DragStartDetails d) {
+      _revision++;
+      _start = _share;
+      _offset = 0;
+    }
+
+    void update(DragUpdateDetails d) {
+      if (extent <= 0) return;
+      _offset += wide ? -d.delta.dx : d.delta.dy;
+      final raw = _start + _offset / extent;
+      // Keep the divider mounted while dragging, even past the minimum.
+      _resize(wide ? raw.clamp(.25, _maximum) :
+          (_start != 0 && raw < .125 ? 0 : raw));
+    }
+
+    void finish(DragEndDetails d) {
+      if (wide && _start * extent + _offset <= 0) {
+        _resize(0);
+      }
+      unawaited(_save());
+    }
+
     return Semantics(
       container: true,
-      button: true,
-      label: closed ? 'Show bill' : 'Collapse bill',
+      button: !resizeOnly,
+      label: resizeOnly ? 'Resize bill' : (closed ? 'Show bill' : 'Collapse bill'),
       value: percent,
       increasedValue: '${((_share + .05).clamp(.25, _maximum) * 100).round()}%',
       decreasedValue:
@@ -3401,19 +3424,13 @@ class _BillSplitWorkspaceState extends State<_BillSplitWorkspace> {
           dragStartBehavior: DragStartBehavior.down,
           key: ValueKey(top ? 'bill-toggle' : 'bill-resize-handle'),
           behavior: HitTestBehavior.opaque,
-          onTap: () => _set(closed ? .25 : 0),
-          onPanStart: (_) {
-            _start = _share;
-            _offset = 0;
-          },
-          onPanUpdate: (d) {
-            if (extent <= 0) return;
-            _offset += wide ? -d.delta.dx : d.delta.dy;
-            final raw = _start + _offset / extent;
-            _resize(_start == 0 ? raw : (raw < .125 ? 0 : raw));
-          },
-          onPanEnd: (_) => unawaited(_save()),
-          onPanCancel: () => _resize(_start),
+          onTap: resizeOnly ? null : () => _set(closed ? .25 : 0),
+          onHorizontalDragStart: wide ? start : null,
+          onHorizontalDragUpdate: wide ? update : null,
+          onHorizontalDragEnd: wide ? finish : null,
+          onVerticalDragStart: wide ? null : start,
+          onVerticalDragUpdate: wide ? null : update,
+          onVerticalDragEnd: wide ? null : finish,
           child: Center(
             child: top
                 ? Badge(

@@ -363,6 +363,13 @@ enum PrinterLayout {
     return roll == null || roll == legacyPreset;
   }
 
+  // A wider queue may carry a narrow roll by explicit choice only.
+  // Keep automatic discovery on the native roll via matches().
+  bool supportsQueue(DiscoveredPrinter device) =>
+      matches(device) ||
+      (this == thermal58 && device.category == PrinterCategory.thermal &&
+          PrintEngine.knownRoll(device.printer) == PrintPaperPreset.thermal80);
+
   static PrinterLayout forQueue(DiscoveredPrinter device) =>
       switch (device.suggestedPreset) {
         PrintPaperPreset.thermal58 => thermal58,
@@ -410,7 +417,7 @@ class PrinterProfile {
       name: 'System Print Dialog');
 
   factory PrinterProfile.queue(PrinterLayout layout, DiscoveredPrinter device) {
-    if (!layout.matches(device)) throw ArgumentError('Printer layout mismatch');
+    if (!layout.supportsQueue(device)) throw ArgumentError('Printer layout mismatch');
     return PrinterProfile(layout: layout, transport: PrinterTransport.systemQueue,
         name: device.name, endpoint: device.url);
   }
