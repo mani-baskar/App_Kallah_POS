@@ -73,6 +73,8 @@ void main() {
     final installed = [wide, device('PSF-588', 'USB'), narrow];
     expect(narrow.suggestedPreset, PrintPaperPreset.thermal58);
     expect(PrinterLayout.thermal58.matches(wide), isFalse);
+    expect(PrinterLayout.thermal58.supportsQueue(wide), isTrue);
+    expect(PrinterLayout.thermal80.supportsQueue(narrow), isFalse);
     expect(PrinterLayout.thermal80.matches(narrow), isFalse);
     expect(PrinterLayout.forQueue(device('USB printer', 'SR-588')), PrinterLayout.thermal58);
     expect(PrintEngine.classifyPrinter(const Printer(url: 'pdf', name: 'Microsoft Print to PDF SR588')), PrinterCategory.virtualPdf);
@@ -102,6 +104,37 @@ void main() {
       expect(find.textContaining('Selected: SR588'), findsOneWidget);
       expect(tester.widget<ChoiceChip>(find.byKey(const ValueKey('print-preset-thermal58'))).selected, isTrue);
     }
+  });
+
+  testWidgets('POS80 keeps its queue with a narrow roll in either selection order', (tester) async {
+    final queues = [
+      for (final name in ['SR588', 'POS80ENG'])
+        DiscoveredPrinter(printer: Printer(url: name, name: name, isAvailable: true),
+            category: PrinterCategory.thermal),
+    ];
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: PrintTestView(
+      loadCapabilities: () async => const PrintingInfo(canListPrinters: true),
+      loadPrinters: () async => queues,
+      initialLayout: PrinterLayout.thermal80,
+      loadUsbPrinters: () async => [],
+      hasBluetoothPermission: () async => false,
+    ))));
+    await tester.pumpAndSettle();
+    var step = 0;
+    for (final item in [find.text('POS80ENG').first,
+        find.byKey(const ValueKey('print-preset-thermal58')),
+        find.text('SR588').first, find.text('POS80ENG').first]) {
+      await tester.ensureVisible(item);
+      await tester.pumpAndSettle();
+      await tester.tap(item);
+      await tester.pumpAndSettle();
+      if (++step == 2) {
+        expect(find.textContaining('Selected: POS80ENG'), findsOneWidget);
+        expect(tester.widget<ChoiceChip>(find.byKey(const ValueKey('print-preset-thermal58'))).selected, isTrue);
+      }
+    }
+    expect(find.textContaining('Selected: POS80ENG'), findsOneWidget);
+    expect(tester.widget<ChoiceChip>(find.byKey(const ValueKey('print-preset-thermal58'))).selected, isTrue);
   });
 
   test('Thermal feed preserves defaults and controls blank lines on all rolls', () async {

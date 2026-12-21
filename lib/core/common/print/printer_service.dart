@@ -116,13 +116,13 @@ abstract final class PrinterService {
       case PrinterTransport.systemQueue:
         final devices = await PrinterDeviceDiscovery.installedPrinters();
         final matches = devices.where((d) =>
-            d.url == profile.endpoint && d.isAvailable && layout.matches(d));
+            d.url == profile.endpoint && d.isAvailable && layout.supportsQueue(d));
         if (matches.isEmpty || !(await PrintEngine.capabilities()).directPrint) {
           throw StateError('Saved printer unavailable; select another printer');
         }
         final printer = matches.first.printer;
         if (Platform.isWindows && layout == PrinterLayout.thermal58 &&
-            PrintEngine.knownRoll(printer) == PrintPaperPreset.thermal58) {
+            PrintEngine.knownRoll(printer) != null) {
           final margins = await ThermalMarginStore.load();
           final fitted = await fitWindows58(
             Printing.raster(bytes, dpi: PrinterEscPosAdapter.targetDpiForDots(384)),
