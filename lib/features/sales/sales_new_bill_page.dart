@@ -1879,176 +1879,184 @@ class _SalesNewBillPageState extends State<SalesNewBillPage> {
         ),
         padding: const EdgeInsets.symmetric(horizontal: 8),
         height: MediaQuery.textScalerOf(context).scale(38).clamp(38, 86),
-        child: Row(
-          children: [
-            Expanded(
-              child: SingleChildScrollView(
-                key: const ValueKey('bill-summary'),
-                scrollDirection: Axis.horizontal,
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 4,
-                      ),
-                      decoration: BoxDecoration(
-                        color: colors.surface.withValues(alpha: 0.82),
-                        borderRadius: BorderRadius.circular(7),
-                        border: Border.all(
-                          color: colors.outlineVariant.withValues(alpha: 0.7),
-                        ),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            Icons.shopping_bag_outlined,
-                            size: 13.5,
-                            color: colors.primary,
-                          ),
-                          const SizedBox(width: 4),
-                          Text(
-                            '${_lines.length} Items',
-                            key: const ValueKey('bill-summary-items'),
-                            style: TextStyle(
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.w600,
-                              color: colors.onSurface,
-                            ),
-                          ),
-                          Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 6),
-                            child: Text(
-                              '\u00b7',
-                              style: TextStyle(
-                                fontWeight: FontWeight.bold,
-                                color: colors.onSurfaceVariant,
-                              ),
-                            ),
-                          ),
-                          Text(
-                            '$_totalQuantityFormatted Qty',
-                            key: const ValueKey('bill-summary-qty'),
-                            style: TextStyle(
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.w600,
-                              color: colors.onSurface,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    if (widget.draftSaleId != null) ...[
-                      const SizedBox(width: 6),
+        child: LayoutBuilder(
+          builder: (_, bounds) => Row(
+            children: [
+              Expanded(
+                child: SingleChildScrollView(
+                  key: const ValueKey('bill-summary'),
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
                       Container(
                         padding: const EdgeInsets.symmetric(
-                          horizontal: 7,
-                          vertical: 3,
+                          horizontal: 8,
+                          vertical: 4,
                         ),
                         decoration: BoxDecoration(
-                          color: colors.primaryContainer,
-                          borderRadius: BorderRadius.circular(6),
-                        ),
-                        child: Text(
-                          'Held #${widget.draftSaleId}',
-                          style: TextStyle(
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w700,
-                            color: colors.onPrimaryContainer,
+                          color: colors.surface.withValues(alpha: 0.82),
+                          borderRadius: BorderRadius.circular(7),
+                          border: Border.all(
+                            color: colors.outlineVariant.withValues(alpha: 0.7),
                           ),
                         ),
-                      ),
-                      if (widget.onResetDraft != null)
-                        IconButton(
-                          tooltip: 'Clear resumed draft and start fresh bill',
-                          visualDensity: VisualDensity.compact,
-                          onPressed: _busy ? null : widget.onResetDraft,
-                          icon: const Icon(Icons.close_rounded, size: 18),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.shopping_bag_outlined,
+                              size: 13.5,
+                              color: colors.primary,
+                            ),
+                            const SizedBox(width: 4),
+                            Text(
+                              '${_lines.length} Items',
+                              key: const ValueKey('bill-summary-items'),
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w600,
+                                color: colors.onSurface,
+                              ),
+                            ),
+                            Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 6),
+                              child: Text(
+                                '\u00b7',
+                                style: TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                  color: colors.onSurfaceVariant,
+                                ),
+                              ),
+                            ),
+                            Text(
+                              '$_totalQuantityFormatted Qty',
+                              key: const ValueKey('bill-summary-qty'),
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w600,
+                                color: colors.onSurface,
+                              ),
+                            ),
+                          ],
                         ),
+                      ),
+                      if (widget.draftSaleId != null) ...[
+                        const SizedBox(width: 6),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 7,
+                            vertical: 3,
+                          ),
+                          decoration: BoxDecoration(
+                            color: colors.primaryContainer,
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Text(
+                            'Held #${widget.draftSaleId}',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w700,
+                              color: colors.onPrimaryContainer,
+                            ),
+                          ),
+                        ),
+                        if (widget.onResetDraft != null)
+                          IconButton(
+                            tooltip: 'Clear resumed draft and start fresh bill',
+                            visualDensity: VisualDensity.compact,
+                            onPressed: _busy ? null : widget.onResetDraft,
+                            icon: const Icon(Icons.close_rounded, size: 18),
+                          ),
+                      ],
                     ],
-                  ],
+                  ),
                 ),
               ),
-            ),
-            const SizedBox(width: 4),
-            Tooltip(
-              message:
-                  widget.snapshot.policy.can(
-                        SalesFunctionKeys.billingDiscount,
-                      ) &&
-                      _lines.isNotEmpty
-                  ? 'Tap to set overall bill discount'
-                  : 'Bill total',
-              child: InkWell(
-                key: const ValueKey('bill-overall-discount-btn'),
-                borderRadius: BorderRadius.circular(8),
-                onTap:
-                    !_busy &&
-                        _lines.isNotEmpty &&
+              const SizedBox(width: 4),
+              ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: bounds.maxWidth * .78),
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Tooltip(
+                    message:
                         widget.snapshot.policy.can(
-                          SalesFunctionKeys.billingDiscount,
-                        )
-                    ? _editOverallBillDiscount
-                    : null,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 2,
-                  ),
-                  decoration: BoxDecoration(
-                    color: totalBg,
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(
-                      color: _effectiveBillDiscountPaise > 0
-                          ? Colors.deepOrange.shade400
-                          : totalColor.withValues(alpha: 0.35),
+                              SalesFunctionKeys.billingDiscount,
+                            ) &&
+                            _lines.isNotEmpty
+                        ? 'Tap to set overall bill discount'
+                        : 'Bill total',
+                    child: InkWell(
+                      key: const ValueKey('bill-overall-discount-btn'),
+                      borderRadius: BorderRadius.circular(8),
+                      onTap:
+                          !_busy &&
+                              _lines.isNotEmpty &&
+                              widget.snapshot.policy.can(
+                                SalesFunctionKeys.billingDiscount,
+                              )
+                          ? _editOverallBillDiscount
+                          : null,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: totalBg,
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(
+                            color: _effectiveBillDiscountPaise > 0
+                                ? Colors.deepOrange.shade400
+                                : totalColor.withValues(alpha: 0.35),
+                          ),
+                        ),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            Text(
+                              _totalFormatted,
+                              key: const ValueKey('bill-summary-total'),
+                              style: TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.w800,
+                                color: totalColor,
+                                height: 1.1,
+                              ),
+                            ),
+                            if (_effectiveBillDiscountPaise > 0)
+                              Text(
+                                '-₹${(_effectiveBillDiscountPaise / 100).toStringAsFixed(_effectiveBillDiscountPaise % 100 == 0 ? 0 : 2)} disc',
+                                style: TextStyle(
+                                  fontSize: 9.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: Colors.deepOrange.shade800,
+                                  height: 1.1,
+                                ),
+                              )
+                            else if (_lines.isNotEmpty &&
+                                widget.snapshot.policy.can(
+                                  SalesFunctionKeys.billingDiscount,
+                                ))
+                              Text(
+                                'Tap for disc',
+                                style: TextStyle(
+                                  fontSize: 9,
+                                  fontWeight: FontWeight.w600,
+                                  color: totalColor.withValues(alpha: 0.72),
+                                  height: 1.1,
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
                     ),
                   ),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.end,
-                    children: [
-                      Text(
-                        _totalFormatted,
-                        key: const ValueKey('bill-summary-total'),
-                        style: TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w800,
-                          color: totalColor,
-                          height: 1.1,
-                        ),
-                      ),
-                      if (_effectiveBillDiscountPaise > 0)
-                        Text(
-                          '-₹${(_effectiveBillDiscountPaise / 100).toStringAsFixed(_effectiveBillDiscountPaise % 100 == 0 ? 0 : 2)} disc',
-                          style: TextStyle(
-                            fontSize: 9.5,
-                            fontWeight: FontWeight.w700,
-                            color: Colors.deepOrange.shade800,
-                            height: 1.1,
-                          ),
-                        )
-                      else if (_lines.isNotEmpty &&
-                          widget.snapshot.policy.can(
-                            SalesFunctionKeys.billingDiscount,
-                          ))
-                        Text(
-                          'Tap for disc',
-                          style: TextStyle(
-                            fontSize: 9,
-                            fontWeight: FontWeight.w600,
-                            color: totalColor.withValues(alpha: 0.72),
-                            height: 1.1,
-                          ),
-                        ),
-                    ],
-                  ),
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -3479,12 +3487,13 @@ class _BillSplitWorkspaceState extends State<_BillSplitWorkspace> {
   // A keyboard or large text can leave less room than the fixed checkout
   // controls need. Keep them reachable without changing the saved split.
   Widget _scrollIfShort(Widget child, double minimum) => LayoutBuilder(
-    builder: (_, box) => box.maxHeight >= minimum
-        ? child
-        : SingleChildScrollView(
-            primary: false,
-            child: SizedBox(height: minimum, child: child),
-          ),
+    // Keep the same element tree when keyboard insets cross the threshold.
+    // Reparenting the bill would dispose the focused quantity editor.
+    builder: (_, box) => SingleChildScrollView(
+      primary: false,
+      physics: const ClampingScrollPhysics(),
+      child: SizedBox(height: box.maxHeight < minimum ? minimum : box.maxHeight, child: child),
+    ),
   );
 
   @override
@@ -3937,6 +3946,12 @@ class _BillQtyCellInput extends StatelessWidget {
       ),
       child: TextField(
         key: ValueKey('bill-$id'),
+        onTap: () {
+          controller.selection = TextSelection(
+            baseOffset: 0,
+            extentOffset: controller.text.length,
+          );
+        },
         controller: controller,
         enabled: enabled,
         keyboardType: const TextInputType.numberWithOptions(decimal: true),
