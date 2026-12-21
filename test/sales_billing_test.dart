@@ -377,6 +377,26 @@ void main() {
         expect(tools.right, greaterThan(tester.view.physicalSize.width - 60));
       }
       checkWideHeader();
+      final product = find.byKey(const ValueKey('picker-product-101'));
+      await tester.tap(product);
+      await tester.pumpAndSettle();
+      await tester.tap(product);
+      await tester.pumpAndSettle();
+      final qty = find.byKey(const ValueKey('bill-quantity-101'));
+      await tester.tap(qty);
+      await tester.pumpAndSettle();
+      expect(tester.testTextInput.isVisible, isTrue);
+      final editor = tester.widget<TextField>(qty).controller!;
+      expect(editor.text, '2');
+      expect(editor.selection.textInside(editor.text), '2');
+      tester.view.viewInsets = const FakeViewPadding(bottom: 530);
+      await tester.pumpAndSettle();
+      expect(tester.testTextInput.isVisible, isTrue);
+      tester.testTextInput.enterText('10');
+      await tester.pumpAndSettle();
+      expect(find.text('10.000 Qty'), findsOneWidget);
+      tester.view.resetViewInsets();
+      await tester.pumpAndSettle();
       final anchor = tester.getCenter(find.byKey(const ValueKey('bill-toggle')));
       expect(find.byIcon(Icons.bolt_rounded), findsWidgets);
       await tester.drag(handle, const Offset(700, 0));
