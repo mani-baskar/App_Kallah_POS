@@ -390,6 +390,15 @@ void main() {
       checkWideHeader();
       expect(tester.getRect(find.byKey(const ValueKey('bill-column-3'))).right,
           lessThanOrEqualTo(tester.getRect(pane).right + 1));
+      await tester.tap(handle);
+      await tester.pumpAndSettle();
+      expect(tester.getSize(pane).width, closeTo(1250 * .25, 1));
+      await tester.drag(handle, const Offset(180, 0));
+      await tester.pumpAndSettle();
+      expect(tester.getSize(pane).width, closeTo(1250 * .25, 1));
+      await tester.drag(handle, const Offset(-125, 0));
+      await tester.pumpAndSettle();
+      expect(tester.getSize(pane).width, closeTo(1250 * .35, 2));
       await tester.drag(handle, const Offset(-740, 0));
       await tester.pumpAndSettle();
       expect(tester.getSize(pane).width, closeTo(1250 * .5, 1));
