@@ -1,0 +1,56 @@
+name: V05 Android DEV
+on:
+  push:
+    branches: [V05]
+    paths: ['native-pos/**', '.github/workflows/v05-check.yml']
+permissions:
+  contents: read
+concurrency:
+  group: v05-android-dev
+  cancel-in-progress: true
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            android/app/src/main/res
+            native-pos
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.3.1'
+      - name: Assemble DEV package and isolated QA tests
+        run: |
+          sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
+          for d in android/app/src/main/res/mipmap-*; do
+            if test -f "$d/ic_launcher.png"; then
+              install -D "$d/ic_launcher.png" "native-pos/app/src/brand/res/${d##*/}/ic_launcher.png"
+            fi
+          done
+          cd native-pos
+          gradle --no-daemon :app:assemblePilot :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Allow the runner to start the virtual device
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 30
+          arch: x86_64
+          target: default
+          disable-animations: true
+          script: cd native-pos && gradle --no-daemon :app:connectedDebugAndroidTest
+      - uses: actions/upload-artifact@v4
+        with:
+          name: KALLAH-V05-emulator-DEV
+          path: native-pos/app/build/outputs/apk/pilot/app-pilot.apk
+          if-no-files-found: error
+          retention-days: 5
