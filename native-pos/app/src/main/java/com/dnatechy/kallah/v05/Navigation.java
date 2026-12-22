@@ -12,7 +12,7 @@ final class Navigation {
     private final MainActivity app;
     private final Ui u;
     private static final String[][] GROUPS={
-        {"Dashboard","home","sync"},
+        {"Dashboard","home","trends","sync"},
         {"Sales & billing","bill","sale","quote","return","dues","payment"},
         {"Orders & tables","orders","tables","kitchen","booking"},
         {"Inventory & stock","product","inventory","categories","low","expiry","stock","ledger"},
@@ -56,12 +56,13 @@ final class Navigation {
         TextView subtitle=u.add(shop,u.text(app.business.title+"  ·  "+app.access.title(),12,MUTED,false),1);
         subtitle.setMaxLines(2);
         if(next.equals("bill"))row.addView(action("Printer",()->app.show("printer")));
+        else if(app.preview)row.addView(action("Demo",()->app.show("settings")));
         else row.addView(action("Sync",app::refresh));
         LinearLayout trail=u.add(head,u.row(),2);
         TextView path=u.text(next.equals("home")?"Dashboard":section(next)+"  ›  "+title(next),13,ACCENT,true);
         u.flex(trail,path);
         path.setOnClickListener(v->menu());
-        app.badge=u.text("",11,MUTED,true);app.badge.setMaxWidth(u.dp(150));
+        app.badge=u.text("",11,MUTED,true);app.badge.setMaxWidth(u.dp(120));
         app.badge.setMaxLines(2);app.badge.setEllipsize(TextUtils.TruncateAt.END);
         app.badge.setOnClickListener(v->app.show("sync"));
         trail.addView(app.badge);app.updateStatus();
@@ -90,7 +91,10 @@ final class Navigation {
             String key=ids[i];
             boolean active=next.equals(key)||(i==3&&!Arrays.asList(ids).contains(next));
             TextView tab=u.button(names[i],active,()->{if(key.equals("more"))menu();else app.show(key);});
-            tab.setTextSize(13);u.pad(tab,2,6);tab.setSelected(active);
+            tab.setTextSize(12);u.pad(tab,2,5);tab.setSelected(active);
+            tab.setBackground(u.bg(active?LIGHT:WHITE,13));
+            int tint=active&&PAPER!=0xFF171614?ACCENT:active?INK:MUTED;
+            tab.setTextColor(tint);u.glyph(tab,key,tint,true);
             u.flex(bar,tab);
         }
     }

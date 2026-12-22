@@ -20,7 +20,7 @@ final class Catalog {
     String detail(JSONObject p){
         String label=money(p.optLong("amount"))+" / "+p.optString("unit","pc");
         if(!p.optString("category").isEmpty())label+="  •  "+p.optString("category");
-        if(p.optBoolean("track"))label+="  •  "+s.db.quantity(p.optString("id"))+" in stock";
+        if(p.optBoolean("track"))label+="  •  "+Pricing.units(s.db.quantity(p.optString("id")),p.optInt("scale",1))+" in stock";
         if(!p.optString("batch").isEmpty())label+="  •  Batch "+p.optString("batch");
         if(!p.optString("expiry").isEmpty())label+="  •  "+(expired(p)?"Expired ":"Expires ")+p.optString("expiry");
         if(p.optLong("mrp")>0)label+="  •  MRP "+money(p.optLong("mrp"));
@@ -32,11 +32,11 @@ final class Catalog {
         if(s.app.access.canWrite("product"))u.go(b,"＋   Add item",true,this::create);
         if(!expiry&&s.app.access.canWrite("product")){
             LinearLayout actions=u.add(b,u.row(),8);
-            u.flex(actions,u.button("Export CSV",false,this::export));
-            u.flex(actions,u.button("Import CSV",false,()->new android.app.AlertDialog.Builder(s.app)
-                .setTitle("Add products from CSV")
-                .setMessage("Use UTF-8 CSV with the template columns. Prices in rupees. Whole quantities only. Track stock with 1 or 0. Dates use YYYY-MM-DD.")
-                .setNeutralButton("Template",(d,i)->s.app.document("KALLAH-template","\ufeff"+HEADER+"\r\n"))
+            u.flex(actions,u.button("Export",false,()->format(false)));
+            u.flex(actions,u.button("Import",false,()->new android.app.AlertDialog.Builder(s.app)
+                .setTitle("Import stock")
+                .setMessage("Use Excel (.xlsx) or UTF-8 CSV with the template columns. Prices in rupees. Up to 3 decimals for kg, L or m. Track stock with 1 or 0. Dates use YYYY-MM-DD.")
+                .setNeutralButton("Template",(d,i)->format(true))
                 .setPositiveButton("Choose file",(d,i)->s.app.document("",null))
                 .setNegativeButton("Cancel",null).show()));
         }
@@ -77,14 +77,17 @@ final class Catalog {
         EditText name=u.field("Item name");
         EditText variant=u.field(s.type==Business.textiles?"Size and colour":"Variant (optional)");
         EditText barcode=u.field("Barcode or SKU (optional)");
+        u.go(b,"Scan barcode",false,()->s.app.scan(barcode::setText));
         EditText category=u.field("Category");
-        EditText unit=u.field("Unit (pc, box, pack)");
-        EditText minimum=u.field(b,"Reorder at quantity",2,8);
+        EditText unit=u.field("Unit (pc, kg, L, m, box)");
+        if(s.type==Business.vegetable_market)unit.setText("kg");
+        u.note(b,"Use kg, L or m for decimal quantities. Prices are per main unit.");
+        EditText minimum=u.field(b,"Reorder at quantity",8194,12);
         EditText price=u.field(b,"Selling price ₹",8194,12);
         EditText mrp=s.type.stock?u.field(b,"MRP ₹ (optional)",8194,12):null;
         EditText batch=s.type.batches()?u.field("Batch number"):null;
         EditText expiry=s.type.batches()?u.field("Expiry YYYY-MM-DD"):null;
-        EditText stock=u.field(b,"Opening quantity",2,8);
+        EditText stock=u.field(b,"Opening quantity",8194,12);
         CheckBox track=new CheckBox(s.app);track.setText("Track stock on sales and returns");
         track.setChecked(s.type.stock);u.add(b,track,8);
         u.go(b,"Save item",true,()->{
@@ -96,11 +99,12 @@ final class Catalog {
                 if(!date.isEmpty())date=LocalDate.parse(date).toString();
                 long max=mrp==null||entry(mrp).isEmpty()?0:paise(entry(mrp));
                 if(max>0&&max<rate)throw new IllegalArgumentException("Selling price exceeds MRP");
+                int scale=Pricing.scale(entry(unit));
                 JSONObject p=event("product",entry(name)+(v.isEmpty()?"":" · "+v),rate)
                     .put("category",entry(category)).put("unit",entry(unit).isEmpty()?"pc":entry(unit))
-                    .put("minimum",entry(minimum).isEmpty()?0:Integer.parseInt(entry(minimum)))
+                    .put("scale",scale).put("minimum",Pricing.quantity(entry(minimum),scale,100000000))
                     .put("variant",v).put("barcode",entry(barcode)).put("mrp",max).put("batch",lot).put("expiry",date)
-                    .put("track",track.isChecked()).put("stock",entry(stock).isEmpty()?0:Integer.parseInt(entry(stock)));
+                    .put("track",track.isChecked()).put("stock",Pricing.quantity(entry(stock),scale,100000000));
                 if(s.save(p,false))s.app.show("product");
             }catch(Exception ex){u.say(ex.getMessage());}
         });
@@ -117,16 +121,23 @@ final class Catalog {
         out.append("\r\n");
     }
     static java.math.BigDecimal rupees(long amount){return java.math.BigDecimal.valueOf(amount,2);}
-    void export(){
-        StringBuilder out=new StringBuilder("\ufeff"+HEADER+"\r\n");
+    private void format(boolean template){
+        new android.app.AlertDialog.Builder(s.app).setTitle(template?"Stock template":"Local stock export")
+            .setItems(new String[]{"Excel (.xlsx)","CSV (.csv)"},(d,i)->{
+                StringBuilder out=new StringBuilder("\ufeff"+HEADER+"\r\n");
+                if(!template)export(out);
+                s.app.document((template?"KALLAH-template":"KALLAH-stock-"+LocalDate.now())+(i==0?".xlsx":""),out.toString());
+            }).show();
+    }
+    void export(StringBuilder out){
         for(JSONObject p:s.db.rows("product"))
             row(out,p.optString("name"),rupees(p.optLong("amount")),p.optString("category"),
-                p.optString("unit","pc"),p.optString("barcode"),s.db.quantity(p.optString("id")),
-                p.optBoolean("track")?1:0,p.optInt("minimum"),rupees(p.optLong("mrp")),
+                p.optString("unit","pc"),p.optString("barcode"),Pricing.units(s.db.quantity(p.optString("id")),p.optInt("scale",1)),
+                p.optBoolean("track")?1:0,Pricing.units(p.optInt("minimum"),p.optInt("scale",1)),rupees(p.optLong("mrp")),
                 p.optString("batch"),p.optString("expiry"));
-        s.app.document("KALLAH-stock-"+LocalDate.now(),out.toString());
+
     }
-    private static List<String> cells(String line){
+    static List<String> cells(String line){
         List<String> fields=new ArrayList<>();StringBuilder cell=new StringBuilder();
         boolean quoted=false,ended=false;
         for(int i=0;i<line.length();i++){
@@ -147,24 +158,20 @@ final class Catalog {
         fields.add(cell.toString().trim());
         return fields;
     }
-    private static int qty(String value){
-        if(value.isEmpty())return 0;
-        if(!value.matches("[0-9]{1,8}"))throw new IllegalArgumentException();
-        return Integer.parseInt(value);
-    }
     static List<JSONObject> read(InputStream stream,Business business)throws Exception{
         ByteArrayOutputStream bytes=new ByteArrayOutputStream();
         byte[] block=new byte[8192];
         for(int n;(n=stream.read(block))!=-1;){
-            if(bytes.size()+n>1024*1024)throw new IllegalArgumentException("CSV must be under 1 MB");
+            if(bytes.size()+n>1024*1024)throw new IllegalArgumentException("Stock file must be under 1 MB");
             bytes.write(block,0,n);
         }
-        String content=java.nio.charset.StandardCharsets.UTF_8.newDecoder()
-            .decode(java.nio.ByteBuffer.wrap(bytes.toByteArray())).toString();
+        byte[] raw=bytes.toByteArray();
+        String content=raw.length>=4&&raw[0]=='P'&&raw[1]=='K'?InventoryTools.readWorkbook(raw):java.nio.charset.StandardCharsets.UTF_8.newDecoder()
+            .decode(java.nio.ByteBuffer.wrap(raw)).toString();
         BufferedReader reader=new BufferedReader(new StringReader(content));
         String first=reader.readLine();
         if(first==null||!HEADER.equalsIgnoreCase(first.replace("\ufeff","").trim()))
-            throw new IllegalArgumentException("Use the column order in the product CSV template");
+            throw new IllegalArgumentException("Use the column order in the product template");
         List<JSONObject> products=new ArrayList<>();int n=1;
         for(String line;(line=reader.readLine())!=null;){
             n++;if(line.trim().isEmpty())continue;
@@ -177,11 +184,12 @@ final class Catalog {
                 if(price==0||mrp>0&&mrp<price||!v.get(6).matches("[01]")||
                     business==Business.pharmacy&&(date.isEmpty()||v.get(9).isEmpty()))
                     throw new IllegalArgumentException();
+                int scale=Pricing.scale(v.get(3));
                 products.add(event("product",v.get(0),price).put("category",v.get(2))
                     .put("unit",v.get(3).isEmpty()?"pc":v.get(3)).put("barcode",v.get(4))
-                    .put("stock",qty(v.get(5))).put("track",v.get(6).equals("1")).put("minimum",qty(v.get(7)))
+                    .put("scale",scale).put("stock",Pricing.quantity(v.get(5),scale,100000000)).put("track",v.get(6).equals("1")).put("minimum",Pricing.quantity(v.get(7),scale,100000000))
                     .put("mrp",mrp).put("batch",v.get(9)).put("expiry",date).put("variant",""));
-            }catch(Exception ex){throw new IllegalArgumentException("Check CSV row "+n+". No items imported.");}
+            }catch(Exception ex){throw new IllegalArgumentException("Check stock row "+n+". No items imported.");}
         }
         if(products.isEmpty())throw new IllegalArgumentException("No products found");
         return products;

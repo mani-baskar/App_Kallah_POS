@@ -62,7 +62,7 @@ final class Operations {
                 counts.put(line,counts.getOrDefault(line,0)+1);continue;
             }
             if(!e.optBoolean("track"))continue;
-            int q=s.db.quantity(e.optString("id"));
+            long q=s.db.quantity(e.optString("id"));
             if(key.equals("low")&&q>e.optInt("minimum"))continue;
             shown++;
             boolean adjust=key.equals("stock");
@@ -74,7 +74,7 @@ final class Operations {
     }
     private void adjust(JSONObject item){
         LinearLayout fields=u.col();u.pad(fields,18,8);
-        EditText qty=u.field(fields,"Quantity",2,7);
+        EditText qty=u.field(fields,"Quantity in "+item.optString("unit","pc"),8194,12);
         EditText reason=u.field(fields,"Reason",1,75);
         new AlertDialog.Builder(s.app).setTitle(item.optString("name")).setView(fields)
             .setPositiveButton("Add",(d,i)->adjust(item,qty,reason,1))
@@ -83,9 +83,9 @@ final class Operations {
     }
     private void adjust(JSONObject item,EditText qty,EditText reason,int sign){
         try{
-            int q=Integer.parseInt(entry(qty));
+            int q=Pricing.quantity(entry(qty),item.optInt("scale",1),1000000);
             if(q<1||q>1000000||entry(reason).isEmpty())throw new IllegalArgumentException("Enter quantity and reason");
-            JSONObject line=obj("name",item.optString("name"),"id",item.optString("id"),"track",true,"qty",q);
+            JSONObject line=obj("name",item.optString("name"),"id",item.optString("id"),"track",true,"qty",q,"scale",item.optInt("scale",1),"unit",item.optString("unit","pc"));
             if(s.save(event("stock",entry(reason),0).put("direction",sign).put("lines",new JSONArray().put(line)),false))
                 s.app.show("stock");
         }catch(Exception ex){u.say(ex.getMessage());}
@@ -98,7 +98,7 @@ final class Operations {
         for(JSONObject e:all){
             String k=e.optString("kind");
             if(k.equals("product")){
-                if(e.optBoolean("track"))u.item(b,e.optString("name"),"Opening   +"+e.optInt("stock")+"  ·  "+date(e),null);
+                if(e.optBoolean("track"))u.item(b,e.optString("name"),"Opening   +"+Pricing.units(e.optInt("stock"),e.optInt("scale",1))+"  ·  "+date(e),null);
                 continue;
             }
             int sign=k.equals("sale")||k.equals("settle")?-1:e.optInt("direction",1);
@@ -106,7 +106,7 @@ final class Operations {
             if(lines==null)continue;
             for(int i=0;i<lines.length();i++){
                 JSONObject l=lines.optJSONObject(i);if(!l.optBoolean("track",true))continue;
-                u.item(b,l.optString("name")+"   "+(sign==1?"+":"−")+l.optInt("qty"),k+"  ·  "+date(e)+"  ·  "+e.optString("name"),null);
+                u.item(b,l.optString("name")+"   "+(sign==1?"+":"−")+Pricing.units(l.optInt("qty"),l.optInt("scale",1))+" "+l.optString("unit"),k+"  ·  "+date(e)+"  ·  "+e.optString("name"),null);
             }
         }
     }
@@ -161,12 +161,19 @@ final class Operations {
     private void journal(String key){
         boolean duty=key.equals("attendance");
         boolean cash=key.equals("cash");
-        String[] modes=duty?new String[]{"Clock in","Clock out"}:cash?new String[]{"Cash in","Cash out","Count"}:
+        if(cash)Register.summary(s);
+        String[] modes=duty?new String[]{"Clock in","Clock out"}:cash?new String[]{"Cash in","Cash out","Opening","Count","Cash refund","Bank deposit","Bank withdrawal"}:
             key.equals("expense")?new String[]{"Rent","Utilities","Wages","Travel","Supplies","Other"}:
             new String[]{"Repair","Service","Warranty","AMC"};
         Spinner method=new Spinner(s.app);
         method.setAdapter(new ArrayAdapter<String>(s.app,android.R.layout.simple_spinner_dropdown_item,modes));
         u.add(b,method,12);
+        Spinner expenseMode=new Spinner(s.app);
+        if(key.equals("expense")){
+            u.note(b,"Paid via");
+            expenseMode.setAdapter(new ArrayAdapter<String>(s.app,android.R.layout.simple_spinner_dropdown_item,
+                new String[]{"Cash","UPI","Bank","Card"}));u.add(b,expenseMode,6);
+        }
         EditText name=u.field(duty?"Staff name":key.equals("maintenance")?"Asset name":"Description");
         EditText value=duty?null:u.field(b,"Amount in ₹",8194,12);
         EditText note=u.field("Notes (optional)");
@@ -175,6 +182,12 @@ final class Operations {
                 long amount=duty?0:paise(entry(value));
                 if(key.equals("expense")&&amount==0)throw new IllegalArgumentException("Enter a positive amount");
                 JSONObject e=event(key,entry(name),amount).put("note",entry(note)).put("mode",method.getSelectedItem().toString());
+                if(key.equals("expense"))e.put("paidVia",expenseMode.getSelectedItem().toString());
+                if(cash&&"Opening".equals(e.optString("mode"))){
+                    for(JSONObject prior:s.db.rows("cash"))
+                        if(prior.optLong("time")>=midnight()&&"Opening".equals(prior.optString("mode")))
+                            throw new IllegalArgumentException("Opening already entered today");
+                }
                 if(s.save(e,false))s.app.show(key);
             }catch(Exception ex){u.say(ex.getMessage());}
         });
@@ -253,6 +266,14 @@ final class Operations {
             u.go(panel,"＋  "+label(kind),false,()->{dialog.dismiss();activity(record,kind);});
             for(JSONObject e:s.db.rows(kind))if(id.equals(e.optString("linked")))history.add(e);
         }
+        if(key.equals("customer")&&s.app.access.canWrite("loyalty")){
+            long points=0;
+            for(JSONObject e:s.db.rows("loyalty"))if(id.equals(e.optString("linked"))){
+                points+=e.optLong("points");history.add(e);
+            }
+            long available=points;
+            u.go(panel,"Loyalty   ·   "+points+" points",false,()->{dialog.dismiss();points(record,available);});
+        }
         if(key.equals("customer")||key.equals("supplier")){
             boolean supplier=key.equals("supplier");
             List<JSONObject> docs=supplier?s.db.rows("purchase"):new Tickets(s).bills();
@@ -270,6 +291,9 @@ final class Operations {
                     +"\n"+(supplier?"Payable ":"Receivable ")+money(due);
                 u.note(panel,summary);
                 u.go(panel,"Share account summary",false,()->u.share(s.app.profile.optString("shop")+"\n"+summary));
+                if(due>0)u.go(panel,supplier?"Pay across bills":"Collect across bills",true,()->{
+                    dialog.dismiss();new Payments(s).allocate(record,supplier);
+                });
                 if(due>0)u.go(panel,"Open credit & dues",true,()->{dialog.dismiss();s.app.show("dues");});
             }
         }
@@ -282,12 +306,30 @@ final class Operations {
             String when=e.optString("date");
             String text=label(kind)+(e.optLong("amount")>0?"   "+money(e.optLong("amount")):"")
                 +(e.has("stars")?"   "+e.optInt("stars")+" / 5":"");
+            if(e.has("points"))text+="   "+e.optLong("points")+" pts";
             if(!when.isEmpty())text+="   ·   "+when;
             if((kind.equals("warranty")||kind.equals("followup"))&&when.compareTo(LocalDate.now().toString())<=0)
                 text+=kind.equals("warranty")?"   ·   Check renewal":"   ·   Follow-up due";
             u.item(panel,text,e.optString("name")+"\n"+date(e),null);
         }
         dialog.show();
+    }
+    private void points(JSONObject parent,long before){
+        LinearLayout fields=u.col();u.pad(fields,18,8);
+        EditText qty=u.field(fields,"Whole points",2,6),reason=u.field(fields,"Reason",1,80);
+        new AlertDialog.Builder(s.app).setTitle(before+" points available").setView(fields)
+            .setPositiveButton("Add",(d,i)->pointsEntry(parent,before,qty,reason,1))
+            .setNeutralButton("Redeem",(d,i)->pointsEntry(parent,before,qty,reason,-1))
+            .setNegativeButton("Cancel",null).show();
+    }
+    private void pointsEntry(JSONObject parent,long before,EditText qty,EditText reason,int sign){
+        try{
+            int n=Pricing.quantity(entry(qty),1,999999);
+            if(n<1||before+n*sign<0)throw new IllegalArgumentException("Check points and available balance");
+            JSONObject e=event("loyalty",entry(reason),0).put("linked",parent.optString("id"))
+                .put("before",before).put("points",n*sign);
+            if(s.save(e,false))profile(parent);
+        }catch(Exception ex){u.say(ex.getMessage());}
     }
     private void activity(JSONObject parent,String key){
         LinearLayout fields=u.col();u.pad(fields,18,10);

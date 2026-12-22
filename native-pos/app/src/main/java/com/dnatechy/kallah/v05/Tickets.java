@@ -54,14 +54,19 @@ final class Tickets {
     void billCard(android.widget.LinearLayout rows,JSONObject e){
         boolean returned=s.db.has(e.optString("id"),"return")||s.db.has(e.optString("id"),"movement");
         s.u.item(rows,e.optString("name")+"   "+money(e.optLong("amount")),
-            "#"+e.optString("id").substring(0,8)+"   ·   "+date(e)+"  •  "+(returned?"Returned":e.optString("mode")),()->view(e));
+            "#"+e.optString("id").substring(0,8)+"   ·   "+date(e)+"  •  "+(returned?"Returned":e.optString("kind").equals("po")&&s.db.has(e.optString("id"),"purchase")?"Received":e.optString("mode")),()->view(e));
     }
     void view(JSONObject e){
         String receipt=Receipts.text(s,e);
         AlertDialog.Builder d=new AlertDialog.Builder(s.app).setMessage(receipt).setPositiveButton("Share",(v,i)->s.u.share(receipt))
-            .setNeutralButton("Print",(v,i)->new Receipts(s).print(receipt));
+            .setNeutralButton("Print / PDF",(v,i)->new AlertDialog.Builder(s.app).setTitle("Receipt")
+                .setItems(new String[]{"Thermal printer","Android print or Save as PDF"},(dlg,index)->{
+                    if(index==0)new Receipts(s).print(receipt);else new Receipts(s).printDocument(receipt);
+                }).show());
         if(s.app.access.canWrite("return")&&Arrays.asList("sale","settle").contains(e.optString("kind"))&&!s.db.has(e.optString("id"),"return"))
             d.setNegativeButton("Return",(v,i)->s.u.ask("Return entire bill?","Restore quantities to their original items and reverse net sales.","Return",()->transition(e,"return","Full return")));
+        if(e.optString("kind").equals("po")&&!s.db.has(e.optString("id"),"purchase")&&s.app.access.canWrite("purchase"))
+            d.setNegativeButton("Receive",(v,i)->new Documents(s).receive(e));
         if(e.optString("kind").equals("quote"))
             d.setNegativeButton("Use in bill",(v,i)->useQuote(e));
         d.show();

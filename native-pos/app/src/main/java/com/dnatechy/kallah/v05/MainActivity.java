@@ -15,15 +15,35 @@ import static com.dnatechy.kallah.v05.core.Json.*;
 
 public final class MainActivity extends Activity {
     // One user-selected document at a time. Drop the selection on account change.
-    private Store documentStore;
+    private Store documentStore,unlockStore;
+    private Consumer<String> scanResult;
+    void scan(Consumer<String> result){
+        if(db==null||scanResult!=null)return;
+        scanResult=result;
+        try{
+            new com.google.zxing.integration.android.IntentIntegrator(this)
+                .setPrompt("Scan a product barcode").setBeepEnabled(false)
+                .setBarcodeImageEnabled(false).setOrientationLocked(false).initiateScan();
+        }catch(RuntimeException ex){scanResult=null;ui.say("Camera unavailable. Enter the barcode manually.");}
+    }
+    boolean metricsOpen;
+    void unlockMetrics(){
+        if(db==null||access.level<2)return;
+        if(preview||metricsOpen){metricsOpen=true;show("trends");return;}
+        KeyguardManager secure=getSystemService(KeyguardManager.class);
+        android.content.Intent verify=secure==null?null:secure.createConfirmDeviceCredentialIntent("KALLAH","Unlock shop KPIs on this device");
+        if(verify==null){ui.say("Set a device PIN or screen lock to view KPIs");return;}
+        unlockStore=db;startActivityForResult(verify,504);
+    }
     private String output;
+    private boolean excel;
     void document(String name,String csv){
         if(db==null||access.level<2||documentStore!=null)return;
-        boolean read=csv==null;
+        boolean read=csv==null;excel=name.endsWith(".xlsx");
         android.content.Intent picker=new android.content.Intent(read?
             android.content.Intent.ACTION_OPEN_DOCUMENT:android.content.Intent.ACTION_CREATE_DOCUMENT)
-            .addCategory(android.content.Intent.CATEGORY_OPENABLE).setType(read?"*/*":"text/csv");
-        if(!read)picker.putExtra(android.content.Intent.EXTRA_TITLE,name+".csv");
+            .addCategory(android.content.Intent.CATEGORY_OPENABLE).setType(read?"*/*":excel?"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet":"text/csv");
+        if(!read)picker.putExtra(android.content.Intent.EXTRA_TITLE,excel?name:name+".csv");
         documentStore=db;output=csv;
         try{startActivityForResult(picker,503);}
         catch(android.content.ActivityNotFoundException ex){
@@ -32,8 +52,24 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onActivityResult(int code,int result,android.content.Intent intent){
         super.onActivityResult(code,result,intent);
+        com.google.zxing.integration.android.IntentResult scanned=
+            com.google.zxing.integration.android.IntentIntegrator.parseActivityResult(code,result,intent);
+        if(scanned!=null){
+            checkExpiry();Consumer<String> receiver=scanResult;scanResult=null;
+            if(receiver!=null&&db!=null&&scanned.getContents()!=null){
+                String value=scanned.getContents().trim();
+                if(value.isEmpty()||value.length()>75||value.matches(".*[\\p{Cntrl}].*"))ui.say("Invalid product barcode");
+                else receiver.accept(value);
+            }
+            return;
+        }
+        if(code==504){
+            Store target=unlockStore;unlockStore=null;checkExpiry();
+            if(db!=null&&db==target&&result==RESULT_OK&&access.level>=2){metricsOpen=true;show("trends");}
+            return;
+        }
         if(code!=503)return;
-        Store store=documentStore;String csv=output;
+        Store store=documentStore;String csv=output;boolean workbook=excel;
         documentStore=null;output=null;checkExpiry();
         if(result!=RESULT_OK||intent==null||intent.getData()==null)return;
         if(store==null||db!=store||access.level<2){ui.say("Choose the file again");return;}
@@ -54,13 +90,13 @@ public final class MainActivity extends Activity {
                     });
                 }else{
                     try(java.io.OutputStream out=getContentResolver().openOutputStream(uri,"wt")){
-                        out.write(csv.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                        if(workbook)InventoryTools.workbook(out,csv);else out.write(csv.getBytes(java.nio.charset.StandardCharsets.UTF_8));
                     }
-                    runOnUiThread(()->{if(db==store)ui.say("CSV saved");});
+                    runOnUiThread(()->{if(db==store)ui.say(workbook?"Workbook saved":"CSV saved");});
                 }
             }catch(Exception ex){
                 runOnUiThread(()->{if(db==store)ui.say(ex instanceof IllegalArgumentException?
-                    ex.getMessage():"File unavailable. Choose a UTF-8 CSV or another location.");});
+                    ex.getMessage():"File unavailable. Check file format or choose another location.");});
             }
         });
     }
@@ -88,6 +124,7 @@ public final class MainActivity extends Activity {
         display(history.isEmpty()?"home":history.pop());
     }
     Ui ui;
+    UsbPrinter usb;
     Vault vault;
     Store db;
     Sync sync;
@@ -103,7 +140,7 @@ public final class MainActivity extends Activity {
     };
     @Override protected void onCreate(Bundle b){
         super.onCreate(b);
-        ui=new Ui(this);
+        ui=new Ui(this);usb=new UsbPrinter(this);
         getWindow().setStatusBarColor(PAPER);
         getWindow().getDecorView().setSystemUiVisibility(PAPER==0xFF171614?0:View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
         getSystemService(ConnectivityManager.class).registerDefaultNetworkCallback(network);
@@ -113,8 +150,8 @@ public final class MainActivity extends Activity {
             if(stored.isEmpty())new Onboarding(this).phone();
             else {
                 JSONObject saved=Store.parse(stored);
-                if(saved.optInt("protocol")==3)open(saved,false);
-                else if(saved.has("owner")&&!saved.optString("token").isEmpty()){
+                if(saved.optInt("protocol")==4)open(saved,false);
+                else if(!saved.isNull("owner")&&!saved.optString("token").isEmpty()){
                     // DEV.2 owners keep their branch DB and outbox during conversion.
                     token=saved.optString("token");
                     new Onboarding(this).resumeOwner(saved);
@@ -126,7 +163,9 @@ public final class MainActivity extends Activity {
         }
     }
     @Override protected void onResume(){super.onResume();active=true;checkExpiry();if(sync!=null)sync.resume();}
-    @Override protected void onPause(){active=false;if(sync!=null)sync.pause();super.onPause();}
+    @Override protected void onPause(){
+        if(!preview&&db!=null&&metricsOpen){metricsOpen=false;if(page.equals("trends"))show("home");}
+        active=false;if(sync!=null)sync.pause();super.onPause();}
     @Override protected void onDestroy(){
         getSystemService(ConnectivityManager.class).unregisterNetworkCallback(network);
         closeStore();io.shutdownNow();super.onDestroy();
@@ -145,8 +184,9 @@ public final class MainActivity extends Activity {
         else moveTaskToBack(true);
     }
     void closeStore(){
+        if(usb!=null)usb.clear();
         if(sync!=null)sync.finish();else if(db!=null)db.close();
-        documentStore=null;output=null;clock.removeCallbacks(expiry);history.clear();cartSlot=0;nextProduct=null;expires=0;
+        scanResult=null;metricsOpen=false;unlockStore=null;documentStore=null;output=null;clock.removeCallbacks(expiry);history.clear();cartSlot=0;nextProduct=null;expires=0;
         sync=null;db=null;preview=false;token="";badge=null;
     }
     boolean inFlightNow(){return inFlight;}
@@ -175,7 +215,7 @@ public final class MainActivity extends Activity {
         access=new Access(demo?"owner":data.optString("role",""));
         profile=data;preview=demo;nav=new Navigation(this);
         expires=demo?0:data.optLong("expires");
-        if(!demo&&(data.optInt("protocol")!=3||expires<=System.currentTimeMillis()/1000)){
+        if(!demo&&(data.optInt("protocol")!=4||expires<=System.currentTimeMillis()/1000)){
             lock();return;
         }
         token=demo?"":data.optString("token");
@@ -184,6 +224,7 @@ public final class MainActivity extends Activity {
         String scope=demo?"0"+business.ordinal():branch;
         if(access.level<3)scope+="_"+data.optString("user")+"_"+access.level;
         db=new Store(this,vault,scope,access.role);
+        if(demo)InventoryTools.demo(this);
         if(!demo){
             clock.postDelayed(expiry,Math.max(1,expires*1000L-System.currentTimeMillis()));
             status="Checking connection";
@@ -208,7 +249,8 @@ public final class MainActivity extends Activity {
     }
     void show(String next){
         if(db==null||!nav.visible(next)){ui.say("This page is unavailable for your role");return;}
-        if(next.equals("home"))history.clear();
+        if(next.equals("trends")&&!metricsOpen){unlockMetrics();return;}
+        if(next.equals("home")){metricsOpen=false;history.clear();}
         else if(!page.equals(next)){
             if(history.size()>=16)history.removeLast();
             history.push(page);
@@ -217,7 +259,7 @@ public final class MainActivity extends Activity {
     }
     private void display(String next){
         if(db==null)return;
-        if(!nav.visible(next)){show("home");return;}
+        if(!nav.visible(next)||next.equals("trends")&&!metricsOpen){show("home");return;}
         boolean changed=!page.equals(next);
         page=next;ui.reset();
         if(sync!=null&&changed)sync.kitchen(next.equals("orders")||next.equals("kitchen"));

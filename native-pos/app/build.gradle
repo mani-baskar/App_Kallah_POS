@@ -9,8 +9,9 @@ android {
         applicationId 'com.dnatechy.kallahpos.dev.v05'
         minSdk 26
         targetSdk 36
-        versionCode 3
-        versionName '5.0.0-dev.3'
+        versionCode 4
+        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+        versionName '5.0.0-dev.4'
         ndk {
             abiFilters 'arm64-v8a'
             if (!project.hasProperty('armOnly')) abiFilters 'x86_64'
@@ -32,7 +33,7 @@ android {
         }
     }
     buildTypes {
-        debug { if (System.getenv("V05_DEBUG_KEY")) signingConfig signingConfigs.devKey }
+        debug { applicationIdSuffix ".qa"; if (System.getenv("V05_DEBUG_KEY")) signingConfig signingConfigs.devKey }
         pilot {
             debuggable false
             minifyEnabled true
@@ -48,6 +49,10 @@ android {
     }
 }
 dependencies {
+    androidTestImplementation "androidx.test:runner:1.6.2"
+    androidTestImplementation "androidx.test.ext:junit:1.2.1"
+    implementation "com.google.zxing:core:3.5.3"
+    implementation "com.journeyapps:zxing-android-embedded:4.3.0"
     implementation 'org.jetbrains.kotlin:kotlin-stdlib:2.2.10'
     implementation 'androidx.annotation:annotation:1.9.1'
     implementation 'net.zetetic:sqlcipher-android:4.6.1'

@@ -39,6 +39,7 @@ final class Thermal {
                             render(link.getOutputStream(),receipt,width);
                         }finally{timer.cancel(false);}
                     }
+                }else if(destination.startsWith("usb:")){app.usb.send(destination,receipt,width);
                 }else if(destination.startsWith("bt:")){
                     BluetoothDevice device=adapter(app).getRemoteDevice(destination.substring(3));
                     if(device.getBondState()!=BluetoothDevice.BOND_BONDED)throw new IOException("Pair first");
@@ -51,12 +52,12 @@ final class Thermal {
                 }else throw new IOException("No printer selected");
                 success=true;
             }catch(Exception ignored){}
-            final String message=success?"Sent to printer":"Check pairing, printer power and network. Review before reprinting.";
+            final String message=success?"Sent to printer":"Check USB permission, pairing or network. Review before reprinting.";
             app.runOnUiThread(()->{if(!app.isDestroyed())app.ui.say(message);});
         });
     }
     // Render the Android text layout in small ESC/POS raster bands for Indian scripts.
-    private static void render(OutputStream out,String receipt,int width)throws IOException{
+    static void render(OutputStream out,String receipt,int width)throws IOException{
         String safe=receipt.replaceAll("[\\p{Cntrl}&&[^\\n]]","");
         TextPaint pen=new TextPaint(Paint.ANTI_ALIAS_FLAG);
         pen.setColor(Color.BLACK);pen.setTextSize(23);pen.setTypeface(Typeface.create("sans-serif-medium",0));

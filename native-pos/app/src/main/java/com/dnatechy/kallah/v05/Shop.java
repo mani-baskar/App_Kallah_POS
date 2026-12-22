@@ -20,7 +20,8 @@ final class Shop {
     static String label(String key){
         switch(key){
             case "bill":return "New bill";
-            case "home":return "Home";
+            case "home":return "Quick access";
+            case "trends":return "KPI & Trends";
             case "kitchen":return "Kitchen";
             case "orders":return "Orders";
             case "sale":return "Sales";
@@ -40,6 +41,7 @@ final class Shop {
             case "asset":return "Assets";
             case "devices":return "Devices";
             case "settings":return "Settings";
+            case "loyalty":return "Loyalty";
             case "feedback":return "Feedback";
             case "followup":return "Follow-up";
             case "vendorquote":return "Supplier quotation";
@@ -77,6 +79,7 @@ final class Shop {
             case "orders":case "kitchen":new Tickets(this).openOrders();break;
             case "sale":case "return":case "quote":new Tickets(this).history(key);break;
             case "reports":new Reports(this).render();break;
+            case "trends":new Reports(this).trends();break;
             case "team":new Team(this).render();break;
             case "printer":new Receipts(this).setup();break;
             case "tables":case "sync":case "inventory":case "stock":case "ledger":
@@ -104,13 +107,18 @@ final class Shop {
     }
     long sales(long from){return db.total("sale",from)+db.total("settle",from)-db.total("return",from);}
     void dashboard(){
-        LinearLayout summary=u.card(body);summary.setBackground(u.bg(HERO,20));u.pad(summary,20,20);
-        boolean manager=app.access.level>=2;
-        u.add(summary,u.text(manager?"TODAY   /   NET SALES":"CURRENT SHIFT   /   OPEN ORDERS",12,0xffffcabe,true),0);
-        u.add(summary,u.text(manager?money(sales(midnight())):""+db.rows("open").size(),32,android.graphics.Color.WHITE,true),8);
-        u.add(summary,u.text(manager?db.rows("open").size()+" open orders    ·    "+money(db.total("expense",midnight()))+" expenses":
-            "Signed in as "+app.access.title(),14,android.graphics.Color.WHITE,false),10);
-        if(manager)summary.setOnClickListener(v->app.show("reports"));
+        LinearLayout summary=u.card(body);summary.setBackground(u.bg(HERO,20));u.pad(summary,18,16);
+        int open=db.rows("open").size();
+        u.add(summary,u.text(type.dining()?"SERVICE   /   LIVE":"COUNTER   /   TODAY",12,0xffffcabe,true),0);
+        int drafts=db.draftCount();
+        u.add(summary,u.text(open+" open order"+(open==1?"":"s"),26,android.graphics.Color.WHITE,true),6);
+        LinearLayout row0=u.add(summary,u.row(),8);
+        u.flex(row0,u.text(drafts+" held bill"+(drafts==1?"":"s"),14,android.graphics.Color.WHITE,false));
+        if(app.access.level>=2){
+            TextView kpi=u.button("KPI & Trends  ›",false,app::unlockMetrics);
+            u.pad(kpi,10,4);kpi.setTextSize(13);kpi.setMinHeight(u.dp(38));row0.addView(kpi);
+        }
+        summary.setOnClickListener(v->app.show("orders"));
         List<JSONObject> review=db.rows("review");
         if(!review.isEmpty()){
             u.title(body,"Check duplicate activity");
@@ -126,15 +134,16 @@ final class Shop {
         if(app.vault.get(app.nav.preference()).isEmpty())Collections.addAll(actions,"bill","product","orders","sale","customer","quote","booking");
         actions.removeIf(k->!app.nav.visible(k));
         String[] keys=new ArrayList<>(actions).subList(0,Math.min(6,actions.size())).toArray(new String[0]);
-        for(int i=0;i<keys.length;i+=2){
+        int columns=app.getResources().getConfiguration().screenWidthDp>=600?3:2;
+        for(int i=0;i<keys.length;i+=columns){
             LinearLayout row=u.add(body,u.row(),9);
-            for(int j=i;j<Math.min(i+2,keys.length);j++){
+            for(int j=i;j<Math.min(i+columns,keys.length);j++){
                 String k=keys[j];
-                TextView tile=u.button(k.equals("product")?type.catalog:label(k),j==0,()->app.show(k));
-                tile.setMinHeight(u.dp(70));u.flex(row,tile);
+                TextView tile=u.shortcut(k,k.equals("product")?type.catalog:label(k),j==0,()->app.show(k));
+                u.flex(row,tile);
             }
         }
-        if(!type.stock&&type.dining())u.note(body,"Menu stock is off. Enable tracking per item in "+type.catalog+".");
+        if(app.preview)u.note(body,"Sample items are ready. Try a bill, print or return on this device.");
         if(type.batches())u.go(body,"Review batches and expiry",false,()->app.show("expiry"));
         u.go(body,"Browse all modules   ›",false,app.nav::menu);
         u.title(body,"Recent bills");

@@ -104,4 +104,59 @@ final class Ui {
     }
     void share(String text){a.startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain")
         .putExtra(Intent.EXTRA_TEXT,text),"Share receipt"));}
+    private final Map<String,Bitmap> glyphs=new HashMap<>();
+    void glyph(TextView target,String id,int tint,boolean above){
+        int size=dp(above?21:23);String key=id+"-"+tint+"-"+size;
+        Bitmap bitmap=glyphs.get(key);
+        if(bitmap==null){
+            bitmap=Bitmap.createBitmap(size,size,Bitmap.Config.ARGB_8888);
+            Canvas c=new Canvas(bitmap);c.scale(size/24f,size/24f);
+            Paint pen=new Paint(Paint.ANTI_ALIAS_FLAG);
+            pen.setStyle(Paint.Style.STROKE);pen.setColor(tint);pen.setStrokeWidth(1.8f);
+            pen.setStrokeCap(Paint.Cap.ROUND);pen.setStrokeJoin(Paint.Join.ROUND);
+            Path path=new Path();
+            switch(id){
+                case "home":
+                    path.moveTo(3,10);path.lineTo(12,3);path.lineTo(21,10);path.lineTo(21,21);
+                    path.lineTo(15,21);path.lineTo(15,14);path.lineTo(9,14);path.lineTo(9,21);path.lineTo(3,21);path.close();break;
+                case "bill":case "quote":
+                    c.drawRoundRect(4,2.5f,20,21.5f,3,3,pen);c.drawLine(8,8,16,8,pen);
+                    c.drawLine(8,12,16,12,pen);c.drawLine(8,16,12,16,pen);break;
+                case "orders":case "booking":case "purchase":
+                    path.moveTo(5,7);path.lineTo(19,7);path.lineTo(21,21);path.lineTo(3,21);path.close();
+                    path.moveTo(8,10);path.lineTo(8,7);path.cubicTo(8,1,16,1,16,7);path.lineTo(16,10);break;
+                case "kitchen":
+                    c.drawLine(2,19,22,19,pen);c.drawLine(12,4,12,7,pen);
+                    path.moveTo(3,16);path.cubicTo(3,4,21,4,21,16);path.close();break;
+                case "customer":case "staff":case "supplier":
+                    c.drawCircle(12,7,4,pen);path.moveTo(4,21);path.cubicTo(4,11,20,11,20,21);break;
+                case "sale":case "reports":case "trends":
+                    c.drawLine(4,20,20,20,pen);c.drawLine(6,16,6,12,pen);c.drawLine(12,16,12,7,pen);c.drawLine(18,16,18,3,pen);break;
+                case "cash":case "expense":case "dues":
+                    c.drawRoundRect(3,6,21,20,3,3,pen);c.drawRoundRect(14,11,21,15,2,2,pen);
+                    path.moveTo(4,6);path.lineTo(15,3);path.lineTo(16,6);break;
+                case "expiry":case "low":
+                    c.drawCircle(12,12,9,pen);c.drawLine(12,7,12,12,pen);c.drawLine(12,12,16,14,pen);break;
+                case "product":case "stock":case "inventory":
+                    path.moveTo(3,7);path.lineTo(12,2.5f);path.lineTo(21,7);path.lineTo(21,17);path.lineTo(12,21.5f);
+                    path.lineTo(3,17);path.close();path.moveTo(3,7);path.lineTo(12,12);path.lineTo(21,7);path.moveTo(12,12);path.lineTo(12,21);break;
+                default:
+                    for(int i=0;i<4;i++){int x=3+i%2*11,y=3+i/2*11;c.drawRoundRect(x,y,x+7,y+7,1.5f,1.5f,pen);}
+            }
+            c.drawPath(path,pen);glyphs.put(key,bitmap);
+        }
+        android.graphics.drawable.BitmapDrawable icon=new android.graphics.drawable.BitmapDrawable(a.getResources(),bitmap);
+        icon.setBounds(0,0,size,size);target.setCompoundDrawablePadding(dp(above?3:10));
+        target.setCompoundDrawablesRelative(above?null:icon,above?icon:null,null,null);
+    }
+    TextView shortcut(String key,String title,boolean primary,Runnable action){
+        TextView tile=button(title,primary,action);tile.setGravity(Gravity.CENTER_VERTICAL|Gravity.START);
+        tile.setMinHeight(dp(62));tile.setTextSize(15);pad(tile,12,10);
+        if(!primary){
+            GradientDrawable outline=bg(WHITE,14);outline.setStroke(dp(1),0x2575696b);
+            tile.setBackground(outline);tile.setTextColor(INK);
+        }
+        glyph(tile,key,primary?Color.WHITE:ACCENT,false);
+        return tile;
+    }
 }

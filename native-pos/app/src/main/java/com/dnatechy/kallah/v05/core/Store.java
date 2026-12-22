@@ -45,8 +45,8 @@ public final class Store {
     public synchronized long collected(String uid){
         return num("SELECT COALESCE(SUM(amount),0) FROM syn_queue WHERE kind='payment' AND parent=?",uid);
     }
-    public synchronized int quantity(String uid){
-        return (int)num("SELECT stock FROM mst_items WHERE item_uid=?",uid);
+    public synchronized long quantity(String uid){
+        return num("SELECT stock FROM mst_items WHERE item_uid=?",uid);
     }
     public synchronized boolean has(String ref,String kind){
         return num("SELECT COUNT(*) FROM syn_queue WHERE parent=? AND kind=?",ref,kind)>0;
@@ -65,6 +65,16 @@ public final class Store {
     public static JSONObject parse(String s){
         try{return new JSONObject(s);}catch(JSONException e){throw new IllegalStateException("Invalid local record",e);}
     }
+    public synchronized int draftCount(){
+        int count=0;
+        try(Cursor c=db.rawQuery("SELECT body FROM local_drafts WHERE slot LIKE 'cart%'",new String[0])){
+            while(c.moveToNext()){
+                JSONArray lines=parse(c.getString(0)).optJSONArray("lines");
+                if(lines!=null&&lines.length()>0)count++;
+            }
+        }
+        return count;
+    }
     public synchronized void selectCart(int number){
         if(number<0||number>3)throw new IllegalArgumentException("Unknown cart");
         slot=number==0?"cart":"cart"+number;
@@ -82,6 +92,12 @@ public final class Store {
         if(kind.equals("payment"))ref=e.optString("invoice");
         long amount=e.getLong("amount"),time=e.getLong("time");
         if(num("SELECT COUNT(*) FROM syn_queue WHERE record_uid=?",id)>0)return;
+        if(local&&kind.equals("loyalty")){
+            long points=0;
+            for(JSONObject x:rows("loyalty"))if(e.getString("linked").equals(x.optString("linked")))points+=x.optLong("points");
+            if(points!=e.getLong("before")||points+e.getLong("points")<0)
+                throw new IllegalStateException("Refresh loyalty balance");
+        }
         if(local&&kind.equals("payment")&&!ref.isEmpty()){
             try(Cursor c=db.rawQuery("SELECT event_body FROM syn_queue WHERE record_uid=? AND kind IN ('sale','purchase')",new String[]{ref})){
                 if(!c.moveToFirst()||has(ref,"return"))throw new IllegalStateException("Invoice no longer available");
@@ -127,6 +143,18 @@ public final class Store {
             }
         }
     }
+    public synchronized void recordPayments(List<JSONObject> entries)throws JSONException{
+        if("employee".equals(role)||entries.isEmpty()||entries.size()>20)throw new IllegalArgumentException();
+        db.beginTransaction();
+        try{
+            for(JSONObject entry:entries){
+                if(!entry.getString("kind").equals("payment")||!entry.has("invoice")
+                    ||("senior_employee".equals(role)&&entry.optBoolean("supplier")))throw new IllegalArgumentException();
+                apply(entry,true);
+            }
+            db.setTransactionSuccessful();
+        }finally{db.endTransaction();}
+    }
     public synchronized void importProducts(List<JSONObject> items)throws JSONException{
         if(!"manager".equals(role)&&!"owner".equals(role))throw new IllegalStateException("Manager access required");
         db.beginTransaction();
@@ -166,7 +194,7 @@ public final class Store {
                 items.put(new JSONObject().put("seq",c.getLong(0)).put("event",parse(raw)));
             }
         }
-        return new JSONObject().put("protocol",3).put("role",role).put("cursor",num("SELECT applied_seq FROM syn_replica_checkpoints WHERE stream_key='business'")).put("items",items);
+        return new JSONObject().put("protocol",4).put("role",role).put("cursor",num("SELECT applied_seq FROM syn_replica_checkpoints WHERE stream_key='business'")).put("items",items);
     }
     // Undo provisional projections once. Keep the immutable event in the review list.
     private void review(String uid)throws JSONException{
@@ -177,8 +205,8 @@ public final class Store {
         }
         String kind=e.getString("kind");
         boolean sale=kind.equals("settle");
-        if(!sale&&!kind.equals("payment")&&!kind.equals("ready")&&!kind.equals("return"))throw new JSONException("Invalid review");
-        if(sale||kind.equals("return")){
+        if(!sale&&!kind.equals("loyalty")&&!kind.equals("purchase")&&!kind.equals("payment")&&!kind.equals("ready")&&!kind.equals("return"))throw new JSONException("Invalid review");
+        if(sale||kind.equals("return")||kind.equals("purchase")){
             JSONArray lines=e.getJSONArray("lines");
             for(int i=0;i<lines.length();i++){
                 JSONObject line=lines.getJSONObject(i);
