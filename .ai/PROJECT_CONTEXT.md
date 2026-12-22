@@ -3572,3 +3572,7 @@ Sales receipts, invoice printing, and saved or shared invoices show the linked c
 ## DEV bill recovery 2026-12-19
 - replica/reconciliation.dart checks up to two posted/void local sales per recovery window, scoped by installation and branch. Standard pull handles peer records. Replay only contiguous APPLIED commands from this installation, then verify. Hold divergent money or unresolved changes for review.
 - Android SyncNotification schedules recovery on boot after unlock and package update. Windows sync_tray.h keeps one engine on close. Quit stops it. Reopen after Windows restart.
+
+## 2026-12-22 V05 pilot
+
+See native-pos/README.md for Android DEV builds, test scope and known gaps. The Flutter project remains available unchanged.

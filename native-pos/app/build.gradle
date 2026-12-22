@@ -1,0 +1,52 @@
+buildscript { configurations.classpath.resolutionStrategy.force 'org.jetbrains.kotlin:kotlin-stdlib:2.2.10', 'org.jetbrains.kotlin:kotlin-reflect:2.2.10' }
+plugins { id 'com.android.application' version '8.13.1' }
+
+android {
+    namespace 'com.dnatechy.kallah.v05'
+    compileSdk 36
+    buildToolsVersion '36.0.0'
+    defaultConfig {
+        applicationId 'com.dnatechy.kallahpos.dev.v05'
+        minSdk 26
+        targetSdk 36
+        versionCode 1
+        versionName '5.0.0-dev.1'
+        ndk { abiFilters 'arm64-v8a','x86_64' }
+    }
+    sourceSets { main.res.srcDirs += ['src/brand/res'] }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    signingConfigs {
+        if (System.getenv("V05_DEBUG_KEY")) {
+            devKey {
+                storeFile file(System.getenv("V05_DEBUG_KEY"))
+                storePassword "android"
+                keyAlias "androiddebugkey"
+                keyPassword "android"
+            }
+        }
+    }
+    buildTypes {
+        debug { if (System.getenv("V05_DEBUG_KEY")) signingConfig signingConfigs.devKey }
+        pilot {
+            debuggable false
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"
+            signingConfig System.getenv("V05_DEBUG_KEY") ? signingConfigs.devKey : signingConfigs.debug
+        }
+        release {
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+    }
+}
+dependencies {
+    implementation 'org.jetbrains.kotlin:kotlin-stdlib:2.2.10'
+    implementation 'androidx.annotation:annotation:1.9.1'
+    implementation 'net.zetetic:sqlcipher-android:4.6.1'
+    implementation 'androidx.sqlite:sqlite:2.4.0'
+}
