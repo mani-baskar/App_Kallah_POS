@@ -83,7 +83,7 @@ final class Receipts {
         s.u.go(s.body,"Back",false,s.app::goBack);
     }
     void chooseBluetooth(){
-        if(android.os.Build.VERSION.SDK_INT>=31&&s.app.checkSelfPermission(Thermal.PERMISSION)!=0){
+        if(android.os.Build.VERSION.SDK_INT>=31&&s.app.checkSelfPermission(Thermal.PERMISSION)!=android.content.pm.PackageManager.PERMISSION_GRANTED){
             s.app.requestPermissions(new String[]{Thermal.PERMISSION},502);
             return;
         }

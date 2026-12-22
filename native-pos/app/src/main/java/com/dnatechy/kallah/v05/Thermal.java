@@ -41,6 +41,8 @@ final class Thermal {
                     }
                 }else if(destination.startsWith("usb:")){app.usb.send(destination,receipt,width);
                 }else if(destination.startsWith("bt:")){
+                    if(android.os.Build.VERSION.SDK_INT>=31&&app.checkSelfPermission(android.Manifest.permission.BLUETOOTH_CONNECT)!=android.content.pm.PackageManager.PERMISSION_GRANTED)
+                        throw new SecurityException("Printer access denied");
                     BluetoothDevice device=adapter(app).getRemoteDevice(destination.substring(3));
                     if(device.getBondState()!=BluetoothDevice.BOND_BONDED)throw new IOException("Pair first");
                     UUID serial=UUID.fromString("00001101-0000-1000-8000-00805F9B34FB");
@@ -51,6 +53,9 @@ final class Thermal {
                     }
                 }else throw new IOException("No printer selected");
                 success=true;
+            }catch(SecurityException denied){
+                app.runOnUiThread(()->{if(!app.isDestroyed())app.ui.say("Check printer permission in Settings before retrying.");});
+                return;
             }catch(Exception ignored){}
             final String message=success?"Sent to printer":"Check USB permission, pairing or network. Review before reprinting.";
             app.runOnUiThread(()->{if(!app.isDestroyed())app.ui.say(message);});
@@ -60,7 +65,7 @@ final class Thermal {
     static void render(OutputStream out,String receipt,int width)throws IOException{
         String safe=receipt.replaceAll("[\\p{Cntrl}&&[^\\n]]","");
         TextPaint pen=new TextPaint(Paint.ANTI_ALIAS_FLAG);
-        pen.setColor(Color.BLACK);pen.setTextSize(23);pen.setTypeface(Typeface.create("sans-serif-medium",0));
+        pen.setColor(Color.BLACK);pen.setTextSize(23);pen.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));
         StaticLayout layout=StaticLayout.Builder.obtain(safe,0,safe.length(),pen,width-14)
             .setLineSpacing(3,1).setIncludePad(true).build();
         Bitmap image=Bitmap.createBitmap(width,64,Bitmap.Config.ARGB_8888);
