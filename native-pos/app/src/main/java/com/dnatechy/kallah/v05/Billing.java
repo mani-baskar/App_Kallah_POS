@@ -120,6 +120,7 @@ final class Billing {
             if(s.save(e,!purchase)){
                 cart.clear();
                 s.app.show(kind.equals("kot")||kind.equals("order")?"orders":"home");
+                if(kind.equals("sale"))new Receipts(s).auto(e);
                 new Tickets(s).view(e);
             }
         }catch(Exception ex){u.say(ex.getMessage());}

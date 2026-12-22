@@ -1,1 +1,2 @@
 -keep class net.zetetic.** { *; }
+-keep enum com.dnatechy.kallah.v05.core.Business { *; }

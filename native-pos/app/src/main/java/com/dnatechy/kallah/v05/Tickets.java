@@ -69,7 +69,7 @@ final class Tickets {
             JSONObject next=event(kind,e.getString("name"),e.getLong("amount")).put("lines",e.getJSONArray("lines")).put("ref",id).put("mode",mode);
             if(s.save(next,false)){
                 s.app.show(kind.equals("return")?"return":s.app.page);
-                if(kind.equals("settle"))view(next);
+                if(kind.equals("settle")){new Receipts(s).auto(next);view(next);}
             }
         }catch(Exception ex){s.u.say(ex.getMessage());}
     }

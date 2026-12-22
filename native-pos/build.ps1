@@ -1,4 +1,4 @@
-param([string]$Gradle = 'gradle',[string]$Task='assembleDebug',[switch]$SkipPilotLint,[switch]$Offline)
+param([string]$Gradle = 'gradle',[string]$Task='assembleDebug',[switch]$SkipPilotLint,[switch]$Offline,[switch]$ArmOnly)
 $ErrorActionPreference='Stop'
 Push-Location $PSScriptRoot
 try {
@@ -10,6 +10,7 @@ try {
         Copy-Item -LiteralPath (Join-Path $_.FullName 'ic_launcher.png') -Destination $target
     }
     $options = @('--no-daemon','--console','plain',$Task)
+    if ($ArmOnly) { $options += '-ParmOnly' }
     if ($Offline) { $options += '--offline' }
     if ($SkipPilotLint -and $Task -eq 'assemblePilot') { $options += @('-x','lintVitalPilot') }
     $aapt = "$env:ANDROID_HOME\build-tools\36.0.0\aapt2.exe"

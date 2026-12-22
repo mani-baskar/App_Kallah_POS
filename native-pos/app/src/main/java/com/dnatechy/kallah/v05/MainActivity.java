@@ -50,6 +50,13 @@ public final class MainActivity extends Activity {
         getSystemService(ConnectivityManager.class).unregisterNetworkCallback(network);
         closeStore();io.shutdownNow();super.onDestroy();
     }
+    @Override public void onRequestPermissionsResult(int code,String[] permissions,int[] results){
+        super.onRequestPermissionsResult(code,permissions,results);
+        if(code==502&&db!=null&&page.equals("printer")){
+            if(results.length>0&&results[0]==0)new Receipts(new Shop(this)).chooseBluetooth();
+            else ui.say("Bluetooth is optional. LAN printing still works.");
+        }
+    }
     @Override public void onBackPressed(){
         if(db!=null&&!page.equals("home"))show("home");
         else if(preview){closeStore();new Onboarding(this).phone();}
@@ -117,7 +124,8 @@ public final class MainActivity extends Activity {
         LinearLayout identity=ui.col();ui.flex(top,identity);
         ui.add(identity,ui.text(profile.optString("shop"),18,INK,true),0);
         ui.add(identity,ui.text(business.title+"  /  Owner  •  DEV",12,MUTED,false),2);
-        top.addView(ui.button("Sync",false,()->{if(sync!=null){status="Checking";updateStatus();sync.now();}else ui.say("Preview stays on this device");}));
+        if(next.equals("bill"))top.addView(ui.button("Printer",false,()->new Receipts(new Shop(this)).setup()));
+        else top.addView(ui.button("Sync",false,()->{if(sync!=null){status="Checking";updateStatus();sync.now();}else ui.say("Preview stays on this device");}));
         top.addView(ui.button("☰",false,this::menu));
         badge=ui.add(ui.body,ui.text("",13,GREEN,true),0);updateStatus();
         LinearLayout nav=ui.row();ui.pad(nav,8,8);nav.setBackgroundColor(WHITE);
