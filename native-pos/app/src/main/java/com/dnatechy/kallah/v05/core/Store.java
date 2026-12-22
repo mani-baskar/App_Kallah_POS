@@ -9,9 +9,12 @@ import java.io.File;
 
 public final class Store {
     private final SQLiteDatabase db;
-    public Store(Context context,Vault vault,String branch){
+    private final String role;
+    private String slot="cart";
+    public Store(Context context,Vault vault,String branch,String role){
+        this.role=role;
         System.loadLibrary("sqlcipher");
-        if(!branch.matches("[0-9]+"))throw new IllegalArgumentException("Invalid branch");
+        if(!branch.matches("[0-9]+(_[0-9]+_[012])?"))throw new IllegalArgumentException("Invalid branch");
         File f=context.getDatabasePath("kallah-v05-"+branch+".db");
         f.getParentFile().mkdirs();
         db=SQLiteDatabase.openOrCreateDatabase(f,vault.get("db"),null,
@@ -39,6 +42,9 @@ public final class Store {
     public synchronized long total(String kind,long since){
         return num("SELECT SUM(amount) FROM syn_queue WHERE kind=? AND created_at_ms>=?",kind,""+since);
     }
+    public synchronized long collected(String uid){
+        return num("SELECT COALESCE(SUM(amount),0) FROM syn_queue WHERE kind='payment' AND parent=?",uid);
+    }
     public synchronized int quantity(String uid){
         return (int)num("SELECT stock FROM mst_items WHERE item_uid=?",uid);
     }
@@ -59,19 +65,32 @@ public final class Store {
     public static JSONObject parse(String s){
         try{return new JSONObject(s);}catch(JSONException e){throw new IllegalStateException("Invalid local record",e);}
     }
+    public synchronized void selectCart(int number){
+        if(number<0||number>3)throw new IllegalArgumentException("Unknown cart");
+        slot=number==0?"cart":"cart"+number;
+    }
     public synchronized JSONObject draft(){
-        try(Cursor c=db.rawQuery("SELECT body FROM local_drafts WHERE slot='cart'",new String[0])){
+        try(Cursor c=db.rawQuery("SELECT body FROM local_drafts WHERE slot=?",new String[]{slot})){
             return c.moveToFirst()?parse(c.getString(0)):new JSONObject();
         }
     }
     public synchronized void draft(JSONObject value){
-        db.execSQL("INSERT OR REPLACE INTO local_drafts VALUES('cart',?)",new Object[]{value.toString()});
+        db.execSQL("INSERT OR REPLACE INTO local_drafts VALUES(?,?)",new Object[]{slot,value.toString()});
     }
     private void apply(JSONObject e,boolean local) throws JSONException {
         String id=e.getString("id"),kind=e.getString("kind"),ref=e.optString("ref");
+        if(kind.equals("payment"))ref=e.optString("invoice");
         long amount=e.getLong("amount"),time=e.getLong("time");
         if(num("SELECT COUNT(*) FROM syn_queue WHERE record_uid=?",id)>0)return;
-        if(local&&!ref.isEmpty()&&(has(ref,kind)||(kind.equals("ready")&&has(ref,"settle"))))
+        if(local&&kind.equals("payment")&&!ref.isEmpty()){
+            try(Cursor c=db.rawQuery("SELECT event_body FROM syn_queue WHERE record_uid=? AND kind IN ('sale','purchase')",new String[]{ref})){
+                if(!c.moveToFirst()||has(ref,"return"))throw new IllegalStateException("Invoice no longer available");
+                JSONObject invoice=parse(c.getString(0));
+                long due=invoice.getLong("amount")-invoice.getLong("paid")-collected(ref);
+                if(e.getLong("before")!=due||amount<=0||amount>due)throw new IllegalStateException("Check balance again");
+            }
+        }
+        if(local&&!kind.equals("payment")&&!ref.isEmpty()&&(has(ref,kind)||(kind.equals("ready")&&has(ref,"settle"))))
             throw new IllegalStateException("Already processed");
         db.execSQL("INSERT INTO syn_queue(record_uid,kind,parent,amount,created_at_ms,event_body,pending) VALUES(?,?,?,?,?,?,?)",
             new Object[]{id,kind,ref,amount,time,e.toString(),local?1:0});
@@ -81,6 +100,17 @@ public final class Store {
         }
         boolean sale=kind.equals("sale")||kind.equals("settle");
         if(sale) db.execSQL("INSERT INTO pos_sales VALUES(?,?,?,?)",new Object[]{id,time,amount,e.optString("mode")});
+        if(kind.equals("stock")||kind.equals("movement")){
+            JSONArray lines=e.getJSONArray("lines");
+            for(int i=0;i<lines.length();i++){
+                JSONObject line=lines.getJSONObject(i);
+                int delta=line.getInt("qty")*e.getInt("direction");
+                String uid=line.getString("id");
+                if(local&&quantity(uid)+delta<0)throw new IllegalStateException("Insufficient stock");
+                if(line.optBoolean("track",true))
+                    db.execSQL("UPDATE mst_items SET stock=stock+? WHERE item_uid=?",new Object[]{delta,uid});
+            }
+        }
         if(sale||kind.equals("return")||kind.equals("purchase")){
             JSONArray lines=e.getJSONArray("lines");
             for(int i=0;i<lines.length();i++){
@@ -97,13 +127,32 @@ public final class Store {
             }
         }
     }
+    public synchronized void importProducts(List<JSONObject> items)throws JSONException{
+        if(!"manager".equals(role)&&!"owner".equals(role))throw new IllegalStateException("Manager access required");
+        db.beginTransaction();
+        try{
+            Set<String> keys=new HashSet<>();
+            for(JSONObject item:rows("product"))keys.add(itemKey(item));
+            for(JSONObject item:items){
+                if(!"product".equals(item.getString("kind"))||!keys.add(itemKey(item)))
+                    throw new IllegalArgumentException("Duplicate product or barcode in this batch. Nothing was imported.");
+                apply(item,true);
+            }
+            db.setTransactionSuccessful();
+        }finally{db.endTransaction();}
+    }
+    private static String itemKey(JSONObject p){
+        String code=p.optString("barcode").trim();
+        return ((code.isEmpty()?"name:"+p.optString("name").trim():"sku:"+code)
+            +"\n"+p.optString("batch").trim()).toLowerCase(Locale.ROOT);
+    }
     public synchronized void save(JSONObject e,boolean clearCart)throws JSONException{
         if(e.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8).length>9400)
             throw new IllegalArgumentException("Split this bill into smaller bills");
         db.beginTransaction();
         try{
             apply(e,true);
-            if(clearCart)db.execSQL("DELETE FROM local_drafts WHERE slot='cart'");
+            if(clearCart)db.execSQL("DELETE FROM local_drafts WHERE slot=?",new Object[]{slot});
             db.setTransactionSuccessful();
         }finally{db.endTransaction();}
     }
@@ -117,7 +166,7 @@ public final class Store {
                 items.put(new JSONObject().put("seq",c.getLong(0)).put("event",parse(raw)));
             }
         }
-        return new JSONObject().put("cursor",num("SELECT applied_seq FROM syn_replica_checkpoints WHERE stream_key='business'")).put("items",items);
+        return new JSONObject().put("protocol",3).put("role",role).put("cursor",num("SELECT applied_seq FROM syn_replica_checkpoints WHERE stream_key='business'")).put("items",items);
     }
     // Undo provisional projections once. Keep the immutable event in the review list.
     private void review(String uid)throws JSONException{
@@ -128,7 +177,7 @@ public final class Store {
         }
         String kind=e.getString("kind");
         boolean sale=kind.equals("settle");
-        if(!sale&&!kind.equals("ready")&&!kind.equals("return"))throw new JSONException("Invalid review");
+        if(!sale&&!kind.equals("payment")&&!kind.equals("ready")&&!kind.equals("return"))throw new JSONException("Invalid review");
         if(sale||kind.equals("return")){
             JSONArray lines=e.getJSONArray("lines");
             for(int i=0;i<lines.length();i++){

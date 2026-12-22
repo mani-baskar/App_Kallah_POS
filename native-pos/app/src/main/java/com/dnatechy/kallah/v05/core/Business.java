@@ -24,6 +24,14 @@ public enum Business {
     public boolean dining(){return this==restaurant||this==tea||this==bakery;}
     public boolean batches(){return this==pharmacy||this==supermarket||this==bakery;}
     public String[] primary(){
+        if(this==tea)return new String[]{"bill","orders","kitchen","product","cash","expense"};
+        if(this==bakery)return new String[]{"bill","booking","orders","product","expiry","purchase"};
+        if(this==pharmacy)return new String[]{"bill","expiry","product","low","purchase","supplier"};
+        if(this==supermarket)return new String[]{"bill","product","inventory","low","purchase","sale"};
+        if(this==hardware||this==wholesale)return new String[]{"quote","bill","customer","dues","purchase","supplier"};
+        if(this==manufacturing)return new String[]{"product","purchase","stock","asset","maintenance","bill"};
+        if(this==vegetable_market)return new String[]{"bill","purchase","supplier","expense","inventory","stock"};
+        if(this==textiles)return new String[]{"bill","product","customer","quote","return","inventory"};
         if(dining())return new String[]{"bill","kitchen","product","orders","sale","expense"};
         if(this==service)return new String[]{"bill","booking","product","customer","quote","sale"};
         if(this==token)return new String[]{"bill","orders","product","sale","cash","expense"};

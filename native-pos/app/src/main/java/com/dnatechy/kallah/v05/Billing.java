@@ -23,10 +23,21 @@ final class Billing {
     Billing(Shop shop){s=shop;u=s.u;body=s.body;products=s.db.rows("product");}
     void render(boolean buying){
         purchase=buying;
-        u.title(body,buying?"Receive stock":"New bill");
+        if(!buying){
+            LinearLayout carts=u.add(body,u.row(),0);
+            for(int i=0;i<4;i++){
+                final int slot=i;
+                u.flex(carts,u.button("Bill "+(i+1),i==s.app.cartSlot,()->{
+                    if(s.app.cartSlot!=slot){s.app.cartSlot=slot;s.app.show("bill");}
+                }));
+            }
+            s.db.selectCart(s.app.cartSlot);
+        }else u.title(body,"Receive stock");
         if(products.isEmpty()){
             u.note(body,"Add a product before creating a bill.");
-            u.go(body,"Add item",true,()->new Catalog(s).create());return;
+            if(s.app.access.canWrite("product"))u.go(body,"Add item",true,()->new Catalog(s).create());
+            else u.note(body,"Ask your manager to add products, then sync.");
+            return;
         }
         if(!buying){
             JSONObject saved=s.db.draft();
@@ -52,13 +63,30 @@ final class Billing {
             public void onTextChanged(CharSequence t,int a,int b,int c){}
             public void afterTextChanged(Editable e){query=e.toString().trim().toLowerCase(Locale.ROOT);list();}
         });
-        list();draw();
+        search.setOnEditorActionListener((v,action,key)->{
+            if(key!=null&&key.getAction()!=KeyEvent.ACTION_DOWN)return true;
+            if(purchase||query.isEmpty())return false;
+            JSONObject found=null;
+            for(JSONObject p:products)if(query.equalsIgnoreCase(p.optString("barcode"))){
+                if(found!=null){u.say("Select the correct batch below");return true;}
+                found=p;
+            }
+            if(found==null)return false;
+            if(Catalog.expired(found)){u.say("Expired batch");return true;}
+            change(found,1,found.optLong("amount"));search.setText("");return true;
+        });
+        list();
+        draw();
+        if(!purchase&&s.app.nextProduct!=null){
+            JSONObject p=s.app.nextProduct;s.app.nextProduct=null;
+            change(p,1,p.optLong("amount"));
+        }
     }
     private void list(){
         results.removeAllViews();Catalog catalog=new Catalog(s);
         int count=0;
         for(JSONObject p:products){
-            if(!query.isEmpty()&&!(p.optString("name")+" "+p.optString("barcode")+" "+p.optString("batch")).toLowerCase(Locale.ROOT).contains(query))continue;
+            if(!query.isEmpty()&&!(p.optString("name")+" "+p.optString("barcode")+" "+p.optString("batch")+" "+p.optString("category")).toLowerCase(Locale.ROOT).contains(query))continue;
             if(++count>50){u.note(results,"Narrow your search to see more items.");break;}
             u.item(results,"＋  "+p.optString("name"),catalog.detail(p),()->{
                 if(!purchase&&Catalog.expired(p)){u.say("This batch has expired.");return;}
@@ -76,6 +104,9 @@ final class Billing {
         String id=item.optString("id");
         JSONObject old=cart.get(id);
         int qty=(old==null?0:old.optInt("qty"))+step;
+        if(purchase&&old!=null&&old.optLong("price")!=price){
+            u.say("Remove the existing line before changing its cost");return;
+        }
         if(qty>1000000||cart.size()>=100&&old==null){u.say("Line limit reached");return;}
         if(qty<=0)cart.remove(id);
         else cart.put(id,obj("id",id,"qty",qty,"name",item.optString("name"),"price",price,
@@ -101,24 +132,75 @@ final class Billing {
         LinearLayout card=u.card(summary);
         for(JSONObject l:cart.values()){
             LinearLayout r=u.add(card,u.row(),5);long price=l.optLong("price");int qty=l.optInt("qty");
-            u.flex(r,u.text(l.optString("name")+"\n"+qty+" × "+money(price),15,INK,true));
+            TextView description=u.text(l.optString("name")+"\n"+qty+" × "+money(price),15,INK,true);
+            u.flex(r,description);
+            description.setOnClickListener(v->{
+                EditText amountField=new EditText(s.app);amountField.setInputType(2);
+                amountField.setText(""+qty);amountField.selectAll();
+                new AlertDialog.Builder(s.app).setTitle("Quantity").setView(amountField)
+                    .setPositiveButton("Update",(dialog,which)->{
+                        try{int n=Integer.parseInt(entry(amountField));if(n<0||n>1000000)throw new NumberFormatException();change(l,n-qty,price);}
+                        catch(NumberFormatException ex){u.say("Enter a quantity up to 1,000,000");}
+                    }).setNegativeButton("Cancel",null).show();
+            });
             r.addView(u.button("−",false,()->change(l,-1,price)));
             r.addView(u.button("＋",false,()->change(l,1,price)));
         }
         long amount=total();
         if(amount<0){u.note(card,"Total too large. Reduce the quantity.");return;}
-        u.go(card,(purchase?"Receive  ":"Collect  ")+money(amount),true,()->{
-            if(purchase){submit("purchase","Supplier");return;}
-            new AlertDialog.Builder(s.app).setTitle("Collect "+money(amount))
-                .setItems(new String[]{"Cash","UPI","Card"},(d,i)->submit("sale",new String[]{"Cash","UPI","Card"}[i])).show();
-        });
+        u.go(card,(purchase?"Receive  ":"Collect  ")+money(amount),true,()->checkout(amount));
         if(!purchase){
             LinearLayout actions=u.add(card,u.row(),8);
             u.flex(actions,u.button(s.type.dining()?"Send KOT":"Save order",false,()->submit(s.type.dining()?"kot":"order","Open")));
             u.flex(actions,u.button("Quote",false,()->submit("quote","Estimate")));
-        }
+        }else u.go(card,"Save purchase order without receiving",false,()->submit("po","Ordered"));
+    }
+    private void checkout(long amount){
+        LinearLayout box=u.col();u.pad(box,20,12);
+        TextView result=u.title(box,money(amount));
+        EditText less=!purchase&&s.app.access.level>=1?u.field(box,"Discount in ₹",8194,12):null;
+        EditText rate=!purchase?u.field(box,"Tax % added after discount",8194,6):null;
+        EditText paid=s.app.access.level>=1?u.field(box,"Paid now in ₹ • blank for full",8194,12):null;
+        Spinner mode=new Spinner(s.app);
+        mode.setAdapter(new ArrayAdapter<String>(s.app,android.R.layout.simple_spinner_dropdown_item,new String[]{"Cash","UPI","Card","Bank"}));
+        u.add(box,mode,12);
+        u.note(box,"Records a payment only. For credit, enter the customer or supplier on the bill.");
+        ScrollView scroll=new ScrollView(s.app);scroll.addView(box);
+        AlertDialog dialog=new AlertDialog.Builder(s.app).setTitle(purchase?"Record receipt":"Payment").setView(scroll)
+            .setPositiveButton("Save",null).setNegativeButton("Cancel",null).create();
+        TextWatcher watcher=new TextWatcher(){
+            public void beforeTextChanged(CharSequence t,int a,int b,int c){}
+            public void onTextChanged(CharSequence t,int a,int b,int c){}
+            public void afterTextChanged(Editable e){
+                try{result.setText(money(price(amount,less,rate).total));}
+                catch(Exception bad){result.setText("Check discount and tax");}
+            }
+        };
+        if(less!=null)less.addTextChangedListener(watcher);
+        if(rate!=null)rate.addTextChangedListener(watcher);
+        dialog.show();
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+            try{
+                Pricing p=price(amount,less,rate);
+                long received=paid==null||entry(paid).isEmpty()?p.total:paise(entry(paid));
+                if(received>p.total)throw new IllegalArgumentException("Paid amount exceeds total");
+                if(received<p.total&&entry(ref).isEmpty())throw new IllegalArgumentException("Add a party name before recording credit");
+                String method=received==0?"Credit":mode.getSelectedItem().toString();
+                dialog.dismiss();
+                submit(purchase?"purchase":"sale",method,p,received);
+            }catch(Exception ex){u.say(ex.getMessage());}
+        });
+    }
+    private Pricing price(long gross,EditText discount,EditText tax){
+        long less=discount==null||entry(discount).isEmpty()?0:paise(entry(discount));
+        long bps=tax==null||entry(tax).isEmpty()?0:paise(entry(tax));
+        if(bps>10000)throw new IllegalArgumentException("Invalid tax rate");
+        return new Pricing(gross,less,(int)bps);
     }
     private void submit(String kind,String mode){
+        submit(kind,mode,new Pricing(total(),0,0),total());
+    }
+    private void submit(String kind,String mode,Pricing price,long paid){
         if(cart.isEmpty())return;
         try{
             if(kind.equals("sale")||kind.equals("kot")||kind.equals("order"))
@@ -126,7 +208,9 @@ final class Billing {
             String note=entry(ref);
             if(kind.equals("kot")&&note.isEmpty())note="Takeaway";
             String name=note.isEmpty()?purchase?"Purchase":"Counter":note;
-            JSONObject e=event(kind,name,total()).put("mode",mode).put("lines",lines());
+            if(total()!=price.subtotal)throw new IllegalStateException("Cart changed. Review the bill.");
+            JSONObject e=event(kind,name,price.total).put("mode",mode).put("lines",lines())
+                .put("taxBps",price.rate).put("discount",price.discount).put("tax",price.tax).put("paid",paid);
             if(s.save(e,!purchase)){
                 cart.clear();
                 s.app.show(kind.equals("kot")||kind.equals("order")?"orders":"home");

@@ -40,6 +40,21 @@ final class Shop {
             case "asset":return "Assets";
             case "devices":return "Devices";
             case "settings":return "Settings";
+            case "team":return "Team access";
+            case "tables":return "Tables & seating";
+            case "printer":return "Receipt printer";
+            case "sync":return "Sync centre";
+            case "inventory":return "Stock balance";
+            case "stock":return "Adjust stock";
+            case "ledger":return "Stock ledger";
+            case "categories":return "Categories & units";
+            case "low":return "Reorder alerts";
+            case "dues":return "Credit & dues";
+            case "purchases":return "Goods received";
+            case "po":return "Purchase orders";
+            case "attendance":return "Attendance";
+            case "maintenance":return "Maintenance";
+            case "branch":return "Branch directory";
             default:return key;
         }
     }
@@ -52,7 +67,13 @@ final class Shop {
             case "expiry":new Catalog(this).render(true);break;
             case "orders":case "kitchen":new Tickets(this).openOrders();break;
             case "sale":case "return":case "quote":new Tickets(this).history(key);break;
-            case "reports":reports();break;
+            case "reports":new Reports(this).render();break;
+            case "team":new Team(this).render();break;
+            case "printer":new Receipts(this).setup();break;
+            case "tables":case "sync":case "inventory":case "stock":case "ledger":
+            case "low":case "categories":case "dues":case "purchases":case "attendance":
+            case "maintenance":case "po":case "cash":case "expense":case "payment":
+                new Operations(this).render(key);break;
             case "devices":devices();break;
             case "settings":settings();break;
             default:register(key);
@@ -63,6 +84,8 @@ final class Shop {
     static long midnight(){Calendar c=Calendar.getInstance();c.set(Calendar.HOUR_OF_DAY,0);c.set(Calendar.MINUTE,0);c.set(Calendar.SECOND,0);c.set(Calendar.MILLISECOND,0);return c.getTimeInMillis();}
     boolean save(JSONObject e,boolean clearCart){
         try {
+            if(app.db!=db||app.access==null||!app.access.canWrite(e.optString("kind")))
+                throw new IllegalStateException("Sign in with the correct role");
             db.save(e,clearCart);
             if(app.sync!=null)app.sync.now();
             app.updateStatus();return true;
@@ -70,10 +93,13 @@ final class Shop {
     }
     long sales(long from){return db.total("sale",from)+db.total("settle",from)-db.total("return",from);}
     void dashboard(){
-        LinearLayout summary=u.card(body);summary.setBackground(u.bg(INK,20));u.pad(summary,20,20);
-        u.add(summary,u.text("TODAY   /   NET SALES",13,0xffa3d9cc,true),0);
-        u.add(summary,u.text(money(sales(midnight())),32,WHITE,true),8);
-        u.add(summary,u.text(db.rows("open").size()+" open orders     •     "+money(db.total("expense",midnight()))+" expenses",14,WHITE,false),10);
+        LinearLayout summary=u.card(body);summary.setBackground(u.bg(HERO,20));u.pad(summary,20,20);
+        boolean manager=app.access.level>=2;
+        u.add(summary,u.text(manager?"TODAY   /   NET SALES":"CURRENT SHIFT   /   OPEN ORDERS",12,0xffffcabe,true),0);
+        u.add(summary,u.text(manager?money(sales(midnight())):""+db.rows("open").size(),32,android.graphics.Color.WHITE,true),8);
+        u.add(summary,u.text(manager?db.rows("open").size()+" open orders    ·    "+money(db.total("expense",midnight()))+" expenses":
+            "Signed in as "+app.access.title(),14,android.graphics.Color.WHITE,false),10);
+        if(manager)summary.setOnClickListener(v->app.show("reports"));
         List<JSONObject> review=db.rows("review");
         if(!review.isEmpty()){
             u.title(body,"Check duplicate activity");
@@ -82,11 +108,16 @@ final class Shop {
                 date(e)+" / "+e.optString("mode"),()->new AlertDialog.Builder(app).setTitle("Review only")
                 .setMessage(Receipts.text(this,e)).setPositiveButton("Close",null).show());
         }
-        u.title(body,"Quick access");
-        String[] keys=type.primary();
+        LinearLayout tools=u.add(body,u.row(),16);
+        u.flex(tools,u.text("Quick access",20,INK,true));
+        tools.addView(u.button("Edit",false,app.nav::customise));
+        LinkedHashSet<String> actions=new LinkedHashSet<>(Arrays.asList(app.nav.quick()));
+        if(app.vault.get(app.nav.preference()).isEmpty())Collections.addAll(actions,"bill","product","orders","sale","customer","quote","booking");
+        actions.removeIf(k->!app.nav.visible(k));
+        String[] keys=new ArrayList<>(actions).subList(0,Math.min(6,actions.size())).toArray(new String[0]);
         for(int i=0;i<keys.length;i+=2){
             LinearLayout row=u.add(body,u.row(),9);
-            for(int j=i;j<i+2;j++){
+            for(int j=i;j<Math.min(i+2,keys.length);j++){
                 String k=keys[j];
                 TextView tile=u.button(k.equals("product")?type.catalog:label(k),j==0,()->app.show(k));
                 tile.setMinHeight(u.dp(70));u.flex(row,tile);
@@ -94,23 +125,11 @@ final class Shop {
         }
         if(!type.stock&&type.dining())u.note(body,"Menu stock is off. Enable tracking per item in "+type.catalog+".");
         if(type.batches())u.go(body,"Review batches and expiry",false,()->app.show("expiry"));
+        u.go(body,"Browse all modules   ›",false,app.nav::menu);
         u.title(body,"Recent bills");
         List<JSONObject> list=new Tickets(this).bills(4);
         if(list.isEmpty())u.note(body,"Your first bill will appear here.");
         for(int i=0;i<Math.min(list.size(),4);i++)new Tickets(this).billCard(list.get(i));
-    }
-    void reports(){
-        u.title(body,"Sales report");
-        for(long start:new long[]{midnight(),0}){
-            LinearLayout card=u.card(body);
-            u.add(card,u.text(start==0?"All time":"Today",17,GREEN,true),0);
-            u.title(card,money(sales(start))+" net sales");
-            for(String k:new String[]{"sale","settle","return","purchase","expense","payment"}){
-                String t=k.equals("settle")?"Settled orders":k.equals("sale")?"Counter sales":label(k);
-                u.note(card,t+"    "+money(db.total(k,start)));
-            }
-        }
-        u.go(body,"Share daily summary",false,()->u.share(app.profile.optString("shop")+"\n"+DateFormat.getDateInstance().format(new Date())+"\nNet sales "+money(sales(midnight()))+"\nExpenses "+money(db.total("expense",midnight()))));
     }
     void register(String key){
         String title=label(key);u.title(body,title);
@@ -131,8 +150,12 @@ final class Shop {
     void settings(){
         u.title(body,"Shop settings");
         u.item(body,app.profile.optString("shop"),type.title+"  •  Branch "+app.profile.optString("branch"),null);
-        u.go(body,"Manage devices",false,()->app.show("devices"));
-        u.go(body,"Receipt printer",false,()->new Receipts(this).setup());
+        u.go(body,"Colour theme",false,app.nav::themes);
+        u.go(body,"Dashboard shortcuts",false,app.nav::customise);
+        if(app.access.level==3)u.go(body,"Team access",false,()->app.show("team"));
+        if(app.access.level==3)u.go(body,"Manage devices",false,()->app.show("devices"));
+        u.go(body,"Receipt printer",false,()->app.show("printer"));
+        u.go(body,"Sync centre",false,()->app.show("sync"));
         u.note(body,"KALLAH POS  •  V05 DEV\nOnly this shop's Android V05 devices share these records.");
         u.go(body,app.preview?"Leave local demo":"Lock and sign in again",false,()->{
             if(app.inFlightNow()){u.say("Wait for the current request");return;}
@@ -143,7 +166,7 @@ final class Shop {
     void devices(){
         u.title(body,"Linked devices");
         if(app.preview){u.note(body,"Local preview is isolated. Device linking requires DEV sign-in.");return;}
-        u.note(body,"To add a device, sign in there with the same owner number and approve its own DEV Admin code. Linked devices have owner access.");
+        u.note(body,"Owner devices only. For an employee, use Team access and their own phone number.");
         u.note(body,"This installation  •  "+app.vault.get("install").substring(0,8));
         app.post("devices",obj(),data->{
             if(!app.page.equals("devices"))return;

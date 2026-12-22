@@ -19,9 +19,9 @@ final class Onboarding {
         LinearLayout brand=ui.add(body,ui.row(),18);
         ImageView icon=new ImageView(app);icon.setImageResource(R.mipmap.ic_launcher);
         brand.addView(icon,ui.dp(50),ui.dp(50));
-        TextView name=ui.text("  KALLAH",24,GREEN,true);ui.flex(brand,name);
+        TextView name=ui.text("  KALLAH",24,ACCENT,true);ui.flex(brand,name);
         brand.addView(ui.text("V05  /  DEV",12,MUTED,true));
-        ui.add(body,ui.text(step,13,GREEN,true),30);
+        ui.add(body,ui.text(step,13,ACCENT,true),30);
         ui.add(body,ui.text(title,29,INK,true),10);ui.note(body,message);
     }
     void phone(){
@@ -35,7 +35,10 @@ final class Onboarding {
             String number=mobile.getText().toString().trim();
             if(!number.matches("[6-9][0-9]{9}")){mobile.setError("Enter your 10-digit number");return;}
             app.post("login/request",obj("mobile",number,"installation",app.vault.get("install")),
-                request->code(number,request));
+                request->{
+                    if(request.optInt("protocol")!=3){ui.say("DEV API update required. No shop was changed.");return;}
+                    code(number,request);
+                });
         });
         ui.note(card,"Your DEV Admin approves this sign-in. No SMS or activation key is required.");
         ui.go(body,"Explore a local demo",false,()->{if(!app.inFlightNow()){demo=true;choose();}});
@@ -56,15 +59,43 @@ final class Onboarding {
                 lookup();
             });
         });
+        ui.note(card,"Staff joining a shop? Share the request ID with your owner before verifying. Keep the code private.");
         ui.note(card,"Valid for 5 minutes. Three attempts allowed.");
         ui.go(body,"Change number or request again",false,this::phone);
+    }
+    void resumeOwner(JSONObject saved){
+        app.page="upgrade";
+        head("ACCOUNT UPDATE","Resume your shop","Verify this device once to enable role-based access. Your bills and drafts remain on this device.");
+        Runnable verify=()->app.post("business",obj("protocol",3),data->{
+            if(!"owner".equals(data.optString("role"))||!saved.optString("branch").equals(data.optString("branch"))
+                    ||!saved.optString("device").equals(data.optString("device"))||!saved.optString("owner").equals(data.optString("user"))){
+                ui.say("Check the DEV API version and device registration.");return;
+            }
+            open(data);
+        });
+        ui.go(body,"Retry verification",true,verify);
+        ui.go(body,"Sign in with a new code",false,this::phone);
+        verify.run();
     }
     private void lookup(){
         app.page="lookup";head("03   /   BUSINESS","Find your shop","Returning devices will load the existing shop profile.");
         ui.go(body,"Check business",true,this::check);check();
     }
-    private void check(){app.post("business",obj(),data->{if(data.optBoolean("new"))choose();else open(data);});}
+    private void check(){
+        app.post("business",obj("protocol",3),data->{
+            if(data.has("invite")){
+                head("03   /   TEAM","Join "+data.optString("shop")+"?",
+                    "Assigned role   •   "+new Access(data.optString("role")).title());
+                ui.go(body,"Join shop",true,()->app.post("business",obj("protocol",3,"join",data.optString("invite")),this::open));
+                ui.go(body,"Cancel",false,this::phone);
+            }else if(data.optBoolean("new"))choose();
+            else open(data);
+        });
+    }
     private void open(JSONObject response){
+        if(response.optInt("protocol")!=3||!response.has("role")){
+            ui.say("DEV server needs the V05 access update. Your data is preserved.");return;
+        }
         try{response.put("token",app.token);app.open(response,false);}
         catch(Exception ex){ui.say("Could not open secure storage. Keep existing app data.");}
     }
@@ -72,6 +103,7 @@ final class Onboarding {
         if(app.inFlightNow())return;
         app.page="choose";
         head(demo?"LOCAL PREVIEW":"03   /   BUSINESS","What do you run?","Choose your shop type to set up billing and quick access.");
+        if(!demo)ui.go(body,"Joining a team? Check invitation",false,this::check);
         for(Business type:Business.values()){
             ui.item(body,type.title+"   ›",type.description,()->{
                 if(demo){app.open(obj("type",type.name(),"shop","Demo · "+type.title,"branch","0"),true);return;}
@@ -80,7 +112,7 @@ final class Onboarding {
                 ui.go(body,"Open my shop",true,()->{
                     String shop=name.getText().toString().trim();
                     if(shop.length()<2){name.setError("Enter the business name");return;}
-                    app.post("business",obj("type",type.name(),"shop",shop),this::open);
+                    app.post("business",obj("type",type.name(),"shop",shop,"protocol",3),this::open);
                 });
                 ui.go(body,"Choose another business",false,this::choose);
             });

@@ -28,20 +28,60 @@ final class Tickets {
         s.u.title(s.body,label(key));
         List<JSONObject> list=key.equals("sale")?bills():s.db.rows(key);
         if(list.isEmpty())s.u.note(s.body,key.equals("return")?"Open a saved bill in Sales to issue a full return.":"No records yet.");
-        for(JSONObject e:list)billCard(e);
+        if(list.isEmpty())return;
+        android.widget.EditText query=s.u.field("Find a name, bill ID, item or payment mode");
+        android.widget.LinearLayout rows=s.u.add(s.body,s.u.col(),4);
+        Runnable filter=()->{
+            rows.removeAllViews();
+            String term=entry(query).toLowerCase(Locale.ROOT);
+            int count=0;
+            for(JSONObject e:list){
+                if(!term.isEmpty()&&!(e.optString("name")+" "+e.optString("id")+" "+e.optString("mode")
+                    +" "+Receipts.lines(e)).toLowerCase(Locale.ROOT).contains(term))continue;
+                if(++count>100){s.u.note(rows,"Showing 100 results. Refine your search.");break;}
+                billCard(rows,e);
+            }
+            if(count==0)s.u.note(rows,"No matching documents.");
+        };
+        query.addTextChangedListener(new android.text.TextWatcher(){
+            public void beforeTextChanged(CharSequence t,int a,int b,int c){}
+            public void onTextChanged(CharSequence t,int a,int b,int c){}
+            public void afterTextChanged(android.text.Editable value){filter.run();}
+        });
+        filter.run();
     }
-    void billCard(JSONObject e){
+    void billCard(JSONObject e){billCard(s.body,e);}
+    void billCard(android.widget.LinearLayout rows,JSONObject e){
         boolean returned=s.db.has(e.optString("id"),"return");
-        s.u.item(s.body,e.optString("name")+"   "+money(e.optLong("amount")),
-            date(e)+"  •  "+(returned?"Returned":e.optString("mode")),()->view(e));
+        s.u.item(rows,e.optString("name")+"   "+money(e.optLong("amount")),
+            "#"+e.optString("id").substring(0,8)+"   ·   "+date(e)+"  •  "+(returned?"Returned":e.optString("mode")),()->view(e));
     }
     void view(JSONObject e){
         String receipt=Receipts.text(s,e);
         AlertDialog.Builder d=new AlertDialog.Builder(s.app).setMessage(receipt).setPositiveButton("Share",(v,i)->s.u.share(receipt))
             .setNeutralButton("Print",(v,i)->new Receipts(s).print(receipt));
-        if(Arrays.asList("sale","settle").contains(e.optString("kind"))&&!s.db.has(e.optString("id"),"return"))
+        if(s.app.access.canWrite("return")&&Arrays.asList("sale","settle").contains(e.optString("kind"))&&!s.db.has(e.optString("id"),"return"))
             d.setNegativeButton("Return",(v,i)->s.u.ask("Return entire bill?","Restore quantities to their original items and reverse net sales.","Return",()->transition(e,"return","Full return")));
+        if(e.optString("kind").equals("quote"))
+            d.setNegativeButton("Use in bill",(v,i)->useQuote(e));
         d.show();
+    }
+    private void useQuote(JSONObject quote){
+        if(s.db!=s.app.db||!s.app.access.canWrite("sale"))return;
+        JSONArray lines=quote.optJSONArray("lines");
+        if(lines==null||lines.length()==0)return;
+        int previous=s.app.cartSlot;
+        for(int i=0;i<4;i++){
+            int slot=(previous+i)%4;
+            s.db.selectCart(slot);
+            JSONObject draft=s.db.draft();
+            JSONArray saved=draft.optJSONArray("lines");
+            if((saved==null||saved.length()==0)&&draft.optString("ref").isEmpty()){
+                s.db.draft(obj("lines",lines,"ref",quote.optString("name")));
+                s.app.cartSlot=slot;s.app.show("bill");s.u.say("Estimate copied. Review before payment.");return;
+            }
+        }
+        s.db.selectCart(previous);s.u.say("All four bills have drafts. Finish one first.");
     }
     void openOrders(){
         boolean kitchen=s.app.page.equals("kitchen");
@@ -67,6 +107,10 @@ final class Tickets {
             if(s.db.has(id,"settle")||s.db.has(id,kind))throw new IllegalStateException("Ticket has changed. Refresh first.");
             if(kind.equals("settle"))checkStock(s,e.getJSONArray("lines"));
             JSONObject next=event(kind,e.getString("name"),e.getLong("amount")).put("lines",e.getJSONArray("lines")).put("ref",id).put("mode",mode);
+            if(kind.equals("return")){
+                next.put("discount",e.optLong("discount")).put("taxBps",e.optInt("taxBps")).put("tax",e.optLong("tax"));
+                next.put("originalMode",e.optString("mode")).put("originalPaid",e.optLong("paid",e.optLong("amount")));
+            }
             if(s.save(next,false)){
                 s.app.show(kind.equals("return")?"return":s.app.page);
                 if(kind.equals("settle")){new Receipts(s).auto(next);view(next);}

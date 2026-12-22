@@ -24,23 +24,35 @@ final class Receipts {
     }
     static String text(Shop s,JSONObject e){
         String kind=e.optString("kind");
+        String details="";
+        if(e.optLong("discount")>0)details+="\nDiscount   −"+money(e.optLong("discount"));
+        if(e.optLong("taxBps")>0)details+="\nTax   "+money(e.optLong("tax"));
+        if(e.has("paid")&&e.optLong("paid")<e.optLong("amount")){
+            long first=e.optLong("paid"),amount=e.optLong("amount");
+            details+="\nPaid at issue   "+money(first);
+            if(s.app.access.canWrite("payment")){
+                long later=s.db.collected(e.optString("id"));
+                if(later>0)details+="\nPaid later   "+money(later);
+                details+=s.db.has(e.optString("id"),"return")?"\nReturned":
+                    "\nBalance   "+money(Math.max(0,amount-first-later));
+            }else details+="\nDue at issue   "+money(amount-first);
+        }
         return (s.app.preview?"DEMO • ":"DEV • ")+s.app.profile.optString("shop")+"\n"+
             kind.toUpperCase(java.util.Locale.ROOT)+" #"+e.optString("id").substring(0,8)+"\n"+date(e)+"\n"+
-            e.optString("name")+"\n\n"+lines(e)+(kind.equals("kot")?"":"\n\n"+e.optString("mode")+"    "+money(e.optLong("amount")));
+            e.optString("name")+"\n\n"+lines(e)+details+(kind.equals("kot")?"":"\n\n"+e.optString("mode")+"    "+money(e.optLong("amount")));
     }
     String key(){return "printer-"+(s.app.preview?"demo-"+s.type.name():s.app.profile.optString("branch"));}
     private String pref(String name){return s.app.vault.get(key()+name);}
     private void save(String address,String label){
-        s.app.vault.put(key(),address);s.app.vault.put(key()+"-label",label);setup();
+        s.app.vault.put(key(),address);s.app.vault.put(key()+"-label",label);s.app.show("printer");
     }
     void setup(){
-        s.app.page="printer";
-        s.u.reset();s.u.title(s.body,"Receipt printer");
+        s.u.title(s.body,"Receipt printer");
         s.u.note(s.body,pref("").isEmpty()?"Select an ESC/POS printer.":("Selected  •  "+pref("-label")));
         LinearLayout sizes=s.u.add(s.body,s.u.row(),14);
         for(String width:new String[]{"384","576"}){
             s.u.flex(sizes,s.u.button(width.equals("384")?"2 inch":"3 inch",width.equals(""+dots()),()->{
-                s.app.vault.put(key()+"-width",width);setup();
+                s.app.vault.put(key()+"-width",width);s.app.show("printer");
             }));
         }
         CheckBox auto=new CheckBox(s.app);
@@ -58,7 +70,7 @@ final class Receipts {
             if(!Thermal.local(entry(ip))){ip.setError("Use a private IPv4 address");return;}
             save(entry(ip),entry(ip));
         });
-        s.u.go(s.body,"Back",false,()->s.app.show("settings"));
+        s.u.go(s.body,"Back",false,s.app::goBack);
     }
     void chooseBluetooth(){
         if(android.os.Build.VERSION.SDK_INT>=31&&s.app.checkSelfPermission(Thermal.PERMISSION)!=0){
@@ -83,7 +95,7 @@ final class Receipts {
         if(pref("-auto").equals("1")&&!pref("").isEmpty())print(text(s,e));
     }
     void print(String receipt){
-        if(pref("").isEmpty()){setup();return;}
+        if(pref("").isEmpty()){s.app.show("printer");return;}
         Thermal.send(s.app,pref(""),receipt,dots());
     }
 }
