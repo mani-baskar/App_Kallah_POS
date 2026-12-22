@@ -43,7 +43,7 @@ public class NativeSmokeTest {
             });
             for(String key:("orders tables kitchen product inventory categories low stock ledger purchase po purchases "+
                 "customer supplier staff team attendance cash expense maintenance asset dues payment reports trends "+
-                "branch devices booking printer settings sale return quote sync home").split(" ")){
+                "branch devices booking printer settings sale return quote sync alerts help journal home").split(" ")){
                 screen.onActivity(a->{a.show(key);assertEquals(key,a.page);assertTrue(a.ui.body.getChildCount()>0);});
             }
         }
@@ -84,6 +84,8 @@ public class NativeSmokeTest {
         assertFalse(new Access("employee").canOpen("team"));
         assertFalse(new Access("manager").canWrite("payroll"));
         assertTrue(new Access("owner").canOpen("team"));
+        assertFalse(new Access("manager").canOpen("journal"));
+        assertTrue(new Access("employee").canOpen("alerts"));
         assertEquals(1138,Pricing.lineTotal(4550,Pricing.quantity("0.25",1000,1000000),1000));
         assertEquals("0.25",Pricing.units(250,1000));
         assertEquals(1062,new Pricing(1000,100,1800).total);

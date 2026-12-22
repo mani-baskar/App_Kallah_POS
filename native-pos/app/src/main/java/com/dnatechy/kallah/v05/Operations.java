@@ -250,7 +250,7 @@ final class Operations {
         });
         filter.run();
     }
-    private void profile(JSONObject record){
+    void profile(JSONObject record){
         if(s.app.db!=s.db)return;
         String key=record.optString("kind"),id=record.optString("id");
         LinearLayout panel=u.col();u.pad(panel,18,16);panel.setBackgroundColor(Ui.PAPER);

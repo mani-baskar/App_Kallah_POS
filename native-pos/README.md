@@ -30,7 +30,7 @@ The header shows shop, business, role, current section, page and sync state. Tap
 
 | Area | Current Android workflow | Remaining work |
 | --- | --- | --- |
-| Dashboard and administration | Searchable drawer, breadcrumb, role-based tabs, quick actions, themes, active devices, pending count, review queue | Full V02 visual and settings parity, notifications, help, audit and recovery |
+| Dashboard and administration | Searchable drawer, breadcrumb, role-based tabs, quick actions, themes, active devices, pending count, review queue, shop alerts, role-specific help, owner activity log | Full V02 visual and settings parity, push notifications, user attribution and recovery |
 | Sales and returns | Saved carts, quotations copied into empty carts, invoice search, discount, single additional tax, credit, receipts, full returns, weighed units and split tender | Dual units, line-level tax, partial returns, exchanges and statutory documents |
 | Orders | Running orders, grouped tables, kitchen tickets, ready and settlement | Seat-level transfer, merged bills and automated routing |
 | Inventory | Local item and batch search, expiry, variants, barcode, category and unit summaries, reorder levels, reasoned stock changes and stock ledger, local XLSX import and export | Full master edits, conversions, valuation and multi-sheet mapping |
@@ -41,6 +41,10 @@ The header shows shop, business, role, current section, page and sync state. Tap
 | Printing and sharing | Share text, LAN, USB, paired Bluetooth Classic, Android print, payment QR, raster receipt output at 384 or 576 dots | Template designer, bank confirmation and hardware validation |
 
 The fourteen business profiles change labels, shortcuts, stock defaults and relevant screens. Some use common registers. A branch directory entry is a local business record and does not create a server branch. Payment modes are records only. There is no online storefront, live payment processing or government filing integration.
+
+### Shop alerts and owner history
+
+The dashboard bell opens a local summary of held bills and orders, sync and review status for connected accounts, reorder and seven-day expiry warnings where applicable, and dated customer or asset reminders. Only the most recent dated entry recorded per profile is considered for follow-up or warranty reminders. Open the linked profile to record a new date. Refresh alerts to recalculate. Help opens shortcuts that are visible to the current role. Owners can open Settings → Activity log for the branch records stored here, 40 at a time, including their pending and review states. This log cannot establish who performed every action.
 
 ### Staff and sign-in
 

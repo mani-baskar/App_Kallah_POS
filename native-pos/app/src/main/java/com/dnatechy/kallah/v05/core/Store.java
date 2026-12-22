@@ -38,6 +38,29 @@ public final class Store {
     private long num(String sql,String...args){
         try(Cursor c=db.rawQuery(sql,args)){return c.moveToFirst()?c.getLong(0):0;}
     }
+    // Page by sequence so new arrivals never move older records between pages.
+    public synchronized List<JSONObject> journal(long before){
+        if(!"owner".equals(role))throw new SecurityException("Owner access required");
+        ArrayList<JSONObject> out=new ArrayList<>();
+        try(Cursor c=db.rawQuery("SELECT seq,event_body,pending FROM syn_queue WHERE seq<? ORDER BY seq DESC LIMIT 41",new String[]{Long.toString(before)})){
+            while(c.moveToNext())out.add(Json.obj("seq",c.getLong(0),"record",parse(c.getString(1)),"state",c.getInt(2)));
+        }
+        return out;
+    }
+    public synchronized int[] stockAlerts(String through){
+        int[] counts={0,0};
+        try(Cursor c=db.rawQuery("SELECT stock,details FROM mst_items",new String[0])){
+            while(c.moveToNext()){
+                JSONObject product=parse(c.getString(1));
+                if(!product.optBoolean("track"))continue;
+                long quantity=c.getLong(0);
+                if(quantity<=product.optLong("minimum"))counts[0]++;
+                String expiry=product.optString("expiry");
+                if(quantity>0&&!expiry.isEmpty()&&expiry.compareTo(through)<=0)counts[1]++;
+            }
+        }
+        return counts;
+    }
     public synchronized long pending(){return num("SELECT COUNT(*) FROM syn_queue WHERE pending=1");}
     public synchronized long total(String kind,long since){
         return num("SELECT SUM(amount) FROM syn_queue WHERE kind=? AND created_at_ms>=?",kind,""+since);

@@ -116,6 +116,13 @@ final class Ui {
             pen.setStrokeCap(Paint.Cap.ROUND);pen.setStrokeJoin(Paint.Join.ROUND);
             Path path=new Path();
             switch(id){
+                case "alerts":
+                    path.moveTo(4,17);path.lineTo(20,17);path.lineTo(18,14);path.lineTo(18,10);
+                    path.cubicTo(18,1,6,1,6,10);path.lineTo(6,14);path.close();
+                    c.drawLine(12,2,12,4,pen);path.moveTo(10,20);path.quadTo(12,22,14,20);break;
+                case "help":
+                    c.drawCircle(12,12,10,pen);path.moveTo(9,9);path.cubicTo(9,4,18,6,14,11);
+                    path.lineTo(12,13);path.lineTo(12,14);c.drawPoint(12,17,pen);break;
                 case "home":
                     path.moveTo(3,10);path.lineTo(12,3);path.lineTo(21,10);path.lineTo(21,21);
                     path.lineTo(15,21);path.lineTo(15,14);path.lineTo(9,14);path.lineTo(9,21);path.lineTo(3,21);path.close();break;

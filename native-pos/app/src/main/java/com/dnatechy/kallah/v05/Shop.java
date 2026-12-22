@@ -21,6 +21,9 @@ final class Shop {
         switch(key){
             case "bill":return "New bill";
             case "home":return "Quick access";
+            case "alerts":return "Shop alerts";
+            case "help":return "Help";
+            case "journal":return "Activity log";
             case "trends":return "KPI & Trends";
             case "kitchen":return "Kitchen";
             case "orders":return "Orders";
@@ -72,6 +75,9 @@ final class Shop {
     void render(String key){
         switch(key){
             case "home":dashboard();break;
+            case "alerts":alerts();break;
+            case "help":guide();break;
+            case "journal":journal(body,Long.MAX_VALUE);break;
             case "bill":new Billing(this).render(false);break;
             case "purchase":new Billing(this).render(true);break;
             case "product":new Catalog(this).render(false);break;
@@ -167,6 +173,8 @@ final class Shop {
     void settings(){
         u.title(body,"Shop settings");
         u.item(body,app.profile.optString("shop"),type.title+"  •  Branch "+app.profile.optString("branch"),null);
+        u.go(body,"Help & shortcuts",false,()->app.show("help"));
+        if(app.access.level==3)u.go(body,"Activity log",false,()->app.show("journal"));
         u.go(body,"Colour theme",false,app.nav::themes);
         u.go(body,"Dashboard shortcuts",false,app.nav::customise);
         if(app.access.level==3)u.go(body,"Team access",false,()->app.show("team"));
@@ -195,5 +203,86 @@ final class Shop {
                     app.post("devices",obj("remove",row.optLong("id")),r->app.show("devices"))));
             }
         });
+    }
+    private void alerts(){
+        u.title(body,"Shop alerts");
+        u.note(body,"From this device  ·  "+java.time.LocalDate.now());
+        LinearLayout list=u.add(body,u.col(),0);
+        if(!app.preview){
+            if(!db.rows("review",1).isEmpty())u.item(list,"Review sync conflicts","Compare payments and stock before making corrections.",()->app.show("sync"));
+            long pending=db.pending();
+            if(pending>0)u.item(list,pending+" waiting to sync","Check connection and retry.",()->app.show("sync"));
+        }
+        if(db.draftCount()>0)u.item(list,"Held bills","Review saved carts before closing.",()->app.show("bill"));
+        int open=db.rows("open").size();
+        if(open>0)u.item(list,open+" open orders","Check the order queue.",()->app.show("orders"));
+        java.time.LocalDate today=java.time.LocalDate.now();
+        if(app.nav.visible("low")||app.nav.visible("expiry")){
+            int[] counts=db.stockAlerts(today.plusDays(7).toString());
+            if(app.nav.visible("low")&&counts[0]>0)u.item(list,"Reorder stock",counts[0]+" at or below the reorder level",()->app.show("low"));
+            if(app.nav.visible("expiry")&&counts[1]>0)u.item(list,"Check batch dates",counts[1]+" expired or expiring within 7 days with stock remaining",()->app.show("expiry"));
+        }
+        for(String kind:new String[]{"followup","warranty"}){
+            if(!app.access.canWrite(kind))continue;
+            boolean customer=kind.equals("followup");
+            String key=customer?"customer":"asset";
+            Map<String,JSONObject> parents=new HashMap<>();
+            for(JSONObject row:db.rows(key))parents.put(row.optString("id"),row);
+            Map<String,JSONObject> latest=new LinkedHashMap<>();
+            for(JSONObject row:db.rows(kind)){
+                String id=row.optString("linked");
+                if(!latest.containsKey(id)||row.optLong("time")>latest.get(id).optLong("time"))latest.put(id,row);
+            }
+            for(JSONObject row:latest.values()){
+                JSONObject parent=parents.get(row.optString("linked"));
+                String due=row.optString("date");
+                if(parent==null||due.isEmpty()||due.compareTo(today.toString())>0)continue;
+                u.item(list,parent.optString("name"),(customer?"Follow-up due":"Check warranty")+"  ·  "+due,
+                    ()->new Operations(this).profile(parent));
+            }
+        }
+        if(list.getChildCount()==0)u.note(body,"Nothing needs attention right now.");
+        u.go(body,"Refresh alerts",false,()->app.show("alerts"));
+        u.go(body,"Help & shortcuts",false,()->app.show("help"));
+    }
+    private void journal(LinearLayout list,long before){
+        if(app.access.level!=3||app.db!=db)return;
+        if(before==Long.MAX_VALUE){
+            u.title(list,"Activity log");
+            u.note(list,"Newest records on this device first. Times come from the originating device.");
+        }
+        List<JSONObject> page=db.journal(before);
+        if(page.isEmpty())u.note(list,"No records yet.");
+        for(int i=0;i<Math.min(40,page.size());i++){
+            JSONObject entry=page.get(i),e=entry.optJSONObject("record");
+            int state=entry.optInt("state");
+            String status=state==2?"Review":app.preview?"Demo":state==1?"Pending":"Synced";
+            String id=e.optString("id");
+            u.item(list,label(e.optString("kind"))+"  ·  "+e.optString("name"),
+                date(e)+"  ·  "+status+"  ·  #"+id.substring(0,Math.min(8,id.length())),state==2?()->app.show("sync"):null);
+        }
+        if(page.size()>40){
+            LinearLayout more=u.add(list,u.col(),0);
+            u.go(more,"Older records",false,()->{
+                list.removeView(more);journal(list,page.get(39).optLong("seq"));
+            });
+        }
+    }
+    private void guide(){
+        u.title(body,"Help & shortcuts");
+        u.note(body,type.title+"  ·  "+app.access.title()+"  ·  Tap a topic to open it.");
+        String[][] topics={
+            {"bill","Make a sale","Search or scan an item. Set the quantity, check the total and select a payment method. Confirm funds before closing the bill."},
+            {"orders","Resume an order","Open the order, check its items and settle it once."},
+            {"return","Return a bill","Choose the original sale. Check stock and arrange the actual refund separately."},
+            {"low","Reorder items","Check tracked stock against its minimum before ordering."},
+            {"po","Receive stock","Open a purchase order and confirm its complete receipt once. Record the supplier payment separately."},
+            {"dues","Collect a balance","Choose a customer and review open invoices before saving a payment."},
+            {"printer","Print a receipt","Choose a connection and paper width. Use a test print before serving a customer."},
+            {"sync","Check offline changes",app.preview?"Demo data stays on this device. Leave the demo from Settings to sign in.":"Review pending and conflicting entries. Keep app data intact until changes are reconciled."},
+            {"team","Grant staff access","Match the phone number and request ID before selecting a role."},
+            {"settings","Change appearance","Choose a theme and customise dashboard shortcuts."}
+        };
+        for(String[] topic:topics)if(app.nav.visible(topic[0]))u.item(body,topic[1],topic[2],()->app.show(topic[0]));
     }
 }

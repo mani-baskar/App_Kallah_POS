@@ -12,7 +12,7 @@ final class Navigation {
     private final MainActivity app;
     private final Ui u;
     private static final String[][] GROUPS={
-        {"Dashboard","home","trends","sync"},
+        {"Dashboard","home","trends","alerts","sync","help"},
         {"Sales & billing","bill","sale","quote","return","dues","payment"},
         {"Orders & tables","orders","tables","kitchen","booking"},
         {"Inventory & stock","product","inventory","categories","low","expiry","stock","ledger"},
@@ -20,7 +20,7 @@ final class Navigation {
         {"People","customer","staff","attendance","team"},
         {"Accounts & reports","cash","expense","reports"},
         {"Assets & maintenance","asset","maintenance"},
-        {"Administration","branch","devices","printer","settings"}
+        {"Administration","branch","devices","journal","printer","settings"}
     };
     Navigation(MainActivity a){app=a;u=a.ui;}
     boolean visible(String id){
@@ -55,6 +55,12 @@ final class Navigation {
         brand.setSingleLine();brand.setEllipsize(TextUtils.TruncateAt.END);
         TextView subtitle=u.add(shop,u.text(app.business.title+"  ·  "+app.access.title(),12,MUTED,false),1);
         subtitle.setMaxLines(2);
+        if(next.equals("home")){
+            TextView bell=action("",()->app.show("alerts"));
+            bell.setMinWidth(u.dp(42));bell.setMinHeight(u.dp(44));
+            bell.setContentDescription("Shop alerts");u.glyph(bell,"alerts",ACCENT,true);
+            row.addView(bell);
+        }
         if(next.equals("bill"))row.addView(action("Printer",()->app.show("printer")));
         else if(app.preview)row.addView(action("Demo",()->app.show("settings")));
         else row.addView(action("Sync",app::refresh));
