@@ -20,6 +20,9 @@ final class Access {
         if(level>=2)allow("supplier product purchase stock expense cash asset po maintenance attendance",
                          "reports ledger low categories purchases");
         if(level>=3)allow("staff branch","team devices");
+        if(level>=1)writes.addAll(Arrays.asList("feedback","followup"));
+        if(level>=2)writes.addAll(Arrays.asList("vendorquote","assignment","warranty","lifecycle"));
+        if(level>=3)writes.addAll(Arrays.asList("leave","payroll","incentive"));
     }
     private void allow(String events,String pages){
         writes.addAll(Arrays.asList(events.split(" ")));

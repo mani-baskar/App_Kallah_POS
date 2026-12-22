@@ -28,10 +28,10 @@ The header shows shop, business, role, current section, page and sync state. Tap
 | Sales and returns | Saved carts, quotations copied into empty carts, invoice search, discount, single additional tax, credit, receipts and full returns | Fractional and dual units, line-level tax, partial returns, exchanges, split tender, statutory documents |
 | Orders | Running orders, grouped tables, kitchen tickets, ready and settlement | Seat-level transfer, merged bills and automated routing |
 | Inventory | Local item and batch search, expiry, variants, barcode, category and unit summaries, reorder levels, reasoned stock changes and stock ledger | Full master edits, conversions and valuation, native XLSX workflows |
-| Purchase and suppliers | Supplier register, purchase orders, separate goods receipt and payables | PO matching, supplier returns and complete statements |
-| Customers and credit | Customer register, outstanding invoices, ageing in days, part payments and manual share reminders | Bulk allocation, automatic reminders and complete customer pricing rules |
+| Purchase and suppliers | Supplier profiles, quotations, linked purchases, purchase orders, separate goods receipt and payables | PO matching, supplier returns and complete statements |
+| Customers and credit | Customer groups, linked bills, feedback, dated follow-ups, party summaries, ageing, part payments and manual reminders | Bulk allocation, automatic reminders and complete customer pricing rules |
 | Cash, expenses and reports | Cash in, out and counts, expense categories, period summaries, tenders, units, day book CSV | Reconciled shifts, margins, statutory exports and consolidated branch reports |
-| Employees, assets and branches | Staff register, attendance entries, invitations, disable access, assets, maintenance and branch directory | Payroll, granular feature overrides, asset lifecycle, branch provisioning and switching |
+| Employees, assets and branches | Staff profiles, attendance, leave, payroll and incentive entries, invitations, disable access, asset assignment, maintenance, lifecycle notes, warranty dates and branch directory | Payroll calculations, granular feature overrides, branch provisioning and switching |
 | Printing and sharing | Share text, LAN or paired Bluetooth Classic, raster receipt output at 384 or 576 dots | USB, template designer, payment QR and hardware validation |
 
 The fourteen business profiles change labels, shortcuts, stock defaults and relevant screens. Some use common registers. A branch directory entry is a local business record and does not create a server branch. Payment modes are records only. There is no online storefront, live payment processing or government filing integration.
@@ -46,6 +46,10 @@ Only the registered DEV Admin releases the four-digit code. There is no SMS prov
 | Senior employee | Discounts, returns, credit and customer collections |
 | Manager | Product writes, CSV exchange, purchases, suppliers, expenses, stock, attendance, reports |
 | Owner | Team access, linked owner devices, branch and employee registers |
+
+### Linked profiles
+
+Choose a customer or supplier when preparing a document. Only explicitly linked documents appear in that party's account summary. Matching free-text names never combines customers. Open a saved directory entry to see its activity and available actions. Employee records and team invitations are separate. Payroll and incentive entries do not initiate a payout or automatically post a duplicate expense. Follow-ups and warranty dates are shown on profiles. There are no automatic notifications.
 
 ### Files and data
 

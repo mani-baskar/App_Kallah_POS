@@ -18,7 +18,7 @@ final class Billing {
     final List<JSONObject> products;
     private LinearLayout summary,results;
     private EditText ref;
-    private String query="";
+    private String query="",partyId="",partyName="";
     private boolean purchase;
     Billing(Shop shop){s=shop;u=s.u;body=s.body;products=s.db.rows("product");}
     void render(boolean buying){
@@ -48,13 +48,17 @@ final class Billing {
         }
         ref=u.field(buying?"Supplier and bill no.":s.type.dining()?"Table number or takeaway name":"Customer / reference (optional)");
         if(!buying){
-            ref.setText(s.db.draft().optString("ref"));
+            JSONObject draft=s.db.draft();
+            ref.setText(draft.optString("ref"));
+            partyId=draft.optString("partyId");partyName=draft.optString("partyName");
             ref.addTextChangedListener(new TextWatcher(){
                 public void beforeTextChanged(CharSequence t,int a,int b,int c){}
                 public void onTextChanged(CharSequence t,int a,int b,int c){}
                 public void afterTextChanged(Editable e){saveDraft();}
             });
         }
+        TextView linked=u.go(body,partyText(),false,()->{});
+        linked.setOnClickListener(v->chooseParty(linked));
         summary=u.add(body,u.col(),0);
         EditText search=u.field("Find by name, variant or barcode");
         results=u.add(body,u.col(),0);results.setPadding(0,0,0,u.dp(22));
@@ -81,6 +85,26 @@ final class Billing {
             JSONObject p=s.app.nextProduct;s.app.nextProduct=null;
             change(p,1,p.optLong("amount"));
         }
+    }
+    private String partyText(){
+        if(partyId.isEmpty())return purchase?"Select supplier":"Select customer";
+        return partyName+"   ·   Change";
+    }
+    private void chooseParty(TextView button){
+        List<JSONObject> parties=s.db.rows(purchase?"supplier":"customer");
+        if(parties.isEmpty()){u.say(purchase?"Add a supplier under Purchasing":"Add a customer under People");return;}
+        String[] labels=new String[parties.size()+1];labels[0]="No linked party";
+        for(int i=0;i<parties.size();i++){
+            JSONObject p=parties.get(i);
+            labels[i+1]=p.optString("name")+"  "+p.optString("phone")+"  ·  #"+p.optString("id").substring(0,6);
+        }
+        new AlertDialog.Builder(s.app).setTitle(purchase?"Supplier":"Customer").setItems(labels,(d,i)->{
+            if(s.db!=s.app.db)return;
+            JSONObject party=i==0?null:parties.get(i-1);
+            partyId=party==null?"":party.optString("id");
+            partyName=party==null?"":party.optString("name");
+            button.setText(partyText());saveDraft();
+        }).show();
     }
     private void list(){
         results.removeAllViews();Catalog catalog=new Catalog(s);
@@ -123,7 +147,7 @@ final class Billing {
         return n;
     }
     private void saveDraft(){
-        if(!purchase)s.db.draft(obj("lines",lines(),"ref",entry(ref)));
+        if(!purchase)s.db.draft(obj("lines",lines(),"ref",entry(ref),"partyId",partyId,"partyName",partyName));
     }
     private void draw(){
         summary.removeAllViews();
@@ -184,7 +208,7 @@ final class Billing {
                 Pricing p=price(amount,less,rate);
                 long received=paid==null||entry(paid).isEmpty()?p.total:paise(entry(paid));
                 if(received>p.total)throw new IllegalArgumentException("Paid amount exceeds total");
-                if(received<p.total&&entry(ref).isEmpty())throw new IllegalArgumentException("Add a party name before recording credit");
+                if(received<p.total&&entry(ref).isEmpty()&&partyId.isEmpty())throw new IllegalArgumentException("Add a party name before recording credit");
                 String method=received==0?"Credit":mode.getSelectedItem().toString();
                 dialog.dismiss();
                 submit(purchase?"purchase":"sale",method,p,received);
@@ -206,11 +230,13 @@ final class Billing {
             if(kind.equals("sale")||kind.equals("kot")||kind.equals("order"))
                 Tickets.checkStock(s,lines());
             String note=entry(ref);
+            if(note.isEmpty()&&!partyName.isEmpty())note=partyName;
             if(kind.equals("kot")&&note.isEmpty())note="Takeaway";
             String name=note.isEmpty()?purchase?"Purchase":"Counter":note;
             if(total()!=price.subtotal)throw new IllegalStateException("Cart changed. Review the bill.");
             JSONObject e=event(kind,name,price.total).put("mode",mode).put("lines",lines())
                 .put("taxBps",price.rate).put("discount",price.discount).put("tax",price.tax).put("paid",paid);
+            if(!partyId.isEmpty())e.put("partyId",partyId).put("partyName",partyName);
             if(s.save(e,!purchase)){
                 cart.clear();
                 s.app.show(kind.equals("kot")||kind.equals("order")?"orders":"home");

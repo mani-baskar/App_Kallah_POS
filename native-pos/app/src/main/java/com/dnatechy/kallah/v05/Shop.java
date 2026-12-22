@@ -40,6 +40,15 @@ final class Shop {
             case "asset":return "Assets";
             case "devices":return "Devices";
             case "settings":return "Settings";
+            case "feedback":return "Feedback";
+            case "followup":return "Follow-up";
+            case "vendorquote":return "Supplier quotation";
+            case "leave":return "Leave";
+            case "payroll":return "Payroll record";
+            case "incentive":return "Incentive";
+            case "assignment":return "Asset assignment";
+            case "warranty":return "Warranty or AMC";
+            case "lifecycle":return "Lifecycle update";
             case "team":return "Team access";
             case "tables":return "Tables & seating";
             case "printer":return "Receipt printer";
@@ -74,9 +83,11 @@ final class Shop {
             case "low":case "categories":case "dues":case "purchases":case "attendance":
             case "maintenance":case "po":case "cash":case "expense":case "payment":
                 new Operations(this).render(key);break;
+            case "customer":case "supplier":case "staff":case "asset":new Operations(this).directory(key);break;
             case "devices":devices();break;
             case "settings":settings();break;
-            default:register(key);
+            case "branch":case "booking":register(key);break;
+            default:throw new IllegalArgumentException("Unknown page");
         }
     }
     static String entry(EditText e){return e.getText().toString().trim();}
@@ -133,19 +144,16 @@ final class Shop {
     }
     void register(String key){
         String title=label(key);u.title(body,title);
-        boolean moneyField=Arrays.asList("expense","cash","payment","asset").contains(key);
-        EditText name=u.field(moneyField?"Description or party name":"Name");
+        EditText name=u.field("Name");
         EditText details=u.field(key.equals("booking")?"Date, time and contact":"Phone or notes (optional)");
-        EditText amount=moneyField?u.field(body,"Amount in ₹",8194,12):null;
+        if(key.equals("branch"))u.note(body,"Directory only. This does not create or switch a server branch.");
         u.go(body,"Save entry",true,()->{
             try{
-                long p=amount==null?0:paise(entry(amount));
-                if(amount!=null&&p==0)throw new IllegalArgumentException("Enter a positive amount");
-                JSONObject e=event(key,entry(name),p).put("note",entry(details));
+                JSONObject e=event(key,entry(name),0).put("note",entry(details));
                 if(save(e,false))app.show(key);
             }catch(Exception ex){u.say(ex.getMessage());}
         });
-        for(JSONObject e:db.rows(key))u.item(body,e.optString("name")+(moneyField?"   "+money(e.optLong("amount")):""),e.optString("note")+"  ·  "+date(e),null);
+        for(JSONObject e:db.rows(key))u.item(body,e.optString("name"),e.optString("note")+"  ·  "+date(e),null);
     }
     void settings(){
         u.title(body,"Shop settings");

@@ -36,7 +36,7 @@ final class Tickets {
             String term=entry(query).toLowerCase(Locale.ROOT);
             int count=0;
             for(JSONObject e:list){
-                if(!term.isEmpty()&&!(e.optString("name")+" "+e.optString("id")+" "+e.optString("mode")
+                if(!term.isEmpty()&&!(e.optString("name")+" "+e.optString("partyName")+" "+e.optString("id")+" "+e.optString("mode")
                     +" "+Receipts.lines(e)).toLowerCase(Locale.ROOT).contains(term))continue;
                 if(++count>100){s.u.note(rows,"Showing 100 results. Refine your search.");break;}
                 billCard(rows,e);
@@ -52,7 +52,7 @@ final class Tickets {
     }
     void billCard(JSONObject e){billCard(s.body,e);}
     void billCard(android.widget.LinearLayout rows,JSONObject e){
-        boolean returned=s.db.has(e.optString("id"),"return");
+        boolean returned=s.db.has(e.optString("id"),"return")||s.db.has(e.optString("id"),"movement");
         s.u.item(rows,e.optString("name")+"   "+money(e.optLong("amount")),
             "#"+e.optString("id").substring(0,8)+"   ·   "+date(e)+"  •  "+(returned?"Returned":e.optString("mode")),()->view(e));
     }
@@ -76,8 +76,8 @@ final class Tickets {
             s.db.selectCart(slot);
             JSONObject draft=s.db.draft();
             JSONArray saved=draft.optJSONArray("lines");
-            if((saved==null||saved.length()==0)&&draft.optString("ref").isEmpty()){
-                s.db.draft(obj("lines",lines,"ref",quote.optString("name")));
+            if((saved==null||saved.length()==0)&&draft.optString("ref").isEmpty()&&draft.optString("partyId").isEmpty()){
+                s.db.draft(obj("lines",lines,"ref",quote.optString("name"),"partyId",quote.optString("partyId"),"partyName",quote.optString("partyName")));
                 s.app.cartSlot=slot;s.app.show("bill");s.u.say("Estimate copied. Review before payment.");return;
             }
         }
@@ -107,6 +107,7 @@ final class Tickets {
             if(s.db.has(id,"settle")||s.db.has(id,kind))throw new IllegalStateException("Ticket has changed. Refresh first.");
             if(kind.equals("settle"))checkStock(s,e.getJSONArray("lines"));
             JSONObject next=event(kind,e.getString("name"),e.getLong("amount")).put("lines",e.getJSONArray("lines")).put("ref",id).put("mode",mode);
+            if(!e.optString("partyId").isEmpty())next.put("partyId",e.optString("partyId")).put("partyName",e.optString("partyName"));
             if(kind.equals("return")){
                 next.put("discount",e.optLong("discount")).put("taxBps",e.optInt("taxBps")).put("tax",e.optLong("tax"));
                 next.put("originalMode",e.optString("mode")).put("originalPaid",e.optLong("paid",e.optLong("amount")));

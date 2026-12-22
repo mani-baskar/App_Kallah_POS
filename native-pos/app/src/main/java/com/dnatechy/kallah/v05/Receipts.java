@@ -25,6 +25,8 @@ final class Receipts {
     static String text(Shop s,JSONObject e){
         String kind=e.optString("kind");
         String details="";
+        String party=e.optString("partyName");
+        if(!party.isEmpty()&&!party.equals(e.optString("name")))details+="\nParty   "+party;
         if(e.optLong("discount")>0)details+="\nDiscount   −"+money(e.optLong("discount"));
         if(e.optLong("taxBps")>0)details+="\nTax   "+money(e.optLong("tax"));
         if(e.has("paid")&&e.optLong("paid")<e.optLong("amount")){
