@@ -36,7 +36,14 @@ final class Billing {
             }
         }
         ref=u.field(buying?"Supplier and bill no.":s.type.dining()?"Table number or takeaway name":"Customer / reference (optional)");
-        if(!buying)ref.setText(s.db.draft().optString("ref"));
+        if(!buying){
+            ref.setText(s.db.draft().optString("ref"));
+            ref.addTextChangedListener(new TextWatcher(){
+                public void beforeTextChanged(CharSequence t,int a,int b,int c){}
+                public void onTextChanged(CharSequence t,int a,int b,int c){}
+                public void afterTextChanged(Editable e){saveDraft();}
+            });
+        }
         summary=u.add(body,u.col(),0);
         EditText search=u.field("Find by name, variant or barcode");
         results=u.add(body,u.col(),0);results.setPadding(0,0,0,u.dp(22));
@@ -84,9 +91,12 @@ final class Billing {
         }
         return n;
     }
+    private void saveDraft(){
+        if(!purchase)s.db.draft(obj("lines",lines(),"ref",entry(ref)));
+    }
     private void draw(){
         summary.removeAllViews();
-        if(!purchase)s.db.draft(obj("lines",lines(),"ref",entry(ref)));
+        saveDraft();
         if(cart.isEmpty()){u.note(summary,"Tap an item to add it.");return;}
         LinearLayout card=u.card(summary);
         for(JSONObject l:cart.values()){

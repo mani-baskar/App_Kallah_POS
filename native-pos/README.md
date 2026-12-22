@@ -8,6 +8,10 @@ Use Android Studio JBR 17+, Android SDK 36 and Gradle 9.3.1. From native-pos run
 
 Choose Explore a local demo for a separate offline sample per business. Add an item, create a bill, reopen and check stock and returns. For connected testing the DEV V05 API and a registered DEV Admin phone must be enabled. Match the request ID and independently verify the tester before confirming. No SMS is sent. Another installation uses the same mobile with a fresh Admin approval. No legacy accounts are claimed. A revoked offline installation can only learn about revocation on reconnect.
 
+## DEV 5.0.0-dev.2
+
+The foreground sync worker continues immediately after each eight-page batch while the server has more changes or the local device still has uploads. A stalled download cursor triggers a retry. A local stock check now runs inside the bill transaction as well as before payment. The active cart saves customer or table edits even when item quantities stay unchanged. Wait for an active sign-in request before switching to demo or starting another request.
+
 ## Boundaries
 
 - MainActivity handles navigation and lifecycle. Onboarding owns phone, code and profile selection. Ui contains shared views. Business defines fourteen profiles and quick actions.

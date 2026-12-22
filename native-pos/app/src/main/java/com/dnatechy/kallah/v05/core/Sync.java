@@ -26,33 +26,44 @@ public final class Sync {
         if(task!=null)task.cancel(false);
         task=thread.schedule(this::run,seconds,TimeUnit.SECONDS);
     }
+    private synchronized boolean active(){return foreground&&!thread.isShutdown();}
     private void run(){
-        synchronized(this){if(!foreground)return;busy=true;requested=false;}
+        synchronized(this){if(!active())return;busy=true;requested=false;}
         String status="Synced";
-        boolean changed=false,denied=false;
+        boolean changed=false,denied=false,more=false;
         try {
-            for(int i=0;i<8;i++){
-                JSONObject answer=Api.post("sync",store.page(false),token);
+            for(int i=0;i<8&&active();i++){
+                JSONObject sent=store.page(false);
+                JSONObject answer=Api.post("sync",sent,token);
+                boolean downloads=answer.getBoolean("more");
+                if(downloads&&answer.getLong("cursor")<=sent.getLong("cursor"))
+                    throw new org.json.JSONException("No sync progress");
                 changed|=store.receive(answer);
-                if(!answer.getBoolean("more")&&store.pending()==0)break;
+                more=downloads||store.pending()>0;
+                if(!more)break;
             }
             failures=0;
-            if(store.pending()>0)status="Syncing";
+            if(more)status="Syncing";
         }catch(Api.Rejected e){
             failures++;
             denied=e.status==401||e.status==403;
             status=e.getMessage();
-            if(e.status==409){
+            if(e.status==409&&active()){
                 try {changed|=store.receive(Api.post("sync",store.page(true),token));}
+                catch(Api.Rejected pull){
+                    denied=pull.status==401||pull.status==403;
+                    status=pull.getMessage();
+                }
                 catch(Exception ignored){status="Conflict • pending review";}
             }
-        }catch(Exception e){failures++;status="Offline • saved locally";}
+        }catch(java.io.IOException e){failures++;status="Offline • saved locally";}
+        catch(Exception e){failures++;status="Sync incomplete • retrying";}
         listener.complete(status,changed,denied);
         synchronized(this){
             busy=false;
             if(foreground&&!thread.isShutdown()&&!denied){
                 int delay=failures>0?Math.min(120,3<<Math.min(failures,6)):urgent?4:30;
-                schedule(requested?0:delay);
+                schedule(requested||(failures==0&&more)?0:delay);
             }
         }
     }

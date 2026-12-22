@@ -3576,3 +3576,9 @@ Sales receipts, invoice printing, and saved or shared invoices show the linked c
 ## 2026-12-22 V05 pilot
 
 See native-pos/README.md for Android DEV builds, test scope and known gaps. The Flutter project remains available unchanged.
+
+### V05 Android DEV 5.0.0-dev.2
+
+Updated native-pos Sync, Store, Billing, Onboarding, MainActivity and app/build.gradle. Continue foreground catch-up after eight pages, guard stalled cursors, handle access denial during conflict pulls, recheck local sale stock within the transaction, save cart reference edits and guard in-flight sign-in navigation. No schema or API changes.
+
+Hosted DEV 18c7ebd passed its read-only preflight and unauthenticated sync returned HTTP 401. Two local API tests and six isolated JVM sync cases using a temporary mock store and API passed. Offline R8 builds with pilot lint skipped, ARM64 and ARM64/x86_64, passed signature checks against DEV version 1. WAITING_DEVICE for installation, signed Admin login, draft persistence, stock rollback and real peer sync. ADB listed no attached device and the disposable emulator could not use hardware acceleration.

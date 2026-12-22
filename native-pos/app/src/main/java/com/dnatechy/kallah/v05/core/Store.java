@@ -71,7 +71,8 @@ public final class Store {
         String id=e.getString("id"),kind=e.getString("kind"),ref=e.optString("ref");
         long amount=e.getLong("amount"),time=e.getLong("time");
         if(num("SELECT COUNT(*) FROM syn_queue WHERE record_uid=?",id)>0)return;
-        if(local&&!ref.isEmpty()&&has(ref,kind))throw new IllegalStateException("Already processed");
+        if(local&&!ref.isEmpty()&&(has(ref,kind)||(kind.equals("ready")&&has(ref,"settle"))))
+            throw new IllegalStateException("Already processed");
         db.execSQL("INSERT INTO syn_queue(record_uid,kind,parent,amount,created_at_ms,event_body,pending) VALUES(?,?,?,?,?,?,?)",
             new Object[]{id,kind,ref,amount,time,e.toString(),local?1:0});
         if(kind.equals("product")){
@@ -86,7 +87,12 @@ public final class Store {
                 JSONObject line=lines.getJSONObject(i);
                 String uid=line.getString("id");
                 int q=line.getInt("qty");
-                if(line.optBoolean("track",true))db.execSQL("UPDATE mst_items SET stock=stock+? WHERE item_uid=?",new Object[]{sale?-q:q,uid});
+                if(line.optBoolean("track",true)){
+                    // A peer may have updated stock since the cashier opened the payment dialog.
+                    if(local&&sale&&quantity(uid)<q)
+                        throw new IllegalStateException("Insufficient stock for "+line.getString("name"));
+                    db.execSQL("UPDATE mst_items SET stock=stock+? WHERE item_uid=?",new Object[]{sale?-q:q,uid});
+                }
                 if(sale)db.execSQL("INSERT INTO pos_sale_lines VALUES(?,?,?,?,?,?)",new Object[]{id,i,uid,line.getString("name"),q,line.getLong("price")});
             }
         }

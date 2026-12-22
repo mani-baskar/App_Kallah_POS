@@ -96,6 +96,7 @@ public final class MainActivity extends Activity {
         String branch=data.optString("branch");
         db=new Store(this,vault,demo?"0"+business.ordinal():branch);
         if(!demo){
+            status="Checking connection";
             vault.put("account",data.toString());
             final Store current=db;
             sync=new Sync(db,token,(label,changed,denied)->runOnUiThread(()->{

@@ -25,6 +25,7 @@ final class Onboarding {
         ui.add(body,ui.text(title,29,INK,true),10);ui.note(body,message);
     }
     void phone(){
+        if(app.inFlightNow())return;
         app.page="phone";app.token="";demo=false;
         head("01   /   SIGN IN","Welcome to KALLAH","Use your mobile number to set up a shop or join your existing business.");
         LinearLayout card=ui.card(body);
@@ -37,7 +38,7 @@ final class Onboarding {
                 request->code(number,request));
         });
         ui.note(card,"Your DEV Admin approves this sign-in. No SMS or activation key is required.");
-        ui.go(body,"Explore a local demo",false,()->{demo=true;choose();});
+        ui.go(body,"Explore a local demo",false,()->{if(!app.inFlightNow()){demo=true;choose();}});
         ui.note(body,"Demo data stays separate on this device.");
     }
     private void code(String phone,JSONObject r){
@@ -68,6 +69,7 @@ final class Onboarding {
         catch(Exception ex){ui.say("Could not open secure storage. Keep existing app data.");}
     }
     private void choose(){
+        if(app.inFlightNow())return;
         app.page="choose";
         head(demo?"LOCAL PREVIEW":"03   /   BUSINESS","What do you run?","Choose your shop type to set up billing and quick access.");
         for(Business type:Business.values()){
