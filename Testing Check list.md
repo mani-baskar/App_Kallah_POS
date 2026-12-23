@@ -176,3 +176,5 @@ POS 165 and API 111 local tests PASS. Owner approved source promotion with DEV l
 - PASS Flutter 463/463, API device/session tests 14/14 locally and on hosting with test data. Windows installer ca7ffc7a2befc1c55a9ccd42e2aa3c6cbe466aa8a76a3f81ece1a78b55f9d3a3.
 - Windows +32 to +33 to +34 retained login. B49 device 5 at 914s since refresh before reopen, same active session created 10:06:39 UTC renewed at 10:36:45, Quick Access and All synced. Emulators 5554 and 5556 +32 to +34 both restored Dashboard without sign-in, phone pending/review 0, tablet READY queue/failed/conflicts 0. Local debug-signed APK SHA256 b683f1a14c5e551da77a574839d5a8c505900a38dac7a8e52dc7022be16d28e4.
 - Previous R2 release 1.5.4+30 only. Final live FL-01..40, stock purchase/sale/refund, offline and another branch remain unverified on this pair.
+
+PRINT-Tst-B36 | Sales + printer 75/75 PASS including slow Cash, UPI capture, failed print queue recovery. R2 hashes PASS. Owner confirmed DEV behaviour. No physical print test on this build.

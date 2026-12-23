@@ -175,3 +175,5 @@ Dev_v02@3616dca64bd8318b9153baba3e5b6d690f8c40f1 -> Tst_v02 base add4aa305815dd9
 
 ### SESSION-TST-B34
 Dev_v02@2e79e89a49a22a1fd12f36410644754877137bd2 -> Tst_v02 base bd84a06a118402163b9730dac90115afc6657ef4, SELF:SESSION-TST-B34. Serialize session renewal, reuse refresh operation after interrupted updates, verify newer sign-in after a late rejection. Reopen from Start after setup. Local 1.5.8+34, Run-ID SESSION-TST-B34 HOLD. No API, schema or PRD changes. Roll back via reviewed revert.
+
+PRINT-Tst-B36 | Dev_v02@567d478 -> Tst_v02 base 867651a SELF PRINT-Tst-B36 | 1.6.0+36 | Queue receipts and counter slips after save. No schema changes. R2 Android and Windows verified.
