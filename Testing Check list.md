@@ -66,3 +66,5 @@ Owner approved TST to PRD migration of the customer and supplier business/addres
 ### PROM-20261218-SYNC-PRD
 
 Tst_v01@4204b0e to Prd_v01 base 80c4de4 target SELF:PROM-20261218-SYNC-PRD. Owner confirmed TST deployment and three-device tests. Sync-only promotion. Recover interrupted peer edits, retry after reconnect and keep minimized Windows sync running. 61 SQLite and billing tests plus one Windows lifecycle test passed. Android ARM64 and Windows debug builds passed with existing local version overrides excluded from commit. PRD API 2d3a292 deployed per owner output, 34 stage tests and API DB R2 smoke passed. Update method JSON postcheck incomplete. PRD device verification pending. No schema or release change.
+
+PRINT-Prd-B37 | Sales + printer 75/75 PASS including slow Cash, UPI capture, failed print queue recovery. R2 hashes PASS. Owner confirmed DEV behaviour. No physical print test on this build.

@@ -105,6 +105,26 @@ class BillPrintOutcome {
 /// Manages device-local bill printer setup, auto-print toggle, business-branded
 /// receipt/invoice rendering, and direct submission on Cash / UPI / Credit save.
 abstract final class BillPrinterConfig {
+  static Future<void> _printTail = Future<void>.value();
+
+  // Start reading each saved sale immediately. Serialize only the output so
+  // receipts and their counter slips cannot interleave on a slow printer.
+  static Future<void> queueCheckout(
+    Future<Future<void> Function()> Function() prepare,
+  ) {
+    final previous = _printTail;
+    final job = Future.sync(prepare).then((send) async {
+      await previous;
+      await send();
+    });
+    // A preparation failure must not let the following bill jump the queue.
+    _printTail = Future.wait<void>([
+      previous,
+      job.catchError((Object _) {}),
+    ]).then<void>((_) {});
+    return job;
+  }
+
   static const _prefsKey = 'kallah.pos.bill_printer.config.v1';
 
   static Future<BillPrinterSettings> load({AppDatabase? database}) async {
@@ -556,14 +576,17 @@ abstract final class BillPrinterConfig {
   /// Prints a saved bill using the configured device-local printer profile.
   static Future<BillPrintOutcome> printBill({
     required AppDatabase database,
+    BillPrinterSettings? checkoutSettings,
     required BillPrintRequest request,
     required OutputAuthorization authorize,
     String? fallbackBranchName,
     String? fallbackBranchCode,
   }) async {
-    final settings = await load(database: database);
+    final settings = checkoutSettings ?? await load(database: database);
     final layout = settings.activeLayout;
-    final installed = await PrinterDeviceDiscovery.installedPrinters();
+    final installed = settings.profiles.containsKey(layout)
+        ? const <DiscoveredPrinter>[]
+        : await PrinterDeviceDiscovery.installedPrinters();
     final profile = PrinterService.resolve(
       layout: layout,
       defaults: settings.profiles,
@@ -610,6 +633,7 @@ abstract final class BillPrinterConfig {
   /// Items with `autoPrint = false` (default) are excluded.
   static Future<BillCategorySlipOutcome> printCategorySlips({
     required AppDatabase database,
+    BillPrinterSettings? checkoutSettings,
     required String billCode,
     required String paymentModeLabel,
     required int timestampMs,
@@ -635,11 +659,13 @@ abstract final class BillPrinterConfig {
       return const BillCategorySlipOutcome(slipsPrinted: 0, categories: []);
     }
 
-    final settings = await load(database: database);
+    final settings = checkoutSettings ?? await load(database: database);
     final layout = settings.activeLayout.isThermal
         ? settings.activeLayout
         : PrinterLayout.thermal80;
-    final installed = await PrinterDeviceDiscovery.installedPrinters();
+    final installed = settings.profiles.containsKey(layout)
+        ? const <DiscoveredPrinter>[]
+        : await PrinterDeviceDiscovery.installedPrinters();
     final baseProfile = PrinterService.resolve(
       layout: layout,
       defaults: settings.profiles,
