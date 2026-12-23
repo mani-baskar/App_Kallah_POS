@@ -1,5 +1,6 @@
 import 'package:app_kallah_pos/core/common/regional_name_service.dart';
 import 'package:app_kallah_pos/main.dart' show preserveZeroedPreferences;
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
@@ -25,6 +26,36 @@ import 'package:printing/printing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
+  test('slow Cash print and failed preparation preserve UPI capture and order', () async {
+    final release = Completer<void>();
+    final started = Completer<void>();
+    final events = <String>[];
+    final cash = BillPrinterConfig.queueCheckout(() async => () async {
+      events.add('cash');
+      started.complete();
+      await release.future;
+      throw StateError('offline');
+    });
+    final failure = expectLater(cash, throwsStateError);
+    await started.future;
+    await expectLater(BillPrinterConfig.queueCheckout(() async {
+      throw StateError('missing lines');
+    }), throwsStateError);
+    var cart = 'upi';
+    final upi = BillPrinterConfig.queueCheckout(() async {
+      final saved = cart;
+      events.add('prepared');
+      return () async { events.add(saved); };
+    });
+    cart = 'next';
+    await Future<void>.delayed(Duration.zero);
+    expect(events, ['cash', 'prepared']);
+    release.complete();
+    await failure;
+    await upi;
+    expect(events, ['cash', 'prepared', 'upi']);
+  });
+
   TestWidgetsFlutterBinding.ensureInitialized();
 
   test('Windows backs up only fully zeroed preferences before Dashboard and Printer Setup', () async {
