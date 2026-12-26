@@ -4,6 +4,10 @@ import 'package:app_kallah_pos/core/common/module_foundation/module_foundation.d
 import 'package:app_kallah_pos/core/database/app_database.dart';
 import 'package:app_kallah_pos/features/credit_dues/credit_dues_service.dart';
 import 'package:app_kallah_pos/features/credit_dues/credit_dues_page.dart';
+import 'package:app_kallah_pos/features/credit_dues/party_statement_service.dart';
+import 'package:app_kallah_pos/features/credit_dues/party_statement_export.dart';
+import 'package:app_kallah_pos/core/common/print/print_engine.dart';
+import 'package:excel/excel.dart' as xls;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
@@ -36,6 +40,7 @@ _seedCreditFixture({List<String>? disabledKeys, int actorUserId = 1}) async {
     hostedBranchUid: 'B1',
     hostedBranchCode: 'B01',
     hostedBranchName: 'Lingam Nagar',
+    hostedTenantName: 'Kaveri Foods',
     hostedBusinessType: 'bakery',
   );
   await db.applySystemRoster(
@@ -153,6 +158,342 @@ _seedCreditFixture({List<String>? disabledKeys, int actorUserId = 1}) async {
 }
 
 void main() {
+  test(
+    '225 obligations and allocations survive filters and multi-page export',
+    () async {
+      final fx = await _seedCreditFixture();
+      final crd = CreditDuesService(fx.db);
+      final batch = fx.raw.batch();
+      final day = DateTime(2024, 1, 15);
+      for (var i = 0; i < 225; i++) {
+        final stamp = day.add(Duration(days: i)).millisecondsSinceEpoch;
+        batch.insert('crd_obligations', {
+          'branch_id': fx.branchId,
+          'record_uid': 'o-$i',
+          'party_uid': fx.custUid,
+          'side': 'RECEIVABLE',
+          'source_kind': 'OPENING',
+          'source_uid': 'ref-$i',
+          'principal_paise': 1000,
+          'issue_ms': stamp,
+          'currency': 'INR',
+          'state': 'PARTIAL',
+          'modified_at_ms': stamp,
+        });
+        batch.insert('crd_allocations', {
+          'branch_id': fx.branchId,
+          'record_uid': 'a-$i',
+          'obligation_uid': 'o-$i',
+          'evidence_kind': 'ADVANCE',
+          'evidence_uid': 'adv-$i',
+          'leg_no': 1,
+          'amount_paise': 300,
+          'direction': 'APPLY',
+          'effective_ms': stamp + 1000,
+          'modified_at_ms': stamp + 1000,
+        });
+      }
+      await batch.commit(noResult: true);
+      final data = await PartyStatementService(
+        crd,
+        StatementParty.customer,
+        fx.custUid,
+      ).load();
+      expect(data.entries, hasLength(451));
+      expect(data.entries.first.description, contains('ref-0'));
+      expect(data.closing, 257500);
+      expect(data.company, 'Kaveri Foods');
+      expect(data.branch, 'Lingam Nagar');
+      expect(data.invoiceTotal, 100000);
+      expect(data.due, 257500);
+      expect((await crd.load()).allocationCount, 225);
+      final range = data.between(DateTime(2024, 1, 16), DateTime(2024, 1, 17));
+      expect(range.company, data.company);
+      expect(range.invoiceTotal, 0);
+      expect(range.due, 2100);
+      expect(range.opening, 700);
+      expect(range.entries.map((e) => e.balance), [1700, 1400, 2400, 2100]);
+      expect(range.closing, 2100);
+      final empty = data.between(DateTime(2025, 1, 1), DateTime(2025, 1, 1));
+      expect(empty.entries, isEmpty);
+      expect(empty.closing, 157500);
+      PrintEngine.validatePdf(await PartyStatementExport.pdf(data));
+      for (final mm in [58, 80]) {
+        PrintEngine.validatePdf(await PartyStatementExport.pdf(range, mm: mm));
+      }
+      final excel = xls.Excel.decodeBytes(PartyStatementExport.excel(range));
+      expect(
+        num.parse(excel.tables.values.single.rows.last.last!.value.toString()),
+        21,
+      );
+    },
+  );
+
+  test(
+    'Posted returns, refunds, pending payments, deleted and void sales',
+    () async {
+      final fx = await _seedCreditFixture();
+      final now = DateTime.now().millisecondsSinceEpoch;
+      final crd = CreditDuesService(fx.db);
+      await crd.createObligation(
+        partyUid: fx.custUid,
+        direction: 'RECEIVABLE',
+        totalPaise: 100000,
+        sourceRef: 'INV-CRD-101',
+        dueMs: now,
+      );
+      final uid = (await crd.load()).receivables.single['record_uid'] as String;
+      final ret = await fx.raw.insert('pos_returns', {
+        'return_uid': 'ret-1',
+        'branch_id': fx.branchId,
+        'sale_id': fx.saleId,
+        'return_no': 'R-101',
+        'return_type': 'SALE_RETURN',
+        'status': 'POSTED',
+        'total_paise': 3000,
+        'created_at_ms': now,
+        'posted_at_ms': now,
+      });
+      await crd.applyReturnCreditAdjustment(
+        obligationUid: uid,
+        returnRef: 'R-101',
+        amountPaise: 2000,
+      );
+      for (final status in ['CONFIRMED', 'PENDING', 'CANCELLED', 'FAILED']) {
+        await fx.raw.insert('fin_payments', {
+          'payment_uid': 'refund-$status',
+          'branch_id': fx.branchId,
+          'return_id': ret,
+          'method': 'CASH',
+          'direction': 'OUT',
+          'amount_paise': 1000,
+          'payment_status': status,
+          'occurred_at_ms': now,
+        });
+      }
+      final service = PartyStatementService(
+        crd,
+        StatementParty.customer,
+        fx.custUid,
+      );
+      final data = await service.load();
+      expect(data.entries.map((e) => e.delta), [100000, -3000, 1000]);
+      expect(data.invoiceTotal, 100000);
+      expect(data.due, 98000);
+      expect(data.closing, 98000);
+      await service.authorize(data);
+      await fx.raw.update('pos_sales', {'status': 'VOID'});
+      expect((await service.load()).entries, isEmpty);
+      await fx.raw.update('pos_sales', {
+        'status': 'POSTED',
+        'deleted_at_ms': now,
+      });
+      expect((await service.load()).entries, isEmpty);
+      await fx.raw.update(
+        'mst_parties',
+        {'phone': '9999999999'},
+        where: 'party_uid=?',
+        whereArgs: [fx.custUid],
+      );
+      await expectLater(service.authorize(data), throwsStateError);
+      await expectLater(
+        PartyStatementService(crd, StatementParty.supplier, fx.custUid).load(),
+        throwsStateError,
+      );
+    },
+  );
+
+  test('Disabled statement permissions block both sides', () async {
+    final fx = await _seedCreditFixture(
+      disabledKeys: [
+        CreditDuesFunctionKeys.customerStatement,
+        CreditDuesFunctionKeys.supplierStatement,
+      ],
+    );
+    final crd = CreditDuesService(fx.db);
+    await expectLater(
+      PartyStatementService(crd, StatementParty.customer, fx.custUid).load(),
+      throwsStateError,
+    );
+    await expectLater(
+      PartyStatementService(crd, StatementParty.supplier, fx.supUid).load(),
+      throwsStateError,
+    );
+  });
+
+  testWidgets('Find a customer past page one by phone and open statement', (
+    tester,
+  ) async {
+    final fx = await _seedCreditFixture();
+    for (var i = 0; i < 25; i++) {
+      await fx.raw.insert('mst_parties', {
+        'party_uid': 'early-$i',
+        'tenant_uid': 'T1',
+        'branch_id': fx.branchId,
+        'party_type': 'BOTH',
+        'party_name': 'AAA $i',
+        'is_active': 1,
+      });
+    }
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: CreditDuesPage(database: fx.db)),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Customer Dues').first);
+    await tester.pumpAndSettle();
+    final accounts = find.byKey(const ValueKey('customer-accounts'));
+    await tester.enterText(
+      find.descendant(of: accounts, matching: find.byType(TextField)),
+      '9842200001',
+    );
+    await tester.pumpAndSettle();
+    final icon = find.descendant(
+      of: accounts,
+      matching: find.byTooltip('Customer Statement'),
+    );
+    await tester.ensureVisible(icon);
+    await tester.tap(icon);
+    await tester.pumpAndSettle();
+    expect(find.text('Kaveri Foods'), findsOneWidget);
+    expect(find.textContaining('Lingam Nagar'), findsOneWidget);
+    expect(find.text('Total Sales'), findsOneWidget);
+    expect(find.text('Amount Receivable'), findsOneWidget);
+    expect(find.text('Anitha Events'), findsOneWidget);
+    expect(find.text('Save PDF'), findsOneWidget);
+    expect(find.textContaining('INV-CRD-101'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  test('Supplier purchase, payout, return, refund and dual-role customer stay separate', () async {
+    final fx = await _seedCreditFixture();
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final supId = (await fx.raw.query(
+      'mst_parties',
+      where: 'party_uid=?',
+      whereArgs: [fx.supUid],
+    )).single['party_id'];
+    await fx.raw.update(
+      'mst_parties',
+      {'party_type': 'BOTH', 'party_name': 'முருகன் மளிகை'},
+      where: 'party_uid=?',
+      whereArgs: [fx.supUid],
+    );
+    await fx.raw.update('pos_sales', {'customer_id': supId});
+    final ret = await fx.raw.insert('pos_returns', {
+      'return_uid': 'pr-1',
+      'branch_id': fx.branchId,
+      'purchase_id': fx.purchaseId,
+      'return_no': 'PR-101',
+      'return_type': 'PURCHASE_RETURN',
+      'status': 'POSTED',
+      'total_paise': 5000,
+      'created_at_ms': now,
+      'posted_at_ms': now,
+    });
+    for (final refund in [false, true]) {
+      await fx.raw.insert('fin_payments', {
+        'payment_uid': 'p-$refund',
+        'branch_id': fx.branchId,
+        if (refund) 'return_id': ret else 'purchase_id': fx.purchaseId,
+        'method': 'BANK',
+        'direction': refund ? 'IN' : 'OUT',
+        'amount_paise': refund ? 5000 : 15000,
+        'payment_status': 'CONFIRMED',
+        'occurred_at_ms': now,
+      });
+    }
+    final crd = CreditDuesService(fx.db);
+    final supplier = await PartyStatementService(
+      crd,
+      StatementParty.supplier,
+      fx.supUid,
+    ).load();
+    expect(
+      supplier.entries.map((e) => e.delta),
+      unorderedEquals([80000, -5000, -15000, 5000]),
+    );
+    expect(supplier.invoiceTotal, 80000);
+    expect(supplier.due, 65000);
+    expect(supplier.closing, 65000);
+    expect(
+      (await PartyStatementService(
+        crd,
+        StatementParty.customer,
+        fx.supUid,
+      ).load()).closing,
+      100000,
+    );
+    expect(
+      (await PartyStatementService(
+        crd,
+        StatementParty.customer,
+        fx.custUid,
+      ).load()).entries,
+      isEmpty,
+    );
+    PrintEngine.validatePdf(await PartyStatementExport.pdf(supplier));
+    await fx.raw.update(
+      'mst_parties',
+      {'branch_id': null},
+      where: 'party_uid=?',
+      whereArgs: [fx.supUid],
+    );
+    await expectLater(
+      PartyStatementService(crd, StatementParty.supplier, fx.supUid).load(),
+      throwsStateError,
+    );
+  });
+
+  testWidgets('Find a supplier by name and open statement on mobile', (
+    tester,
+  ) async {
+    final fx = await _seedCreditFixture();
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    for (var i = 0; i < 22; i++) {
+      await fx.raw.insert('mst_parties', {
+        'party_uid': 'sup-$i',
+        'tenant_uid': 'T1',
+        'branch_id': fx.branchId,
+        'party_type': 'SUPPLIER',
+        'party_name': 'A Company $i',
+        'is_active': 1,
+      });
+    }
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: CreditDuesPage(database: fx.db)),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final tab = find.text('Supplier Dues').first;
+    await tester.ensureVisible(tab);
+    await tester.tap(tab);
+    await tester.pumpAndSettle();
+    final accounts = find.byKey(const ValueKey('supplier-accounts'));
+    await tester.enterText(
+      find.descendant(of: accounts, matching: find.byType(TextField)),
+      'flour',
+    );
+    await tester.pumpAndSettle();
+    final icon = find.descendant(
+      of: accounts,
+      matching: find.byTooltip('Supplier Statement'),
+    );
+    await tester.ensureVisible(icon);
+    await tester.tap(icon);
+    await tester.pumpAndSettle();
+    expect(find.text('Total Purchases'), findsOneWidget);
+    expect(find.text('Amount Payable'), findsOneWidget);
+    expect(find.text('Sri Murugan Flour Mill'), findsOneWidget);
+    expect(find.textContaining('PINV-201'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('Readable invoice selection still captures the original canonical sale', (tester) async {
     final fx = await _seedCreditFixture();
     const saleUid = 'abcdef0123456789abcdef0123456789';
@@ -379,6 +720,23 @@ void main() {
     expect(snap.totalPayablePaise, 50000);
     expect(snap.settlements.length, 2);
     expect(snap.allocations.length, 6);
+
+    final customer = await PartyStatementService(
+      crd, StatementParty.customer, fx.custUid,
+    ).load();
+    expect(customer.entries.map((e) => e.delta), unorderedEquals(
+      [100000, -20000, -20000, -10000, -40000, -10000],
+    ));
+    expect(customer.invoiceTotal, 100000);
+    expect(customer.due, 0);
+    expect(customer.closing, 0);
+    expect(customer.entries.first.creditDetails, contains('Due'));
+    final supplier = await PartyStatementService(
+      crd, StatementParty.supplier, fx.supUid,
+    ).load();
+    expect(supplier.entries.map((e) => e.delta), unorderedEquals([80000, 0, -30000]));
+    expect(supplier.closing, 50000);
+    expect(supplier.entries.any((e) => e.description.contains('ACCEPTED')), isTrue);
 
     // 7. SQLite referential integrity clean
     expect(await fx.raw.rawQuery('PRAGMA foreign_key_check'), isEmpty);

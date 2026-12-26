@@ -155,3 +155,5 @@ Tst_v01@4204b0e to Prd_v01 base 80c4de4 target SELF:PROM-20261218-SYNC-PRD. Owne
 Tst_v02@fd21b94e8737aa95a00ab708e81ef0d3437a10b6 -> Prd_v02 from 40f7636ce476fef18d1538805d950a106418be14. Owner approved migration after B49 snapshots on four devices with zero differences. Conflict recovery and backup retries, sales, printing and background sync. Test devices used mixed builds. Stock and cross-branch live tests deferred. No public release or schema change. Rollback target 40f7636ce476fef18d1538805d950a106418be14.
 
 PRINT-Prd-B37 | Tst_v02@26c2510 -> Prd_v02 base 1fd42fb SELF PRINT-Prd-B37 | 1.6.1+37 | Queue receipts and counter slips after save. No schema changes. R2 Android and Windows verified.
+
+STMT-PRD-B38 | 2026-12-27 | Tst_v02@763fdf5681cba75462a4b29a2a2514d449a3a4ba -> Prd_v02 base 89ecdd1 | 1.6.2+38 | Owner requested production build and explicitly authorized migration without TST live sync testing. Offline customer and supplier statements, PDF sharing, search and invoice totals. Original PRD package, bucket and channel retained. No schema or API changes. Local candidate. Public R2 HOLD pending PRD release checks.

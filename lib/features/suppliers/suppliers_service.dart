@@ -85,6 +85,7 @@ class SuppliersSnapshot {
     required this.totalPayablePaise,
     required this.supplierCount,
     required this.creditAvailable,
+    this.statementAvailable = false,
     this.activeSuppliersCount = 0,
     this.termsByParty = const {},
     this.inboundProposals = const [],
@@ -106,6 +107,7 @@ class SuppliersSnapshot {
   final int totalPayablePaise;
   final int supplierCount;
   final bool creditAvailable;
+  final bool statementAvailable;
   final int activeSuppliersCount;
   final Map<String, Map<String, Object?>> termsByParty;
   final List<Map<String, Object?>> inboundProposals;
@@ -394,6 +396,7 @@ class SuppliersService {
       items: items,
       payables: payables,
       creditAvailable: creditAvailable,
+      statementAvailable: credit.can('credit.supplier_dues.supplier_statement'),
       totalPayablePaise: payables.fold(
         0,
         (n, r) => n + ModuleFoundation.number(r['outstanding_paise']),
