@@ -116,3 +116,6 @@ Dev_v02@673cc65952b460f4de645aa8fdb3a1a9fd66e644 -> Dev_v02 base 673cc65952b460f
 
 ### SESSION-DEV-B27
 Dev_v02@3616dca64bd8318b9153baba3e5b6d690f8c40f1 -> Dev_v02 base 3616dca64bd8318b9153baba3e5b6d690f8c40f1, SELF:SESSION-DEV-B27. Serialize session renewal, reuse refresh operation after interrupted updates, verify newer sign-in after a late rejection. Reopen from Start after setup. Local 1.5.1+27, Run-ID SESSION-DEV-B27 HOLD. No API, schema or PRD changes. Roll back via reviewed revert.
+
+
+STATEMENT-DEV-B30 | 2026-12-26 | Dev_v02 base b3a64ea | 1.5.4+30 | Owner requested DEV and TST builds. Same ten statement source and test files across channels, with separate versions and identities. No API or schema changes. Local candidates only. Device/offline acceptance and R2 publication pending.

@@ -185,3 +185,6 @@ POS 9340e3a / API 2265510. API sync 76 PASS, POS session/recovery 15 PASS. Andro
 - Flutter 463/463 on +26 with session fix. Final installer and text changes source only, TST-only testing requested.
 - No DEV activation retest after owner rotation. Previously revoked sign-in remains invalid.
 - Previous R2 release 1.4.7+23 only. Final live FL-01..40, stock purchase/sale/refund, offline and another branch remain unverified on this pair.
+
+
+STATEMENT-DEV-B30 | 1.5.4+30 | 82/82 customer, supplier, credit and print tests on the feature source before version bump. Analyzer clean. Offline incremental Flutter AOT with existing channel native components. Android arm64 and x86_64 signature, upgrade certificate, manifest and alignment verified. Windows runner identity and Inno packaging verified. No physical WhatsApp or install test. A/B/W and live sync pending. R2 not published. HOLD. android SHA-256 980bfea9286deecec9fbb515c73fcafcbbea1a3ea511c828277ec11a92433957, windows SHA-256 58dbe7d17b977bbfbd877b91f66afad554cf0f5d669214a301b65315d6e0d3c2

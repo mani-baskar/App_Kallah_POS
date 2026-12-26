@@ -125,7 +125,7 @@ class CreditDuesSnapshot {
     required this.totalReceivablePaise,
     required this.totalPayablePaise,
     this.suppliers = const [],
-    this.allObligations = const [],
+    this.obligationParties = const [],
     this.allocations = const [],
     this.collectionRequests = const [],
     this.limitChangeRequests = const [],
@@ -154,8 +154,10 @@ class CreditDuesSnapshot {
   final int totalReceivablePaise;
   final int totalPayablePaise;
   final List<Map<String, Object?>> suppliers;
-  final List<Map<String, Object?>> allObligations;
+  final List<Map<String, Object?>> obligationParties;
   final List<Map<String, Object?>> allocations;
+  int get allocationCount => allocations.isEmpty ? 0 :
+      ModuleFoundation.number(allocations.first['total_count'] ?? allocations.length);
   final List<Map<String, Object?>> collectionRequests;
   final List<Map<String, Object?>> limitChangeRequests;
   final List<Map<String, Object?>> extensionRequests;
@@ -207,7 +209,7 @@ class CreditDuesSnapshot {
     for (final s in suppliers) {
       if ('${s['party_uid']}' == partyUid) return '${s['party_name']}';
     }
-    for (final r in allObligations) {
+    for (final r in obligationParties) {
       if ('${r['party_uid']}' == partyUid && r['party_name'] != null) {
         return '${r['party_name']}';
       }
@@ -304,7 +306,7 @@ class CreditDuesService {
         ? allPay
         : <Map<String, Object?>>[];
 
-    final allObligations =
+    final obligationParties =
         p.canAny([
           CreditDuesFunctionKeys.customerStatement,
           CreditDuesFunctionKeys.supplierStatement,
@@ -313,15 +315,10 @@ class CreditDuesService {
           CreditDuesFunctionKeys.supplierDuesOpen,
         ])
         ? await txn.rawQuery(
-            "SELECT o.*, pt.party_name, "
-            "COALESCE((SELECT s.sale_no FROM pos_sales s WHERE s.branch_id=o.branch_id "
-            "AND s.sale_uid=o.source_uid AND o.source_kind='SALE'),"
-            "(SELECT b.purchase_no FROM pos_purchases b WHERE b.branch_id=o.branch_id "
-            "AND b.purchase_uid=o.source_uid AND o.source_kind='PURCHASE'),o.source_uid) AS display_reference "
-            'FROM crd_obligations o '
-            'JOIN mst_parties pt ON pt.party_uid=o.party_uid '
-            'WHERE o.branch_id=? AND o.deleted_at_ms IS NULL '
-            'ORDER BY o.modified_at_ms DESC LIMIT 200',
+            // Only names are needed for the overview's fallback labels.
+            'SELECT DISTINCT o.party_uid, pt.party_name '
+            'FROM crd_obligations o JOIN mst_parties pt ON pt.party_uid=o.party_uid '
+            'WHERE o.branch_id=? AND o.deleted_at_ms IS NULL',
             [p.branchId],
           )
         : <Map<String, Object?>>[];
@@ -334,11 +331,13 @@ class CreditDuesService {
           CreditDuesFunctionKeys.settlementsOpen,
         ])
         ? await txn.rawQuery(
-            'SELECT a.*, o.party_uid, o.side, o.source_uid '
+            'SELECT a.*, o.party_uid, o.side, o.source_uid, COUNT(*) OVER () AS total_count '
             'FROM crd_allocations a '
             'JOIN crd_obligations o ON o.branch_id=a.branch_id AND o.record_uid=a.obligation_uid '
-            'WHERE a.branch_id=? AND a.deleted_at_ms IS NULL '
-            'ORDER BY a.effective_ms DESC LIMIT 200',
+            'WHERE a.branch_id=? AND a.deleted_at_ms IS NULL AND o.deleted_at_ms IS NULL '
+            // The settlements dashboard shows only a preview. Statements
+            // query their own party's entire history independently.
+            'ORDER BY a.effective_ms DESC, a.record_uid DESC LIMIT 25',
             [p.branchId],
           )
         : <Map<String, Object?>>[];
@@ -365,28 +364,37 @@ class CreditDuesService {
     final parties =
         p.canAny([
               CreditDuesFunctionKeys.accountsOpen,
+              CreditDuesFunctionKeys.customerStatement,
               CreditDuesFunctionKeys.customerCreditLimit,
               CreditDuesFunctionKeys.customerDueReminder,
               CreditDuesFunctionKeys.collectionsOpen,
             ]) &&
             customer.can('customers.customer_directory.name_and_phone_search')
         ? await txn.rawQuery(
-            'SELECT p.party_uid,p.party_name FROM mst_parties p WHERE '
+            'SELECT p.party_uid,p.party_name,p.phone FROM mst_parties p WHERE '
             '${ModuleFoundation.partyScope('CUSTOMER')} '
             'AND p.is_active=1 ORDER BY p.party_name',
             ModuleFoundation.partyScopeArgs(p),
           )
         : <Map<String, Object?>>[];
 
+    final supplierDirectory = await ModuleFoundation(
+      database,
+      moduleCode: 'suppliers',
+    ).loadPolicyInTransaction(txn);
+    final supplierPhone = supplierDirectory.can(
+      'suppliers.supplier_directory.search_supplier',
+    ) ? ',p.phone' : '';
     final suppliers =
         p.canAny([
           CreditDuesFunctionKeys.supplierDuesOpen,
+          CreditDuesFunctionKeys.supplierStatement,
           CreditDuesFunctionKeys.supplierCreditLimit,
           CreditDuesFunctionKeys.supplierDueReminder,
           CreditDuesFunctionKeys.paymentClaimStatus,
         ])
         ? await txn.rawQuery(
-            'SELECT p.party_uid,p.party_name FROM mst_parties p WHERE '
+            'SELECT p.party_uid,p.party_name$supplierPhone FROM mst_parties p WHERE '
             '${ModuleFoundation.partyScope('SUPPLIER')} '
             'AND p.is_active=1 ORDER BY p.party_name',
             ModuleFoundation.partyScopeArgs(p),
@@ -617,7 +625,7 @@ class CreditDuesService {
             )
           : 0,
       suppliers: suppliers,
-      allObligations: allObligations,
+      obligationParties: obligationParties,
       allocations: allocations,
       collectionRequests: collectionRequests,
       limitChangeRequests: limitChangeRequests,

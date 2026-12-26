@@ -94,6 +94,7 @@ class CustomersSnapshot {
     required this.totalLoyaltyPoints,
     required this.customerCount,
     required this.creditAvailable,
+    this.statementAvailable = false,
     required this.totalReceivablePaise,
     this.newCustomerCount = 0,
     this.repeatCustomerRatePct = 0.0,
@@ -118,6 +119,7 @@ class CustomersSnapshot {
   final int totalLoyaltyPoints;
   final int customerCount;
   final bool creditAvailable;
+  final bool statementAvailable;
   final int totalReceivablePaise;
   final int newCustomerCount;
   final double repeatCustomerRatePct;
@@ -517,6 +519,8 @@ class CustomersService {
       averageRating: ratingCount == 0 ? 0.0 : ratingSum / ratingCount,
       openComplaintsCount: openComplaints,
       creditAvailable: creditAvailable,
+      statementAvailable: p.can(CustomersFunctionKeys.nameAndPhoneSearch) &&
+          credit.can('credit.accounts.customer_statement'),
       totalLoyaltyPoints: totalPts,
       totalReceivablePaise: obligations.fold(
         0,

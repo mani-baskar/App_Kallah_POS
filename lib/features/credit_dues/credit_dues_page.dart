@@ -9,6 +9,8 @@ import '../../core/common/module_foundation/module_foundation.dart';
 import '../../core/database/app_database.dart';
 import '../../ui_kit/ui_kit.dart';
 import 'credit_dues_service.dart';
+import 'party_statement_page.dart';
+import 'party_statement_service.dart';
 
 class CreditDuesPage extends StatefulWidget {
   const CreditDuesPage({super.key, required this.database, this.controller});
@@ -226,123 +228,8 @@ class _CreditDuesPageState extends State<CreditDuesPage> {
     }
   }
 
-  Future<void> _openStatementSheet(
-    CreditDuesSnapshot data, {
-    required String partyUid,
-    required String side,
-  }) async {
-    final partyName = data.partyName(partyUid);
-    final obs = data.allObligations
-        .where((o) => '${o['party_uid']}' == partyUid && '${o['side']}' == side)
-        .toList();
-    final allocs = data.allocations
-        .where((a) => '${a['party_uid']}' == partyUid && '${a['side']}' == side)
-        .toList();
-    final claims = side == 'PAYABLE'
-        ? data.supplierClaims
-              .where((c) => '${c['party_uid']}' == partyUid)
-              .toList()
-        : const <Map<String, Object?>>[];
-    final limit = data.creditLimitsByParty[partyUid];
-
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      builder: (ctx) => DraggableScrollableSheet(
-        expand: false,
-        initialChildSize: 0.65,
-        minChildSize: 0.4,
-        maxChildSize: 0.9,
-        builder: (_, ctrl) => ListView(
-          controller: ctrl,
-          padding: const EdgeInsets.all(16),
-          children: [
-            Text(
-              '${side == 'RECEIVABLE' ? 'Customer' : 'Supplier'} Statement',
-              style: Theme.of(ctx).textTheme.titleMedium?.copyWith(
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-            Text(
-              '$partyName${limit != null ? ' · Limit: ${ModuleFoundation.rupees(limit)}' : ''}',
-              style: Theme.of(ctx).textTheme.bodySmall,
-            ),
-            const Divider(height: 20),
-            Text(
-              'Obligations (${obs.length})',
-              style: Theme.of(ctx).textTheme.titleSmall,
-            ),
-            const SizedBox(height: 6),
-            if (obs.isEmpty)
-              const ListTile(dense: true, title: Text('No obligations yet.'))
-            else
-              for (final o in obs)
-                ListTile(
-                  dense: true,
-                  contentPadding: EdgeInsets.zero,
-                  title: Text('${ModuleFoundation.documentLabel(o)} · ${o['state']}'),
-                  subtitle: Text(
-                    'Due: ${ModuleFoundation.formatDate(ModuleFoundation.number(o['due_ms']))}',
-                  ),
-                  trailing: Text(
-                    ModuleFoundation.rupees(
-                      ModuleFoundation.number(o['principal_paise']),
-                    ),
-                    style: const TextStyle(fontWeight: FontWeight.w700),
-                  ),
-                ),
-            const Divider(height: 20),
-            Text(
-              'Allocations & Adjustments (${allocs.length})',
-              style: Theme.of(ctx).textTheme.titleSmall,
-            ),
-            const SizedBox(height: 6),
-            if (allocs.isEmpty)
-              const ListTile(dense: true, title: Text('No allocations yet.'))
-            else
-              for (final a in allocs)
-                ListTile(
-                  dense: true,
-                  contentPadding: EdgeInsets.zero,
-                  title: Text('${a['evidence_kind']} · ${ModuleFoundation.documentLabel(a , fallback: 'Payment')}'),
-                  subtitle: Text(
-                    ModuleFoundation.formatDate(
-                      ModuleFoundation.number(a['effective_ms']),
-                    ),
-                  ),
-                  trailing: Text(
-                    '-${ModuleFoundation.rupees(ModuleFoundation.number(a['amount_paise']))}',
-                    style: const TextStyle(
-                      color: Colors.green,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ),
-            if (claims.isNotEmpty) ...[
-              const Divider(height: 20),
-              Text(
-                'Supplier Payment Claims (${claims.length})',
-                style: Theme.of(ctx).textTheme.titleSmall,
-              ),
-              for (final c in claims)
-                ListTile(
-                  dense: true,
-                  contentPadding: EdgeInsets.zero,
-                  title: Text(
-                    '${c['document_no'] ?? ''} · ${c['counterparty_ref']} (${c['state']})',
-                  ),
-                  trailing: Text(
-                    ModuleFoundation.rupees(
-                      ModuleFoundation.number(c['charge_paise']),
-                    ),
-                  ),
-                ),
-            ],
-          ],
-        ),
-      ),
-    );
-  }
+  Future<void> _openStatement(String uid, StatementParty party) =>
+      PartyStatementPage.open(context, PartyStatementService(_service, party, uid));
 
   Future<void> _openSupplierClaimDialog(CreditDuesSnapshot data) async {
     if (data.suppliers.isEmpty) {
@@ -665,7 +552,7 @@ class _CreditDuesPageState extends State<CreditDuesPage> {
         _KpiTile(
           title: 'Settlements',
           value: '${data.settlements.length}',
-          subtitle: '${data.allocations.length} ledger allocations',
+          subtitle: '${data.allocationCount} ledger allocations',
           icon: Icons.check_circle_outline,
           tint: Colors.teal,
           onTap: () => setState(() => _selectedId = 'settlements'),
@@ -821,57 +708,60 @@ class _CreditDuesPageState extends State<CreditDuesPage> {
             style: Theme.of(context).textTheme.titleSmall,
           ),
           const SizedBox(height: 6),
-          for (final pt in data.parties.take(12))
-            Builder(
-              builder: (_) {
-                final uid = '${pt['party_uid']}';
-                final lim = data.creditLimitsByParty[uid];
-                final status = data.customerCreditStatus(uid);
-                final bal = data.receivables
-                    .where((r) => '${r['party_uid']}' == uid)
-                    .fold<int>(
-                      0,
-                      (n, r) =>
-                          n + ModuleFoundation.number(r['outstanding_paise']),
-                    );
-                return Card(
-                  margin: const EdgeInsets.only(bottom: 6),
-                  child: ListTile(
-                    dense: true,
-                    title: Text('${pt['party_name']}'),
-                    subtitle: Text(
-                      'Due: ${ModuleFoundation.rupees(bal)}'
-                      '${p.can(CreditDuesFunctionKeys.customerCreditLimit) && lim != null ? ' · Limit: ${ModuleFoundation.rupees(lim)}' : ''}',
-                    ),
-                    trailing: Wrap(
-                      spacing: 6,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        if (p.can(CreditDuesFunctionKeys.customerCreditStatus))
-                          _StatusChip(
-                            label: status,
-                            color: status == 'GOOD'
-                                ? Colors.green
-                                : status == 'NEAR_LIMIT'
-                                ? Colors.orange
-                                : Colors.red,
-                          ),
-                        if (p.can(CreditDuesFunctionKeys.customerStatement))
-                          IconButton(
-                            tooltip: 'Customer Statement',
-                            onPressed: () => _openStatementSheet(
-                              data,
-                              partyUid: uid,
-                              side: 'RECEIVABLE',
-                            ),
-                            icon: const Icon(Icons.article_outlined, size: 20),
-                          ),
-                      ],
-                    ),
+          _AccountDirectory(
+            key: const ValueKey('customer-accounts'),
+            accounts: data.parties,
+            builder: (pt) {
+              final uid = '${pt['party_uid']}';
+              final lim = data.creditLimitsByParty[uid];
+              final status = data.customerCreditStatus(uid);
+              final bal = data.receivables
+                  .where((r) => '${r['party_uid']}' == uid)
+                  .fold<int>(
+                    0,
+                    (n, r) =>
+                        n + ModuleFoundation.number(r['outstanding_paise']),
+                  );
+              return Card(
+                margin: const EdgeInsets.only(bottom: 6),
+                child: ListTile(
+                  dense: true,
+                  title: Text(
+                    [
+                      '${pt['party_name']}',
+                      if (pt['phone'] != null) '${pt['phone']}',
+                    ].join(' · '),
                   ),
-                );
-              },
-            ),
+                  subtitle: Text(
+                    'Due: ${ModuleFoundation.rupees(bal)}'
+                    '${p.can(CreditDuesFunctionKeys.customerCreditLimit) && lim != null ? ' · Limit: ${ModuleFoundation.rupees(lim)}' : ''}',
+                  ),
+                  trailing: Wrap(
+                    spacing: 6,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      if (p.can(CreditDuesFunctionKeys.customerCreditStatus))
+                        _StatusChip(
+                          label: status,
+                          color: status == 'GOOD'
+                              ? Colors.green
+                              : status == 'NEAR_LIMIT'
+                              ? Colors.orange
+                              : Colors.red,
+                        ),
+                      if (p.can(CreditDuesFunctionKeys.customerStatement))
+                        IconButton(
+                          tooltip: 'Customer Statement',
+                          onPressed: () =>
+                              _openStatement(uid, StatementParty.customer),
+                          icon: const Icon(Icons.article_outlined, size: 20),
+                        ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
         ],
         if (p.can(CreditDuesFunctionKeys.creditLimitChangeRequest) &&
             data.limitChangeRequests.isNotEmpty) ...[
@@ -1020,42 +910,45 @@ class _CreditDuesPageState extends State<CreditDuesPage> {
             style: Theme.of(context).textTheme.titleSmall,
           ),
           const SizedBox(height: 6),
-          for (final s in data.suppliers.take(12))
-            Builder(
-              builder: (_) {
-                final uid = '${s['party_uid']}';
-                final lim = data.creditLimitsByParty[uid];
-                final bal = data.payables
-                    .where((x) => '${x['party_uid']}' == uid)
-                    .fold<int>(
-                      0,
-                      (n, x) =>
-                          n + ModuleFoundation.number(x['outstanding_paise']),
-                    );
-                return Card(
-                  margin: const EdgeInsets.only(bottom: 6),
-                  child: ListTile(
-                    dense: true,
-                    title: Text('${s['party_name']}'),
-                    subtitle: Text(
-                      'Payable: ${ModuleFoundation.rupees(bal)}'
-                      '${p.can(CreditDuesFunctionKeys.supplierCreditLimit) && lim != null ? ' · Limit: ${ModuleFoundation.rupees(lim)}' : ''}',
-                    ),
-                    trailing: p.can(CreditDuesFunctionKeys.supplierStatement)
-                        ? IconButton(
-                            tooltip: 'Supplier Statement',
-                            onPressed: () => _openStatementSheet(
-                              data,
-                              partyUid: uid,
-                              side: 'PAYABLE',
-                            ),
-                            icon: const Icon(Icons.article_outlined, size: 20),
-                          )
-                        : null,
+          _AccountDirectory(
+            key: const ValueKey('supplier-accounts'),
+            accounts: data.suppliers,
+            builder: (s) {
+              final uid = '${s['party_uid']}';
+              final lim = data.creditLimitsByParty[uid];
+              final bal = data.payables
+                  .where((x) => '${x['party_uid']}' == uid)
+                  .fold<int>(
+                    0,
+                    (n, x) =>
+                        n + ModuleFoundation.number(x['outstanding_paise']),
+                  );
+              return Card(
+                margin: const EdgeInsets.only(bottom: 6),
+                child: ListTile(
+                  dense: true,
+                  title: Text(
+                    [
+                      '${s['party_name']}',
+                      if (s['phone'] != null) '${s['phone']}',
+                    ].join(' · '),
                   ),
-                );
-              },
-            ),
+                  subtitle: Text(
+                    'Payable: ${ModuleFoundation.rupees(bal)}'
+                    '${p.can(CreditDuesFunctionKeys.supplierCreditLimit) && lim != null ? ' · Limit: ${ModuleFoundation.rupees(lim)}' : ''}',
+                  ),
+                  trailing: p.can(CreditDuesFunctionKeys.supplierStatement)
+                      ? IconButton(
+                          tooltip: 'Supplier Statement',
+                          onPressed: () =>
+                              _openStatement(uid, StatementParty.supplier),
+                          icon: const Icon(Icons.article_outlined, size: 20),
+                        )
+                      : null,
+                ),
+              );
+            },
+          ),
         ],
         if (p.can(CreditDuesFunctionKeys.paymentClaimStatus)) ...[
           const SizedBox(height: 12),
@@ -1803,14 +1696,14 @@ class _CreditDuesPageState extends State<CreditDuesPage> {
             ),
         const SizedBox(height: 12),
         Text(
-          'Ledger Allocations (${data.allocations.length})',
+          'Ledger Allocations (${data.allocationCount})',
           style: Theme.of(context).textTheme.titleSmall,
         ),
         const SizedBox(height: 6),
         if (data.allocations.isEmpty)
           const Card(child: ListTile(title: Text('No allocations posted yet.')))
         else
-          for (final a in data.allocations.take(25))
+          for (final a in data.allocations)
             Card(
               margin: const EdgeInsets.only(bottom: 6),
               child: ListTile(
@@ -3631,4 +3524,82 @@ class _NoteActionDialogState extends State<_NoteActionDialog> {
       ),
     ],
   );
+}
+
+
+class _AccountDirectory extends StatefulWidget {
+  const _AccountDirectory({
+    super.key,
+    required this.accounts,
+    required this.builder,
+  });
+  final List<Map<String, Object?>> accounts;
+  final Widget Function(Map<String, Object?>) builder;
+
+  @override
+  State<_AccountDirectory> createState() => _AccountDirectoryState();
+}
+
+class _AccountDirectoryState extends State<_AccountDirectory> {
+  static const _pageSize = 20;
+  String _query = '';
+  int _page = 0;
+
+  @override
+  Widget build(BuildContext context) {
+    final matches = _query.isEmpty
+        ? widget.accounts
+        : widget.accounts
+              .where(
+                (row) => "${row['party_name']} ${row['phone'] ?? ''}"
+                    .toLowerCase()
+                    .contains(_query),
+              )
+              .toList();
+    final pages = (matches.length / _pageSize).ceil();
+    final index = _page < pages ? _page : 0;
+    return Column(
+      children: [
+        TextField(
+          decoration: const InputDecoration(
+            prefixIcon: Icon(Icons.search),
+            hintText: 'Search name or phone',
+          ),
+          onChanged: (value) => setState(() {
+            _query = value.trim().toLowerCase();
+            _page = 0;
+          }),
+        ),
+        if (pages == 0) const Text('No matching accounts'),
+        if (pages > 1)
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              IconButton(
+                tooltip: 'Previous accounts',
+                icon: const Icon(Icons.chevron_left),
+                onPressed: index == 0
+                    ? null
+                    : () => setState(() => _page = index - 1),
+              ),
+              Flexible(
+                child: Text(
+                  '${index + 1} / $pages  ·  ${matches.length} accounts',
+                  textAlign: TextAlign.center,
+                ),
+              ),
+              IconButton(
+                tooltip: 'Next accounts',
+                icon: const Icon(Icons.chevron_right),
+                onPressed: index + 1 >= pages
+                    ? null
+                    : () => setState(() => _page = index + 1),
+              ),
+            ],
+          ),
+        for (final account in matches.skip(index * _pageSize).take(_pageSize))
+          widget.builder(account),
+      ],
+    );
+  }
 }

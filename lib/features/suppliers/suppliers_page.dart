@@ -10,6 +10,9 @@ import '../../core/common/image_process/image_process_engine.dart';
 import '../../core/common/module_foundation/module_foundation.dart';
 import '../../core/database/app_database.dart';
 import '../../ui_kit/ui_kit.dart';
+import '../credit_dues/credit_dues_service.dart';
+import '../credit_dues/party_statement_page.dart';
+import '../credit_dues/party_statement_service.dart';
 import 'suppliers_service.dart';
 
 class SuppliersPage extends StatefulWidget {
@@ -499,6 +502,18 @@ class _SuppliersPageState extends State<SuppliersPage> {
                     ),
                 ],
               ),
+              if (data.statementAvailable)
+                OutlinedButton.icon(
+                  icon: const Icon(Icons.article_outlined),
+                  label: const Text('Account Statement'),
+                  onPressed: () {
+                    Navigator.pop(ctx);
+                    PartyStatementPage.open(context, PartyStatementService(
+                      CreditDuesService(widget.database, controller: widget.controller),
+                      StatementParty.supplier, uid,
+                    ));
+                  },
+                ),
               const Divider(height: 20),
               _detailRow('GSTIN', '${s['tax_number'] ?? '-'}'),
               if (billing.businessName case final business?)
