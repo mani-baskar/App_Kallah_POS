@@ -164,13 +164,25 @@ class _PartyStatementPageState extends State<PartyStatementPage> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(data.name, style: theme.textTheme.titleLarge),
                       Text(
-                        [
-                          data.branch,
-                          if (data.phone.isNotEmpty) data.phone,
-                        ].join('  •  '),
+                        data.company,
+                        style: theme.textTheme.headlineSmall?.copyWith(
+                          fontWeight: FontWeight.w800,
+                          color: theme.colorScheme.primary,
+                        ),
                       ),
+                      if (data.showBranch)
+                        Text(
+                          'Branch · ${data.branch}',
+                          style: theme.textTheme.bodyMedium,
+                        ),
+                      const Divider(height: 24),
+                      Text(
+                        data.party.title.toUpperCase(),
+                        style: theme.textTheme.labelSmall,
+                      ),
+                      Text(data.name, style: theme.textTheme.titleMedium),
+                      if (data.phone.isNotEmpty) Text(data.phone),
                       const SizedBox(height: 8),
                       Wrap(
                         spacing: 8,
@@ -200,26 +212,40 @@ class _PartyStatementPageState extends State<PartyStatementPage> {
                           padding: const EdgeInsets.all(14),
                           child: Column(
                             children: [
-                              for (final item in [
-                                ('Opening', data.opening),
-                                ('Closing · ${data.dueLabel}', data.closing),
-                              ])
-                                Row(
-                                  children: [
-                                    Expanded(child: Text(item.$1)),
-                                    Text(
-                                      '₹${statementAmount(item.$2)}',
-                                      style: theme.textTheme.titleMedium,
-                                    ),
-                                  ],
-                                ),
-                              if (data.closing < 0)
-                                const Align(
-                                  alignment: Alignment.centerLeft,
-                                  child: Text(
-                                    'Negative balance indicates credit.',
+                              for (final item in data.summary) ...[
+                                if (item.$1 == data.dueLabel)
+                                  const Divider(height: 18),
+                                Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: 3,
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      Expanded(
+                                        child: Text(
+                                          item.$1,
+                                          style: item.$1 == data.dueLabel
+                                              ? theme.textTheme.titleSmall
+                                              : null,
+                                        ),
+                                      ),
+                                      Flexible(
+                                        child: Text(
+                                          '₹${statementAmount(item.$2)}',
+                                          textAlign: TextAlign.end,
+                                          style: theme.textTheme.titleMedium
+                                              ?.copyWith(
+                                                fontWeight:
+                                                    item.$1 == data.dueLabel
+                                                    ? FontWeight.w800
+                                                    : FontWeight.w500,
+                                              ),
+                                        ),
+                                      ),
+                                    ],
                                   ),
                                 ),
+                              ],
                             ],
                           ),
                         ),

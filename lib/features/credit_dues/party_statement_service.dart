@@ -25,8 +25,10 @@ class StatementEntry {
     this.description,
     this.delta,
     this.balance,
-    this.creditDetails,
-  );
+    this.creditDetails, {
+    this.isInvoice = false,
+  });
+  final bool isInvoice;
   final String? creditDetails;
   final DateTime when;
   final String description;
@@ -40,6 +42,7 @@ class PartyStatement {
     required this.party,
     required this.name,
     required this.phone,
+    required this.company,
     required this.branch,
     required this.branchId,
     required this.tenant,
@@ -50,7 +53,7 @@ class PartyStatement {
     this.opening = 0,
   });
   final StatementParty party;
-  final String name, phone, branch, tenant;
+  final String name, phone, company, branch, tenant;
   final int branchId;
   final int? actor;
   final List<StatementEntry> entries;
@@ -61,7 +64,23 @@ class PartyStatement {
       ? 'All time'
       : '${statementDate(start!)} - ${statementDate(end!)}';
   String get title => '${party.title} Statement';
-  String get dueLabel => party.isCustomer ? 'Receivable' : 'Payable';
+  bool get showBranch =>
+      branch.isNotEmpty && company.toLowerCase() != branch.toLowerCase();
+  String get totalLabel => party.isCustomer ? 'Total Sales' : 'Total Purchases';
+  // Gross posted invoices in the selected period. Refunds increase the
+  // balance too, but are not new sales or purchases.
+  late final int invoiceTotal = entries
+      .where((row) => row.isInvoice)
+      .fold<int>(0, (total, row) => total + row.delta);
+  String get dueLabel =>
+      party.isCustomer ? 'Amount Receivable' : 'Amount Payable';
+  int get due => closing > 0 ? closing : 0;
+  List<(String, int)> get summary => [
+    ('Opening Balance', opening),
+    (totalLabel, invoiceTotal),
+    if (closing < 0) ('Credit Balance', -closing),
+    (dueLabel, due),
+  ];
 
   PartyStatement between(DateTime from, DateTime through) {
     final first = DateTime(from.year, from.month, from.day);
@@ -81,6 +100,7 @@ class PartyStatement {
       party: party,
       name: name,
       phone: phone,
+      company: company,
       branch: branch,
       branchId: branchId,
       tenant: tenant,
@@ -148,21 +168,24 @@ class PartyStatementService {
         }
       });
 
-  Future<PartyStatement> load() => credit.database.transaction((txn) async {
-    final (:policy, :person) = await _scope(txn);
-    final customer = party.isCustomer;
-    final doc = customer ? 'sale' : 'purchase';
-    final owner = customer ? 'customer_id' : 'supplier_id';
-    final posted = customer ? 'posted_at_ms' : 'received_at_ms';
-    final side = customer ? 'RECEIVABLE' : 'PAYABLE';
-    final incoming = customer ? 'IN' : 'OUT';
-    final label = customer ? 'Sale' : 'Purchase';
-    // Only fixed identifiers vary between the two ledgers. Bind all user data.
-    // Posted documents and confirmed money movements are authoritative.
-    // A credit obligation mirrors its invoice, and allocations can split a
-    // single payment across many invoices. Neither is another cash movement.
-    final rows = await txn.rawQuery(
-      """
+  Future<PartyStatement> load() async {
+    final scopeTenant = credit.database.tenantUid;
+    final business = (await credit.database.readSystemBusinessName())?.trim();
+    return credit.database.transaction((txn) async {
+      final (:policy, :person) = await _scope(txn);
+      final customer = party.isCustomer;
+      final doc = customer ? 'sale' : 'purchase';
+      final owner = customer ? 'customer_id' : 'supplier_id';
+      final posted = customer ? 'posted_at_ms' : 'received_at_ms';
+      final side = customer ? 'RECEIVABLE' : 'PAYABLE';
+      final incoming = customer ? 'IN' : 'OUT';
+      final label = customer ? 'Sale' : 'Purchase';
+      // Only fixed identifiers vary between the two ledgers. Bind all user data.
+      // Posted documents and confirmed money movements are authoritative.
+      // A credit obligation mirrors its invoice, and allocations can split a
+      // single payment across many invoices. Neither is another cash movement.
+      final rows = await txn.rawQuery(
+        """
     WITH docs AS (
       SELECT ${doc}_id AS id, ${doc}_uid AS uid, ${doc}_no AS num,
              COALESCE($posted,created_at_ms) AS stamp, total_paise AS amount
@@ -183,19 +206,19 @@ class PartyStatementService {
           NOT EXISTS (SELECT 1 FROM pos_${doc}s x WHERE x.${doc}_uid=o.source_uid))
     ), movements AS (
       SELECT d.stamp,0 AS priority,d.uid,'$label' AS kind,d.num,d.amount AS delta,
-             NULL AS note,o.state,o.due_ms FROM docs d
+             NULL AS note,o.state,o.due_ms,1 AS is_invoice FROM docs d
         LEFT JOIN obligations o ON o.source_uid=d.uid AND o.num IS NOT NULL
       UNION ALL
-      SELECT issue_ms,0,record_uid,source_kind,source_uid,principal_paise,NULL,state,due_ms
+      SELECT issue_ms,0,record_uid,source_kind,source_uid,principal_paise,NULL,state,due_ms,0
         FROM obligations WHERE num IS NULL
       UNION ALL
-      SELECT stamp,1,uid,'Return',num,-amount,original,NULL,NULL FROM returns
+      SELECT stamp,1,uid,'Return',num,-amount,original,NULL,NULL,0 FROM returns
       UNION ALL
       SELECT p.occurred_at_ms,2,p.payment_uid,p.method || ' ' ||
              CASE WHEN p.direction='IN' THEN 'received' ELSE 'paid' END,
              COALESCE(d.num,r.num),
              CASE WHEN p.direction='$incoming' THEN -p.amount_paise ELSE p.amount_paise END,
-             CASE WHEN r.id IS NOT NULL THEN 'Refund' END,NULL,NULL
+             CASE WHEN r.id IS NOT NULL THEN 'Refund' END,NULL,NULL,0
         FROM fin_payments p
         LEFT JOIN docs d ON p.${doc}_id=d.id
         LEFT JOIN returns r ON p.return_id=r.id
@@ -207,7 +230,7 @@ class PartyStatementService {
              CASE WHEN a.evidence_kind='SETTLEMENT' THEN COALESCE(s.method || ' ','') || 'Settlement'
                   ELSE REPLACE(a.evidence_kind,'_',' ') END,
              o.num,
-             CASE WHEN a.direction='APPLY' THEN -a.amount_paise ELSE a.amount_paise END,NULL,NULL,NULL
+             CASE WHEN a.direction='APPLY' THEN -a.amount_paise ELSE a.amount_paise END,NULL,NULL,NULL,0
         FROM obligations o JOIN crd_allocations a
           ON a.branch_id=o.branch_id AND a.obligation_uid=o.record_uid
         LEFT JOIN fin_standalone_settlements s ON a.evidence_kind='SETTLEMENT'
@@ -220,54 +243,62 @@ class PartyStatementService {
             AND EXISTS (SELECT 1 FROM returns r WHERE a.evidence_uid IN
               (r.uid,r.num,r.uid||':'||a.record_uid,r.num||':'||a.record_uid)))
       UNION ALL
-      SELECT occurred_at_ms,4,record_uid,'Claim '||state,document_no,0,charge_paise,NULL,NULL
+      SELECT occurred_at_ms,4,record_uid,'Claim '||state,document_no,0,charge_paise,NULL,NULL,0
         FROM ops_document_steps WHERE ?4='PAYABLE' AND branch_id=?1 AND party_uid=?3
           AND step_kind='CRD_SUPPLIER_CLAIM' AND deleted_at_ms IS NULL
     )
     SELECT * FROM movements ORDER BY stamp,priority,uid
     """,
-      [policy.branchId, person['party_id'], uid, side],
-    );
-    final entries = <StatementEntry>[];
-    var balance = 0;
-    for (final row in rows) {
-      final delta = ModuleFoundation.number(row['delta']);
-      balance += delta;
-      final ref = ModuleFoundation.displayReference(row['num']);
-      final note = row['note'];
-      final description = [
-        row['kind'],
-        if (ref.isNotEmpty) ref,
-        if (note is int)
-          '(INR ${statementAmount(note)}, memo only)'
-        else if (note != null)
-          ModuleFoundation.displayReference(note),
-      ].join(' ');
-      entries.add(
-        StatementEntry(
-          DateTime.fromMillisecondsSinceEpoch(row['stamp'] as int),
-          description,
-          delta,
-          balance,
-          row['state'] == null
-              ? null
-              : [
-                  row['state'],
-                  if (row['due_ms'] case final int due when due > 0)
-                    'Due ${statementDate(DateTime.fromMillisecondsSinceEpoch(due))}',
-                ].join(' / '),
-        ),
+        [policy.branchId, person['party_id'], uid, side],
       );
-    }
-    return PartyStatement(
-      party: party,
-      name: person['party_name'] as String,
-      phone: person['phone'] as String? ?? '',
-      branch: policy.branchName,
-      branchId: policy.branchId,
-      tenant: policy.tenantUid,
-      actor: policy.actorUserId,
-      entries: entries,
-    );
-  });
+      final entries = <StatementEntry>[];
+      var balance = 0;
+      for (final row in rows) {
+        final delta = ModuleFoundation.number(row['delta']);
+        balance += delta;
+        final ref = ModuleFoundation.displayReference(row['num']);
+        final note = row['note'];
+        final description = [
+          row['kind'],
+          if (ref.isNotEmpty) ref,
+          if (note is int)
+            '(INR ${statementAmount(note)}, memo only)'
+          else if (note != null)
+            ModuleFoundation.displayReference(note),
+        ].join(' ');
+        entries.add(
+          StatementEntry(
+            DateTime.fromMillisecondsSinceEpoch(row['stamp'] as int),
+            description,
+            delta,
+            balance,
+            row['state'] == null
+                ? null
+                : [
+                    row['state'],
+                    if (row['due_ms'] case final int due when due > 0)
+                      'Due ${statementDate(DateTime.fromMillisecondsSinceEpoch(due))}',
+                  ].join(' / '),
+            isInvoice: row['is_invoice'] == 1,
+          ),
+        );
+      }
+      return PartyStatement(
+        party: party,
+        name: person['party_name'] as String,
+        phone: person['phone'] as String? ?? '',
+        company:
+            scopeTenant == policy.tenantUid &&
+                business != null &&
+                business.isNotEmpty
+            ? business
+            : policy.branchName,
+        branch: policy.branchName,
+        branchId: policy.branchId,
+        tenant: policy.tenantUid,
+        actor: policy.actorUserId,
+        entries: entries,
+      );
+    });
+  }
 }

@@ -40,6 +40,7 @@ _seedCreditFixture({List<String>? disabledKeys, int actorUserId = 1}) async {
     hostedBranchUid: 'B1',
     hostedBranchCode: 'B01',
     hostedBranchName: 'Lingam Nagar',
+    hostedTenantName: 'Kaveri Foods',
     hostedBusinessType: 'bakery',
   );
   await db.applySystemRoster(
@@ -201,8 +202,15 @@ void main() {
       expect(data.entries, hasLength(451));
       expect(data.entries.first.description, contains('ref-0'));
       expect(data.closing, 257500);
+      expect(data.company, 'Kaveri Foods');
+      expect(data.branch, 'Lingam Nagar');
+      expect(data.invoiceTotal, 100000);
+      expect(data.due, 257500);
       expect((await crd.load()).allocationCount, 225);
       final range = data.between(DateTime(2024, 1, 16), DateTime(2024, 1, 17));
+      expect(range.company, data.company);
+      expect(range.invoiceTotal, 0);
+      expect(range.due, 2100);
       expect(range.opening, 700);
       expect(range.entries.map((e) => e.balance), [1700, 1400, 2400, 2100]);
       expect(range.closing, 2100);
@@ -270,6 +278,8 @@ void main() {
       );
       final data = await service.load();
       expect(data.entries.map((e) => e.delta), [100000, -3000, 1000]);
+      expect(data.invoiceTotal, 100000);
+      expect(data.due, 98000);
       expect(data.closing, 98000);
       await service.authorize(data);
       await fx.raw.update('pos_sales', {'status': 'VOID'});
@@ -346,6 +356,10 @@ void main() {
     await tester.ensureVisible(icon);
     await tester.tap(icon);
     await tester.pumpAndSettle();
+    expect(find.text('Kaveri Foods'), findsOneWidget);
+    expect(find.textContaining('Lingam Nagar'), findsOneWidget);
+    expect(find.text('Total Sales'), findsOneWidget);
+    expect(find.text('Amount Receivable'), findsOneWidget);
     expect(find.text('Anitha Events'), findsOneWidget);
     expect(find.text('Save PDF'), findsOneWidget);
     expect(find.textContaining('INV-CRD-101'), findsOneWidget);
@@ -400,6 +414,8 @@ void main() {
       supplier.entries.map((e) => e.delta),
       unorderedEquals([80000, -5000, -15000, 5000]),
     );
+    expect(supplier.invoiceTotal, 80000);
+    expect(supplier.due, 65000);
     expect(supplier.closing, 65000);
     expect(
       (await PartyStatementService(
@@ -471,6 +487,8 @@ void main() {
     await tester.ensureVisible(icon);
     await tester.tap(icon);
     await tester.pumpAndSettle();
+    expect(find.text('Total Purchases'), findsOneWidget);
+    expect(find.text('Amount Payable'), findsOneWidget);
     expect(find.text('Sri Murugan Flour Mill'), findsOneWidget);
     expect(find.textContaining('PINV-201'), findsOneWidget);
     expect(tester.takeException(), isNull);
@@ -709,6 +727,8 @@ void main() {
     expect(customer.entries.map((e) => e.delta), unorderedEquals(
       [100000, -20000, -20000, -10000, -40000, -10000],
     ));
+    expect(customer.invoiceTotal, 100000);
+    expect(customer.due, 0);
     expect(customer.closing, 0);
     expect(customer.entries.first.creditDetails, contains('Due'));
     final supplier = await PartyStatementService(

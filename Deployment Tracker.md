@@ -119,3 +119,5 @@ Dev_v02@3616dca64bd8318b9153baba3e5b6d690f8c40f1 -> Dev_v02 base 3616dca64bd8318
 
 
 STATEMENT-DEV-B30 | 2026-12-26 | Dev_v02 base b3a64ea | 1.5.4+30 | Owner requested DEV and TST builds. Same ten statement source and test files across channels, with separate versions and identities. No API or schema changes. Local candidates only. Device/offline acceptance and R2 publication pending.
+
+STMT-INVOICE-DEV-B31 | 2026-12-26 | Dev_v02 base 7ec854d | 1.5.5+31 | Company and branch headers plus period invoice totals and outstanding balances for customer and supplier statements on screen, PDF, print and Excel. Statement-only change. API, sync and schema unchanged. R2 and device acceptance pending.
