@@ -178,3 +178,6 @@ POS 165 and API 111 local tests PASS. Owner approved source promotion with DEV l
 - Previous R2 release 1.5.4+30 only. Final live FL-01..40, stock purchase/sale/refund, offline and another branch remain unverified on this pair.
 
 PRINT-Tst-B36 | Sales + printer 75/75 PASS including slow Cash, UPI capture, failed print queue recovery. R2 hashes PASS. Owner confirmed DEV behaviour. No physical print test on this build.
+
+
+STATEMENT-TST-B37 | 1.6.1+37 | 17/17 customer, supplier and credit tests on the TST candidate. Offline incremental Flutter AOT with existing channel native components. Android arm64 and x86_64 signature, upgrade certificate, manifest and alignment verified. Windows runner identity and Inno packaging verified. No physical WhatsApp or install test. A/B/W and live sync pending. R2 not published. HOLD. android SHA-256 1d3a2bf0e55244c8e31f2081b31f2268681e099bbf85df6cbfa7b4921d2a23b4, windows SHA-256 87c7881bfdeba6413cfb518854bd56b7d9c113f5156beb7f1723e179c243ff9f
