@@ -22,9 +22,12 @@ abstract final class PartyStatementExport {
     void line(List<String> cells) =>
         sheet.appendRow(cells.map(xls.TextCellValue.new).toList());
     xls.DoubleCellValue money(int paise) => xls.DoubleCellValue(paise / 100);
-    line([data.title, data.branch]);
+    line([data.company, if (data.showBranch) data.branch]);
+    line([data.title, 'INR']);
     line([data.name, data.period]);
-    line([data.dueLabel, 'INR']);
+    for (final (label, amount) in data.summary) {
+      sheet.appendRow([xls.TextCellValue(label), money(amount)]);
+    }
     line(headers);
     sheet.appendRow([
       null,
@@ -50,7 +53,14 @@ abstract final class PartyStatementExport {
       money(data.closing),
     ]);
     for (var i = 0; i < 5; i++) {
-      sheet.setColumnWidth(i, i == 1 ? 48 : 18);
+      sheet.setColumnWidth(
+        i,
+        i == 1
+            ? 48
+            : i == 0
+            ? 32
+            : 18,
+      );
     }
     return Uint8List.fromList(book.encode()!);
   }
@@ -73,7 +83,7 @@ abstract final class PartyStatementExport {
     final width = format.availableWidth;
     final small = mm != null;
     final font = small ? 8.0 : 10.0;
-    final doc = pw.Document(title: data.title, author: data.branch);
+    final doc = pw.Document(title: data.title, author: data.company);
     Future<pw.Widget> local(
       String text, {
       bool bold = false,
@@ -84,8 +94,187 @@ abstract final class PartyStatementExport {
       maxWidth: maxWidth ?? width,
       bold: bold,
     );
-    final branch = await local(data.branch, bold: true);
-    final name = await local(data.name, bold: true);
+    final ink = small ? PdfColors.black : PdfColor.fromHex('#142D42');
+    final accent = small ? PdfColors.black : PdfColor.fromHex('#076B61');
+    final muted = small ? PdfColors.black : PdfColor.fromHex('#52697A');
+    final company = await PrintEngine.localText(
+      data.company,
+      size: small ? 12 : 21,
+      bold: true,
+      color: ink,
+      maxWidth: small ? width : width * .62,
+    );
+    final branch = data.showBranch
+        ? await PrintEngine.localText(
+            'Branch  /  ${data.branch}',
+            size: small ? 8 : 11,
+            color: accent,
+            bold: true,
+            maxWidth: small ? width : width * .62,
+          )
+        : null;
+    final name = await PrintEngine.localText(
+      data.name,
+      size: small ? 9 : 13,
+      bold: true,
+      color: ink,
+      maxWidth: small ? width : width * .55,
+    );
+    pw.TextStyle fontStyle(double size, PdfColor color, {bool bold = false}) =>
+        pw.TextStyle(
+          fontSize: size,
+          color: color,
+          fontWeight: bold ? pw.FontWeight.bold : pw.FontWeight.normal,
+        );
+    final today = statementDate(DateTime.now());
+    final summary = data.summary;
+    final top = pw.Column(
+      crossAxisAlignment: pw.CrossAxisAlignment.start,
+      children: [
+        company,
+        if (branch != null) ...[pw.SizedBox(height: 3), branch],
+      ],
+    );
+    final compact = pw.Column(
+      crossAxisAlignment: pw.CrossAxisAlignment.start,
+      children: [
+        top,
+        pw.Divider(),
+        pw.Text(data.title, style: fontStyle(10, ink, bold: true)),
+        name,
+        pw.Text(data.period, style: fontStyle(8, ink)),
+        pw.SizedBox(height: 5),
+        for (final (label, amount) in summary)
+          pw.Padding(
+            padding: const pw.EdgeInsets.symmetric(vertical: 1),
+            child: pw.Row(
+              children: [
+                pw.Expanded(
+                  child: pw.Text(
+                    label,
+                    style: fontStyle(7, ink, bold: label == data.dueLabel),
+                  ),
+                ),
+                pw.Flexible(
+                  child: pw.Text(
+                    statementAmount(amount),
+                    style: fontStyle(8, ink, bold: true),
+                    textAlign: pw.TextAlign.right,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        pw.SizedBox(height: 6),
+      ],
+    );
+    pw.Widget letterhead(bool first) => pw.Column(
+      crossAxisAlignment: pw.CrossAxisAlignment.stretch,
+      children: [
+        pw.Container(height: 3, color: accent),
+        pw.SizedBox(height: 14),
+        pw.Row(
+          crossAxisAlignment: pw.CrossAxisAlignment.start,
+          children: [
+            pw.Expanded(flex: 64, child: top),
+            pw.Expanded(
+              flex: 36,
+              child: pw.Column(
+                crossAxisAlignment: pw.CrossAxisAlignment.end,
+                children: [
+                  pw.Text(
+                    'ACCOUNT STATEMENT',
+                    style: fontStyle(13, ink, bold: true),
+                  ),
+                  pw.SizedBox(height: 4),
+                  pw.Text('Issued  $today', style: fontStyle(9, muted)),
+                ],
+              ),
+            ),
+          ],
+        ),
+        pw.SizedBox(height: 14),
+        pw.Divider(height: 1, color: PdfColors.blueGrey100),
+        pw.SizedBox(height: 12),
+        pw.Row(
+          crossAxisAlignment: pw.CrossAxisAlignment.start,
+          children: [
+            pw.Expanded(
+              flex: 56,
+              child: pw.Column(
+                crossAxisAlignment: pw.CrossAxisAlignment.start,
+                children: [
+                  pw.Text(
+                    data.party.title.toUpperCase(),
+                    style: fontStyle(8, muted, bold: true),
+                  ),
+                  pw.SizedBox(height: 4),
+                  name,
+                ],
+              ),
+            ),
+            pw.Expanded(
+              flex: 44,
+              child: pw.Column(
+                crossAxisAlignment: pw.CrossAxisAlignment.end,
+                children: [
+                  pw.Text(
+                    'STATEMENT PERIOD',
+                    style: fontStyle(8, muted, bold: true),
+                  ),
+                  pw.SizedBox(height: 4),
+                  pw.Text(data.period, style: fontStyle(11, ink, bold: true)),
+                ],
+              ),
+            ),
+          ],
+        ),
+        if (first) ...[
+          pw.SizedBox(height: 16),
+          pw.Row(
+            children: [
+              for (final (label, amount) in summary)
+                pw.Expanded(
+                  child: pw.Container(
+                    height: 58,
+                    padding: const pw.EdgeInsets.all(10),
+                    color: label == data.dueLabel
+                        ? accent
+                        : PdfColors.blueGrey50,
+                    child: pw.Column(
+                      crossAxisAlignment: pw.CrossAxisAlignment.start,
+                      children: [
+                        pw.Text(
+                          label,
+                          style: fontStyle(
+                            9,
+                            label == data.dueLabel ? PdfColors.white : muted,
+                            bold: true,
+                          ),
+                        ),
+                        pw.SizedBox(height: 6),
+                        pw.FittedBox(
+                          fit: pw.BoxFit.scaleDown,
+                          child: pw.Text(
+                            'INR ${statementAmount(amount)}',
+                            style: fontStyle(
+                              14,
+                              label == data.dueLabel ? PdfColors.white : ink,
+                              bold: true,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ],
+        pw.SizedBox(height: 14),
+      ],
+    );
+
     final table = <pw.TableRow>[];
     Future<void> add(
       List<String> cells, {
@@ -97,7 +286,9 @@ abstract final class PartyStatementExport {
         pw.TableRow(
           repeat: header,
           decoration: pw.BoxDecoration(
-            color: emphasized
+            color: header && !small
+                ? ink
+                : emphasized
                 ? PdfColors.blueGrey100
                 : table.length.isEven
                 ? PdfColors.grey100
@@ -106,21 +297,29 @@ abstract final class PartyStatementExport {
           children: [
             for (var i = 0; i < cells.length; i++)
               pw.Padding(
-                padding: pw.EdgeInsets.all(small ? 2 : 4),
+                padding: pw.EdgeInsets.symmetric(
+                  horizontal: small ? 2 : 5,
+                  vertical: small ? 2 : 7,
+                ),
                 child: pw.Align(
                   alignment: i < (small ? 1 : 2)
                       ? pw.Alignment.centerLeft
                       : pw.Alignment.centerRight,
-                  child: await local(
-                    cells[i],
-                    bold: emphasized,
-                    maxWidth:
-                        width *
-                            (small
-                                ? (i == 0 ? .60 : .40)
-                                : (i == 1 ? .37 : .15)) -
-                        8,
-                  ),
+                  child: header && !small
+                      ? pw.Text(
+                          cells[i],
+                          style: fontStyle(9, PdfColors.white, bold: true),
+                        )
+                      : await local(
+                          cells[i],
+                          bold: emphasized,
+                          maxWidth:
+                              width *
+                                  (small
+                                      ? (i == 0 ? .60 : .40)
+                                      : (i == 1 ? .37 : .15)) -
+                              8,
+                        ),
                 ),
               ),
           ],
@@ -160,33 +359,26 @@ abstract final class PartyStatementExport {
       pw.MultiPage(
         pageFormat: format,
         maxPages: table.length + 2,
-        header: (_) => pw.Column(
-          crossAxisAlignment: pw.CrossAxisAlignment.start,
+        header: (ctx) => small ? compact : letterhead(ctx.pageNumber == 1),
+        footer: (ctx) => pw.Column(
           children: [
-            branch,
-            pw.SizedBox(height: 3),
-            pw.Text(
-              data.title,
-              style: pw.TextStyle(
-                fontSize: small ? 11 : 16,
-                fontWeight: pw.FontWeight.bold,
-              ),
+            pw.Divider(color: PdfColors.blueGrey200),
+            pw.Row(
+              mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+              children: [
+                pw.Text(
+                  small
+                      ? 'INR'
+                      : '${data.entries.length} entries   /   All amounts in INR',
+                  style: fontStyle(8, muted),
+                ),
+                pw.Text(
+                  'Page ${ctx.pageNumber} of ${ctx.pagesCount}',
+                  style: fontStyle(8, muted),
+                ),
+              ],
             ),
-            name,
-            pw.Text(data.period, style: pw.TextStyle(fontSize: font)),
-            pw.Text(
-              '${data.dueLabel} (INR)    ${data.entries.length} entries',
-              style: pw.TextStyle(fontSize: font),
-            ),
-            pw.SizedBox(height: 6),
           ],
-        ),
-        footer: (ctx) => pw.Align(
-          alignment: pw.Alignment.centerRight,
-          child: pw.Text(
-            '${ctx.pageNumber} / ${ctx.pagesCount}',
-            style: const pw.TextStyle(fontSize: 8),
-          ),
         ),
         build: (_) => [
           pw.Table(

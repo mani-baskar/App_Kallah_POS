@@ -180,3 +180,5 @@ PRINT-Tst-B36 | Dev_v02@567d478 -> Tst_v02 base 867651a SELF PRINT-Tst-B36 | 1.6
 
 
 STATEMENT-TST-B37 | 2026-12-26 | Tst_v02 base 26c2510 | 1.6.1+37 | Owner requested DEV and TST builds. Same ten statement source and test files across channels, with separate versions and identities. No API or schema changes. Local candidates only. Device/offline acceptance and R2 publication pending.
+
+STMT-INVOICE-TST-B38 | 2026-12-26 | Tst_v02 base 000b472 | 1.6.2+38 | Company and branch headers plus period invoice totals and outstanding balances for customer and supplier statements on screen, PDF, print and Excel. Statement-only change. API, sync and schema unchanged. R2 and device acceptance pending.
